@@ -77,7 +77,7 @@ def rewritten(*values: SSAValue, group: str, variables: int = 0) -> list[SSAValu
 
 def fits(module: ModuleOp, group: str) -> bool:
     """Whether a rule of a group has an answer for something the function computes."""
-    held = _ouro.Held(flat.write(body_of(module)).numbers)
+    held = _ouro.Function(flat.write(body_of(module)).numbers)
     return held.fits((group,), mba.VARIABLES)
 
 

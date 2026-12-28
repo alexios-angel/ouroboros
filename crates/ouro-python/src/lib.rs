@@ -21,7 +21,7 @@ mod contexts;
 mod decoder;
 mod errors;
 mod exprs;
-mod held;
+mod function;
 mod heritage;
 mod host;
 mod lift;
@@ -47,7 +47,7 @@ mod module {
     #[pymodule_export]
     use crate::exprs::{Expr, Exprs};
     #[pymodule_export]
-    use crate::held::Held;
+    use crate::function::Function;
     #[pymodule_export]
     use crate::heritage::heritage;
     #[pymodule_export]

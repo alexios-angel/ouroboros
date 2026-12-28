@@ -20,7 +20,7 @@ use crate::place::Place;
 use crate::prototype::{Signature, recover_signature};
 use crate::regions::erase_unreachable_blocks;
 use crate::ssa::{self, Changes, Conventions, Runs, Variables};
-use crate::{Group, Stop, rewrite, simplify, wire};
+use crate::{Group, Stop, rewrite, simplify};
 use rustc_hash::FxHashMap;
 
 /// How far [`apply`] goes. The stops before the last exist so that a test
@@ -84,13 +84,12 @@ impl Upto {
 }
 
 /// A function as [`apply`] leaves it, and what was found of it on the way.
-#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Done {
     /// Whether the function is at rest: the step it stopped after was a
     /// `simplify`, and that one changed nothing in its last round.
     pub rested: bool,
-    /// The function, written whole.
-    pub function: Vec<i64>,
+    /// The function.
+    pub function: Function,
     /// What `recover_signature` found, once it ran.
     pub signature: Option<Signature>,
     /// The functions a call takes a result of two registers from.
@@ -245,14 +244,14 @@ impl Steps<'_> {
 /// Take a function as decoded, which starts at `entry`, through the steps of
 /// `Heritage.apply`, as far as `upto` says.
 pub(crate) fn apply(
-    function: &mut Function,
+    mut function: Function,
     conventions: &Conventions,
     entry: u64,
     upto: Upto,
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
     let mut steps = Steps {
-        function,
+        function: &mut function,
         conventions,
         entry,
         calls,
@@ -268,13 +267,15 @@ pub(crate) fn apply(
     for step in Upto::ALL.into_iter().take_while(|step| *step <= upto) {
         rested = steps.run(step)?;
     }
+    let (signature, pairs, frame) = (steps.signature, steps.pairs, steps.frame);
+    let overwrites = steps.changes.remove(&entry).flatten();
     Ok(Done {
         rested,
-        function: wire::write_whole(steps.function)?,
-        signature: steps.signature,
-        pairs: steps.pairs,
-        overwrites: steps.changes.remove(&entry).flatten(),
-        frame: steps.frame,
+        function,
+        signature,
+        pairs,
+        overwrites,
+        frame,
     })
 }
 
@@ -287,6 +288,7 @@ mod tests {
     use crate::testing::{
         Callees, GUARD, NOBODY, back, conventions, printed, register, x86, x86_function,
     };
+    use crate::wire;
     use crate::{Called, Count};
     use ouro_core::Opcode::IntAdd;
 
@@ -557,15 +559,16 @@ mod tests {
         for (stop, (function, rested)) in Upto::ALL.into_iter().zip(after) {
             let calls = &mut steps.calls;
             let found = crate::heritage(&written, &steps.conventions, ENTRY, stop, calls);
-            let expected = Done {
-                rested: *rested,
-                function: function.clone(),
-                signature: (stop >= Upto::Signature).then(|| signature.clone()),
-                pairs: Vec::new(),
-                overwrites: overwrites.clone().filter(|_| stop >= Upto::CallEffects),
-                frame: (stop >= Upto::Frame).then(|| frame.clone()),
-            };
-            assert_eq!(found, Ok(expected), "stopped at {stop:?}");
+            let found = found.unwrap();
+            let left = found.function.to_numbers();
+            assert_eq!(left.as_ref(), Ok(function), "stopped at {stop:?}");
+            let signature = (stop >= Upto::Signature).then(|| signature.clone());
+            let overwrites = overwrites.clone().filter(|_| stop >= Upto::CallEffects);
+            let frame = (stop >= Upto::Frame).then(|| frame.clone());
+            assert_eq!((found.rested, found.pairs), (*rested, Vec::new()));
+            assert_eq!(found.signature, signature, "stopped at {stop:?}");
+            assert_eq!(found.overwrites, overwrites, "stopped at {stop:?}");
+            assert_eq!(found.frame, frame, "stopped at {stop:?}");
         }
     }
 }

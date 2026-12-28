@@ -13,6 +13,7 @@
 //! |----------------|-----------------------------------------------------|
 //! | `wire`         | the layout of `flat.py`                             |
 //! | `function`     | the lists xDSL keeps (`xdsl/ir/core.py`)            |
+//! | `outside`      | a function as whoever is outside this crate has it  |
 //! | `dialects`     | every operation there is, declared once             |
 //! | `kinds`        | what an operation is: one of those, or an open one  |
 //! | `attribute`    | what an operation carries, as it looks from outside |
@@ -101,6 +102,7 @@ mod make;
 mod mba;
 mod merge_blocks;
 mod nested;
+mod outside;
 mod pairs;
 mod place;
 mod prototype;
@@ -123,6 +125,7 @@ mod worklist;
 pub use attribute::{Attr, Attributes, Name};
 pub use calls::{Called, Calls, Count, REAL};
 pub use folds::Memory;
+pub use function::Function;
 pub use heritage::{Done, Upto};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use ouro_core::Number;
@@ -250,19 +253,6 @@ pub fn run(written: &[i64], step: Step, groups: &[Group]) -> Result<Vec<i64>, St
     wire::write(&function, answered)
 }
 
-/// `simplify` of a function written whole, for one that is kept as its
-/// numbers from one pass to the next. Gives whether it came to rest, and the
-/// function as it then is, written whole.
-///
-/// # Errors
-///
-/// A [`Stop`], when the numbers are no function or a step cannot go on.
-pub fn simplify_whole(written: &[i64], groups: &[Group]) -> Result<(bool, Vec<i64>), Stop> {
-    let mut function = wire::read(written)?;
-    let rested = simplify::simplify(&mut function, &mut rewrite::Apply::new(groups))?;
-    Ok((rested, wire::write_whole(&function)?))
-}
-
 /// Fold everything that is settled in a written function until nothing more
 /// is, and describe what is left of it: `simplify` with the rules of `groups`,
 /// loads of what `memory` says is stored for good, jumps through a table made
@@ -281,33 +271,6 @@ pub fn settle(
     let mut function = wire::read(written)?;
     let rested = folds::settle(&mut function, &mut rewrite::Apply::new(groups), memory)?;
     wire::write(&function, i64::from(rested))
-}
-
-/// [`settle`] for a function written whole, as [`simplify_whole`] is
-/// `simplify` for one.
-///
-/// # Errors
-///
-/// A [`Stop`], when the numbers are no function or a step cannot go on.
-pub fn settle_whole(
-    written: &[i64],
-    groups: &[Group],
-    memory: &mut Memory<'_>,
-) -> Result<(bool, Vec<i64>), Stop> {
-    let mut function = wire::read(written)?;
-    let rested = folds::settle(&mut function, &mut rewrite::Apply::new(groups), memory)?;
-    Ok((rested, wire::write_whole(&function)?))
-}
-
-/// Whether a rule of `groups` has an answer for some computation of a
-/// written function. Nothing is changed.
-///
-/// # Errors
-///
-/// A [`Stop`], when the numbers are no function or a rule cannot go on.
-pub fn fits(written: &[i64], groups: &[Group]) -> Result<bool, Stop> {
-    let mut function = wire::read(written)?;
-    rewrite::any_fits(&mut function, groups)
 }
 
 /// Make values of the variables a written function reads and writes by their
@@ -343,8 +306,7 @@ pub fn heritage(
     upto: Upto,
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
-    let mut function = wire::read(written)?;
-    heritage::apply(&mut function, conventions, entry, upto, calls)
+    heritage::apply(wire::read(written)?, conventions, entry, upto, calls)
 }
 
 /// Raise a written function's blocks and branches to `scf.if`,
@@ -419,13 +381,16 @@ mod tests {
         let numbers = wire::write_whole(&build.done()).unwrap();
         let groups = [Group::Simplify];
 
-        let (rested, left) = simplify_whole(&numbers, &groups).unwrap();
-        assert!(rested);
         let five = ["^0(): v0 = const 5; store(v0, v0); return()"];
-        assert_eq!(shown(&left), five);
-        let (rested, left) = settle_whole(&numbers, &groups, &mut |_, _| None).unwrap();
-        assert!(rested);
-        assert_eq!(shown(&left), five);
+        let mut function = Function::from_numbers(&numbers).unwrap();
+        assert_eq!(function.fits(&groups), Ok(true));
+        assert_eq!(function.to_numbers().unwrap(), numbers);
+        assert_eq!(function.simplify(&groups), Ok(true));
+        assert_eq!(shown(&function.to_numbers().unwrap()), five);
+        assert_eq!(function.fits(&groups), Ok(false));
+        let mut function = Function::from_numbers(&numbers).unwrap();
+        assert_eq!(function.settle(&groups, &mut |_, _| None), Ok(true));
+        assert_eq!(shown(&function.to_numbers().unwrap()), five);
         // The other door gives a list of what changed, with the answer first.
         let answer = run(&numbers, Step::Simplify, &groups).unwrap();
         assert_eq!(answer[0], 1);

@@ -3,20 +3,20 @@
 //! `rebuild.build` makes the function it gives back. What it computes is
 //! `ouro_ir`.
 
-use ouro_ir::{Conventions, Done, Name, Place, Runs, Second, StackArguments, Upto};
+use ouro_ir::{Conventions, Done, Name, Place, Runs, Second, StackArguments, Stop, Upto};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::calls::Callees;
 use crate::errors;
-use crate::held::Held;
+use crate::function::Function;
 
 /// A function as the Python is given it, by the names of these fields.
 #[derive(IntoPyObject)]
 pub struct Described {
     /// Whether it is at rest.
     rested: bool,
-    function: Function,
+    function: Handed,
     /// What it takes and hands back, once that was looked for.
     signature: Option<Signature>,
     /// The functions it takes a result of two registers from.
@@ -28,11 +28,11 @@ pub struct Described {
 
 /// The function itself.
 #[derive(IntoPyObject)]
-enum Function {
+enum Handed {
     /// As the list `rebuild.build` takes.
     Written(Vec<i64>),
     /// Held here for the pass after.
-    Held(Held),
+    Held(Function),
 }
 
 /// `ouro_ir::Signature`, and which registers a call of the function may leave
@@ -52,7 +52,7 @@ struct Signature {
 impl Described {
     /// With `hold` the function stays here, held, and the Python is given that
     /// in place of its numbers.
-    pub fn of(done: Done, hold: bool) -> Self {
+    pub fn of(done: Done, hold: bool) -> Result<Self, Stop> {
         let overwrites = done.overwrites;
         let signature = done.signature.map(|found| Signature {
             params: found.params,
@@ -71,17 +71,17 @@ impl Described {
                 .collect(),
             overwrites,
         });
-        Self {
+        Ok(Self {
             rested: done.rested,
             function: if hold {
-                Function::Held(Held::of(done.function))
+                Handed::Held(done.function.into())
             } else {
-                Function::Written(done.function)
+                Handed::Written(done.function.to_numbers()?)
             },
             signature,
             pairs: done.pairs,
             frame: done.frame,
-        }
+        })
     }
 }
 
@@ -190,5 +190,5 @@ pub fn heritage(
     callees
         .raised
         .map_or(done, Err)
-        .map(|done| Described::of(done, false))
+        .and_then(|done| errors::run(|| Described::of(done, false)))
 }

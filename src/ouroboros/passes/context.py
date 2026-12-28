@@ -33,11 +33,10 @@ class FunctionContext:
     # Whether the pass that runs first made the function itself, further along than
     # lifting leaves it. It says so for its own `apply`, which goes on from there.
     begun: bool = False
-    # The function, while the compiled twins hold it from one pass to the next: written
-    # out as numbers, with no xDSL object made for it, and the module's body empty. A
-    # pass that says `takes_held` asks for it as it is, and lays it out with `laid_out`
-    # (`pcode/flat.py`) where it needs the objects. Before any other pass the pipeline
-    # lays it out.
+    # The function, while it is a `_ouro.Function` from one compiled pass to the next, with
+    # no xDSL object made for it and the module's body empty. A pass that says `takes_held`
+    # works on that. Before any other pass the pipeline makes the objects of it, with
+    # `lay_out` of `pcode/rebuild.py`.
     held: Any = None
 
 

@@ -1,7 +1,7 @@
-"""A function that is held as numbers from one pass to the next, against one laid out.
+"""A function that the compiled passes hold from one to the next, against one laid out.
 
-The pass that lifts a function may leave it as the numbers it is written in, and each pass
-after it that says `takes_held` goes on from there. Whatever such a pass does to a
+The pass that lifts a function may leave it as a `_ouro.Function`, and each pass after it
+that says `takes_held` goes on from there. Whatever such a pass does to a
 function that is held, it must leave what it leaves of one made of xDSL objects: one
 function once it is laid out, the same notes, and the same word of what is at rest.
 """
@@ -140,14 +140,14 @@ def test_each_pass_leaves_of_a_held_function_what_it_leaves_of_one_laid_out(
 ) -> None:
     """Every function of the corpus, after each of the passes that go on from a held one."""
     fits: Counter[bool] = Counter()
-    asked = _ouro.Held.fits
+    asked = _ouro.Function.fits
 
-    def counted(held: _ouro.Held, groups: tuple[str, ...]) -> bool:
+    def counted(held: _ouro.Function, groups: tuple[str, ...]) -> bool:
         answer = asked(held, groups)
         fits[answer] += 1
         return answer
 
-    monkeypatch.setattr(_ouro.Held, "fits", counted)
+    monkeypatch.setattr(_ouro.Function, "fits", counted)
     met = 0
     still_held: Counter[str] = Counter()
     for analysis, entry in functions(tmp_path, whole_corpus=True):
@@ -167,7 +167,7 @@ def test_each_pass_leaves_of_a_held_function_what_it_leaves_of_one_laid_out(
     assert fits[True] and fits[False] > 580, fits
 
 
-def held_with_much_to_do(scratch: Path) -> Iterator[tuple[Analysis, int, _ouro.Held]]:
+def held_with_much_to_do(scratch: Path) -> Iterator[tuple[Analysis, int, _ouro.Function]]:
     """Each function of the corpus as the compiled `heritage` has it before each `simplify`."""
     for analysis, entry in functions(scratch, whole_corpus=True):
         for stop in BEFORE_A_SIMPLIFY:
@@ -188,20 +188,18 @@ def test_a_rule_fits_a_held_function_where_the_rules_change_it(tmp_path: Path) -
     assert met[True] > 100 and met[False] > 100, met
 
 
-def left_both_ways(
+def run_both_ways(
     module: ModuleOp, context: FunctionContext, groups: tuple[str, ...], folds: bool
-) -> _ouro.Held | None:
+) -> None:
     """Run `simplify`, or `settle` where it is to fold as well, on `module` and on the same
-    function as it is held. Both come to rest or neither does. Gives what is held then."""
+    function as it is held. Both come to rest or neither does."""
     if folds:
         rested = known_bits.settle(body_of(module), context, groups, mba.VARIABLES)
         assert known_bits.settle_held(module, context, groups, mba.VARIABLES) is rested
-        return context.held
+        return
     assert context.held is not None
     rested = bool(simplify_module.run_step(body_of(module), 0, groups, mba.VARIABLES))
-    answered, left = context.held.simplified(groups, mba.VARIABLES)
-    assert answered is rested
-    return left
+    assert context.held.simplify(groups, mba.VARIABLES) is rested
 
 
 @pytest.mark.parametrize("folds", [False, True], ids=["simplify", "settle"])
@@ -213,8 +211,10 @@ def test_a_held_function_is_left_as_one_laid_out_is(folds: bool, tmp_path: Path)
         for groups in ASKED:
             module = laid_out(analysis, entry, held)
             before = shape_of(module)
-            context = FunctionContext(analysis, entry, held=held)
-            left = left_both_ways(module, context, groups, folds)
+            # Its own, for the passes change it where it is.
+            left = _ouro.Function(held.numbers())
+            context = FunctionContext(analysis, entry, held=left)
+            run_both_ways(module, context, groups, folds)
             assert shape_of(laid_out(analysis, entry, left)) == shape_of(module), hex(entry)
             met[shape_of(module) != before] += 1
     # Of the functions some are changed by it, and some left as they were.
@@ -224,14 +224,14 @@ def test_a_held_function_is_left_as_one_laid_out_is(folds: bool, tmp_path: Path)
 def test_the_pipeline_lays_a_held_function_out_for_whoever_needs_the_objects(
     tmp_path: Path, seen: list[bool], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    asked: list[_ouro.Held] = []
-    settled = _ouro.Held.settled
+    asked: list[_ouro.Function] = []
+    settle = _ouro.Function.settle
 
-    def counted(held: _ouro.Held, *given: Any, **named: Any) -> tuple[bool, _ouro.Held]:
+    def counted(held: _ouro.Function, *given: Any, **named: Any) -> bool:
         asked.append(held)
-        return settled(held, *given, **named)
+        return settle(held, *given, **named)
 
-    monkeypatch.setattr(_ouro.Held, "settled", counted)
+    monkeypatch.setattr(_ouro.Function, "settle", counted)
 
     def held_when(*passes: str, debug: bool = False) -> list[bool]:
         """Whether each pass that looks found the function held, in the order they ran."""
@@ -274,8 +274,8 @@ def test_the_pipeline_lays_a_held_function_out_for_whoever_needs_the_objects(
     ("name", "asks", "at_rest"),
     [
         ("fits", "double_prec", (SIMPLIFY,)),
-        ("simplified", "double_prec", ()),
-        ("settled", "mba", ()),
+        ("simplify", "double_prec", ()),
+        ("settle", "mba", ()),
     ],
     ids=["whether a rule fits", "simplify for double_prec", "settle for mba"],
 )
@@ -295,7 +295,7 @@ def test_a_held_function_is_as_it_was_where_a_pass_cannot_go_on(
         wanted = shape_of(laid_out(analysis, entry, held))
         context.found_at_rest = frozenset(at_rest)
         with monkeypatch.context() as patch, pytest.raises(_ouro.IrError, match="no answer"):
-            patch.setattr(_ouro.Held, name, refuse)
+            patch.setattr(_ouro.Function, name, refuse)
             registry.get("passes", asks).apply(module, context)
         assert context.held is held and not body_of(module).blocks
         lay_out(module, context)
@@ -309,9 +309,9 @@ class Answers:
         self.rested = rested
         self.asked = 0
 
-    def settled(self, groups: Any, stored: Any, variables: int) -> tuple[bool, Answers]:
+    def settle(self, groups: Any, stored: Any, variables: int) -> bool:
         self.asked += 1
-        return self.rested, self
+        return self.rested
 
 
 @pytest.mark.parametrize("rested", [False, True])
@@ -342,18 +342,18 @@ def test_a_held_function_nobody_says_is_at_rest_is_simplified_unasked(
     """`double_prec` asks whether a rule of its own fits only of a function at rest."""
     doubling = registry.get("passes", "double_prec")
     asked: list[Any] = []
-    monkeypatch.setattr(_ouro.Held, "fits", lambda *_: asked.append(1))
+    monkeypatch.setattr(_ouro.Function, "fits", lambda *_: asked.append(1))
     for analysis, entry in functions(tmp_path):
         # The function before its first `simplify`: there is much left to do.
         made = heritage.lifted(analysis, entry, upto=BEFORE_A_SIMPLIFY[0], hold=True)
         held = made["function"]
+        other = laid_out(analysis, entry, held)
         ours = FunctionContext(analysis, entry, held=held)
         module = module_of(analysis.program, entry, Region())
         doubling.apply(module, ours)
-        assert not asked and ours.held is not None and ours.held is not held
+        assert not asked and ours.held is held
         lay_out(module, ours)
         theirs = FunctionContext(analysis, entry)
-        other = laid_out(analysis, entry, held)
         before = shape_of(other)
         doubling.apply(other, theirs)
         assert shape_of(module) == shape_of(other) != before, hex(entry)

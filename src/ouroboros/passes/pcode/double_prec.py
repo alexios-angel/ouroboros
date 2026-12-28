@@ -35,10 +35,10 @@ class DoublePrecision:
         if SIMPLIFY in context.found_at_rest:
             # The simplifying rules have nothing left to say. Where these have nothing
             # either, running them all once more would find the function as it is.
-            asked = _ouro.Held(flat.write(body_of(module)).numbers) if held is None else held
+            asked = _ouro.Function(flat.write(body_of(module)).numbers) if held is None else held
             if not asked.fits((GROUP,)):
                 return
         if held is None:
             simplify(body_of(module), (SIMPLIFY, GROUP))
         else:
-            _, context.held = held.simplified((SIMPLIFY, GROUP))
+            held.simplify((SIMPLIFY, GROUP))

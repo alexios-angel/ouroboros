@@ -1009,9 +1009,9 @@ HALVED: dict[str, tuple[Callable[[], ModuleOp], str | None]] = {
 }
 
 
-def held_of(module: ModuleOp) -> _ouro.Held:
+def held_of(module: ModuleOp) -> _ouro.Function:
     """A function as it is held: written whole, as the pass before leaves it."""
-    return _ouro.Held(flat.write(body_of(module), SPACES).numbers)
+    return _ouro.Function(flat.write(body_of(module), SPACES).numbers)
 
 
 def held_ways(build: Callable[[], ModuleOp], groups: tuple[str, ...]) -> bool:
@@ -1026,9 +1026,8 @@ def held_ways(build: Callable[[], ModuleOp], groups: tuple[str, ...]) -> bool:
     fits = held.fits(groups)
     assert fits is bool(simplify_module.run_step(body_of(build()), 1, groups)), groups
     rested = simplify_module.run_step(body_of(laid), 0, groups)
-    answered, left = held.simplified(groups)
-    assert answered == rested, groups
-    rebuild.build(body_of(module), left.numbers(), SPACES)
+    assert held.simplify(groups) == rested, groups
+    rebuild.build(body_of(module), held.numbers(), SPACES)
     module.verify()
     assert shape_of(module) == shape_of(laid), groups
     return fits
@@ -1036,16 +1035,11 @@ def held_ways(build: Callable[[], ModuleOp], groups: tuple[str, ...]) -> bool:
 
 def test_numbers_that_are_no_function_are_refused() -> None:
     other = [flat.VERSION + 1]
-    held = _ouro.Held(other)
     why = "not a written function: another version of the layout"
     with pytest.raises(_ouro.IrError, match=why):
-        held.fits(GROUPS)
-    with pytest.raises(_ouro.IrError, match=why):
-        held.simplified(GROUPS)
+        _ouro.Function(other)
     with pytest.raises(_ouro.IrError, match=why):
         _ouro.simplify(other, 0, GROUPS)
-    # What is held is still what it was, and can be asked again.
-    assert held.numbers() == other
 
 
 @pytest.mark.parametrize("shown", HALVED)
@@ -1262,7 +1256,7 @@ def test_a_step_or_a_group_that_there_is_not_is_refused() -> None:
         _ouro.simplify(numbers, 7, GROUPS)
     held = held_of(high_half())
     asked = (*GROUPS, "nothing")
-    for ask in (partial(_ouro.simplify, numbers, 0), held.fits, held.simplified):
+    for ask in (partial(_ouro.simplify, numbers, 0), held.fits, held.simplify):
         with pytest.raises(ValueError, match="no such group of compiled rules: nothing"):
             ask(asked)
 

@@ -605,12 +605,14 @@ def test_what_the_program_raises_goes_up(is_held: bool, monkeypatch: pytest.Monk
     module, context = two_loads(), NUMBERS.context()
     before = printed(module)
     if is_held:
-        context.held = _ouro.Held(flat.write(body_of(module), SPACES).numbers)
+        context.held = _ouro.Function(flat.write(body_of(module), SPACES).numbers)
     held = context.held
+    written = held.numbers() if is_held else None
     with pytest.raises(LookupError, match="the program cannot be read"):
         known_bits.settle_held(module, context, GROUPS)
     assert asked == [TABLE]
     assert context.held is held and printed(module) == before
+    assert not is_held or held.numbers() == written
 
 
 @pytest.mark.parametrize(

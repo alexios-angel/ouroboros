@@ -170,7 +170,7 @@ impl Program for Shown<'_, '_> {
 /// lowest first, each with its bytes. `upto` is the number of an
 /// `ouro_ir::Upto`: at 0 the function is as it was decoded. What is given back
 /// is what [`heritage`](crate::heritage::heritage) gives. With `hold` the
-/// function is given as a [`Held`](crate::held::Held), for the pass after to
+/// function is given as a [`Function`](crate::function::Function), for the pass after to
 /// go on from.
 ///
 /// Raises what `program` or `calls` raised, `DecodeError` where there is no
@@ -230,5 +230,5 @@ pub fn lift<'py>(
     let raised = shown.raised.or(callees.raised);
     raised
         .map_or(done, Err)
-        .map(|done| Described::of(done, hold))
+        .and_then(|done| errors::run(|| Described::of(done, hold)))
 }

@@ -103,6 +103,7 @@ pub(crate) enum Def {
     Argument { block: BlockId, index: u32 },
 }
 
+#[derive(Clone)]
 pub(crate) struct Value {
     pub ty: TypeId,
     pub def: Def,
@@ -114,6 +115,7 @@ pub(crate) struct Value {
 pub(crate) type Operands = SmallVec<[ValueId; 2]>;
 type Slots = SmallVec<[UseId; 2]>;
 
+#[derive(Clone)]
 pub(crate) struct Op {
     pub kind: Kind,
     pub operands: Operands,
@@ -136,6 +138,7 @@ pub(crate) struct Op {
     pub next: Option<OpId>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Block {
     pub args: Vec<ValueId>,
     pub first_op: Option<OpId>,
@@ -224,19 +227,20 @@ pub(crate) struct Written {
 }
 
 /// One function.
-pub(crate) struct Function {
+#[derive(Clone)]
+pub struct Function {
     /// The width of each type in bits, or -1 for one that is no plain integer.
-    pub widths: Vec<i32>,
-    pub ops: Vec<Op>,
-    pub values: Vec<Value>,
-    pub blocks: Vec<Block>,
+    pub(crate) widths: Vec<i32>,
+    pub(crate) ops: Vec<Op>,
+    pub(crate) values: Vec<Value>,
+    pub(crate) blocks: Vec<Block>,
     uses: Vec<Use>,
     /// Its regions. The first is the function's own: [`RegionId::TOP`].
-    pub regions: Vec<Region>,
-    pub written: Written,
+    pub(crate) regions: Vec<Region>,
+    pub(crate) written: Written,
     /// How many operands read [`ValueId::ERASED`]. A function is only handed
     /// back while this is zero.
-    pub erased_reads: usize,
+    pub(crate) erased_reads: usize,
     /// The plain integer type of each width met so far.
     type_of_width: FxHashMap<i32, TypeId>,
 }

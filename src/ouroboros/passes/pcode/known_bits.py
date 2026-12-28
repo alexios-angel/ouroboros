@@ -74,8 +74,7 @@ def settle_held(
     Then it stays so."""
     if context.held is None:
         return settle(body_of(module), context, groups, variables)
-    rested, context.held = context.held.settled(groups, _stored(context), variables)
-    return rested
+    return context.held.settle(groups, _stored(context), variables)
 
 
 def _stored(context: FunctionContext) -> Callable[[int, int], int | None]:

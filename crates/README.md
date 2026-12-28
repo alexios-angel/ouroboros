@@ -7,7 +7,7 @@ package. The Python calls it. Nothing is written in both, but for one clean-up n
 | --- | --- | --- |
 | `crates/ouro-core` | the operations of p-code, by number and by name (`sleigh/types.py`): one enum that the other crates share. What a computation makes of known numbers is worked out here, for the Python too | `evaluate` |
 | `crates/ouro-sleigh` | instruction bytes to p-code and text, to what each operand shows and stands for, and to where control can go; and the context that each address is decoded in | `Image`, `Decoder`, `Decoded`, `Operand`, `Handle`, `ContextDatabase` |
-| `crates/ouro-ir` | `lift`, which makes a function from the p-code of its instructions; `heritage`, which puts a decoded function into SSA form, cuts each call down to the arguments it passes, finds what the function itself takes and gives, takes out the check of the stack guard and recovers the stack frame; `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`); `settle`, which runs that and folds what is settled (loads of memory that cannot change, jumps through a table, branches on what is known, and values that are one number on every way that can run); `structure`, which raises a function's blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`; and a function read from its text and written as text. Its clean-up of blocks and branches is in `passes/graph/simplify_regions.py` too, for the passes that are still Python | `lift`, `heritage`, `simplify`, `settle`, `promote`, `structure`, `Held` |
+| `crates/ouro-ir` | `lift`, which makes a function from the p-code of its instructions; `heritage`, which puts a decoded function into SSA form, cuts each call down to the arguments it passes, finds what the function itself takes and gives, takes out the check of the stack guard and recovers the stack frame; `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`); `settle`, which runs that and folds what is settled (loads of memory that cannot change, jumps through a table, branches on what is known, and values that are one number on every way that can run); `structure`, which raises a function's blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`; and a function read from its text and written as text. Its clean-up of blocks and branches is in `passes/graph/simplify_regions.py` too, for the passes that are still Python | `lift`, `heritage`, `simplify`, `settle`, `promote`, `structure`, `Function` |
 | `crates/ouro-analysis` | the value sets of one function: what each register and frame slot can hold at each of its instructions, and where its computed jumps can go | `value_sets` |
 | `crates/ouro-python` | the bindings only: no other crate knows Python | the extension module `_ouro` |
 | `crates/ouro-solver` | bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn). `solver/expr.py` is made from it | `Expr`, `Exprs` |
@@ -62,8 +62,8 @@ name some 150 crates that are never built.
   numbers, and its answer is put onto the Python's objects only when it is
   whole. A pass that cannot go on raises `IrError`, a fault of its own included, and
   the function is still what it was.
-- A function may stay here from one pass to the next, as `Held`: the numbers it is
-  written whole in. No Python object is made for it until a pass needs one.
+- A function may stay here from one pass to the next, as a `Function`. No Python object
+  is made for what is in it until a pass needs one.
 - `heritage` is given a decoded function written whole: the same numbers, and with
   each operation all that it carries (the address it came from, the place it reads or
   writes, where a call goes). It answers with the function as the pass leaves it,
