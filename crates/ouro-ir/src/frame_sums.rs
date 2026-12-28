@@ -31,10 +31,6 @@ pub(crate) fn both(a: Steps, b: Steps) -> Steps {
     }
 }
 
-fn too_large() -> Stop {
-    Stop::NotRepeated("a sum with a stack address that 64 bits do not hold")
-}
-
 /// `value` among `values`, once.
 fn add_once(values: &mut Vec<ValueId>, value: ValueId) {
     if !values.contains(&value) {
@@ -57,10 +53,9 @@ fn terms_of(function: &Function, value: ValueId) -> Result<(Vec<ValueId>, Vec<i6
     Ok((terms, numbers))
 }
 
-/// What constants add up to.
-fn total_of(numbers: &[i64]) -> Result<i64, Stop> {
-    let sum = |total: i64, number: &i64| total.checked_add(*number);
-    numbers.iter().try_fold(0, sum).ok_or_else(too_large)
+/// What constants add up to. A sum of addresses goes round as the machine's does.
+fn total_of(numbers: &[i64]) -> i64 {
+    numbers.iter().copied().fold(0, i64::wrapping_add)
 }
 
 /// `_sums_with`: the sums `value` is a term of that something else than
@@ -133,7 +128,7 @@ fn gathered(function: &mut Function, total: ValueId, entry: ValueId) -> Result<b
         .ok_or(Stop::Malformed("a sum no operation makes"))?;
     let size = function.size_of(total)?;
     // A step below zero is written as its own width writes it.
-    let step = Number::from(total_of(&numbers)? as u64);
+    let step = Number::from(total_of(&numbers) as u64);
     if size > 8 {
         return Err(Stop::NotRepeated("a stack address wider than 64 bits"));
     }
@@ -231,7 +226,7 @@ fn strides(function: &Function, argument: ValueId) -> Result<Steps, Stop> {
         let handed = at(&function.edge_operands(edge)?, index as usize)?;
         let (terms, numbers) = terms_of(function, handed)?;
         if terms == [argument] && !numbers.is_empty() {
-            let step = total_of(&numbers)?;
+            let step = total_of(&numbers);
             found = both(found, Some((step, step)));
         }
     }
@@ -362,8 +357,7 @@ fn weights(
     for (part, times) in parts {
         for (one, step) in weights(function, part, base, depth - 1)? {
             let sum = found.entry(one).or_insert(0);
-            let more = step.checked_mul(times).ok_or_else(too_large)?;
-            *sum = sum.checked_add(more).ok_or_else(too_large)?;
+            *sum = sum.wrapping_add(step.wrapping_mul(times));
         }
     }
     Ok(found)
@@ -388,4 +382,126 @@ fn parts_of(function: &Function, value: ValueId) -> Result<SmallVec<[(ValueId, i
         },
         _ => smallvec![],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{RSP, back, printed, x86, x86_function};
+
+    fn number(name: &str, value: i64) -> String {
+        format!("%{name} = \"pcode.const\"() <{{value = {value} : i64}}> : () -> i64\n")
+    }
+
+    fn add(name: &str, a: &str, b: &str) -> String {
+        format!("%{name} = \"pcode.int_add\"(%{a}, %{b}) : (i64, i64) -> i64\n")
+    }
+
+    fn store(address: &str, value: &str) -> String {
+        format!("\"pcode.store\"(%{address}, %{value}) : (i64, i64) -> ()\n")
+    }
+
+    /// `at`: a row of nine bytes, by its index, of a table that starts at
+    /// `base`, and `last` bytes on from there.
+    fn table(first: i64, last: i64) -> String {
+        [
+            number("down", first),
+            number("back", last),
+            add("base", "rsp", "down"),
+            "%times = \"pcode.int_mult\"(%rsi, %eight) : (i64, i64) -> i64\n".into(),
+            add("n", "times", "rsi"),
+            add("row", "base", "n"),
+            add("at", "row", "back"),
+        ]
+        .concat()
+    }
+
+    /// The stack pointer as the function was entered.
+    fn pointer(function: &Function) -> ValueId {
+        let input = Pcode::Input { varnode: RSP };
+        let mut ops = function
+            .blocks_in_order()
+            .flat_map(|it| function.ops_of(it));
+        let made = ops.find(|op| function[*op].kind == input).unwrap();
+        function.result(made)
+    }
+
+    /// The address the last store of a function is to.
+    fn stored_at(function: &Function) -> ValueId {
+        let ops = function
+            .blocks_in_order()
+            .flat_map(|it| function.ops_of(it));
+        let store = ops.filter(|op| function[*op].kind == Pcode::Store).last();
+        function[store.unwrap()].operands[0]
+    }
+
+    /// What is added to the stack pointer first in the address of a table's
+    /// row, once the constants in it are gathered.
+    fn first_step(first: i64, last: i64) -> (Function, ValueId, Number) {
+        let body = table(first, last) + &store("at", "rdi") + &back(&["rax"]);
+        let mut function = x86_function(&body);
+        assert_eq!(gather_constants(&mut function, &x86()), Ok(true));
+        let mut start = stored_at(&function);
+        // The terms are added one by one, the pointer and its constant first.
+        for _ in 0..2 {
+            start = inputs_of(&function, start, IntAdd).unwrap()[0];
+        }
+        let sides = inputs_of(&function, start, IntAdd).unwrap();
+        assert_eq!(sides[0], pointer(&function));
+        let step = function.constant(sides[1]).unwrap();
+        (function, start, step)
+    }
+
+    #[test]
+    fn what_is_constant_in_an_address_is_added_to_the_stack_pointer() {
+        let (function, start, step) = first_step(-16, -104);
+        assert_eq!(step, Number::from(-120_i64 as u64));
+        // One more of the index is nine bytes, however that was worked out.
+        let steps = weights(&function, stored_at(&function), start, DEPTH).unwrap();
+        assert_eq!(steps.values().copied().collect::<Vec<_>>(), [9]);
+    }
+
+    #[test]
+    fn a_sum_goes_round_as_an_address_does() {
+        let (.., step) = first_step(i64::MIN, -8);
+        assert_eq!(step, Number::from(i64::MAX as u64 - 7));
+        let product = number("large", i64::MAX)
+            + "%n = \"pcode.int_mult\"(%rsi, %large) : (i64, i64) -> i64\n"
+            + "%m = \"pcode.int_mult\"(%n, %large) : (i64, i64) -> i64\n"
+            + &add("at", "rsp", "m")
+            + &store("at", "rdi")
+            + &back(&["rax"]);
+        let function = x86_function(&product);
+        // The largest number twice over is one: it is one below nothing.
+        assert_eq!(steps_from(&function, pointer(&function)), Ok(Some((1, 1))));
+    }
+
+    #[test]
+    fn a_sum_with_an_address_that_is_used_by_itself_stays() {
+        let gathers = |body: String| {
+            let mut function = x86_function(&(table(-16, -104) + &body + &back(&["rax"])));
+            let before = printed(&function);
+            let changed = gather_constants(&mut function, &x86()).unwrap();
+            assert_eq!(changed, printed(&function) != before);
+            changed
+        };
+        assert!(!gathers(store("rdi", "base") + &store("at", "rdi")));
+        // What the caller left in a register is kept where the frame's own
+        // pointer points.
+        assert!(gathers(store("base", "rdi") + &store("at", "rdi")));
+    }
+
+    #[test]
+    fn a_loop_moves_an_address_on() {
+        let body = number("nine", 9)
+            + "%flag = \"pcode.trunc\"(%rdi) : (i64) -> i1\n"
+            + "cf.br ^head(%rsp : i64)\n^head(%p : i64):\n"
+            + &add("next", "p", "nine")
+            + &store("p", "rdi")
+            + "cf.cond_br %flag, ^head(%next : i64), ^done\n^done:\n"
+            + &back(&["rax"]);
+        let function = x86_function(&body);
+        let steps = steps_from(&function, pointer(&function));
+        assert_eq!(steps, Ok(Some((9, 9))));
+    }
 }

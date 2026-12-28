@@ -40,8 +40,6 @@ const ARRAY: i64 = 16;
 const CALLED: i64 = 8;
 const BOUNDARY: i64 = 16;
 
-const TOO_FAR: Stop = Stop::NotRepeated("an object in the frame of too many bytes");
-
 /// The values that are stack addresses, each with how far it is from the
 /// stack pointer on entry, in the order they were found: the dictionary
 /// `stack_addresses` gives.
@@ -363,7 +361,7 @@ impl Slots {
                     *stop = *next;
                 }
                 // An array, where no long one begins.
-                beside = (*start + CALLED) % self.boundary != 0
+                beside = start.wrapping_add(CALLED) % self.boundary != 0
                     && stop.saturating_sub(*start) >= 2 * self.boundary;
             }
             let long = stop.saturating_sub(*start) >= ARRAY;
@@ -387,11 +385,11 @@ impl Slots {
         steps: &FxHashMap<i64, (i64, i64)>,
         written: &FxHashMap<i64, i64>,
         goes_on: &BTreeSet<i64>,
-    ) -> Result<Vec<(i64, i64)>, Stop> {
+    ) -> Vec<(i64, i64)> {
         // Each as where it starts and where it stops.
         let mut spans = Vec::with_capacity(self.escaped.len());
         for start in &self.escaped {
-            let after = start.checked_add(1).ok_or(TOO_FAR)?;
+            let after = start.saturating_add(1);
             // What a call or a loop may write is of one object, as far as to
             // what is kept for the caller.
             let walked = self.walked.get(start).copied().unwrap_or(*start);
@@ -402,8 +400,7 @@ impl Slots {
         self.whole_objects(&mut spans, steps, goes_on);
         for (offset, size) in &self.direct {
             if self.in_memory(*offset, *size) {
-                let stop = offset.checked_add(i64::from(*size));
-                spans.push((*offset, stop.ok_or(TOO_FAR)?));
+                spans.push((*offset, offset.saturating_add(i64::from(*size))));
             }
         }
         spans.sort_unstable();
@@ -414,11 +411,9 @@ impl Slots {
                 _ => joined.push((start, stop)),
             }
         }
-        let sized = |(start, stop): (i64, i64)| Some((start, stop.checked_sub(start)?));
-        joined
-            .into_iter()
-            .map(|span| sized(span).ok_or(TOO_FAR))
-            .collect()
+        // One at the last of all addresses is still one byte.
+        let sized = |(start, stop): (i64, i64)| (start, stop.saturating_sub(start).max(1));
+        joined.into_iter().map(sized).collect()
     }
 }
 
@@ -540,10 +535,10 @@ fn into_variables(
         let readers: Vec<Use> = function.readers(*value).collect();
         for reader in readers {
             let op = reader.op;
+            // A store of an address at that address reads it twice, and was
+            // seen to the first time.
             if !function.is_in_a_block(op) {
-                return Err(Stop::NotRepeated(
-                    "a stack address read by what was taken out",
-                ));
+                continue;
             }
             let Some(size) = direct_access(function, reader)? else {
                 continue;
@@ -631,10 +626,7 @@ fn from_their_starts(
             Some(end) => *end,
             None => calls.depth()?.min(*start),
         };
-        let longer = start
-            .checked_sub(first)
-            .and_then(|more| size.checked_add(more));
-        *size = longer.ok_or(TOO_FAR)?;
+        *size = size.saturating_add(start.saturating_sub(first));
         *start = first;
     }
     Ok(())
@@ -681,11 +673,11 @@ fn name_objects(
     let objects = || frame.iter().copied().zip(named.iter().copied());
     // An address that is counted from one object may lie in another.
     for ((start, size), object) in objects() {
-        let began = |end: &&End| start <= end.began && end.began < start + size;
+        let began = |end: &&End| start <= end.began && end.began < start.saturating_add(size);
         for end in slots.ends.iter().filter(began) {
             let (reader, index) = (end.reader.op, end.reader.index as usize);
             let past = function[reader].operands[index];
-            let new = added(function, object, end.offset - start, past)?;
+            let new = added(function, object, end.offset.wrapping_sub(start), past)?;
             function.set_operand(reader, index, new);
         }
     }
@@ -695,7 +687,7 @@ fn name_objects(
             .found
             .iter()
             .filter(|(value, offset)| {
-                let within = start < *offset && *offset < start + size;
+                let within = start < *offset && *offset < start.saturating_add(size);
                 *offset == start || (within && function.is_read(*value))
             })
             .copied()
@@ -748,7 +740,7 @@ pub(crate) fn recover_frame(
     }
     let written = written_from(function, &addresses, conventions)?;
     let goes_on = cleared_on(function, &addresses, &slots)?;
-    let mut frame = slots.objects(&steps_of(function, &addresses)?, &written, &goes_on)?;
+    let mut frame = slots.objects(&steps_of(function, &addresses)?, &written, &goes_on);
     from_their_starts(function, &addresses, &slots, &mut frame, calls)?;
     name_objects(function, &addresses, &slots, &frame)?;
     Ok(frame)
@@ -918,7 +910,7 @@ mod tests {
         let objects = |escaped: &[i64], ordered: &[i64]| {
             let slots = slots_at(escaped, ordered, 1);
             let nothing = (FxHashMap::default(), BTreeSet::new());
-            slots.objects(&steps, &nothing.0, &nothing.1).unwrap()
+            slots.objects(&steps, &nothing.0, &nothing.1)
         };
         assert_eq!(objects(&[-40, -39], &[-40, -39, -8]), [(-40, 32)]);
         // One at a word's start, and one too short to be placed at one.
@@ -941,7 +933,7 @@ mod tests {
         let objects = |escaped: &[i64], ordered: &[i64], steps| {
             let slots = slots_at(escaped, ordered, BOUNDARY);
             let nothing = (FxHashMap::default(), BTreeSet::new());
-            slots.objects(steps, &nothing.0, &nothing.1).unwrap()
+            slots.objects(steps, &nothing.0, &nothing.1)
         };
         let long = [-88, -80, -40];
         assert_eq!(objects(&long[..2], &long, &steps), [(-88, 48)]);
@@ -1145,7 +1137,20 @@ mod tests {
     }
 
     #[test]
-    fn a_stack_address_read_by_what_was_taken_out_is_left_to_the_python() {
+    fn an_object_at_either_end_of_all_addresses_is_an_object() {
+        for (offset, size) in [(i64::MAX, 1), (i64::MIN, i64::MAX)] {
+            let (mut build, block, pointer) = entered();
+            let far = slot(&mut build, block, pointer, offset);
+            let seven = build.constant(block, 7, QUAD);
+            let into = build.op(block, IntAdd, &[far, seven], QUAD);
+            ret(&mut build, block, &[into]);
+            let frame = recovered(&mut build.done(), &conventions());
+            assert_eq!(frame, Ok(vec![(offset, size)]));
+        }
+    }
+
+    #[test]
+    fn an_address_stored_at_itself_is_written_once() {
         let (mut build, block, pointer) = entered();
         let far = slot(&mut build, block, pointer, FAR);
         // The address is stored at itself, where nothing counts as in memory.
@@ -1154,9 +1159,7 @@ mod tests {
         let mut function = build.done();
         // The store reads the address to store to after the one it stores.
         function.set_operand(stored, 0, far);
-        let found = recovered(&mut function, &conventions());
-        let stop = Stop::NotRepeated("a stack address read by what was taken out");
-        assert_eq!(found, Err(stop));
+        assert_eq!(recovered(&mut function, &conventions()), Ok(vec![(FAR, 1)]));
     }
 
     /// A loop that moves on by 8 from `begun` and asks by `kind` whether it
@@ -1287,7 +1290,7 @@ mod tests {
     }
 
     #[test]
-    fn a_function_whose_first_block_holds_nothing_is_left_to_the_python() {
+    fn a_function_whose_first_block_holds_nothing_is_an_error() {
         let mut build = Build::new(WIDTHS);
         build.block(&[]);
         let found = recovered(&mut build.done(), &conventions());
