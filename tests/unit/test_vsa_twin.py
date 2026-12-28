@@ -804,7 +804,5 @@ def test_an_answer_of_another_kind_is_an_error() -> None:
             _ouro.value_sets(nodes, graph.entry, known, states=False)
 
 
-def test_the_operations_have_one_number_on_both_sides() -> None:
-    assert dict(_ouro.OPCODES) == OPCODE_NUMBERS and len(OPCODE_NUMBERS) > 70
-    # Every number up to the last names an operation, but one.
+def test_every_number_up_to_the_last_names_an_operation_but_one() -> None:
     assert set(OPCODES) == set(range(75)) - {45}

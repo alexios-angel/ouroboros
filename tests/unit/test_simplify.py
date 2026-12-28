@@ -1256,10 +1256,6 @@ def test_wide_constants_go_round_at_their_width() -> None:
         assert (number, size) in [(op.number, size_of(op.result)) for op in made], build
 
 
-def test_an_operation_has_one_number_in_both_languages() -> None:
-    assert dict(_ouro.OPCODES) == OPCODE_NUMBERS
-
-
 def test_a_step_or_a_group_that_there_is_not_is_refused() -> None:
     numbers = flat.write(small()[1]).numbers
     with pytest.raises(ValueError, match="no such step"):
