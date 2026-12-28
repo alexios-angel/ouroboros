@@ -131,6 +131,16 @@ def test_an_instruction_changes_the_context_of_other_code(
     assert (decoded.text(), decoded.commits) == (text, changes)
 
 
+@pytest.mark.parametrize(
+    ("code", "at", "reached"), [("70f0", 4, 0xFFFFFFF4), ("45", 0xFFFFFFFF, 0)]
+)
+def test_a_change_past_the_end_of_memory_goes_on_from_the_other_end(
+    modes: Decoder, code: str, at: int, reached: int
+) -> None:
+    ((address, _, _),) = modes.decode(bytes.fromhex(code) + bytes(4), at, 0).commits
+    assert address == reached
+
+
 def test_context_database_holds_from_an_address_on() -> None:
     contexts = ContextDatabase(0b1000)
     assert contexts.everywhere() == 0b1000

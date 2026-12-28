@@ -344,7 +344,8 @@ def _commit(
         if isinstance(symbol, Symbol):
             _symbol_handle(walker, symbol, handle)
     down = walker.language.context_bits - 32 * (word + 1)
-    return handle.value, mask << down, value
+    # A computed address may lie past either end of memory, and goes on from the other end.
+    return handle.value & walker.language.default_space.mask, mask << down, value
 
 
 def _symbol_handle(walker: Walker, symbol: Symbol, state: State) -> None:
