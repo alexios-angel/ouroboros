@@ -518,12 +518,11 @@ with the Python it replaces over the whole test corpus.
 | [`ouro-solver`](crates/ouro-solver) | asks [Zorn](https://github.com/alexios-angel/zorn), an SMT solver in pure Rust, whether conditions can hold together |
 | [`ouro-python`](crates/ouro-python) | makes one Python module of the others |
 
-- **Done so far:** reading instructions, SSA form, tidying up, loops and branches,
-  and the solver. Types, the C printer, the loaders and the emulator are still
-  Python.
-- **For now** two first steps are there twice: turning a function's instructions
-  into p-code, and finding where a computed jump leads. Where the Rust meets
-  something it does not know yet, it says so and the Python does that function.
+- **Done so far:** everything from the bytes of a function to its loops and
+  branches: reading instructions, turning them into p-code, finding where a
+  computed jump leads, SSA form, tidying up, and the solver. Each exists once, in
+  Rust.
+- **Still Python:** types, the C printer, the loaders and the emulator.
 - **Staying in Python:** the command line, everything that speaks Ghidra, the
   readers for C, Java and JavaScript source, and the place to try out a new pass.
   It stands on [xDSL](https://xdsl.dev), [lark](https://github.com/lark-parser/lark),
