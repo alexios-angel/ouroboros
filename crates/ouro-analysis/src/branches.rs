@@ -308,6 +308,10 @@ mod tests {
             narrowed(&small, &test(IntSLess, 0x80, true), true),
             to(&[1, 5, 9])
         );
+        assert_eq!(
+            narrowed(&small, &test(IntSLess, 0x80, true), false),
+            to(&[1, 5, 9])
+        );
         let signed = holding(Some(numbers(&[1, 0x80], 8)));
         assert_eq!(
             narrowed(&signed, &test(IntSLess, 5, true), true),

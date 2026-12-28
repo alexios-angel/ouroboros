@@ -245,6 +245,10 @@ mod tests {
         let by_zero = of(IntDiv, &[plain(&[8], 64), plain(&[2, 0], 64)]);
         assert_eq!(by_zero, None);
         assert_eq!(of(CallOther, &[plain(&[8], 64)]), None);
+        // Nor is one of a place with more bytes than a set has room for.
+        let small = [plain(&[1], 8), plain(&[2], 8)];
+        assert_eq!(compute(IntOr, &small, &[17, 1], 1), None);
+        assert_eq!(compute(IntOr, &small, &[1, 1], 17), None);
         assert_eq!(
             of(IntDiv, &[plain(&[8], 64), plain(&[2, 4], 64)]),
             Some(plain(&[2, 4], 64))

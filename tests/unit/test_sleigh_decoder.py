@@ -141,6 +141,9 @@ def test_context_database_holds_from_an_address_on() -> None:
     contexts.set(0x20, 0b0011, 0b0001)
     contexts.set(0x40, 0b1000, 0)
     assert [contexts.get(a) for a in (0, 0x1F, 0x20, 0x3F, 0x40, 0x99)] == [8, 8, 9, 9, 1, 1]
+    # What is no address has the default, whatever holds from the first address on.
+    contexts.set(0, 0b1000, 0)
+    assert [contexts.get(a) for a in (0, -1, 1 << 64)] == [0, 8, 8]
 
 
 class SyscallAsCopy:

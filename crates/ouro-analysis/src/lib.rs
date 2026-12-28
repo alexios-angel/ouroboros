@@ -67,3 +67,14 @@ pub(crate) fn mask(size: u32) -> Option<u128> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mask_reaches_as_far_as_a_plain_number_does() {
+        assert_eq!([0, 1, 15].map(mask), [0, 0xFF, u128::MAX >> 8].map(Some));
+        assert_eq!([16, 17].map(mask), [Some(u128::MAX), None]);
+    }
+}
