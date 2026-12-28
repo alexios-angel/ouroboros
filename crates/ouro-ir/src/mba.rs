@@ -1121,14 +1121,13 @@ mod tests {
         }
     }
 
-    /// One added to x a few times more often than an expression is followed: x
-    /// and every sum.
-    fn ones_added() -> (Function, Vec<ValueId>) {
+    /// One added to x so many times: x and every sum.
+    fn ones_added(times: usize) -> (Function, Vec<ValueId>) {
         let mut build = Build::new(&[32]);
         let entry = build.block(&[0]);
         let one = build.constant(entry, 1, 0);
         let mut sums = vec![build.argument(entry, 0)];
-        for place in 0..DEEPEST + 5 {
+        for place in 0..times {
             sums.push(build.op(entry, IntAdd, &[sums[place], one], 0));
         }
         build.other(entry, &[], &[]);
@@ -1137,7 +1136,7 @@ mod tests {
 
     #[test]
     fn what_is_nested_too_deep_is_taken_for_a_variable() {
-        let (function, sums) = ones_added();
+        let (function, sums) = ones_added(DEEPEST + 5);
         let mut kinds = Kinds::default();
         // Read from the last, and then again when what each sum is was found
         // from the first on, as the rules ask it.
@@ -1156,6 +1155,15 @@ mod tests {
                 Shape::read(&function, &mut kinds, *sum, width, 3).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn an_expression_of_any_length_is_read() {
+        let (function, sums) = ones_added(100_000);
+        let width = (4, low_ones(32));
+        let mut kinds = Kinds::default();
+        let shape = Shape::read(&function, &mut kinds, sums[100_000], width, 3).unwrap();
+        assert_eq!(shape.cost, DEEPEST);
     }
 
     #[test]

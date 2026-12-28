@@ -217,7 +217,7 @@ pub(crate) fn drop_unused_loads(function: &mut Function) -> Result<bool, Stop> {
 mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
-    use ouro_core::Opcode::{IntAdd, IntSub};
+    use ouro_core::Opcode::{IntAdd, IntEqual, IntSub};
 
     #[test]
     fn a_repeat_gives_way_to_the_first_in_reach() {
@@ -322,5 +322,24 @@ mod tests {
         let mut function = build.done();
 
         assert_eq!(narrow_arguments(&mut function), Ok(false));
+    }
+
+    #[test]
+    fn an_argument_keeps_its_width_for_a_reader_of_no_low_half() {
+        // The high half, and a computation that only has a zero in the same place.
+        for (opcode, second) in [(SubPiece, 4), (IntEqual, 0)] {
+            let mut build = Build::new(&[64, 32]);
+            let entry = build.block(&[0]);
+            let wide = build.argument(entry, 0);
+            let join = build.block(&[0]);
+            let taken = build.argument(join, 0);
+            build.branch(entry, join, &[wide]);
+            let second = build.constant(join, second, 1);
+            let read = build.op(join, opcode, &[taken, second], 1);
+            build.other(join, &[read], &[]);
+            let mut function = build.done();
+
+            assert_eq!(narrow_arguments(&mut function), Ok(false), "{opcode:?}");
+        }
     }
 }

@@ -635,6 +635,9 @@ fn less_and_not_equal(b: &mut Builder<'_>, op: OpId) -> Answer {
 }
 
 #[cfg(test)]
+mod examples;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Group;
