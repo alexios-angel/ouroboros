@@ -19,11 +19,11 @@ from dataclasses import dataclass
 from math import gcd
 from typing import TYPE_CHECKING, Final
 
+from ouroboros._ouro import evaluate
 from ouroboros.analysis.dataflow.engine import solve
 from ouroboros.analysis.dataflow.graph import Graph, Node, Point
 from ouroboros.core import native
 from ouroboros.core.bits import as_signed
-from ouroboros.emulation.vm import evaluate
 from ouroboros.sleigh.types import (
     BRANCHIND,
     CALL,

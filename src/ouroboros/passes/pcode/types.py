@@ -24,6 +24,7 @@ from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Attribute, BlockArgument, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
+from ouroboros._ouro import evaluate
 from ouroboros.abi.libraries import library_function
 from ouroboros.analysis.objects import NEAR, PAGE, Object, counted_from, ended_at, object_at
 from ouroboros.analysis.session import Analysis
@@ -46,7 +47,6 @@ from ouroboros.dialects.pcode import (
     int_type,
     size_of,
 )
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
 from ouroboros.passes.graph.edges import predecessors
 from ouroboros.passes.pcode.frame import carried

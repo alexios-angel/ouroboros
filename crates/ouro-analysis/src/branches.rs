@@ -8,8 +8,8 @@ use ouro_core::Opcode::{CBranch, IntEqual, IntLess, IntNotEqual, IntSLess, IntSL
 use ouro_sleigh::pcode::CONST_SPACE;
 
 use crate::Stop;
-use crate::evaluate::mask;
 use crate::graph::{Graph, Node};
+use crate::mask;
 use crate::state::{Comparison, Key, State, Test, Tested};
 use crate::step::{input, signed_step};
 use crate::value_set::{Plain, ValueSet, bits_of, fits};

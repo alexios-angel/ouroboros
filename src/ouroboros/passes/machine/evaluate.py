@@ -29,9 +29,9 @@ from typing import Any, ClassVar
 
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
+from ouroboros._ouro import evaluate
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import clike, cs
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.clike.expressions import tree, variable
 from ouroboros.passes.clike.numbers import (
     ARITHMETIC,

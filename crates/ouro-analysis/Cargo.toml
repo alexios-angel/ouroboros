@@ -12,6 +12,7 @@ indexmap.workspace = true
 num-integer.workspace = true
 ouro-core.workspace = true
 ouro-sleigh.workspace = true
+ruint.workspace = true
 rustc-hash.workspace = true
 smallvec.workspace = true
 thiserror.workspace = true

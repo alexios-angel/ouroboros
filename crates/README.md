@@ -7,10 +7,10 @@ and requires the same answers.
 
 | Crate | Repeats | Reaches Python as |
 | --- | --- | --- |
-| `crates/ouro-core` | the operations of p-code, by number and by name (`sleigh/types.py`): one enum that the other crates share | (nothing; it knows no Python) |
+| `crates/ouro-core` | the operations of p-code, by number and by name (`sleigh/types.py`): one enum that the other crates share. What a computation makes of known numbers is worked out here alone, for the Python too | `evaluate` |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
 | `crates/ouro-ir` | `passes/pcode/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/pcode/heritage.py` with what it runs: the steps of `passes/pcode/ssa.py` that put a decoded function into SSA form, `passes/pcode/prototype.py`, the taking out of the stack guard's check and `passes/pcode/frame.py`, with the `simplify` after each; and `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; and for `settle` of `known_bits.py`, which of its folds would find nothing in a function, and what the constant propagation of `passes/pcode/dataflow.py` finds in one; and `passes/pcode/structuring.py`: its clean-ups, `lift` of `passes/graph/cfg_to_scf.py`, which raises blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`, `recover_loop_guards` of `passes/graph/loop_guards.py` and `tidy` of `passes/pcode/tidy_scf.py` | (nothing; it knows no Python) |
-| `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py`, the order `analysis/dataflow/graph.py` gives a function's nodes, and `evaluate` of `emulation/vm.py` | (nothing; it knows no Python) |
+| `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py` and the order `analysis/dataflow/graph.py` gives a function's nodes | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | nothing: `solver/expr.py` is made from it. Bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn) | (nothing; it knows no Python) |
 
@@ -42,13 +42,13 @@ or plainer to read than writing the same thing here would.
 | Crate | Used by | For |
 | --- | --- | --- |
 | `pyo3` | `ouro-python` | the extension module |
-| `num-bigint` | `ouro-python`, `ouro-ir` | a number wider than 128 bits, to and from a Python integer; and the numbers with a sign and no widest that the rule of `mba` finds its multipliers with |
+| `num-bigint` | `ouro-python`, `ouro-ir` | a number wider than 64 bits, to and from a Python integer; and the numbers with a sign and no widest that the rule of `mba` finds its multipliers with |
 | `num-integer` | `ouro-ir`, `ouro-analysis` | division that rounds down, as Python's does, for those; and the greatest common divisor that is a set's stride |
 | `indexmap` | `ouro-analysis`, `ouro-ir`, `ouro-solver` | a map or a set that keeps its keys in the order they were put in, as a Python dictionary does: what the value sets find depends on that order, and so does what the lifting makes of the blocks of a cycle |
 | `logos` | `ouro-ir` | the words and signs in the text form of a function |
 | `chumsky` | `ouro-ir` | the grammar of that text |
 | `clap` | an example of `ouro-sleigh` | the arguments of the program that times the decoder |
-| `ruint` | `ouro-ir` | a constant's number: 512 bits, as wide as the widest register |
+| `ruint` | `ouro-core`, `ouro-ir`, `ouro-analysis` | a known number: 512 bits, as wide as the widest register, or 128 where a set lists them |
 | `bytemuck` | `ouro-sleigh` | a language image's rows, read as they lie |
 | `smallvec` | several | a short list kept where it stands, without a heap |
 | `rustc-hash` | several | a fast hash for small keys |

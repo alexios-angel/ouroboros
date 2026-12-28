@@ -17,8 +17,8 @@ use crate::function::{
 };
 use crate::kinds::{Carried, Cf, Described, Does, Foreign, Kind, Pcode, Upstream};
 use crate::nested::BRANCH_LEFT;
-use crate::number::{Number, WIDEST};
 use crate::place::Place;
+use ouro_core::number::{Number, WIDEST};
 
 /// The version of the layout this crate reads: `VERSION` of `flat.py`.
 pub const VERSION: i64 = 5;

@@ -7,14 +7,15 @@
 use std::rc::Rc;
 
 use num_integer::Integer;
+use ruint::Uint;
 
-use crate::evaluate::{evaluate, mask};
 use crate::state::FAR;
 use crate::value_set::{EXACT, Plain, Single, Stack, ValueSet, WIDEST, bits_of, fits};
-use crate::{Stop, TOO_FEW, TOO_WIDE};
+use crate::{Stop, TOO_FEW, TOO_WIDE, mask};
 use ouro_core::Opcode::{
     self, Copy, IntAdd, IntAnd, IntLeft, IntMult, IntRight, IntSExt, IntSub, IntZExt,
 };
+use ouro_core::evaluate;
 
 /// The Python works such a computation out from its first two inputs alone.
 pub(crate) const TOO_MANY: Stop = Stop("a computation of more than two inputs");
@@ -142,6 +143,9 @@ fn signed(number: u128, bits: u32) -> Result<i128, Stop> {
     })
 }
 
+/// A number of a set, as [`evaluate`] takes it.
+type Word = Uint<128, 2>;
+
 /// Every result of the computation on listed inputs, cut to the result's
 /// width. None as soon as one is not known.
 fn each(
@@ -151,24 +155,19 @@ fn each(
     sizes: &[u32],
     size: u32,
 ) -> Result<Option<Vec<u128>>, Stop> {
-    let full = mask(size)?;
-    let mut made = Vec::with_capacity(xs.len() * ys.map_or(1, <[u128]>::len));
-    for &x in xs {
-        let Some(ys) = ys else {
-            let Some(got) = evaluate(opcode, &[x], sizes, size)? else {
-                return Ok(None);
-            };
-            made.push(got & full);
-            continue;
-        };
-        for &y in ys {
-            let Some(got) = evaluate(opcode, &[x, y], sizes, size)? else {
-                return Ok(None);
-            };
-            made.push(got & full);
-        }
+    if sizes.iter().any(|size| *size > WIDEST / 8) || size > WIDEST / 8 {
+        return Err(TOO_WIDE);
     }
-    Ok(Some(made))
+    let known =
+        &|numbers: &[Word]| evaluate(opcode, numbers, sizes, size).map(|known| known.to::<u128>());
+    Ok(match ys {
+        None => xs.iter().map(|x| known(&[Word::from(*x)])).collect(),
+        Some(ys) => xs
+            .iter()
+            .flat_map(|x| ys.iter().map(|y| [Word::from(*x), Word::from(*y)]))
+            .map(|pair| known(&pair))
+            .collect(),
+    })
 }
 
 /// What an interval becomes under the operations it survives.
@@ -514,11 +513,17 @@ mod tests {
         let one = plain(&[1], 64);
         let three = [Rc::clone(&one), Rc::clone(&one), Rc::clone(&one)];
         assert_eq!(compute(IntAdd, &three, &[8, 8, 8], 8), Err(TOO_MANY));
-        assert_eq!(of(IntAdd, &[Rc::clone(&one)]), Err(TOO_FEW));
-        assert_eq!(of(Piece, &[Rc::clone(&one)]), Err(TOO_FEW));
         assert_eq!(compute(Copy, &[Rc::clone(&one)], &[8], 17), Err(TOO_WIDE));
-        let odd = plain(&[0x100], 8);
-        let fits_not = Stop("a number wider than the place it is read from");
-        assert_eq!(compute(IntSLess, &[odd, one], &[1, 1], 1), Err(fits_not));
+    }
+
+    #[test]
+    fn odd_inputs_are_no_reason_to_stop() {
+        let one = plain(&[1], 64);
+        assert_eq!(of(IntAdd, &[Rc::clone(&one)]), Ok(None));
+        assert_eq!(of(Piece, &[Rc::clone(&one)]), Ok(None));
+        // A number wider than its place is cut to it, which makes this one -1.
+        let odd = plain(&[0x1FF], 8);
+        let less = compute(IntSLess, &[odd, one], &[1, 1], 1);
+        assert_eq!(less, Ok(Some(plain(&[1], 8))));
     }
 }

@@ -32,7 +32,7 @@ use crate::Stop;
 use crate::dominance::{Dominance, walk};
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, RegionId, TypeId, ValueId};
 use crate::kinds::{Cf, Kind, Scf, Upstream};
-use crate::number::Number;
+use ouro_core::number::Number;
 
 use exits::ExitCombiner;
 

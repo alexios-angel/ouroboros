@@ -1,11 +1,11 @@
 use super::*;
 use crate::function::BlockId;
 use crate::function::testing::{Build, readers, text};
-use crate::number::ONE;
 use crate::testing::{
     Callees, NOBODY, Question, RAX, RDI, RDX, RSI, RSP, XMM0, XMM1, back, conventions, printed,
     register, untrimmed, x86, x86_function,
 };
+use ouro_core::number::ONE;
 
 /// The one type these functions have: 64 bits.
 const QUAD: usize = 0;

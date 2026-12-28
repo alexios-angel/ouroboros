@@ -21,6 +21,7 @@ from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, UnitAttr
 from xdsl.ir import Operation, Region, SSAValue
 
+from ouroboros._ouro import evaluate
 from ouroboros.analysis.session import Analysis
 from ouroboros.core import floating
 from ouroboros.db.program import ProgramDB
@@ -36,7 +37,6 @@ from ouroboros.dialects.pcode import (
     opcode_of,
     size_of,
 )
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.c.lower import ARGUMENTS, ROOM, LowerC, Lowering
 from ouroboros.passes.c.source import Unsupported, types_of
 from ouroboros.passes.context import FunctionContext

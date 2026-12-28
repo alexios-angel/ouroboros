@@ -20,7 +20,7 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::kinds::{Cf, Kind, Pcode};
-use crate::number::Number;
+use ouro_core::number::Number;
 
 /// Makes the type of an index into one of the lists of a [`Function`].
 macro_rules! index_type {

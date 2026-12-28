@@ -397,6 +397,7 @@ dependencies = [
  "num-integer",
  "ouro-core",
  "ouro-sleigh",
+ "ruint",
  "rustc-hash",
  "smallvec",
  "thiserror",
@@ -405,6 +406,9 @@ dependencies = [
 [[package]]
 name = "ouro-core"
 version = "0.1.0"
+dependencies = [
+ "ruint",
+]
 
 [[package]]
 name = "ouro-ir"

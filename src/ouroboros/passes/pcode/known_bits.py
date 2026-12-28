@@ -14,6 +14,7 @@ from xdsl.dialects.builtin import DenseIntElementsAttr, ModuleOp, VectorType
 from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
 
+from ouroboros._ouro import evaluate
 from ouroboros.core.registry import register_pass
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
@@ -31,7 +32,6 @@ from ouroboros.dialects.pcode import (
     opcode_of,
     size_of,
 )
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
 from ouroboros.passes.pcode.dataflow import propagate_constants

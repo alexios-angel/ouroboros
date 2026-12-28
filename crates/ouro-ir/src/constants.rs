@@ -16,10 +16,11 @@
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
+use crate::Stop;
 use crate::function::{BlockId, Function, OpId, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
-use crate::number::{Number, ONE, ZERO};
-use crate::{Host, Stop};
+use ouro_core::evaluate;
+use ouro_core::number::{Number, ONE, ZERO};
 
 /// What is known of a value: `Constant.value` of `passes/pcode/dataflow.py`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,7 +67,7 @@ impl<'a> Constants<'a> {
     /// Stops where the Python would go by something this crate does not
     /// know: a block left by an operation of a class nothing more is known
     /// of, a computation whose answer the Python does not give.
-    pub(crate) fn of(function: &'a Function, host: &mut dyn Host) -> Result<Self, Stop> {
+    pub(crate) fn of(function: &'a Function) -> Result<Self, Stop> {
         let mut found = Self {
             function,
             seen: vec![Seen::Nothing; function.values.len()],
@@ -81,13 +82,13 @@ impl<'a> Constants<'a> {
         for argument in &function[entry].args {
             found.seen[argument.index()] = Seen::Many;
         }
-        while found.round(host)? {}
+        while found.round()? {}
         Ok(found)
     }
 
     /// Ask every rule of every block that can run. True if one of them
     /// changed what is known.
-    fn round(&mut self, host: &mut dyn Host) -> Result<bool, Stop> {
+    fn round(&mut self) -> Result<bool, Stop> {
         let function = self.function;
         let mut changed = false;
         for block in function.blocks_in_order() {
@@ -101,7 +102,7 @@ impl<'a> Constants<'a> {
                         "an operation that leads on from the middle of a block",
                     ));
                 }
-                changed |= self.compute(op, host)?;
+                changed |= self.compute(op)?;
             }
             changed |= self.leave(block)?;
         }
@@ -186,7 +187,7 @@ impl<'a> Constants<'a> {
 
     /// `ConstantPropagation._visit_operation`: what an operation makes of
     /// what it reads, once all it reads was given something.
-    fn compute(&mut self, op: OpId, host: &mut dyn Host) -> Result<bool, Stop> {
+    fn compute(&mut self, op: OpId) -> Result<bool, Stop> {
         let function = self.function;
         let held = &function[op];
         let results: SmallVec<[ValueId; 1]> = function.results(op).collect();
@@ -220,7 +221,7 @@ impl<'a> Constants<'a> {
                     .iter()
                     .map(|operand| function.size_of(*operand))
                     .collect::<Result<SmallVec<[u32; 2]>, Stop>>()?;
-                host.evaluate(opcode, &numbers, &sizes, function.size_of(results[0])?)?
+                evaluate(opcode, &numbers, &sizes, function.size_of(results[0])?)
             }
             _ => None,
         };
@@ -329,8 +330,8 @@ impl<'a> Constants<'a> {
 mod tests {
     use super::*;
     use crate::function::testing::Build;
-    use crate::testing::{Arithmetic, register};
-    use ouro_core::Opcode::{IntAdd, IntEqual};
+    use crate::testing::register;
+    use ouro_core::Opcode::{IntAdd, IntDiv};
 
     /// The types of these tests, by their place: a word, a flag, and one
     /// that is no plain integer.
@@ -340,7 +341,7 @@ mod tests {
     const NO_INTEGER: usize = 2;
 
     fn found(function: &Function) -> Constants<'_> {
-        Constants::of(function, &mut Arithmetic).unwrap()
+        Constants::of(function).unwrap()
     }
 
     /// Whether constant propagation would write nothing into a function.
@@ -542,20 +543,19 @@ mod tests {
     }
 
     #[test]
-    fn a_computation_nobody_answers_for_is_no_constant() {
-        // The host of these tests does not compare.
+    fn a_computation_that_comes_to_no_number_is_no_constant() {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[WORD]);
         let x = build.argument(entry, 0);
-        let (two, three) = (
+        let (two, zero) = (
             build.constant(entry, 2, WORD),
-            build.constant(entry, 3, WORD),
+            build.constant(entry, 0, WORD),
         );
-        let same = build.op(entry, IntEqual, &[two, three], WORD);
-        build.op(entry, Pcode::Store, &[x, same], WORD);
+        let parts = build.op(entry, IntDiv, &[two, zero], WORD);
+        build.op(entry, Pcode::Store, &[x, parts], WORD);
         build.other(entry, &[], &[]);
         let function = build.done();
-        assert_eq!(found(&function).seen[same.index()], Seen::Many);
+        assert_eq!(found(&function).seen[parts.index()], Seen::Many);
         assert!(writes_nothing(&function));
     }
 
@@ -643,7 +643,7 @@ mod tests {
         let after = build.block(&[]);
         build.other(entry, &[], &[after]);
         build.other(after, &[], &[]);
-        assert!(Constants::of(&build.done(), &mut Arithmetic).is_err());
+        assert!(Constants::of(&build.done()).is_err());
     }
 
     #[test]
@@ -655,7 +655,7 @@ mod tests {
         build.other(entry, &[], &[]);
         build.other(after, &[], &[]);
         assert_eq!(
-            Constants::of(&build.done(), &mut Arithmetic).err(),
+            Constants::of(&build.done()).err(),
             Some(Stop::NotRepeated(
                 "an operation that leads on from the middle of a block"
             ))

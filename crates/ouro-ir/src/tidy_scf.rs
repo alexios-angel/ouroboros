@@ -447,7 +447,7 @@ mod tests {
     use crate::function::testing::{Build, OTHER, text};
     use crate::nested::testing::{add, number, plain, region, structured, value};
     use crate::testing::Arithmetic;
-    use ouro_core::Opcode::{self, IntAdd};
+    use ouro_core::Opcode::IntAdd;
 
     const WORD: TypeId = TypeId(0);
     const BIT: TypeId = TypeId(1);
@@ -658,16 +658,6 @@ mod tests {
     fn a_constant_that_carries_more_is_not_copied() {
         struct Carrying;
         impl Host for Carrying {
-            fn evaluate(
-                &mut self,
-                _: Opcode,
-                _: &[crate::Number],
-                _: &[u32],
-                _: u32,
-            ) -> Result<Option<crate::Number>, Stop> {
-                Ok(None)
-            }
-
             fn extras(&mut self, _: u32) -> Result<u32, Stop> {
                 Ok(1)
             }

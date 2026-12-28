@@ -42,7 +42,6 @@ from ouroboros.dialects.pcode import (
     WriteOp,
     int_type,
 )
-from ouroboros.emulation.vm import evaluate
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frontends import Machine
@@ -108,7 +107,7 @@ def lifted_by_both(analysis: Analysis, entry: int, heard: Heard | None = None) -
     written = flat.write(body_of(module), told.spaces).numbers
     calls = heritage.questions_of(analysis, entry)
     for upto in STOPS:
-        after = twin().heritage(written, told, calls, entry, upto, evaluate)
+        after = twin().heritage(written, told, calls, entry, upto)
         # Stopped before the first step, the function is as it was decoded.
         assert upto or after == untouched(written)
         listened.clear()

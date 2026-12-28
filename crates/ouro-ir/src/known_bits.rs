@@ -13,16 +13,17 @@
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
 
+use crate::Stop;
 use crate::function::{Function, OpId, ValueId};
 use crate::kinds::{Kind, Pcode, is_truth};
-use crate::number::{Number, ONE, WIDEST, ZERO, below, low_ones, mask};
 use crate::rewrite::Builder;
 use crate::rules::{Answer, Rule, at, inputs_of, rule};
-use crate::{Host, Stop};
 use ouro_core::Opcode::{
     self, Copy, IntAdd, IntAnd, IntEqual, IntLeft, IntMult, IntNot, IntNotEqual, IntOr, IntRight,
     IntSExt, IntSub, IntXor, IntZExt, Piece, SubPiece,
 };
+use ouro_core::evaluate;
+use ouro_core::number::{Number, ONE, WIDEST, ZERO, below, low_ones, mask};
 
 /// How far back through the computations of a value its bits are followed:
 /// `DEPTH`.
@@ -141,7 +142,7 @@ fn apart_by_odd(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Sto
 /// those known to be one.
 fn known_bits(b: &mut Builder<'_>, value: ValueId) -> Result<Bits, Stop> {
     let kept = &mut b.kept.bits;
-    by_depth(b.function, b.host, kept, value, DEPTH)?;
+    by_depth(b.function, kept, value, DEPTH)?;
     Ok(kept.rows[&value][DEPTH])
 }
 
@@ -153,7 +154,6 @@ fn known_bits(b: &mut Builder<'_>, value: ValueId) -> Result<Bits, Stop> {
 /// once however many values are worked out from it.
 fn by_depth(
     function: &Function,
-    host: &mut dyn Host,
     kept: &mut Kept,
     value: ValueId,
     depth: usize,
@@ -179,7 +179,7 @@ fn by_depth(
                 found[0] = NOTHING;
             }
             Kind::Compute(opcode) if is_followed(opcode) => {
-                found = row(function, host, kept, maker, mask, depth)?;
+                found = row(function, kept, maker, mask, depth)?;
             }
             _ => {}
         }
@@ -192,7 +192,6 @@ fn by_depth(
 /// from none to `depth`.
 fn row(
     function: &Function,
-    host: &mut dyn Host,
     kept: &mut Kept,
     maker: OpId,
     mask: Number,
@@ -205,10 +204,10 @@ fn row(
     }
     let inputs = &function[maker].operands;
     let first = at(inputs, 0)?;
-    by_depth(function, host, kept, first, depth - 1)?;
+    by_depth(function, kept, first, depth - 1)?;
     let second = inputs.get(1).copied();
     if let Some(second) = second {
-        by_depth(function, host, kept, second, depth - 1)?;
+        by_depth(function, kept, second, depth - 1)?;
     }
     // Most rows say the same at every depth, and that is worked out once.
     let mut last: Option<((Bits, Bits), Bits)> = None;
@@ -219,7 +218,7 @@ fn row(
         );
         let known = match last {
             Some((seen, known)) if seen == pair => known,
-            _ => through(function, host, maker, mask, pair.0, pair.1)?,
+            _ => through(function, maker, mask, pair.0, pair.1)?,
         };
         last = Some((pair, known));
         row.push(known);
@@ -234,7 +233,6 @@ const NO_COMPUTATION: Stop = Stop::NotRepeated("the bits of what no computation 
 /// known of its inputs. `mask` is all ones as wide as the result.
 fn through(
     function: &Function,
-    host: &mut dyn Host,
     maker: OpId,
     mask: Number,
     first: Bits,
@@ -324,7 +322,7 @@ fn through(
                 }
             }
         }
-        IntAdd | IntSub | IntMult => low_bits(function, host, maker, width, first, second)?,
+        IntAdd | IntSub | IntMult => low_bits(function, maker, width, first, second)?,
         _ => NOTHING,
     })
 }
@@ -334,7 +332,6 @@ fn through(
 /// first input, in bits.
 fn low_bits(
     function: &Function,
-    host: &mut dyn Host,
     maker: OpId,
     width: u32,
     first: Bits,
@@ -344,17 +341,11 @@ fn low_bits(
     let (za, oa) = (first.zeros, first.ones);
     let (zb, ob) = (second.zeros, second.ones);
     let settled = low_ones(trailing(za | oa).min(trailing(zb | ob)));
-    let (mut zeros, ones) = if settled.is_zero() {
-        // With no low bit settled nothing is known, whatever the Python
-        // would make of zero and zero. It is not asked.
-        (ZERO, ZERO)
-    } else {
-        let size = width / 8;
-        let low = host
-            .evaluate(opcode, &[oa & settled, ob & settled], &[size, size], size)?
-            .ok_or(Stop::NotRepeated("a sum the Python does not work out"))?;
-        (!low & settled, low & settled)
+    let size = width / 8;
+    let Some(low) = evaluate(opcode, &[oa & settled, ob & settled], &[size, size], size) else {
+        return Ok(NOTHING);
     };
+    let (mut zeros, ones) = (!low & settled, low & settled);
     if opcode == IntMult {
         zeros |= low_ones(width.min(trailing(za) + trailing(zb)));
         let inputs = &function[maker].operands;
@@ -415,7 +406,6 @@ mod tests {
     use crate::Group;
     use crate::function::testing::{Build, text};
     use crate::rewrite::{Apply, run_rules};
-    use crate::testing::Arithmetic;
     use ouro_core::Opcode::{IntLess, IntSLess};
 
     fn names(opcode: Opcode) -> Vec<&'static str> {
@@ -436,17 +426,13 @@ mod tests {
     /// What is known of a value, asked as a rule asks it.
     fn known(function: &Function, value: ValueId) -> Result<Bits, Stop> {
         let mut kept = Kept::default();
-        by_depth(function, &mut Arithmetic, &mut kept, value, DEPTH)?;
+        by_depth(function, &mut kept, value, DEPTH)?;
         Ok(kept.rows[&value][DEPTH])
     }
 
     /// Run the rules of this group alone over a function.
     fn settle(function: &mut Function) -> Result<bool, Stop> {
-        run_rules(
-            function,
-            &mut Arithmetic,
-            &mut Apply::new(&[Group::KnownBits]),
-        )
+        run_rules(function, &mut Apply::new(&[Group::KnownBits]))
     }
 
     #[test]
@@ -492,7 +478,7 @@ mod tests {
         let function = build.done();
 
         let mut kept = Kept::default();
-        by_depth(&function, &mut Arithmetic, &mut kept, less, DEPTH).unwrap();
+        by_depth(&function, &mut kept, less, DEPTH).unwrap();
         let row = &kept.rows[&less];
         assert_eq!(row.len(), DEPTH + 1);
         assert_eq!(row[0], NOTHING);
@@ -511,11 +497,11 @@ mod tests {
         let function = build.done();
 
         let mut kept = Kept::default();
-        by_depth(&function, &mut Arithmetic, &mut kept, copy, 1).unwrap();
+        by_depth(&function, &mut kept, copy, 1).unwrap();
         // The copy is followed through itself, and what it copies not at all.
         assert_eq!(kept.rows[&copy].as_slice(), [NOTHING, NOTHING]);
         assert_eq!(kept.rows[&masked].as_slice(), [NOTHING]);
-        by_depth(&function, &mut Arithmetic, &mut kept, copy, 2).unwrap();
+        by_depth(&function, &mut kept, copy, 2).unwrap();
         assert_eq!(
             kept.rows[&copy].as_slice(),
             [NOTHING, NOTHING, bits(0xffff_ff00, 0)]
@@ -539,7 +525,7 @@ mod tests {
         let function = build.done();
         let maker = function.maker(made).unwrap();
         let mask = low_ones(width_of(&function, made).unwrap());
-        through(&function, &mut Arithmetic, maker, mask, first, second).unwrap()
+        through(&function, maker, mask, first, second).unwrap()
     }
 
     #[test]
@@ -579,7 +565,7 @@ mod tests {
         let function = build.done();
         let maker = function.maker(made).unwrap();
         let mask = low_ones(width_of(&function, made).unwrap());
-        through(&function, &mut Arithmetic, maker, mask, first, NOTHING).unwrap()
+        through(&function, maker, mask, first, NOTHING).unwrap()
     }
 
     #[test]
@@ -620,10 +606,10 @@ mod tests {
             zeros: ONE,
             ones: ZERO,
         };
-        assert!(through(&function, &mut Arithmetic, maker, Number::MAX, top, NOTHING).is_err());
+        assert!(through(&function, maker, Number::MAX, top, NOTHING).is_err());
         // With nothing known of the high part nothing leaves the number.
         assert_eq!(
-            through(&function, &mut Arithmetic, maker, Number::MAX, NOTHING, top),
+            through(&function, maker, Number::MAX, NOTHING, top),
             Ok(top)
         );
     }

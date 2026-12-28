@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ouroboros._ouro import evaluate
 from ouroboros.analysis.dataflow.engine import solve
 from ouroboros.analysis.dataflow.graph import Graph, Node, Point
-from ouroboros.emulation.vm import evaluate
 from ouroboros.sleigh.types import (
     CALL,
     CALLIND,

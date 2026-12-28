@@ -1,6 +1,6 @@
 """The compiled module: the crates of `crates/`, as `crates/ouro-python` shows them."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any, Literal, final
 
 @final
@@ -43,4 +43,5 @@ class Exprs:
         self, conditions: Iterable[Expr], steps: int
     ) -> tuple[Literal["sat", "unsat", "unknown"], dict[str, int]]: ...
 
+def evaluate(code: int, values: Sequence[int], sizes: Sequence[int], size: int) -> int | None: ...
 def __getattr__(name: str) -> Any: ...

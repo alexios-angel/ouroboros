@@ -13,7 +13,6 @@ use smallvec::SmallVec;
 use crate::Stop;
 use crate::function::{Function, OpId, Operands, ValueId};
 use crate::kinds::{self, Kind, Pcode};
-use crate::number::{Number, ONE, ZERO, mask};
 use crate::rewrite::Builder;
 use ouro_core::Opcode::{
     self, BoolAnd, BoolNot, BoolOr, BoolXor, Copy, FloatEqual, FloatNotEqual, IntAdd, IntAnd,
@@ -21,6 +20,8 @@ use ouro_core::Opcode::{
     IntRem, IntRight, IntSBorrow, IntSCarry, IntSExt, IntSLess, IntSLessEqual, IntSRight, IntSub,
     IntXor, IntZExt, Piece, SubPiece,
 };
+use ouro_core::evaluate;
+use ouro_core::number::{Number, ONE, ZERO, mask};
 
 /// What a rule answers: a value to stand in for the computation, or nothing.
 pub(crate) type Answer = Result<Option<ValueId>, Stop>;
@@ -232,7 +233,7 @@ fn fold_constants(b: &mut Builder<'_>, op: OpId) -> Answer {
         .iter()
         .map(|value| function.size_of(*value))
         .collect::<Result<SmallVec<[u32; 2]>, Stop>>()?;
-    match b.host.evaluate(b.opcode, &values, &sizes, b.size)? {
+    match evaluate(b.opcode, &values, &sizes, b.size) {
         Some(known) => b.constant(known).map(Some),
         None => Ok(None),
     }

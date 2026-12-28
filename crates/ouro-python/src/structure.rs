@@ -40,12 +40,11 @@ static FAULTS: AtomicU64 = AtomicU64::new(0);
 pub fn structure(
     written: Vec<i64>,
     until: u32,
-    evaluate: &Bound<'_, PyAny>,
     extras: &Bound<'_, PyAny>,
     exits: &Bound<'_, PyAny>,
 ) -> PyResult<Answer> {
     let until = Until::from_number(until).ok_or_else(|| PyValueError::new_err("no such stop"))?;
-    let mut asked = Asked::new(evaluate, Some(extras));
+    let mut asked = Asked::new(Some(extras));
     // What the Python raised when it was asked for the class of a way out,
     // where that is no error of its own.
     let mut interrupt = None;

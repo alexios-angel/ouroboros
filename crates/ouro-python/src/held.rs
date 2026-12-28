@@ -70,16 +70,10 @@ impl Held {
     /// function: `any_fits` of `ouroboros.passes.pcode.rules`. `groups` are told as
     /// `simplify` is told them. Gives the answer or, when the question is
     /// left to the Python, the reason in words.
-    fn fits(&self, groups: Vec<Told>, evaluate: &Bound<'_, PyAny>) -> PyResult<Fits> {
+    fn fits(&self, groups: Vec<Told>) -> PyResult<Fits> {
         let groups = groups_of(groups)?;
-        let mut asked = Asked::new(evaluate, None);
         // A panic in the twin leaves the question to the Python, like any stop.
-        let run = catch_unwind(AssertUnwindSafe(|| {
-            ouro_ir::fits(&self.numbers, &groups, &mut asked)
-        }));
-        if let Some(interrupt) = asked.interrupt {
-            return Err(interrupt);
-        }
+        let run = catch_unwind(AssertUnwindSafe(|| ouro_ir::fits(&self.numbers, &groups)));
         Ok(match COUNTS.tally(run, "the compiled rules failed") {
             Ok(said) => Fits::Said(said),
             Err(why) => Fits::Left(why),
@@ -90,14 +84,9 @@ impl Held {
     /// `look`, the look at what is left for the folds of `settle`. Gives what
     /// `ouroboros.passes.pcode.simplify._run` answers for it and the function as it
     /// then is or, when it is left to the Python, the reason in words.
-    fn simplified(
-        &self,
-        groups: Vec<Told>,
-        look: bool,
-        evaluate: &Bound<'_, PyAny>,
-    ) -> PyResult<Simplified> {
+    fn simplified(&self, groups: Vec<Told>, look: bool) -> PyResult<Simplified> {
         let groups = groups_of(groups)?;
-        let mut asked = Asked::new(evaluate, None);
+        let mut asked = Asked::new(None);
         // A panic in the twin leaves the function to the Python, like any stop.
         let run = catch_unwind(AssertUnwindSafe(|| {
             ouro_ir::simplify_whole(&self.numbers, &groups, look, &mut asked)

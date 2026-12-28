@@ -9,12 +9,12 @@
 
 use crate::Stop;
 use crate::function::{Function, OpId, Operands, ValueId};
-use crate::number::{Number, mask};
 use crate::rewrite::Builder;
 use crate::rules::{Answer, Rule, at, inputs_of, rule, two};
 use ouro_core::Opcode::{
     self, IntAdd, IntCarry, IntLess, IntMult, IntSExt, IntSub, IntZExt, Piece, SubPiece,
 };
+use ouro_core::number::{Number, mask};
 
 /// The widest value put back together, in bytes: `WIDEST`.
 const WIDEST: u32 = 16;
@@ -176,7 +176,6 @@ mod tests {
     use crate::Group;
     use crate::function::testing::{Build, readers, text};
     use crate::rewrite::{Apply, any_fits, run_rules};
-    use crate::testing::Arithmetic;
     use ouro_core::Opcode::IntSCarry;
     use ouro_core::Opcode::{Copy, IntXor};
 
@@ -196,12 +195,12 @@ mod tests {
     /// Run the rules of this group alone over a function.
     fn settle(function: &mut Function) -> Result<bool, Stop> {
         let mut apply = Apply::new(&[Group::DoublePrec]);
-        run_rules(function, &mut Arithmetic, &mut apply)
+        run_rules(function, &mut apply)
     }
 
     /// Whether a rule of this group has an answer somewhere in a function.
     fn fits(function: &mut Function) -> Result<bool, Stop> {
-        any_fits(function, &mut Arithmetic, &[Group::DoublePrec])
+        any_fits(function, &[Group::DoublePrec])
     }
 
     /// How a compiler leaves the high half of a wide sum or difference, and

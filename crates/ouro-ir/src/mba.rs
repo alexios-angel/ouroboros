@@ -32,12 +32,12 @@ use smallvec::SmallVec;
 use crate::Stop;
 use crate::function::{Function, OpId, ValueId};
 use crate::kinds::{Kind, Pcode};
-use crate::number::{Number, ONE, WIDEST, ZERO, below, low_ones, mask};
 use crate::rewrite::Builder;
 use crate::rules::{Answer, Rule, at, rule};
 use ouro_core::Opcode::{
     self, IntAdd, IntAnd, IntLeft, IntMult, IntNegative, IntNot, IntOr, IntSub, IntXor,
 };
+use ouro_core::number::{Number, ONE, WIDEST, ZERO, below, low_ones, mask};
 
 /// The most variables the parts are worked out for: the 4 of
 /// `min(variables, 4)`.
@@ -713,14 +713,13 @@ mod tests {
     use crate::Group;
     use crate::function::testing::{Build, text};
     use crate::rewrite::{Apply, run_rules};
-    use crate::testing::Arithmetic;
     use ouro_core::Opcode::{Copy, IntEqual, IntRight};
 
     /// Run the rule alone over a function, for expressions of up to so many
     /// variables.
     fn settle(function: &mut Function, variables: i64) -> Result<bool, Stop> {
         let mut apply = Apply::new(&[Group::Mba { variables }]);
-        run_rules(function, &mut Arithmetic, &mut apply)
+        run_rules(function, &mut apply)
     }
 
     fn number(value: u64) -> Number {

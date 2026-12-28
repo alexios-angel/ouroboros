@@ -15,6 +15,7 @@ from xdsl.dialects import func
 from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr
 from xdsl.ir import Block, Operation, Region
 
+from ouroboros._ouro import evaluate
 from ouroboros.codegen.c_printer import CSyntax, CxxSyntax
 from ouroboros.codegen.c_spelling import c_literal, c_type
 from ouroboros.codegen.printer import Printer
@@ -33,7 +34,6 @@ from ouroboros.dialects.pcode import (
     compute,
     int_type,
 )
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 

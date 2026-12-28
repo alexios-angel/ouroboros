@@ -11,10 +11,10 @@ use crate::frame::{Addresses, keeps, signed};
 use crate::function::{Def, Function, OpId, ValueId};
 use crate::kinds::{Kind, Pcode};
 use crate::make::{compute, constant_of};
-use crate::number::Number;
 use crate::rules::{at, inputs_of};
 use crate::ssa::Conventions;
 use ouro_core::Opcode::{IntAdd, IntMult, IntNegative, IntSExt, IntSub, IntZExt};
+use ouro_core::number::Number;
 
 /// How deep `weights` looks into what an index is worked out from.
 const DEPTH: u32 = 12;

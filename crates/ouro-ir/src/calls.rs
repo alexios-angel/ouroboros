@@ -15,13 +15,13 @@ use crate::attribute::Name;
 use crate::function::{Def, Function, NewOp, OpId, Operands, TypeId, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
-use crate::number::as_bits;
 use crate::pairs::{
     Gives, SECOND, arithmetic_of, do_arithmetic, is_leftover, settle, without_leftovers,
 };
 use crate::place::Place;
 use crate::reals::{cut, passed_width, with_real_result};
 use crate::ssa::{Conventions, Runs, StackArguments};
+use ouro_core::number::as_bits;
 
 /// How the number of arguments a call passes is found.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

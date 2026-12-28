@@ -5,7 +5,6 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use ouro_analysis::evaluate::evaluate;
 use ouro_analysis::{
     Graph, Key, Point, Program, STACK, Solved, State, Stop, Test, Tested, Told, ValueSet, ValueSets,
 };
@@ -281,29 +280,4 @@ pub fn value_sets<'py>(
 #[pyfunction]
 pub fn value_sets_counts() -> (u64, u64, u64) {
     COUNTS.read()
-}
-
-/// What [`value_sets_evaluate`] gives back.
-#[derive(IntoPyObject)]
-pub enum Evaluated {
-    /// What the computation comes to, or none when that is not known.
-    Known(Option<u128>),
-    /// Why the twin would leave the function to the Python, in words.
-    Left(String),
-}
-
-/// What one computation of numbers comes to in the twin, for a test to hold
-/// against `ouroboros.emulation.vm.evaluate`.
-#[pyfunction]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "a Python list is read into a vector of its own"
-)]
-pub fn value_sets_evaluate(code: u32, values: Vec<u128>, sizes: Vec<u32>, size: u32) -> Evaluated {
-    let opcode = Opcode::from_number(code).ok_or(UNNAMED);
-    let known = opcode.and_then(|opcode| evaluate(opcode, &values, &sizes, size));
-    match known {
-        Ok(known) => Evaluated::Known(known),
-        Err(stop) => Evaluated::Left(stop.to_string()),
-    }
 }

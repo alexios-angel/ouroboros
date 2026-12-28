@@ -91,10 +91,6 @@ def _first(first: int, second: int, out: int) -> bool:
     return first <= out
 
 
-def _no_wider(first: int, second: int, out: int) -> bool:
-    return second <= first
-
-
 def _both(first: int, second: int, out: int) -> bool:
     return first + second <= out
 
@@ -107,7 +103,7 @@ def _never(first: int, second: int, out: int) -> bool:
     return False
 
 
-# What each operation gives, as `vm._binary` and `VM.execute` work it out: the text, how
+# What each operation gives, as `VM.execute` works it out: the text, how
 # many inputs it reads, and when its result needs no cutting to the size of the output
 # (asked with the sizes of the two inputs and of the output). In the text `a` and `b`
 # are the inputs, M the mask of the output, BITS and HALF the bits and the top bit of the
@@ -128,7 +124,7 @@ _FORMS: dict[int, tuple[str, int, Callable[[int, int, int], bool]]] = {
         "INT_LESSEQUAL": ("+({a} <= {b})", 2, _cut),
         "INT_SLESS": ("+(({a} ^ {HALF}) < ({b} ^ {HALF}))", 2, _cut),
         "INT_SLESSEQUAL": ("+(({a} ^ {HALF}) <= ({b} ^ {HALF}))", 2, _cut),
-        "INT_CARRY": ("({a} + {b}) >> {BITS}", 2, _no_wider),
+        "INT_CARRY": ("({a} + {b}) >> {BITS}", 2, _cut),
         "INT_SCARRY": ("+(not {HALF} <= ({a} ^ {HALF}) + ({b} ^ {HALF}) < {HALF3})", 2, _cut),
         "INT_SBORROW": ("+(not -{HALF} <= ({a} ^ {HALF}) - ({b} ^ {HALF}) < {HALF})", 2, _cut),
         "INT_LEFT": ("(({a} << {b}) & {M} if {b} < {BITS} else 0)", 2, _cut),
@@ -152,10 +148,11 @@ _FORMS: dict[int, tuple[str, int, Callable[[int, int, int], bool]]] = {
         "LZCOUNT": ("{BITS} - {a}.bit_length()", 1, _bits),
     }.items()
 }
-# These read the second input as a signed number of the first one's size, which the text
-# above gets right only when the second is no wider than the first.
-_SIGNED = frozenset(
-    OPCODE_NUMBERS[name] for name in ("INT_SLESS", "INT_SLESSEQUAL", "INT_SCARRY", "INT_SBORROW")
+# These read the second input as a number of the first one's size, which the text above
+# gets right only when the second is no wider than the first.
+_AS_THE_FIRST = frozenset(
+    OPCODE_NUMBERS[name]
+    for name in ("INT_SLESS", "INT_SLESSEQUAL", "INT_CARRY", "INT_SCARRY", "INT_SBORROW")
 )
 _SAME_IS_ZERO = frozenset({OPCODE_NUMBERS["INT_XOR"], OPCODE_NUMBERS["INT_SUB"]})
 _SUBPIECE = OPCODE_NUMBERS["SUBPIECE"]
@@ -365,7 +362,7 @@ class _Writer:
             self.write(at, out, text, first.size - cut <= out.size)
             return False
         form = _FORMS.get(code)
-        if form is None or (code in _SIGNED and inputs[1].size > first.size):
+        if form is None or (code in _AS_THE_FIRST and inputs[1].size > first.size):
             raise _Punt
         template, reads, fits = form
         second = inputs[1].size if reads == 2 else 0

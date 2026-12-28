@@ -16,7 +16,7 @@
 use crate::Stop;
 use crate::function::{BlockId, Def, Function, OpId, RegionId, TypeId, ValueId};
 use crate::kinds::{Does, Kind, Scf, Upstream};
-use crate::number::{ONE, ZERO};
+use ouro_core::number::{ONE, ZERO};
 
 /// What is said of a function in which the lifting left a branch.
 pub(crate) const BRANCH_LEFT: &str = "a branch is left among structured control flow";
@@ -374,7 +374,7 @@ pub(crate) fn delete_dead(function: &mut Function) -> Result<bool, Stop> {
 pub(crate) mod testing {
     use crate::function::{BlockId, Function, NewOp, OpId, RegionId, TypeId, ValueId};
     use crate::kinds::{Kind, Pcode, Upstream};
-    use crate::number::Number;
+    use ouro_core::number::Number;
 
     /// A new region of one block, which takes values of these types. Gives
     /// the region and its block.

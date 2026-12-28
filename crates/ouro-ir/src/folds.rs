@@ -14,7 +14,6 @@
 //! of a type that is no plain integer, a computation the Python does not
 //! answer for), nothing is said, and the fold looks for itself.
 
-use crate::Host;
 use crate::constants::Constants;
 use crate::function::{Function, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
@@ -41,7 +40,7 @@ pub const FOLDS: &[(&str, i64)] = &[
 
 /// Which folds of `settle` would find nothing in `function`, as the bits of
 /// [`FOLDS`].
-pub(crate) fn nothing_for(function: &Function, host: &mut dyn Host) -> i64 {
+pub(crate) fn nothing_for(function: &Function) -> i64 {
     // A function with an operand that reads what was erased is never handed
     // back, and is nothing to judge.
     if function.erased_reads != 0 {
@@ -58,7 +57,7 @@ pub(crate) fn nothing_for(function: &Function, host: &mut dyn Host) -> i64 {
         nothing |= BRANCHES;
     }
     // A stop says only that it is not known here what the fold would find.
-    if matches!(Constants::of(function, host), Ok(found) if !found.would_be_written()) {
+    if matches!(Constants::of(function), Ok(found) if !found.would_be_written()) {
         nothing |= CONSTANTS;
     }
     nothing
@@ -108,7 +107,6 @@ mod tests {
     use super::*;
     use crate::function::BlockId;
     use crate::function::testing::Build;
-    use crate::testing::Arithmetic;
     use ouro_core::Opcode::IntMult;
 
     /// The types of these tests, by their place: a word and a flag.
@@ -118,7 +116,7 @@ mod tests {
     const EVERY: i64 = LOADS | SWITCHES | BRANCHES | CONSTANTS;
 
     fn nothing(function: &Function) -> i64 {
-        nothing_for(function, &mut Arithmetic)
+        nothing_for(function)
     }
 
     #[test]

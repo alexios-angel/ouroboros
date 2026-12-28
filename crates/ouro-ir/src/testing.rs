@@ -2,11 +2,9 @@
 
 use std::fmt::Write;
 
-use ouro_core::Opcode;
 use rustc_hash::FxHashMap;
 
 use crate::function::Function;
-use crate::number::{Number, mask};
 use crate::text;
 use crate::{Called, Calls, Conventions, Count, Gives, Host, Place, Runs, Stop};
 
@@ -146,33 +144,10 @@ impl Calls for Callees {
     }
 }
 
-/// A host that can add, take away and multiply, which is all the tests
-/// fold. Of any other computation it says what `evaluate` says of one it
-/// does not work out.
+/// A host that says of every operation that it carries nothing.
 pub(crate) struct Arithmetic;
 
 impl Host for Arithmetic {
-    fn evaluate(
-        &mut self,
-        opcode: Opcode,
-        values: &[Number],
-        _: &[u32],
-        size: u32,
-    ) -> Result<Option<Number>, Stop> {
-        let mask = mask(size).ok_or(Stop::NotRepeated("too wide for this test"))?;
-        let operate: fn(Number, Number) -> Number = match opcode {
-            Opcode::IntAdd => Number::wrapping_add,
-            Opcode::IntSub => Number::wrapping_sub,
-            Opcode::IntMult => Number::wrapping_mul,
-            _ => return Ok(None),
-        };
-        Ok(values
-            .iter()
-            .copied()
-            .reduce(operate)
-            .map(|found| found & mask))
-    }
-
     fn extras(&mut self, _: u32) -> Result<u32, Stop> {
         Ok(0)
     }

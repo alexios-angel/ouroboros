@@ -9,8 +9,8 @@
 
 use crate::attribute::{Attributes, Name, Property};
 use crate::kinds::Kind;
-use crate::number::Number;
 use crate::place::Place;
+use ouro_core::number::Number;
 
 /// What an operation does besides making its results.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

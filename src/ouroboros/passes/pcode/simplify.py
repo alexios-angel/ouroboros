@@ -15,6 +15,7 @@ import xdsl
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 
+from ouroboros._ouro import evaluate
 from ouroboros.core import native
 from ouroboros.core.bits import as_signed
 from ouroboros.core.registry import register_pass
@@ -30,7 +31,6 @@ from ouroboros.dialects.pcode import (
     opcode_of,
     size_of,
 )
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.graph.dominance import DominatorTree
 from ouroboros.passes.graph.edges import predecessors
@@ -599,7 +599,7 @@ def _by_twin(region: Region, groups: tuple[str, ...], step: int) -> int | None:
         written = flat.write(region)
     except flat.NotWritten:
         return None
-    answer = twin.simplify(written.numbers, step, evaluate, flat.extras_of(written), told)
+    answer = twin.simplify(written.numbers, step, flat.extras_of(written), told)
     if isinstance(answer, str):
         # A reason in words says the twin left the function to the Python.
         return None
@@ -612,7 +612,7 @@ def held_fits(held: Any, groups: tuple[str, ...]) -> bool | None:
     told = None if _compiled() is None else _told(groups)
     if told is None:
         return None
-    answer = held.fits(told, evaluate)
+    answer = held.fits(told)
     # A reason in words says the twin left the question to the Python.
     return None if isinstance(answer, str) else answer
 
@@ -627,7 +627,7 @@ def simplify_held(held: Any, groups: tuple[str, ...], look: bool = False) -> tup
     told = None if _compiled() is None else _told(groups)
     if told is None:
         return None
-    answer = held.simplified(told, look, evaluate)
+    answer = held.simplified(told, look)
     return None if isinstance(answer, str) else answer
 
 

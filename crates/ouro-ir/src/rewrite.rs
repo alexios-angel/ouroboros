@@ -9,10 +9,10 @@
 use smallvec::SmallVec;
 
 use crate::function::{Function, OpId, RegionId, ValueId};
-use crate::number::{Number, mask};
 use crate::worklist::Worklist;
-use crate::{Group, Host, Stop, known_bits, mba, nested};
+use crate::{Group, Stop, known_bits, mba, nested};
 use ouro_core::Opcode;
+use ouro_core::number::{Number, mask};
 
 /// What rules have worked out about the function as it stands, for the next
 /// rule that asks: `Builder.kept` of `passes/pcode/rules.py`. Each group keeps its
@@ -37,7 +37,6 @@ impl Kept {
 /// `passes/pcode/rules.py`.
 pub(crate) struct Builder<'a> {
     pub function: &'a mut Function,
-    pub host: &'a mut dyn Host,
     /// The computation being rewritten.
     pub opcode: Opcode,
     /// Its width in bytes.
@@ -56,7 +55,6 @@ impl<'a> Builder<'a> {
     /// what the rules keep and `mba.variables` as it stands.
     fn of(
         function: &'a mut Function,
-        host: &'a mut dyn Host,
         kept: &'a mut Kept,
         variables: i64,
         (op, opcode): (OpId, Opcode),
@@ -64,7 +62,6 @@ impl<'a> Builder<'a> {
         let size = function.size_of(function.result(op))?;
         Ok(Self {
             function,
-            host,
             opcode,
             size,
             made: SmallVec::new(),
@@ -148,17 +145,12 @@ impl Apply {
 
     /// What `any_fits` asks of one operation: whether a rule of its class
     /// has an answer for it. The operation stays as it is.
-    fn has_an_answer_for(
-        &mut self,
-        function: &mut Function,
-        host: &mut dyn Host,
-        op: OpId,
-    ) -> Result<bool, Stop> {
+    fn has_an_answer_for(&mut self, function: &mut Function, op: OpId) -> Result<bool, Stop> {
         let Some(opcode) = self.asks_of(function, op) else {
             return Ok(false);
         };
         let asked = (op, opcode);
-        let mut builder = Builder::of(function, host, &mut self.kept, self.variables, asked)?;
+        let mut builder = Builder::of(function, &mut self.kept, self.variables, asked)?;
         for rule in self.groups.iter().flat_map(|group| group.rules(opcode)) {
             let answer = (rule.apply)(&mut builder, op)?;
             builder.take_back()?;
@@ -175,7 +167,6 @@ impl Apply {
     fn match_and_rewrite(
         &mut self,
         function: &mut Function,
-        host: &mut dyn Host,
         worklist: &mut Worklist,
         op: OpId,
     ) -> Result<bool, Stop> {
@@ -184,7 +175,7 @@ impl Apply {
         };
         let result = function.result(op);
         let asked = (op, opcode);
-        let mut builder = Builder::of(function, host, &mut self.kept, self.variables, asked)?;
+        let mut builder = Builder::of(function, &mut self.kept, self.variables, asked)?;
         for rule in self.groups.iter().flat_map(|group| group.rules(opcode)) {
             let Some(answer) = (rule.apply)(&mut builder, op)? else {
                 builder.take_back()?;
@@ -212,15 +203,11 @@ impl Apply {
 /// `any_fits` of `passes/pcode/rules.py`: whether a rule of `groups` has an answer
 /// for some computation in the function. Nothing is changed: what a rule
 /// builds on the way to its answer is taken out again.
-pub(crate) fn any_fits(
-    function: &mut Function,
-    host: &mut dyn Host,
-    groups: &[Group],
-) -> Result<bool, Stop> {
+pub(crate) fn any_fits(function: &mut Function, groups: &[Group]) -> Result<bool, Stop> {
     // What the rules keep serves every operation asked, since none is changed.
     let mut apply = Apply::new(groups);
     for op in nested::walk(function, RegionId::TOP, false) {
-        if apply.has_an_answer_for(function, host, op)? {
+        if apply.has_an_answer_for(function, op)? {
             return Ok(true);
         }
     }
@@ -230,18 +217,14 @@ pub(crate) fn any_fits(
 /// Apply the rules of the groups asked all over the function until none
 /// fits. True if any did. `PatternRewriteWalker.rewrite_region`, with
 /// `apply_recursively`.
-pub(crate) fn run_rules(
-    function: &mut Function,
-    host: &mut dyn Host,
-    apply: &mut Apply,
-) -> Result<bool, Stop> {
+pub(crate) fn run_rules(function: &mut Function, apply: &mut Apply) -> Result<bool, Stop> {
     // `run_rules` there makes an `_Apply` each time, which has kept nothing.
     apply.kept.clear();
     let mut worklist = Worklist::default();
-    let any_fitted = one_pass(function, host, apply, &mut worklist)?;
+    let any_fitted = one_pass(function, apply, &mut worklist)?;
     let mut fitted = any_fitted;
     while fitted {
-        fitted = one_pass(function, host, apply, &mut worklist)?;
+        fitted = one_pass(function, apply, &mut worklist)?;
     }
     Ok(any_fitted)
 }
@@ -249,14 +232,13 @@ pub(crate) fn run_rules(
 /// Look at every operation once, and at whatever a change brings up again.
 fn one_pass(
     function: &mut Function,
-    host: &mut dyn Host,
     apply: &mut Apply,
     worklist: &mut Worklist,
 ) -> Result<bool, Stop> {
     put_every_operation_on(function, worklist);
     let mut fitted = false;
     while let Some(op) = worklist.pop() {
-        fitted |= apply.match_and_rewrite(function, host, worklist, op)?;
+        fitted |= apply.match_and_rewrite(function, worklist, op)?;
     }
     Ok(fitted)
 }

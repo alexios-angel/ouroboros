@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from ouroboros._ouro import evaluate
 from ouroboros.codegen.helpers import ACROSS_LANES, BY_LANE, OPERATIONS, helpers, is_defined
 from ouroboros.dialects.cs import ABSTRACTIONS
-from ouroboros.emulation.vm import evaluate
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 needs_gcc = pytest.mark.skipif(shutil.which("gcc") is None, reason="needs gcc")

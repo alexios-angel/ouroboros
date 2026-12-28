@@ -1,11 +1,11 @@
 //! The value sets of `ouro`'s analysis, compiled.
 //!
-//! This crate is a *twin* of the Python in `src/ouroboros/analysis/vsa.py`,
-//! of the worklist engine it runs on (`analysis/dataflow/engine.py`, with the
-//! order `analysis/dataflow/graph.py` gives the nodes) and of `evaluate` in
-//! `emulation/vm.py`. It repeats what they do, step for step, and must leave
-//! the same state before every node of every function. The Python stays the
-//! reference. When the two disagree the Rust is wrong.
+//! This crate is a *twin* of the Python in `src/ouroboros/analysis/vsa.py`
+//! and of the worklist engine it runs on (`analysis/dataflow/engine.py`, with
+//! the order `analysis/dataflow/graph.py` gives the nodes). It repeats what
+//! they do, step for step, and must leave the same state before every node of
+//! every function. The Python stays the reference. When the two disagree the
+//! Rust is wrong.
 //!
 //! A solve has four parts:
 //!
@@ -13,7 +13,7 @@
 //! 2. `engine` carries states from node to node until nothing changes.
 //! 3. `step` is what one operation does to a state. It reads places
 //!    (`reads`) and works out what a computation makes of sets
-//!    (`arithmetic`, which asks [`evaluate`] number by number).
+//!    (`arithmetic`, which asks [`ouro_core::evaluate`] number by number).
 //! 4. `branches` is what a branch taken one way says of what it tested.
 //!
 //! [`vsa`] puts them together and answers where each computed jump can go.
@@ -35,7 +35,6 @@
 mod arithmetic;
 mod branches;
 mod engine;
-pub mod evaluate;
 pub mod graph;
 mod reads;
 pub mod state;
@@ -59,3 +58,12 @@ pub struct Stop(pub &'static str);
 pub(crate) const TOO_FEW: Stop = Stop("an operation with fewer inputs than it reads");
 /// A number that the twin's numbers have no room for.
 pub(crate) const TOO_WIDE: Stop = Stop("a number of more than sixteen bytes");
+
+/// All ones in the low `size` bytes.
+pub(crate) fn mask(size: u32) -> Result<u128, Stop> {
+    match size {
+        0..16 => Ok((1 << (8 * size)) - 1),
+        16 => Ok(u128::MAX),
+        _ => Err(TOO_WIDE),
+    }
+}

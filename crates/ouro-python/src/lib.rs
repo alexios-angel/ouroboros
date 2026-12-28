@@ -22,6 +22,7 @@ mod held;
 mod heritage;
 mod host;
 mod lift;
+mod numbers;
 mod objects;
 mod simplify;
 mod structure;
@@ -48,11 +49,13 @@ mod module {
     #[pymodule_export]
     use crate::lift::{lift, lift_counts};
     #[pymodule_export]
+    use crate::numbers::evaluate;
+    #[pymodule_export]
     use crate::simplify::{simplify, simplify_counts, simplify_knows};
     #[pymodule_export]
     use crate::structure::{structure, structure_counts};
     #[pymodule_export]
-    use crate::valuesets::{value_sets, value_sets_counts, value_sets_evaluate};
+    use crate::valuesets::{value_sets, value_sets_counts};
 
     /// Tell the Python which layout of a language image this build reads, the
     /// folds of `settle` it can say would find nothing, each with its bit, and

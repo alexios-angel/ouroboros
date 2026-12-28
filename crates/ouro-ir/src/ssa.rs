@@ -32,10 +32,10 @@ use crate::dominance::DominatorTree;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::{Cf, Kind, NO_PCODE, Pcode};
 use crate::make::{compute, constant_of, int_type, read_of, write_of};
-use crate::number::{Number, as_bits};
 use crate::place::Place;
 use crate::regions::erase_unreachable_blocks;
 use ouro_core::Opcode::{IntAdd, Piece, SubPiece};
+use ouro_core::number::{Number, as_bits};
 
 /// What the language and the calling convention say, for these steps.
 #[derive(Clone, Debug)]

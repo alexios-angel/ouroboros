@@ -13,6 +13,7 @@ from xdsl.dialects import cf
 from xdsl.dialects.builtin import IntAttr, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 
+from ouroboros._ouro import evaluate
 from ouroboros.analysis.objects import Object, counted_from
 from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
@@ -30,7 +31,6 @@ from ouroboros.dialects.pcode import (
     opcode_of,
     size_of,
 )
-from ouroboros.emulation.vm import evaluate
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import ops_of
 from ouroboros.passes.pcode.rules import Builder, match, name_of

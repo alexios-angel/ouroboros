@@ -27,11 +27,11 @@ use crate::Stop;
 use crate::function::{Def, Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
-use crate::number::ZERO;
 use crate::pairs::{forget, is_untouched};
 use crate::place::Place;
 use crate::rules::inputs_of;
 use crate::ssa::Conventions;
+use ouro_core::number::ZERO;
 
 /// The widest register a number is kept in, for a register whose name may be
 /// that of its low half: `XMM0_Qa`.

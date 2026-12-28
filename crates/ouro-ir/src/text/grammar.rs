@@ -8,8 +8,8 @@ use super::STACK;
 use super::read::Wrong;
 use super::tokens::Token;
 use crate::attribute::{Attr, Attributes, Name};
-use crate::number::{Number, WIDEST, low_ones};
 use crate::place::Place;
+use ouro_core::number::{Number, WIDEST, low_ones};
 
 /// The blocks between two braces.
 #[derive(Clone, Debug)]

@@ -22,11 +22,11 @@ use crate::frame_sums::{
 use crate::function::{Function, Use, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, write_of};
-use crate::number::{Number, mask};
 use crate::place::Place;
 use crate::rules::at;
 use crate::ssa::{Conventions, Variables, cover, promote};
 use ouro_core::Opcode::{IntAdd, IntEqual, IntLess, IntLessEqual, IntNotEqual};
+use ouro_core::number::{Number, mask};
 
 /// Where an object above the return address is taken to end: `FAR`. Such an
 /// object has no known end.
@@ -772,9 +772,9 @@ mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
     use crate::function::{BlockId, NewOp, OpId};
-    use crate::number::ONE;
     use crate::testing::{Callees, WRITER, conventions, register};
     use ouro_core::Opcode::{self, IntSub};
+    use ouro_core::number::ONE;
 
     /// The types these functions have, each by its place: 64 bits and 32.
     const WIDTHS: &[i32] = &[64, 32];

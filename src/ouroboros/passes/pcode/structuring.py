@@ -23,7 +23,6 @@ from xdsl.traits import SymbolOpInterface
 from ouroboros.core import native
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import AT, BranchIndOp, ReturnOp
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.graph.cfg_to_scf import NotStructurable, lift
 from ouroboros.passes.graph.dominance import Dominance
@@ -88,9 +87,7 @@ def _asked(function: func.FuncOp, until: int) -> tuple[flat.Written, list[int]] 
         return None
     if not all(map(_told_by_its_facts, set(map(type, written.ops)))):
         return None
-    answer = twin.structure(
-        written.numbers, until, evaluate, flat.extras_of(written), flat.exits_of(written)
-    )
+    answer = twin.structure(written.numbers, until, flat.extras_of(written), flat.exits_of(written))
     # A reason in words says the twin left the function to the Python.
     return None if isinstance(answer, str) else (written, answer)
 

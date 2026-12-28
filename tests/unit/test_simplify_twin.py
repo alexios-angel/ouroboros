@@ -33,7 +33,6 @@ from ouroboros.dialects.pcode import (
     int_type,
     size_of,
 )
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import body_of
 from ouroboros.passes.graph.simplify_regions import clean_regions
 from ouroboros.passes.pcode import double_prec, flat, known_bits, mba, rebuild, rules
@@ -116,7 +115,7 @@ def both_ways(
         ours, theirs = copy_of(module, numbers), copy_of(module, numbers)
         wanted = STEPS[step](body_of(theirs), groups)
         written = flat.write(body_of(ours))
-        answer = compiled.simplify(written.numbers, step, evaluate, flat.extras_of(written), told)
+        answer = compiled.simplify(written.numbers, step, flat.extras_of(written), told)
         assert not isinstance(answer, str), (groups, step, answer)
         rebuild.put(body_of(ours), written, answer)
         ours.verify()
@@ -1045,9 +1044,9 @@ def held_ways(build: Callable[[], ModuleOp], groups: tuple[str, ...]) -> bool:
     module, theirs = build(), build()
     held = held_of(module)
     fits = rules.any_fits(body_of(theirs), groups)
-    assert held.fits(told, evaluate) is fits, groups
+    assert held.fits(told) is fits, groups
     rested = simplify_module._rounds(body_of(theirs), groups)
-    answered, left = held.simplified(told, False, evaluate)
+    answered, left = held.simplified(told, False)
     assert answered == int(rested), groups
     rebuild.build(body_of(module), left.numbers(), SPACES)
     module.verify()
@@ -1059,7 +1058,7 @@ def test_what_the_twin_cannot_read_of_what_it_holds_is_left_to_the_python() -> N
     held = twin().Held([flat.VERSION + 1])
     told = simplify_module._told(GROUPS)
     why = "not a written function: another version of the layout"
-    assert held.fits(told, evaluate) == held.simplified(told, False, evaluate) == why
+    assert held.fits(told) == held.simplified(told, False) == why
     # A reason in words is no answer, and the pass that asked lays the function out.
     assert simplify_module.held_fits(held, GROUPS) is None
     assert simplify_module.simplify_held(held, GROUPS) is None
@@ -1263,7 +1262,7 @@ def test_an_expression_nested_too_deep_is_left_to_the_python() -> None:
     before = str(module)
     written = flat.write(body_of(module))
     told = simplify_module._told(MBA)
-    answer = compiled.simplify(written.numbers, 1, evaluate, flat.extras_of(written), told)
+    answer = compiled.simplify(written.numbers, 1, flat.extras_of(written), told)
     assert answer == "left to the Python: an expression nested deeper than it is followed"
     # The Python follows it to its end, and finds nothing to do.
     described, left, faults = compiled.simplify_counts()
@@ -1324,12 +1323,12 @@ def test_the_twin_takes_each_operation_for_what_the_python_does() -> None:
     with pytest.raises(ValueError, match="no such group"):
         compiled.simplify_knows(ADD, 4)
     with pytest.raises(ValueError, match="no such group"):
-        compiled.simplify(flat.write(small()[1]).numbers, 0, evaluate, lambda _: 0, [(4, 0)])
+        compiled.simplify(flat.write(small()[1]).numbers, 0, lambda _: 0, [(4, 0)])
     held = held_of(high_half())
     with pytest.raises(ValueError, match="no such group"):
-        held.fits([(4, 0)], evaluate)
+        held.fits([(4, 0)])
     with pytest.raises(ValueError, match="no such group"):
-        held.simplified([(4, 0)], False, evaluate)
+        held.simplified([(4, 0)], False)
 
 
 @pytest.mark.parametrize(

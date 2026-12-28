@@ -77,7 +77,6 @@ from ouroboros.dialects.pcode import (
     compute,
     constant,
 )
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.pcode import flat, heritage, pairs, prototype, rebuild, rules
 from ouroboros.passes.pcode import simplify as simplify_module
@@ -199,7 +198,7 @@ def step_by_step(analysis: Any, module: ModuleOp, entry: int = 0x1000) -> Steppe
         asked = Heard(analysis.program)
         paired = partial(analysis.program.gives_pair, entry)
         questions = heritage.Questions(asked, partial(depth, analysis, entry), paired)
-        return compiled.heritage(written[0], told, questions, entry, upto, evaluate), asked.heard
+        return compiled.heritage(written[0], told, questions, entry, upto), asked.heard
 
     # Stopped before its first step, the twin gives back what it was given.
     assert by_twin(0) == (untouched(written[0]), [])
@@ -575,7 +574,7 @@ def unreached() -> ModuleOp:
 
 
 def folded() -> ModuleOp:
-    """One and two, added and returned: the `simplify` has a computation to ask for."""
+    """One and two, added and returned: the `simplify` has a computation to do."""
     one, two = ConstOp.of(1, 8), ConstOp.of(2, 8)
     both = compute(ADD, (one.result, two.result), 8)
     return function(
@@ -963,10 +962,10 @@ def test_every_form_of_what_is_carried_is_read_and_written_as_the_python_writes_
     told = told_for(analysis)
     numbers = flat.write(region, told.spaces).numbers
     asked = asked_of(analysis.program)
-    answer = twin().heritage(numbers, told, asked, 0, 0, evaluate)
+    answer = twin().heritage(numbers, told, asked, 0, 0)
     assert answer == untouched(numbers)
     # Read from what the twin wrote, it is the same function still.
-    assert twin().heritage(answer["function"], told, asked, 0, 0, evaluate) == answer
+    assert twin().heritage(answer["function"], told, asked, 0, 0) == answer
 
 
 def place(space: str, offset: int, size: int) -> str:
@@ -1216,7 +1215,7 @@ def test_what_the_twin_answered_is_laid_onto_the_context() -> None:
     told = told_for(analysis)
     written = flat.write(body_of(framed()), told.spaces).numbers
     asked = asked_of(analysis.program)
-    answer = twin().heritage(written, told, asked, 0, heritage.EVERY_STEP, evaluate)
+    answer = twin().heritage(written, told, asked, 0, heritage.EVERY_STEP)
     theirs, _ = by_python(framed, analysis)
     assert answer["rested"] is True
     # No function of the corpus is left unsettled by the last `simplify`, so the
@@ -1322,7 +1321,7 @@ def test_the_python_runs_where_the_twin_does_not(monkeypatch: pytest.MonkeyPatch
     written = flat.write(body_of(nothing), told.spaces).numbers
     left = "left to the Python: a function of no blocks"
     asked = asked_of(analysis.program)
-    assert compiled.heritage(written, told, asked, 0, heritage.EVERY_STEP, evaluate) == left
+    assert compiled.heritage(written, told, asked, 0, heritage.EVERY_STEP) == left
     assert shape_of(module) == decoded
     assert begun(module) == (True, (1, 0, 0))
     assert shape_of(module) == shape_of(theirs)
@@ -1485,7 +1484,7 @@ def test_a_step_that_is_none_is_refused() -> None:
     compiled, analysis = twin(), machine()
     with pytest.raises(ValueError, match="no such step"):
         asked = asked_of(analysis.program)
-        compiled.heritage([], told_for(analysis), asked, 0, heritage.EVERY_STEP + 1, evaluate)
+        compiled.heritage([], told_for(analysis), asked, 0, heritage.EVERY_STEP + 1)
 
 
 def test_a_function_that_is_not_written_whole_is_left() -> None:
@@ -1494,41 +1493,20 @@ def test_a_function_that_is_not_written_whole_is_left() -> None:
     told, asked = told_for(analysis), asked_of(analysis.program)
     left = compiled.heritage_counts()[1]
     # Without what its operations carry, a function cannot be made anew.
-    answer = compiled.heritage(flat.write(small()[1]).numbers, told, asked, 0, 0, evaluate)
+    answer = compiled.heritage(flat.write(small()[1]).numbers, told, asked, 0, 0)
     assert type(answer) is str and answer.startswith("left to the Python"), answer
-    answer = compiled.heritage([flat.VERSION, 0], told, asked, 0, 0, evaluate)
+    answer = compiled.heritage([flat.VERSION, 0], told, asked, 0, 0)
     assert type(answer) is str and answer.startswith("not a written function"), answer
     assert compiled.heritage_counts()[1] == left + 2
 
 
-def test_what_the_python_raises_when_asked_is_its_own_to_raise() -> None:
-    compiled = twin()
-    analysis = machine()
-    told, calls = told_for(analysis), asked_of(analysis.program)
-    written = flat.write(body_of(folded()), told.spaces).numbers
-    asked = []
-
-    def counting(*arguments: Any) -> int | None:
-        asked.append(arguments[0])
-        return evaluate(*arguments)
-
-    assert type(compiled.heritage(written, told, calls, 0, IN_SSA, counting)) is dict
-    assert ADD in asked
-
-    def failing(*_: Any) -> int:
-        raise ValueError("not this one")
-
-    # An error is the Python's to raise again, when it runs on the function instead.
-    assert compiled.heritage(written, told, calls, 0, IN_SSA, failing) == RAISED
-
-    def stopped(*_: Any) -> int:
-        raise KeyboardInterrupt
-
-    # The user's Ctrl+C is no error of the function's, and goes on up.
-    with pytest.raises(KeyboardInterrupt):
-        compiled.heritage(written, told, calls, 0, IN_SSA, stopped)
-    # Before the `simplify`, nothing is asked.
-    assert type(compiled.heritage(written, told, calls, 0, IN_SSA - 1, stopped)) is dict
+def test_numbers_that_are_known_are_worked_out_on_the_way() -> None:
+    analysis, module = machine(), folded()
+    told, asked = told_for(analysis), asked_of(analysis.program)
+    written = flat.write(body_of(module), told.spaces).numbers
+    answer = twin().heritage(written, told, asked, 0, IN_SSA)
+    rebuild.build(body_of(module), answer["function"], told.spaces)
+    assert [op.number for op in module.walk() if isinstance(op, ConstOp)] == [3]
 
 
 def one_call(target: int = 0x3000) -> ModuleOp:
@@ -1562,7 +1540,7 @@ def test_what_the_program_says_a_call_overwrites_is_held_or_left() -> None:
 
     def answered(overwrites: Any) -> Any:
         asked = Answering(overwrites=overwrites)
-        return compiled.heritage(written, told, asked, 0, IN_SSA, evaluate)
+        return compiled.heritage(written, told, asked, 0, IN_SSA)
 
     for known in (None, [], [(1, 1 << 63)]):
         assert type(answered(known)) is dict, known
@@ -1579,7 +1557,7 @@ def answered(upto: int = TRIM, **answers: Any) -> Any:
     """What the twin makes of `one_call` where the program answers this."""
     told = told_for(machine())
     written = flat.write(body_of(one_call()), told.spaces).numbers
-    return twin().heritage(written, told, Answering(**answers), 0, upto, evaluate)
+    return twin().heritage(written, told, Answering(**answers), 0, upto)
 
 
 def left_as(answer: Any) -> tuple[str, int]:
@@ -1702,7 +1680,7 @@ def test_a_computed_call_is_asked_about_by_how_it_is_computed() -> None:
         module = function(Block([*noted(0x1000, *ops), leave()]))
         written = flat.write(body_of(module), told.spaces).numbers
         answering = Answering(at=named, through=named, nobody=named)
-        answer = compiled.heritage(written, told, answering, 0, TRIM, evaluate)
+        answer = compiled.heritage(written, told, answering, 0, TRIM)
         assert type(answer) is dict, answer
         *asked, last = answering.heard
         assert last == ("gives_pair",)

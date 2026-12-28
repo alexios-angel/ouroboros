@@ -7,8 +7,8 @@ use ouro_core::Opcode;
 use crate::Stop;
 use crate::function::{Function, NewOp, OpId, TypeId, ValueId};
 use crate::kinds::Pcode;
-use crate::number::{Number, mask};
 use crate::place::Place;
+use ouro_core::number::{Number, mask};
 
 /// The type of a value `size` bytes wide. There is none of no bytes, or of
 /// more than a width can say.

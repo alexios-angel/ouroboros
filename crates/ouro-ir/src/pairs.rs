@@ -26,10 +26,10 @@ use crate::double_prec::each_side_has_its_low_half;
 use crate::function::{Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::{Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
-use crate::number::Number;
 use crate::place::Place;
 use crate::rules::{at, inputs_of};
 use crate::ssa::Conventions;
+use ouro_core::number::Number;
 
 /// Which result of a call the second register is, and which value of a
 /// return: it comes after the one for whole numbers and the one for

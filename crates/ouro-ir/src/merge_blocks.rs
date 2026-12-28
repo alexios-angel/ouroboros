@@ -375,21 +375,10 @@ mod tests {
     use crate::kinds::{Cf, Pcode};
     use ouro_core::Opcode::IntAdd;
 
-    /// A host that is never asked what a computation comes to, and says of
-    /// every operation that it carries nothing more.
+    /// A host that says of every operation that it carries nothing more.
     struct Plain;
 
     impl Host for Plain {
-        fn evaluate(
-            &mut self,
-            _: ouro_core::Opcode,
-            _: &[crate::Number],
-            _: &[u32],
-            _: u32,
-        ) -> Result<Option<crate::Number>, Stop> {
-            Err(Stop::NotRepeated("no computation is folded in this test"))
-        }
-
         fn extras(&mut self, _: u32) -> Result<u32, Stop> {
             Ok(0)
         }
@@ -499,16 +488,6 @@ mod tests {
     struct Telling(Vec<u32>);
 
     impl Host for Telling {
-        fn evaluate(
-            &mut self,
-            _: ouro_core::Opcode,
-            _: &[crate::Number],
-            _: &[u32],
-            _: u32,
-        ) -> Result<Option<crate::Number>, Stop> {
-            Err(Stop::NotRepeated("no computation is folded in this test"))
-        }
-
         fn extras(&mut self, op: u32) -> Result<u32, Stop> {
             Ok(self.0[op as usize])
         }

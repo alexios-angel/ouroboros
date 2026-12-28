@@ -25,7 +25,6 @@ from xdsl.ir import Block, Region
 from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import BoolOp, BranchIndOp, ConstOp, LoadOp, compute, int_type
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.pcode import dataflow, flat, known_bits, rebuild
 from ouroboros.passes.pcode import simplify as simplify_module
@@ -74,7 +73,7 @@ def as_the_solver_finds(region: Region, written: flat.Written) -> tuple[list[boo
 
 def as_the_twin_finds(written: flat.Written) -> tuple[list[bool], list[Any]] | str:
     """The same of the twin, in the solver's words. Its reason, where it leaves the function."""
-    answer = twin().constants(written.numbers, evaluate)
+    answer = twin().constants(written.numbers)
     if isinstance(answer, str):
         return answer
     runs, given, numbers = answer

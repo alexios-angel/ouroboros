@@ -176,7 +176,6 @@ pub fn lift<'py>(
     entry: u64,
     blocks: Vec<Block<'py>>,
     upto: u32,
-    evaluate: &Bound<'py, PyAny>,
     hold: bool,
 ) -> PyResult<Answer> {
     let upto = Upto::from_number(upto).ok_or_else(|| PyValueError::new_err("no such step"))?;
@@ -202,7 +201,7 @@ pub fn lift<'py>(
         entry,
         spans: &spans,
     };
-    let mut asked = Asked::new(evaluate, None);
+    let mut asked = Asked::new(None);
     let mut callees = Callees::new(calls);
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| {

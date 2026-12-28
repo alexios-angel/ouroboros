@@ -15,9 +15,9 @@ use crate::Stop;
 use crate::function::{BlockId, Def, Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
-use crate::number::{Number, below};
 use crate::reals::{cut, makes_real, taken_from};
 use crate::ssa::Conventions;
+use ouro_core::number::{Number, below};
 
 /// How many bytes wide such a register is, and each of the two numbers in it.
 const WIDE: u32 = 16;

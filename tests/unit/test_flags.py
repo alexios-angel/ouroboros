@@ -15,9 +15,9 @@ import pytest
 from tests.unit.test_simplify_twin import Made, both_ways, returned, written_out
 from xdsl.ir import BlockArgument, SSAValue
 
+from ouroboros._ouro import evaluate
 from ouroboros.core import native
 from ouroboros.dialects.pcode import Compute, ConstOp, opcode_of, size_of
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import body_of
 from ouroboros.passes.pcode import flat
 from ouroboros.passes.pcode import simplify as simplify_module

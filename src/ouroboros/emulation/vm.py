@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
+from ouroboros._ouro import evaluate
 from ouroboros.core import floating
 from ouroboros.core.bits import as_signed
 from ouroboros.sleigh.decoder import DecodeError
@@ -54,113 +55,13 @@ ENDS = {OUT_OF_BUDGET: BUDGET, DEPENDS: UNKNOWN, JUMPED: INDIRECT, LEFT: RETURNE
 _OP = OPCODE_NUMBERS
 
 
-def _binary(code: int, a: int, b: int, size: int, out: int) -> Value:
-    """The result of a two input operation on known values of `size` bytes."""
-    mask = (1 << (8 * out)) - 1
-    bits = 8 * size
-    name = _NAMES[code]
-    if name == "INT_ADD":
-        return (a + b) & mask
-    if name == "INT_SUB":
-        return (a - b) & mask
-    if name == "INT_XOR":
-        return a ^ b
-    if name == "INT_AND":
-        return a & b
-    if name == "INT_OR":
-        return a | b
-    if name == "INT_MULT":
-        return (a * b) & mask
-    if name == "INT_EQUAL":
-        return int(a == b)
-    if name == "INT_NOTEQUAL":
-        return int(a != b)
-    if name == "INT_LESS":
-        return int(a < b)
-    if name == "INT_LESSEQUAL":
-        return int(a <= b)
-    if name == "INT_SLESS":
-        return int(as_signed(a, 8 * size) < as_signed(b, 8 * size))
-    if name == "INT_SLESSEQUAL":
-        return int(as_signed(a, 8 * size) <= as_signed(b, 8 * size))
-    if name == "INT_CARRY":
-        return int(a + b >> bits)
-    if name == "INT_SCARRY":
-        total = as_signed(a, 8 * size) + as_signed(b, 8 * size)
-        return int(not -(1 << (bits - 1)) <= total < (1 << (bits - 1)))
-    if name == "INT_SBORROW":
-        total = as_signed(a, 8 * size) - as_signed(b, 8 * size)
-        return int(not -(1 << (bits - 1)) <= total < (1 << (bits - 1)))
-    if name == "INT_LEFT":
-        return (a << b) & mask if b < bits else 0
-    if name == "INT_RIGHT":
-        return a >> b if b < bits else 0
-    if name == "INT_SRIGHT":
-        return (as_signed(a, 8 * size) >> min(b, bits - 1)) & mask
-    if name in ("BOOL_XOR", "BOOL_AND", "BOOL_OR"):
-        return {"BOOL_XOR": a ^ b, "BOOL_AND": a & b, "BOOL_OR": a | b}[name] & 1
-    if name in ("INT_DIV", "INT_REM"):
-        if b == 0:
-            return None
-        return a // b if name == "INT_DIV" else a % b
-    if name in ("INT_SDIV", "INT_SREM"):
-        if b == 0:
-            return None
-        x, y = as_signed(a, 8 * size), as_signed(b, 8 * size)
-        quotient = abs(x) // abs(y) * (1 if (x < 0) == (y < 0) else -1)
-        return (quotient if name == "INT_SDIV" else x - quotient * y) & mask
-    return None
-
-
 _NAMES = {number: name for name, number in _OP.items()}
-_BINARY_CODES = frozenset(
-    _OP[name]
-    for name in (
-        "INT_ADD", "INT_SUB", "INT_XOR", "INT_AND", "INT_OR", "INT_MULT", "INT_EQUAL",
-        "INT_NOTEQUAL", "INT_LESS", "INT_LESSEQUAL", "INT_SLESS", "INT_SLESSEQUAL", "INT_CARRY",
-        "INT_SCARRY", "INT_SBORROW", "INT_LEFT", "INT_RIGHT", "INT_SRIGHT", "BOOL_XOR",
-        "BOOL_AND", "BOOL_OR", "INT_DIV", "INT_REM", "INT_SDIV", "INT_SREM",
-    )
-)  # fmt: skip
 _FLOAT_CODES = frozenset(_OP[name] for name in floating.NAMES)
 _SAME_IS_ZERO = frozenset({_OP["INT_XOR"], _OP["INT_SUB"]})
-_COPY, _ZEXT, _SEXT = _OP["COPY"], _OP["INT_ZEXT"], _OP["INT_SEXT"]
-_NEG, _NOT, _BOOL_NOT = _OP["INT_2COMP"], _OP["INT_NEGATE"], _OP["BOOL_NEGATE"]
-_PIECE, _SUBPIECE = _OP["PIECE"], _OP["SUBPIECE"]
-_POPCOUNT, _LZCOUNT = _OP["POPCOUNT"], _OP["LZCOUNT"]
 _AND, _MULT, _OR = _OP["INT_AND"], _OP["INT_MULT"], _OP["INT_OR"]
+_BOOL_NOT = _OP["BOOL_NEGATE"]
 
 Hook = Callable[["VM", int], bool | None]
-
-
-def evaluate(code: int, values: Sequence[int], sizes: Sequence[int], out_size: int) -> Value:
-    """Work out one computation on known inputs, or None when it is not modelled.
-
-    `sizes` are the widths of the inputs in bytes. The result is cut to `out_size`.
-    """
-    mask = (1 << (8 * out_size)) - 1
-    a = values[0]
-    if code in _BINARY_CODES:
-        return _binary(code, a, values[1], sizes[0], out_size)
-    if code in (_COPY, _ZEXT):
-        return a & mask
-    if code == _SEXT:
-        return as_signed(a, 8 * sizes[0]) & mask
-    if code == _NEG:
-        return -a & mask
-    if code == _NOT:
-        return ~a & mask
-    if code == _BOOL_NOT:
-        return (a ^ 1) & 1
-    if code == _POPCOUNT:
-        return a.bit_count() & mask
-    if code == _LZCOUNT:
-        return (8 * sizes[0] - a.bit_length()) & mask
-    if code == _SUBPIECE:
-        return (a >> (8 * values[1])) & mask
-    if code == _PIECE:
-        return ((a << (8 * sizes[1])) | values[1]) & mask
-    return None
 
 
 class VM:
@@ -364,47 +265,23 @@ class VM:
                 out, floating.operate(_NAMES[code], known, sizes, out.size) if done else None
             )
             return
-        if code in _BINARY_CODES:
-            if code in _SAME_IS_ZERO and inputs[0] == inputs[1]:
-                # `xor eax, eax` clears a register whatever it held.
-                self.assign(out, 0)
-                return
-            a, b = self.value(inputs[0]), self.value(inputs[1])
-            if a is None or b is None:
-                known = b if a is None else a
-                absorbs_zero = code in (_AND, _MULT) and known == 0
-                absorbs_ones = code == _OR and known == (1 << (8 * out.size)) - 1
-                self.assign(out, known if absorbs_zero or absorbs_ones else None)
-                return
-            self.assign(out, _binary(code, a, b, inputs[0].size, out.size))
+        if code in _SAME_IS_ZERO and inputs[0] == inputs[1]:
+            # `xor eax, eax` clears a register whatever it held.
+            self.assign(out, 0)
             return
-        a = self.value(inputs[0])
-        if a is None:
-            self.assign(out, None)
+        values = [self.value(varnode) for varnode in inputs]
+        known = [value for value in values if value is not None]
+        if code == _BOOL_NOT and known:
+            # The lowest bit is turned, and the others are left as they are.
+            self.assign(out, known[0] ^ 1)
             return
-        size = inputs[0].size
-        if code in (_COPY, _ZEXT):
-            self.assign(out, a)
-        elif code == _SEXT:
-            self.assign(out, as_signed(a, 8 * size))
-        elif code == _NEG:
-            self.assign(out, -a)
-        elif code == _NOT:
-            self.assign(out, ~a)
-        elif code == _BOOL_NOT:
-            self.assign(out, a ^ 1)
-        elif code == _POPCOUNT:
-            self.assign(out, a.bit_count())
-        elif code == _LZCOUNT:
-            self.assign(out, 8 * size - a.bit_length())
-        elif code == _SUBPIECE:
-            self.assign(out, a >> (8 * inputs[1].offset))
-        elif code == _PIECE:
-            low = self.value(inputs[1])
-            self.assign(out, None if low is None else (a << (8 * inputs[1].size)) | low)
-        else:
-            # The rarer operations are not modelled.
-            self.assign(out, None)
+        if len(known) == len(values):
+            sizes = [varnode.size for varnode in inputs]
+            self.assign(out, evaluate(code, known, sizes, out.size))
+            return
+        zero, ones = 0, (1 << (8 * out.size)) - 1
+        absorbs = (code in (_AND, _MULT) and zero in known) or (code == _OR and ones in known)
+        self.assign(out, known[0] if absorbs else None)
 
     def fetch(self, address: int) -> tuple[int, list[RawPcodeOp]]:
         """The length and p-code of the instruction at `address`, from the file's bytes."""

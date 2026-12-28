@@ -23,7 +23,6 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.core import native
 from ouroboros.core.interfaces import HeldPass, StartingPass
 from ouroboros.core.registry import registry
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.pcode import double_prec, heritage, known_bits, mba, rebuild, rules
 from ouroboros.passes.pcode import simplify as simplify_module
@@ -223,7 +222,7 @@ def test_the_twin_answers_of_a_function_it_holds_what_it_answers_of_one_written_
                 theirs = laid_out(analysis, entry, held)
                 before = shape_of(theirs)
                 fits = rules.any_fits(body_of(theirs), groups)
-                assert held.fits(told, evaluate) is fits, where
+                assert held.fits(told) is fits, where
                 met["a rule fits" if fits else "no rule fits"] += 1
                 # The door a function written out is simplified through, which the
                 # tests of that twin hold to the Python.
@@ -231,7 +230,7 @@ def test_the_twin_answers_of_a_function_it_holds_what_it_answers_of_one_written_
                 described = compiled.simplify_counts()[0]
                 wanted = simplify_module._run(body_of(theirs), groups, step)
                 assert compiled.simplify_counts()[0] == described + 1, where
-                answered, left = held.simplified(told, look, evaluate)
+                answered, left = held.simplified(told, look)
                 assert answered == wanted, where
                 after = shape_of(theirs)
                 assert shape_of(laid_out(analysis, entry, left)) == after, where
@@ -313,7 +312,7 @@ class Answers:
         self.answer = answer
         self.asked = 0
 
-    def simplified(self, told: Any, look: bool, evaluate: Any) -> tuple[int, Answers]:
+    def simplified(self, told: Any, look: bool) -> tuple[int, Answers]:
         self.asked += 1
         return self.answer, self
 

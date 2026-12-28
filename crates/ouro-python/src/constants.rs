@@ -7,11 +7,10 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use num_bigint::BigUint;
 use ouro_ir::Seen;
 use pyo3::prelude::*;
 
-use crate::host::{Asked, to_python};
+use crate::numbers::Whole;
 
 /// What [`constants`] gives back.
 #[derive(IntoPyObject)]
@@ -20,39 +19,30 @@ pub enum Answer {
     /// anything on a way that can be taken; and each value's number, or none
     /// where it is not one number. Blocks and values are in the order
     /// `flat.write` wrote them.
-    Found(Vec<bool>, Vec<bool>, Vec<Option<BigUint>>),
+    Found(Vec<bool>, Vec<bool>, Vec<Option<Whole>>),
     /// Why the function is left to the Python's solver, in words.
     Left(String),
 }
 
 /// Find what `run` of `ouroboros.passes.pcode.dataflow` finds in a function as
-/// `flat.write` wrote it. `evaluate` is `ouroboros.emulation.vm.evaluate`.
-/// Nothing is changed.
+/// `flat.write` wrote it. Nothing is changed.
 #[pyfunction]
 #[expect(
     clippy::needless_pass_by_value,
     reason = "a Python list is read into a vector of its own"
 )]
-pub fn constants(written: Vec<i64>, evaluate: &Bound<'_, PyAny>) -> PyResult<Answer> {
-    // The analysis never asks what an operation carries.
-    let mut asked = Asked::new(evaluate, None);
+pub fn constants(written: Vec<i64>) -> Answer {
     // A panic in the twin leaves the function to the Python, like any stop.
-    let run = catch_unwind(AssertUnwindSafe(|| {
-        ouro_ir::constants(&written, &mut asked)
-    }));
-    if let Some(interrupt) = asked.interrupt {
-        return Err(interrupt);
-    }
-    Ok(match run {
+    match catch_unwind(AssertUnwindSafe(|| ouro_ir::constants(&written))) {
         Ok(Ok(found)) => {
             let given = found.seen.iter().map(|seen| *seen != Seen::Nothing);
             let numbers = found.seen.iter().map(|seen| match seen {
-                Seen::One(number) => Some(to_python(number)),
+                Seen::One(number) => Some(Whole(*number)),
                 Seen::Nothing | Seen::Many => None,
             });
             Answer::Found(found.runs, given.collect(), numbers.collect())
         }
         Ok(Err(stop)) => Answer::Left(stop.to_string()),
         Err(_) => Answer::Left("the compiled constant propagation failed".to_owned()),
-    })
+    }
 }

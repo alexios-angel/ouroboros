@@ -1,22 +1,23 @@
-//! The whole numbers this crate computes with: a constant's number, and what
-//! a computation of constants comes to.
-//!
-//! The Python's whole numbers have no widest. A number here has 512 bits,
-//! which is as wide as the widest register there is, and whatever would need
-//! more is left to the Python.
+//! Whole numbers wider than a machine's words.
 
-/// A whole number from zero up, of 512 bits.
+use ruint::Uint;
+
+/// A whole number from zero up, of 512 bits: as wide as the widest register
+/// there is.
 pub type Number = ruint::aliases::U512;
 
-/// How many bits a [`Number`] has: `WIDEST` of `passes/pcode/flat.py`.
-pub(crate) const WIDEST: u32 = Number::BITS as u32;
+/// How many bits a [`Number`] has.
+pub const WIDEST: u32 = Number::BITS as u32;
 
-pub(crate) const ZERO: Number = Number::ZERO;
-pub(crate) const ONE: Number = Number::ONE;
+/// Nothing.
+pub const ZERO: Number = Number::ZERO;
+/// One.
+pub const ONE: Number = Number::ONE;
 
-/// All ones, `size` bytes wide: `_mask` of `passes/pcode/simplify.py`. None when
-/// that is more than a number holds, and so more than any constant there is.
-pub(crate) fn mask(size: u32) -> Option<Number> {
+/// All ones, `size` bytes wide. None when that is more than a number holds,
+/// and so more than any constant there is.
+#[must_use]
+pub fn mask(size: u32) -> Option<Number> {
     size.checked_mul(8)
         .filter(|bits| *bits <= WIDEST)
         .map(low_ones)
@@ -24,7 +25,8 @@ pub(crate) fn mask(size: u32) -> Option<Number> {
 
 /// A whole number that may be below zero, as the bits it has once it is cut
 /// to a width.
-pub(crate) fn as_bits(number: i64) -> Number {
+#[must_use]
+pub fn as_bits(number: i64) -> Number {
     let size = Number::from(number.unsigned_abs());
     if number.is_negative() {
         size.wrapping_neg()
@@ -33,21 +35,22 @@ pub(crate) fn as_bits(number: i64) -> Number {
     }
 }
 
-/// `(1 << bits) - 1`: the lowest `bits` bits, set. Every bit, when a number
-/// has no more than that.
-pub(crate) fn low_ones(bits: u32) -> Number {
-    if bits >= WIDEST {
-        Number::MAX
-    } else {
-        !(Number::MAX << bits as usize)
-    }
+/// The lowest `bits` bits, set. Every bit, when a number has no more than
+/// that.
+#[must_use]
+pub fn low_ones<const BITS: usize, const LIMBS: usize>(bits: u32) -> Uint<BITS, LIMBS> {
+    // A shift by all the bits there are, or more, leaves nothing.
+    !(Uint::MAX << bits as usize)
 }
 
 /// A number as a count, when it is below `limit`: a shift, or a place in a
-/// list. The Python's numbers have no widest, so one that is `limit` or more
-/// is told apart here and never cut short.
-pub(crate) fn below(number: Number, limit: u32) -> Option<u32> {
-    (number < Number::from(limit)).then(|| number.as_limbs()[0] as u32)
+/// list. One that is `limit` or more is told apart here and never cut short.
+#[must_use]
+pub fn below<const BITS: usize, const LIMBS: usize>(
+    number: Uint<BITS, LIMBS>,
+    limit: u32,
+) -> Option<u32> {
+    (number < Uint::from(limit)).then(|| number.as_limbs()[0] as u32)
 }
 
 #[cfg(test)]
@@ -83,5 +86,12 @@ mod tests {
         // One whose lowest word alone would pass for a small count.
         assert_eq!(below((ONE << 64) | Number::from(3_u32), 512), None);
         assert_eq!(below(ZERO, 0), None);
+    }
+
+    #[test]
+    fn a_number_below_zero_is_its_bits() {
+        assert_eq!(as_bits(5), Number::from(5));
+        assert_eq!(as_bits(-1), Number::MAX);
+        assert_eq!(as_bits(i64::MIN) & low_ones(64), ONE << 63);
     }
 }

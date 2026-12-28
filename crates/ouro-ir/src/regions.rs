@@ -171,22 +171,12 @@ fn one_value(fed: &[(ValueId, Vec<ValueId>)]) -> FxHashMap<ValueId, ValueId> {
 mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
-    use ouro_core::Opcode::{self, IntAdd};
+    use ouro_core::Opcode::IntAdd;
 
     /// A host nobody should have to ask in these tests.
     struct Unasked;
 
     impl Host for Unasked {
-        fn evaluate(
-            &mut self,
-            _: Opcode,
-            _: &[crate::Number],
-            _: &[u32],
-            _: u32,
-        ) -> Result<Option<crate::Number>, Stop> {
-            Err(Stop::NotRepeated("no computation is folded in this test"))
-        }
-
         fn extras(&mut self, _: u32) -> Result<u32, Stop> {
             Ok(0)
         }

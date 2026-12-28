@@ -22,7 +22,6 @@
 //! | `reals`        | when `reals.py` and `lanes.py` have something to do |
 //! | `frame`        | `frame.py`: the stack frame                         |
 //! | `heritage`     | `Heritage.apply` of `heritage.py`: those, in order  |
-//! | `number`       | the Python's whole numbers, in 512 bits             |
 //! | `worklist`     | `xdsl/utils/worklist.py`                            |
 //! | `rewrite`      | how a rule is applied (`rules.py`, xDSL's rewriter) |
 //! | `rules`        | the rules of the group `simplify` (`simplify.py`)   |
@@ -64,11 +63,10 @@
 //! [`Stop`], and the Python runs on the function it still has. So the crate
 //! is free to be simple, and is still exact.
 //!
-//! Two things the twin asks of the Python while it works, through a [`Host`]:
-//! what a computation of constants comes to, and whether two operations it
-//! knows nothing more of carry the same attributes. Lifting asks a
-//! [`Program`] what the program holds, and `heritage` asks [`Calls`] where
-//! each call goes.
+//! One thing the twin asks of the Python while it works, through a [`Host`]:
+//! whether two operations it knows nothing more of carry the same
+//! attributes. Lifting asks a [`Program`] what the program holds, and
+//! `heritage` asks [`Calls`] where each call goes.
 
 #![forbid(unsafe_code)]
 
@@ -97,7 +95,6 @@ mod make;
 mod mba;
 mod merge_blocks;
 mod nested;
-mod number;
 mod pairs;
 mod place;
 mod prototype;
@@ -122,7 +119,7 @@ pub use constants::Seen;
 pub use folds::FOLDS;
 pub use heritage::{Done, Upto};
 pub use lift::{Callee, Machine, Program, Userop};
-pub use number::Number;
+pub use ouro_core::Number;
 pub use pairs::{Gives, Second};
 pub use place::Place;
 pub use prototype::Signature;
@@ -143,21 +140,6 @@ pub enum Stop {
 
 /// What the twin asks of the Python while it works.
 pub trait Host {
-    /// What the computation `opcode` makes of constant inputs: `evaluate` of
-    /// `emulation/vm.py`. `sizes` are the widths of the inputs in bytes and
-    /// `size` that of the result. `None` when it is not worked out there.
-    ///
-    /// # Errors
-    ///
-    /// When the Python fails, or answers with what is no [`Number`].
-    fn evaluate(
-        &mut self,
-        opcode: Opcode,
-        values: &[Number],
-        sizes: &[u32],
-        size: u32,
-    ) -> Result<Option<Number>, Stop>;
-
     /// A number that two operations of the Python's own tree share exactly
     /// when what they carry is equal, but for what this crate holds itself:
     /// a constant's number and what a branch hands on. Zero means an
@@ -279,7 +261,7 @@ pub fn run(
     let answered = match step {
         Step::Simplify => simplified(&mut function, &mut apply, false, host)?,
         Step::SimplifyAndLook => simplified(&mut function, &mut apply, true, host)?,
-        Step::Rules => i64::from(rewrite::run_rules(&mut function, host, &mut apply)?),
+        Step::Rules => i64::from(rewrite::run_rules(&mut function, &mut apply)?),
         Step::NarrowArguments => i64::from(cleanups::narrow_arguments(&mut function)?),
         Step::MergeRepeats => i64::from(cleanups::merge_repeats(&mut function)?),
         Step::DropUnusedLoads => i64::from(cleanups::drop_unused_loads(&mut function)?),
@@ -302,7 +284,7 @@ fn simplified(
 ) -> Result<i64, Stop> {
     let rested = i64::from(simplify::simplify(function, host, apply)?);
     Ok(if look {
-        rested | folds::nothing_for(function, host)
+        rested | folds::nothing_for(function)
     } else {
         rested
     })
@@ -335,9 +317,9 @@ pub fn simplify_whole(
 /// # Errors
 ///
 /// A [`Stop`], when this crate cannot say what the Python would find.
-pub fn fits(written: &[i64], groups: &[Group], host: &mut dyn Host) -> Result<bool, Stop> {
+pub fn fits(written: &[i64], groups: &[Group]) -> Result<bool, Stop> {
     let mut function = wire::read(written)?;
-    rewrite::any_fits(&mut function, host, groups)
+    rewrite::any_fits(&mut function, groups)
 }
 
 /// What [`constants`] found of a written function.
@@ -357,9 +339,9 @@ pub struct Found {
 /// # Errors
 ///
 /// A [`Stop`], when this crate cannot say what the Python would find.
-pub fn constants(written: &[i64], host: &mut dyn Host) -> Result<Found, Stop> {
+pub fn constants(written: &[i64]) -> Result<Found, Stop> {
     let function = wire::read(written)?;
-    let found = constants::Constants::of(&function, host)?;
+    let found = constants::Constants::of(&function)?;
     Ok(Found {
         runs: found.runs,
         seen: found.seen,

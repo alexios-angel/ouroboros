@@ -30,8 +30,8 @@ use crate::attribute::Name;
 use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, ValueId};
 use crate::kinds::{NO_PCODE, Pcode};
 use crate::make::{compute, constant_of, int_type, read_of, write_of};
-use crate::number::Number;
 use crate::place::Place;
+use ouro_core::number::Number;
 
 /// What lifting is told of the language and of the program's settings.
 #[derive(Clone, Debug)]

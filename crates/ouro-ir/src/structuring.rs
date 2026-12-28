@@ -81,9 +81,9 @@ mod tests {
     use crate::function::testing::Build;
     use crate::kinds::Described;
     use crate::nested::testing::structured;
-    use crate::number::ZERO;
     use crate::testing::Arithmetic;
     use crate::wire::{FLAT, NESTED};
+    use ouro_core::number::ZERO;
 
     fn taken(mut function: Function, until: Until) -> Result<Vec<i64>, Stop> {
         apply(&mut function, until, &mut Arithmetic, &mut |_| Ok(1))

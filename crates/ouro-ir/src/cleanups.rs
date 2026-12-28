@@ -8,8 +8,8 @@ use crate::Stop;
 use crate::dominance::DominatorTree;
 use crate::function::{BlockId, Function, OpId, Operands, TypeId, Use, ValueId};
 use crate::kinds::{Kind, Pcode, is_commutative};
-use crate::number::ZERO;
 use ouro_core::Opcode::SubPiece;
+use ouro_core::number::ZERO;
 
 /// `narrow_arguments`: make a block's argument as narrow as the widest part
 /// of it anyone reads. True if one was narrowed.

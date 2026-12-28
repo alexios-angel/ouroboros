@@ -38,7 +38,6 @@ from ouroboros.analysis.session import WINDOW, Analysis
 from ouroboros.core import native
 from ouroboros.core.registry import register_pass, registry
 from ouroboros.dialects import high
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
@@ -332,7 +331,7 @@ def _by_twin(region: Region, context: FunctionContext) -> bool:
     except flat.NotWritten:
         return False
     calls = questions_of(analysis, context.entry)
-    answer = twin.heritage(written.numbers, told, calls, context.entry, EVERY_STEP, evaluate)
+    answer = twin.heritage(written.numbers, told, calls, context.entry, EVERY_STEP)
     # A reason in words says the twin left the function to the Python.
     if isinstance(answer, str):
         return False
@@ -397,7 +396,7 @@ def lift_by_twin(
     )
     calls = questions_of(analysis, entry)
     facts = Facts(analysis)
-    answer = twin.lift(decoding, told, facts, calls, entry, blocks, upto, evaluate, hold)
+    answer = twin.lift(decoding, told, facts, calls, entry, blocks, upto, hold)
     # A reason in words says the twin left the function to the Python.
     return None if isinstance(answer, str) else answer
 

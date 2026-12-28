@@ -7,9 +7,9 @@ use super::{read, write};
 use crate::attribute::{Attr, Attributes, Name};
 use crate::function::{BlockId, Function, NewOp, OpId, RegionId, TypeId, ValueId};
 use crate::kinds::{Cf, Does, Kind, Open, Pcode, Scf};
-use crate::number::{Number, low_ones};
 use crate::place::Place;
 use crate::testing::spaces;
+use ouro_core::number::{Number, low_ones};
 
 /// A function with every form there is, as `mlir-opt` 23 prints it, but for
 /// the comments after the labels.

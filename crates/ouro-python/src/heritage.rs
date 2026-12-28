@@ -262,11 +262,10 @@ pub fn heritage(
     calls: &Bound<'_, PyAny>,
     entry: u64,
     upto: u32,
-    evaluate: &Bound<'_, PyAny>,
 ) -> PyResult<Answer> {
     let upto = Upto::from_number(upto).ok_or_else(|| PyValueError::new_err("no such step"))?;
     let conventions = Conventions::from(facts);
-    let mut asked = Asked::new(evaluate, None);
+    let mut asked = Asked::new(None);
     let mut callees = Callees::new(calls);
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| {

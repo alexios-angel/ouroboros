@@ -38,9 +38,9 @@ from xdsl.dialects.builtin import IntegerType
 from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
+from ouroboros._ouro import evaluate
 from ouroboros.core import native
 from ouroboros.dialects.pcode import BoolOp, Compute, ConstOp, opcode_of, size_of
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
 from ouroboros.passes.pcode import flat
 
@@ -319,7 +319,7 @@ def _found_by_twin(region: Region) -> Found | None:
         written = flat.write(region)
     except flat.NotWritten:
         return None
-    answer = twin.constants(written.numbers, evaluate)
+    answer = twin.constants(written.numbers)
     if isinstance(answer, str):
         # A reason in words says the twin left the function to the solver.
         return None

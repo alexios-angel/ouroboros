@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
-use crate::number::Number;
 use crate::place::Place;
+use ouro_core::number::Number;
 
 /// A name, shared by everything that has it.
 pub type Name = Arc<str>;

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterator
-from itertools import pairwise, product
+from itertools import pairwise
 from pathlib import Path
 from random import Random
 from types import SimpleNamespace
@@ -27,7 +27,6 @@ from ouroboros.analysis.dataflow import engine
 from ouroboros.analysis.dataflow.graph import Graph, Node, Point, function_graph
 from ouroboros.analysis.vsa import EXACT, Known, State, ValueSet, ValueSets, jump_targets
 from ouroboros.core import native
-from ouroboros.emulation.vm import evaluate
 from ouroboros.sleigh.types import CONST_SPACE, OPCODE_NUMBERS, OPCODES, RawPcodeOp, Varnode
 
 # How the twin starts the reason it leaves a function to the Python for.
@@ -42,9 +41,8 @@ NO_ROOM = (TOO_WIDE, NOT_HELD, FAR, TOO_MANY_OFFSETS)
 # it wherever it stands; the Python fails on it where a solve gets to it, or not at all.
 NO_BYTES = "a place of no bytes"
 TOO_MANY = "a computation of more than two inputs"
-NOT_FITTING = "a number wider than the place it is read from"
 NAMELESS = "an operation of a number that names none"
-NO_INSTRUCTION = (NO_BYTES, TOO_MANY, NOT_FITTING, NAMELESS)
+NO_INSTRUCTION = (NO_BYTES, TOO_MANY, NAMELESS)
 # What else the twin says it leaves a function to the Python for.
 NO_NODE = "an entry or a successor that is no node"
 TOO_FEW = "an operation with fewer inputs than it reads"
@@ -738,6 +736,7 @@ TAKEN = [
     # A place the language has no space for is written without a look at the space.
     lone(op("COPY", Varnode(BIG + 1, 0x0, 8), const(1))),
     lone(op("COPY", A, Varnode(CONST_SPACE, 0x1FF, 1))),
+    lone(op("INT_SLESS", FLAG, Varnode(CONST_SPACE, 0x1FF, 1), const(1, 1))),
     lone(op("COPY", A, VAST)),
     # A test as deep as the twin follows one.
     branching(*negated(99), op("CBRANCH", None, memory(CODE + 4), FLAGS[1])),
@@ -758,7 +757,7 @@ FAILS = [
     (IndexError, TOO_FEW, lone(op("COPY", A))),
     (IndexError, TOO_FEW, lone(op("INT_ADD", A, const(1)))),
     (IndexError, TOO_FEW, lone(op("INT_ADD", A, B))),
-    (IndexError, TOO_FEW, lone(op("INT_EQUAL", FLAG, const(1)))),
+    (ValueError, NOT_TWO, lone(op("INT_EQUAL", FLAG, const(1)))),
     (IndexError, TOO_FEW, lone(op("LOAD", A, const(RAM)))),
     (IndexError, TOO_FEW, lone(op("STORE", None, const(RAM), A))),
     (IndexError, TOO_FEW, lone(op("CALL", None))),
@@ -801,7 +800,6 @@ LEAVES = [
     (TOO_DEEP, lone(*negated(100), *JUMP)),
     (NO_BYTES, lone(op("COPY", A, Varnode(REGISTER, 0x0, 0)), *JUMP)),
     (TOO_MANY, lone(op("INT_ADD", A, const(1), const(1), const(2)), *JUMP)),
-    (NOT_FITTING, lone(op("INT_SLESS", FLAG, Varnode(CONST_SPACE, 0x1FF, 1), const(1, 1)), *JUMP)),
     (UNREAD, lone(op("COPY", A, Varnode(REGISTER, -8, 8)), *JUMP)),
     (UNREAD, lone(op("COPY", A, Varnode(REGISTER, 1 << 64, 8)), *JUMP)),
     # Two ways meet with 1,025 offsets from the stack pointer between them.
@@ -882,51 +880,3 @@ def test_the_twin_numbers_the_operations_as_the_python_does() -> None:
     assert dict(twin().OPCODES) == OPCODE_NUMBERS and len(OPCODE_NUMBERS) > 70
     # Every number up to the last names an operation, but one.
     assert set(OPCODES) == set(range(75)) - {45}
-
-
-def test_one_computation_comes_to_what_the_python_works_out() -> None:
-    compute, seen = twin().value_sets_evaluate, Counter[str]()
-
-    def same(code: int, values: list[int], sizes: list[int], out: int) -> None:
-        got = compute(code, values, sizes, out)
-        asking = (OPCODES.get(code, code), values, sizes, out)
-        try:
-            expected = evaluate(code, values, sizes, out)
-        except (IndexError, ValueError):
-            # An input that is not there, or a number of no bytes read with its sign.
-            assert isinstance(got, str), asking
-            seen["the Python fails"] += 1
-            return
-        if not isinstance(got, str):
-            assert got == expected, asking
-            seen["unknown" if expected is None else "known"] += 1
-            return
-        if code not in OPCODES:
-            assert (got, expected) == (LEFT + NAMELESS, None), asking
-            seen[NAMELESS] += 1
-            return
-        # The twin says what it does not work out, and only where that is so.
-        why, size = got.removeprefix(LEFT), sizes[0]
-        seen[why] += 1
-        assert (
-            (why == NOT_FITTING and any(value >> (8 * size) for value in values))
-            or (why == "a computation on a number of no bytes" and size == 0)
-            or (why == TOO_WIDE and max(size, out) > 16)
-        ), asking
-
-    # Every p-code number and a few past the last.
-    for code, size in product(range(max(OPCODES) + 4), (0, 1, 2, 4, 8, 15, 16)):
-        full = (1 << 8 * size) - 1
-        # The ends of what the bytes hold, around the sign bit, and what does not fit them.
-        edges = {0, 1, 2, 9, full >> 1, (full >> 1) + 1, full - 1, full, full + 2}
-        edges = sorted(edge for edge in edges if 0 <= edge < 1 << 128)
-        for out, first, second in product(sorted({0, 1, size, 16}), edges, edges):
-            same(code, [first, second], [size, size], out)
-        # An input or a size that is not there, a low half of another size, a wider result.
-        for values, sizes in (([], []), ([9], []), ([9], [size]), ([9, 2], [size]), ([9, 2], [])):
-            same(code, values, sizes, size)
-        same(code, [9, 2], [size, 1], 16)
-        same(code, [9, 2], [size, size], 17)
-    assert seen["known"] > 40_000 and seen["unknown"] > 40_000, seen
-    kinds = ("the Python fails", NOT_FITTING, TOO_WIDE, "a computation on a number of no bytes")
-    assert all(seen[kind] for kind in (*kinds, NAMELESS)), seen

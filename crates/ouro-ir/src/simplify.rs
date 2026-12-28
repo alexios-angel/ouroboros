@@ -22,7 +22,7 @@ pub(crate) fn simplify(
     apply: &mut Apply,
 ) -> Result<bool, Stop> {
     for _ in 0..ROUNDS {
-        let mut changed = run_rules(function, host, apply)?;
+        let mut changed = run_rules(function, apply)?;
         changed |= narrow_arguments(function)?;
         changed |= merge_repeats(function)?;
         changed |= drop_unused_loads(function)?;

@@ -30,8 +30,8 @@ pub(crate) use read::read;
 use crate::attribute::{Attr, Attributes, Name};
 use crate::function::{BlockId, Function, INDEX, OpId, RegionId, TypeId, ValueId};
 use crate::kinds::{Does, Kind};
-use crate::number::{Number, low_ones};
 use crate::place::Place;
+use ouro_core::number::{Number, low_ones};
 
 /// The name of the space that the slots of the stack frame are in.
 const STACK: &str = "stack";

@@ -59,13 +59,12 @@ pub enum Answer {
 pub fn simplify(
     written: Vec<i64>,
     step: u32,
-    evaluate: &Bound<'_, PyAny>,
     extras: &Bound<'_, PyAny>,
     groups: Vec<Told>,
 ) -> PyResult<Answer> {
     let step = Step::from_number(step).ok_or_else(|| PyValueError::new_err("no such step"))?;
     let groups = groups_of(groups)?;
-    let mut asked = Asked::new(evaluate, Some(extras));
+    let mut asked = Asked::new(Some(extras));
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| {
         ouro_ir::run(&written, step, &groups, &mut asked)

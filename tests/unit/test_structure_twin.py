@@ -32,7 +32,6 @@ from xdsl.ir import Block, Operation, Region
 from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import BoolOp, BranchIndOp, ConstOp, StoreOp, compute, int_type
-from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.graph import loop_guards
 from ouroboros.passes.graph.cfg_to_scf import NotStructurable, _switch, lift
@@ -71,7 +70,7 @@ def asked(module: ModuleOp, until: int) -> tuple[flat.Written, list[int] | str]:
     """What the twin answers for a function taken as far as `until`, and the function written."""
     written = flat.write(body_of(module))
     answer = twin().structure(
-        written.numbers, until, evaluate, flat.extras_of(written), flat.exits_of(written)
+        written.numbers, until, flat.extras_of(written), flat.exits_of(written)
     )
     return written, answer
 
@@ -569,7 +568,7 @@ def test_a_function_that_cannot_be_written_is_left_to_the_python() -> None:
 def answered_with(exits: Callable[[int], Any], until: int = structuring.LIFTED) -> Any:
     """What the twin answers for a branch whose arms each leave, asked of each as `exits` says."""
     written = flat.write(body_of(laid_out(ways=dict(a="bc", b="", c=""))))
-    return twin().structure(written.numbers, until, evaluate, flat.extras_of(written), exits)
+    return twin().structure(written.numbers, until, flat.extras_of(written), exits)
 
 
 def test_the_python_says_which_ways_out_are_of_one_class() -> None:
