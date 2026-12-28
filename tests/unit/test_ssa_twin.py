@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any, NamedTuple, cast
 
 import pytest
+from tests.answers import recorded
 from tests.support import (
     corpus_functions,
     every_form,
@@ -95,6 +96,8 @@ IN_SSA, TRIM, SIGNATURE, FRAME = 6, 7, 9, 12
 # What the twin says of a function it leaves to the Python.
 RAISED = "stopped: the Python raised when it was asked"
 NOT_HELD = "stopped: the Python answered what the twin does not hold"
+
+KEPT = recorded("heritage")
 
 
 def twin() -> Any:
@@ -182,7 +185,15 @@ def found_by(answer: heritage.Answer, told: heritage.Told) -> dict[str, Any]:
     }
 
 
-def step_by_step(analysis: Any, module: ModuleOp, entry: int = 0x1000) -> Stepped:
+def held(name: str, entry: int, stepped: Stepped, shape: Any) -> Stepped:
+    """Hold a function after each step, and as it is made anew, to what is recorded."""
+    KEPT.hold((name, entry, "steps"), (stepped.rested, stepped.written, stepped.heard))
+    text, _, links = shape
+    KEPT.hold((name, entry), (stepped.rested[-1], (text, links), stepped.found))
+    return stepped
+
+
+def step_by_step(analysis: Any, module: ModuleOp, name: str, entry: int = 0x1000) -> Stepped:
     """Take the function at `entry` through `heritage` by the Python, holding the twin
     against every step.
 
@@ -224,7 +235,7 @@ def step_by_step(analysis: Any, module: ModuleOp, entry: int = 0x1000) -> Steppe
     rebuild.build(region, written[-1], told.spaces)
     module.verify()
     assert shape_of(module) == before
-    return Stepped(written, rested, by_python.heard, found)
+    return held(name, entry, Stepped(written, rested, by_python.heard, found), before)
 
 
 # Each step is held against the Python on at least this many functions of the
@@ -310,7 +321,7 @@ def test_each_step_leaves_the_function_the_python_leaves(tmp_path: Path) -> None
     for analysis, entry in corpus_functions(tmp_path, whole_corpus=True):
         module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
         held = {type(op) for op in body_of(module).walk()}
-        stepped = step_by_step(analysis, module, entry)
+        stepped = step_by_step(analysis, module, analysis.program.path.parent.name, entry)
         written = stepped.written
         met["functions"] += 1
         for upto in STEPS:
@@ -952,7 +963,7 @@ BUILT_BY_HAND = [
     ],
 )
 def test_what_few_corpus_functions_do_is_done_alike(build: Any, told: dict[str, Any]) -> None:
-    step_by_step(machine_for(build, **told), build())
+    step_by_step(machine_for(build, **told), build(), f"{build.__name__} {told}")
 
 
 def test_every_form_of_what_is_carried_is_read_and_written_as_the_python_writes_it() -> None:
