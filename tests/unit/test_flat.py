@@ -27,6 +27,8 @@ from tests.support import (
 from xdsl.dialects import cf, func, test
 from xdsl.dialects.builtin import (
     ArrayAttr,
+    DenseArrayBase,
+    DenseIntElementsAttr,
     FileLineColLoc,
     Float32Type,
     IntAttr,
@@ -36,7 +38,9 @@ from xdsl.dialects.builtin import (
     Signedness,
     StringAttr,
     UnitAttr,
+    VectorType,
     i1,
+    i32,
     i64,
 )
 from xdsl.ir import Attribute, Block, Operation, Region
@@ -161,7 +165,7 @@ def test_a_function_is_written_as_the_layout_says() -> None:
     Rewriter.replace_op(returned, test.TestTermOp(operands=returned.operands))
     written = flat.write(region)
     assert written.numbers == [
-        *(6,),  # the version
+        *(7,),  # the version
         *(1, 32),  # one type, 32 bits wide
         *(1, 1, 0),  # one other class: it ends a block and is not dead unread
         *(3,),  # three blocks
@@ -196,6 +200,57 @@ def test_a_function_is_written_as_the_layout_says() -> None:
     assert words_written((1 << 64) - 1, 8) == words_written((1 << 64) - 1, 16) == [-1]
     longest = {bit: len(words_written(1 << bit, 64)) for bit in (0, 63, 64, 127, 128, 192, 511)}
     assert longest == {0: 1, 63: 1, 64: 2, 127: 2, 128: 3, 192: 4, 511: 8}
+
+
+def chosen(cases: dict[int, Block], default: Block) -> tuple[Region, cf.SwitchOp]:
+    """A function that goes by the number it takes, and hands that on where one is taken."""
+    entry = Block(arg_types=[int_type(4)])
+    number = entry.args[0]
+    handed = [[number] * len(block.args) for block in cases.values()]
+    numbers = DenseIntElementsAttr.from_list(  # ty: ignore[no-matching-overload]
+        VectorType(number.type, [len(cases)]), list(cases)
+    )
+    taken = [number] * len(default.args)
+    switch = cf.SwitchOp(number, default, taken, numbers, list(cases.values()), handed)
+    entry.add_op(switch)
+    return Region([entry, *dict.fromkeys([default, *cases.values()])]), switch
+
+
+def test_a_switch_is_written_with_its_cases_and_what_it_hands_each() -> None:
+    takes, alone = Block([leave()], arg_types=[int_type(4)]), Block([leave()])
+    region, switch = chosen({0xFFFFFFFF: alone, 5: takes}, takes)
+    written = flat.write(region)
+    # The numbers of its cases are read with their sign.
+    carried = (1, flat.COUNTS, 3, 1, 0, 1, 2, flat.INTS, 2, -1, 5)
+    assert ops_in(written.numbers)[0] == (flat._NAMED[cf.SwitchOp], 0, carried)
+    assert not written.alike
+    before, said = every_link(region), dict(switch.properties)
+    rebuild.put(region, written, unchanged(written.numbers))
+    assert every_link(region) == before and switch.properties == said
+    switch.verify()
+
+    # One that says other of what it hands on than its blocks take is not written.
+    for name in (flat._CASE_SEGMENTS, flat._SEGMENTS):
+        switch.properties[name] = DenseArrayBase.from_list(i32, [1, 0])
+        assert "hands on other than its blocks take" in refusal(region)
+        switch.properties[name] = said[name]
+    # With no case at all it has no numbers.
+    region, switch = chosen({}, Block([leave()], arg_types=[int_type(4)]))
+    assert flat._CASES not in switch.properties
+    carried = (1, flat.COUNTS, 1, 1, 2, flat.INTS, 0)
+    assert ops_in(flat.write(region).numbers)[0][2] == carried
+
+
+@pytest.mark.parametrize("cases", [(), (0xFFFFFFFF, 5)])
+def test_a_switch_made_from_numbers_is_the_one_xdsl_makes(cases: tuple[int, ...]) -> None:
+    takes, alone = Block([leave()], arg_types=[int_type(4)]), Block([leave()])
+    region, switch = chosen(dict(zip(cases, (alone, takes), strict=False)), takes)
+    made = Region()
+    rebuild.build(made, flat.write(region).numbers, SPACES)
+    ours = made.blocks[0].first_op
+    assert isinstance(ours, cf.SwitchOp) and ours is not switch
+    assert list(ours.properties.items()) == list(switch.properties.items())
+    ours.verify()
 
 
 def test_a_wide_constant_an_answer_makes_is_put_with_every_word() -> None:
@@ -623,7 +678,7 @@ def test_a_decoded_function_is_written_whole_as_the_layout_says() -> None:
     module = ModuleOp([func.FuncOp("f", ((), ()), region)])
     kinds = [flat._NAMED[type(op)] for op in ops]
     numbers = [
-        *(6,),  # the version
+        *(7,),  # the version
         *(1, 64),  # one type, 64 bits wide
         *(0,),  # no class known only by its facts
         *(1,),  # one block
@@ -698,7 +753,7 @@ EVERY_FORM = [
 
 def test_every_form_of_what_is_carried_is_written() -> None:
     numbers = anew(*every_form())
-    assert numbers[:6] == [6, 3, 64, 128, 1, 0]
+    assert numbers[:6] == [7, 3, 64, 128, 1, 0]
     assert carried_in(numbers) == EVERY_FORM
 
 

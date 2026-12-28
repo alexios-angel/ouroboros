@@ -50,9 +50,6 @@ LEFT = "left to the Python: "
 COMPUTED_JUMP = LEFT + "a computed jump is not resolved"
 BRANCH_LEFT = LEFT + "a branch is left among structured control flow"
 REFUSED = LEFT + "not structurable: "
-# A switch that was written is of a class the twin knows no more of, as any operation
-# is that leads to blocks and is no branch of its own. The Python lifts a switch.
-WRITTEN_SWITCH = REFUSED + "non-branch-terminator"
 
 
 def twin() -> Any:
@@ -75,21 +72,18 @@ def by_the_python(module: ModuleOp, until: int = structuring.LIFTED) -> str | No
     """Take a function as far as a stop from the lifting on, as the pass does by the Python.
 
     Gives the twin's reason for leaving the function, where it must: the function holds
-    a computed jump or a switch, the lifting refuses it, or a branch is left in it.
+    a computed jump, the lifting refuses it, or a branch is left in it.
     """
     region = function_of(module).body
     simplify_regions([region])
     structuring.drop_origins(region.walk())
     if any(isinstance(op, BranchIndOp) for op in region.walk()):
         return COMPUTED_JUMP
-    switch = any(isinstance(op, cf.SwitchOp) for op in region.walk())
     try:
         lift(region, Dominance(), UNKNOWN_LOC)
     except NotStructurable as refused:
         # The lifting adds the name of the operation it refused to its reason.
         return REFUSED + str(refused).split(" ")[0]
-    if switch:
-        return WRITTEN_SWITCH
     if any(op.successors for op in region.walk()):
         return BRANCH_LEFT
     if until >= structuring.GUARDED:
@@ -230,10 +224,8 @@ def test_the_pass_by_the_twin_is_the_pass_by_the_python(
         module = registry.get("frontends", analysis.frontend).lift(analysis, entry)
         pipeline.run_passes(module, FunctionContext(analysis, entry))
     assert twin().structure_counts()[2] == faults, "the twin failed and left it to the Python"
-    # The twin does all but the few that hold a switch.
-    assert set(met) == {"done by the twin", WRITTEN_SWITCH}, met
-    done = met["done by the twin"]
-    assert done >= 600 and done > 100 * met[WRITTEN_SWITCH], met
+    assert set(met) == {"done by the twin"}, met
+    assert met["done by the twin"] >= 600, met
     # The corpus has what no shape below has: a loop made anew for a value of its test
     # that its work reads, one that hands on what it takes in another order, and one
     # that hands one value over twice.
@@ -332,9 +324,10 @@ def saying(note: str) -> Callable[[], Operation]:
     return way_out
 
 
-# What the lifting makes for a branch whose arms meet, for a loop, for blocks that are
-# told apart by a number, and for a loop nothing leaves.
+# What the lifting makes for a branch whose arms meet, for a switch whose cases do, for a
+# loop, for blocks that are told apart by a number, and for a loop nothing leaves.
 IF = ("arith.constant", "scf.if", "scf.yield")
+CHOSEN = ("arith.constant", "arith.index_castui", "scf.index_switch", "scf.yield")
 WHILE = (*IF, "arith.trunci", "scf.condition", "scf.while")
 SWITCHED = (*WHILE, "arith.index_castui", "scf.index_switch", "ub.poison")
 ENDLESS = ("arith.constant", "arith.trunci", "func.return", "scf.condition", "scf.while")
@@ -452,7 +445,23 @@ SHAPES: dict[str, tuple[dict[str, Any], tuple[str, ...] | str]] = {
         dict(ways=dict(a="h", h="bx", b="hy", x="", y=""), ends=dict(y=func.ReturnOp)),
         BRANCH_LEFT,
     ),
-    "a switch": (dict(ways=dict(a="bcd", b="e", c="e", d="e", e="")), WRITTEN_SWITCH),
+    "a switch": (dict(ways=dict(a="bcd", b="e", c="e", d="e", e="")), CHOSEN),
+    "a switch that hands on values": (
+        dict(ways=dict(a="bcdc", b="e", c="e", d="e", e=""), takes="bce"),
+        (*CHOSEN, "ub.poison"),
+    ),
+    "a switch whose cases go on to its default": (
+        dict(ways=dict(a="ebcd", b="e", c="b", d="e", e=""), takes="e"),
+        (*CHOSEN, "arith.constant", "ub.poison"),
+    ),
+    "a switch in a loop": (
+        dict(ways=dict(a="h", h="bx", b="cde", c="h", d="h", e="h", x=""), takes="h"),
+        SWITCHED,
+    ),
+    "a switch that leaves the function": (
+        dict(ways=dict(a="bcd", b="", c="", d="")),
+        CHOSEN,
+    ),
 }
 
 

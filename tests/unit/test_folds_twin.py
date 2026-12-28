@@ -42,10 +42,6 @@ BITS = {
     "fold_branches": known_bits.NO_BRANCHES,
     "propagate_constants": known_bits.NO_CONSTANTS,
 }
-# Why the twin leaves a function that holds a `cf.switch` to the solver.
-LEFT_AT_A_SWITCH = (
-    "left to the Python: where an operation of a class nothing more is known of leads"
-)
 # A number that takes more than one 64-bit word.
 WIDE = (1 << 100) + 7
 
@@ -182,8 +178,7 @@ def test_settle_by_what_the_twin_says_is_settle_by_the_folds_themselves(
     for name in BITS:
         assert met[f"{name}: ruled out"] >= 500 and met[f"{name}: found"] >= 3, met
     assert met["constants: as the solver finds them"] >= 600, met
-    # A switch that `recover_switches` made is of a class the twin knows no more of.
-    assert set(left) <= {LEFT_AT_A_SWITCH}, left
+    assert not left, left
 
 
 def function(*blocks: Block) -> ModuleOp:

@@ -1,4 +1,4 @@
-//! One block standing in front of several: `_switch`, `_Multiplexer` and
+//! One block standing in front of several: `_Multiplexer` and
 //! `_single_entry_block` of `passes/graph/cfg_to_scf.py`.
 
 use indexmap::IndexMap;
@@ -6,34 +6,8 @@ use rustc_hash::FxBuildHasher;
 
 use super::{Lifting, add_arguments_from};
 use crate::Stop;
-use crate::function::{BlockId, Edge, Function, NewOp, OpId, TypeId, ValueId};
-use crate::kinds::Cf;
-
-/// One case of a switch: its number, where it leads and what it hands on.
-pub(super) type Case = (i64, BlockId, Vec<ValueId>);
-
-/// `_switch`: every branch the lifting makes is a `cf.switch`, with any
-/// number of cases. It reads the flag, then what the default is handed, then
-/// what each case is; it leads to the default and then to each case.
-pub(super) fn make_switch(
-    function: &mut Function,
-    flag: ValueId,
-    cases: &[Case],
-    default: (BlockId, &[ValueId]),
-) -> OpId {
-    let mut operands = vec![flag];
-    operands.extend_from_slice(default.1);
-    let mut successors = vec![default.0];
-    let mut handed = vec![default.1.len() as u32];
-    for (_, block, values) in cases {
-        operands.extend_from_slice(values);
-        successors.push(*block);
-        handed.push(values.len() as u32);
-    }
-    let cases = cases.iter().map(|(number, ..)| *number).collect();
-    let made = NewOp::reading(Cf::Switch { cases, handed }, &operands);
-    function.create(made.leading_to(&successors))
-}
+use crate::function::{BlockId, Edge, OpId, TypeId, ValueId};
+use crate::make::{Case, switch};
 
 /// One block standing in front of several, taking every edge that led to
 /// them. Its arguments are the arguments of each block it fronts, one after
@@ -153,7 +127,7 @@ impl Lifting<'_> {
         let (_, default, handed) = cases
             .pop()
             .ok_or(Stop::NotRepeated("a multiplexer that leads on nowhere"))?;
-        Ok(make_switch(self.function, flag, &cases, (default, &handed)))
+        Ok(switch(self.function, flag, &cases, (default, &handed)))
     }
 
     /// `_single_entry_block`: one block that every one of `edges` leads to

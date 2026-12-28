@@ -1172,25 +1172,40 @@ impl Function {
     }
 
     /// Where among its operands a branch keeps what it hands each successor,
-    /// as (first, how many): `successor_operands` of
-    /// `passes/graph/simplify_regions.py`. None for anything but the two branches.
-    pub(crate) fn handed(&self, op: OpId) -> Option<SmallVec<[(usize, usize); 2]>> {
+    /// as (first, how many). None for what is no branch of `cf`.
+    pub(crate) fn spans(&self, op: OpId) -> Option<SmallVec<[(usize, usize); 2]>> {
         let held = &self[op];
-        match held.kind {
-            Kind::Cf(Cf::Branch) => Some(SmallVec::from_slice(&[(0, held.operands.len())])),
-            Kind::Cf(Cf::CondBranch { handed }) => {
-                let [then, other] = handed.map(|count| count as usize);
-                Some(SmallVec::from_slice(&[(1, then), (1 + then, other)]))
+        let handed = match &held.kind {
+            Kind::Cf(Cf::Branch) => {
+                return Some(SmallVec::from_slice(&[(0, held.operands.len())]));
             }
-            _ => None,
-        }
+            Kind::Cf(Cf::CondBranch { handed }) => &handed[..],
+            Kind::Cf(Cf::Switch { handed, .. }) => &handed[..],
+            _ => return None,
+        };
+        // The first operand is what the branch goes by.
+        let mut first = 1;
+        let spans = handed.iter().map(|count| {
+            let count = *count as usize;
+            first += count;
+            (first - count, count)
+        });
+        Some(spans.collect())
+    }
+
+    /// The same, where the clean-ups follow what is handed on:
+    /// `successor_operands` of `passes/graph/simplify_regions.py`, which
+    /// knows the branches one way and two ways and takes a switch for an
+    /// operation that reads all its operands itself.
+    pub(crate) fn handed(&self, op: OpId) -> Option<SmallVec<[(usize, usize); 2]>> {
+        self.is_branch(Some(op)).then(|| self.spans(op))?
     }
 
     /// Whether a branch hands each block it leads to as many values as the
     /// block takes. What is no such branch hands on nothing that could be amiss.
     pub(crate) fn hands_what_is_taken(&self, op: OpId) -> bool {
         let held = &self[op];
-        let Some(spans) = self.handed(op) else {
+        let Some(spans) = self.spans(op) else {
             return true;
         };
         let taken = held.successors.iter().map(|block| self[*block].args.len());
@@ -1204,15 +1219,8 @@ impl Function {
         let stop = Stop::NotRepeated("an edge of an operation that is no branch of `cf`");
         let missing = Stop::NotRepeated("an edge its branch does not have");
         let op = self[edge.source].last_op.ok_or(stop.clone())?;
-        let (first, count) = if let Kind::Cf(Cf::Switch { handed, .. }) = &self[op].kind {
-            // After the flag: what the default is handed, then each case.
-            let count = *handed.get(edge.index).ok_or(missing)?;
-            let before: u32 = handed[..edge.index].iter().sum();
-            (1 + before as usize, count as usize)
-        } else {
-            let spans = self.handed(op).ok_or(stop)?;
-            *spans.get(edge.index).ok_or(missing)?
-        };
+        let spans = self.spans(op).ok_or(stop)?;
+        let (first, count) = *spans.get(edge.index).ok_or(missing)?;
         if first + count > self[op].operands.len() {
             return Err(Stop::NotRepeated(
                 "a branch that says it hands more than it reads",
@@ -1295,6 +1303,7 @@ pub(crate) mod testing {
 
     use super::*;
     use crate::kinds::{Does, Foreign, High, Scf, Upstream};
+    use crate::make::{Case, switch};
     use crate::place::Place;
 
     /// An operation of a class the crate knows nothing more of: it ends a
@@ -1392,6 +1401,19 @@ pub(crate) mod testing {
             let handed = [then.1.len() as u32, other.1.len() as u32];
             let made = NewOp::reading(Cf::CondBranch { handed }, &operands);
             self.append(block, made.leading_to(&[then.0, other.0]))
+        }
+
+        /// A switch on `flag`: where it goes by default, then each case.
+        pub(crate) fn switch(
+            &mut self,
+            block: BlockId,
+            flag: ValueId,
+            default: (BlockId, &[ValueId]),
+            cases: &[Case],
+        ) -> OpId {
+            let made = switch(&mut self.function, flag, cases, default);
+            self.function.add_last(block, made);
+            made
         }
 
         /// An operation of the class the crate knows nothing more of.

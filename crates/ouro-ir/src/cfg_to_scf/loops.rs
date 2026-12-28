@@ -6,11 +6,11 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 use smallvec::SmallVec;
 
 use super::components::Components;
-use super::multiplexer::make_switch;
 use super::{Lifting, add_arguments_from, splice};
 use crate::Stop;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, RegionId, Use, ValueId};
 use crate::kinds::{Scf, Upstream};
+use crate::make::switch;
 
 /// The blocks of a cycle, in the order they were found and then added.
 type Cycle = IndexSet<BlockId, FxBuildHasher>;
@@ -204,7 +204,7 @@ impl Lifting<'_> {
         let taken = self.function[header].args.len().min(arguments.len());
         let to_header = arguments[..taken].to_vec();
         let out = (0, leave, Vec::new());
-        let switch = make_switch(self.function, repeats, &[out], (header, &to_header));
+        let switch = switch(self.function, repeats, &[out], (header, &to_header));
         self.function.add_last(latch, switch);
         let latched = Latched {
             latch,

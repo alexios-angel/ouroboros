@@ -20,7 +20,7 @@ use crate::Stop;
 use crate::function::{BlockId, Function, OpId, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
 use ouro_core::evaluate;
-use ouro_core::number::{Number, ONE, ZERO};
+use ouro_core::number::{Number, ONE, ZERO, as_bits, low_ones};
 
 /// What is known of a value: `Constant.value` of `passes/pcode/dataflow.py`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -131,7 +131,7 @@ impl<'a> Constants<'a> {
             let last = function[from]
                 .last_op
                 .ok_or(Stop::NotRepeated("an edge out of an empty block"))?;
-            let Some(spans) = function.handed(last) else {
+            let Some(spans) = function.spans(last) else {
                 // A jump that hands nothing on says nothing of the arguments.
                 return Ok(changed | self.know_no_constant(arguments));
             };
@@ -235,49 +235,53 @@ impl<'a> Constants<'a> {
     /// to run, and the edges to them can be taken. Nothing is said until all
     /// that the operation reads was given something.
     fn leave(&mut self, block: BlockId) -> Result<bool, Stop> {
-        let function = self.function;
-        let Some(last) = function[block].last_op else {
+        let Some(last) = self.function[block].last_op else {
             return Ok(false);
         };
-        let held = &function[last];
-        if held.successors.is_empty()
-            || held
-                .operands
-                .iter()
-                .any(|operand| self.seen[operand.index()] == Seen::Nothing)
-        {
+        let held = &self.function[last];
+        let nothing_yet = |operand: &ValueId| self.seen[operand.index()] == Seen::Nothing;
+        if held.successors.is_empty() || held.operands.iter().any(nothing_yet) {
             return Ok(false);
         }
-        let no_such_way = Stop::NotRepeated("a branch two ways that has not two ways");
-        // `taken_successors`: a branch whose condition is one number goes
-        // one way, by the number's lowest bit.
-        let ways = match held.kind {
-            Kind::Cf(Cf::CondBranch { .. }) => {
-                let condition = held.operands.first().ok_or(no_such_way.clone())?;
-                match self.seen[condition.index()] {
-                    Seen::One(number) => {
-                        let way = usize::from((number & ONE) == ZERO);
-                        held.successors.get(way..=way).ok_or(no_such_way)?
-                    }
-                    Seen::Nothing | Seen::Many => &held.successors[..],
-                }
+        let mut changed = false;
+        for way in self.ways_from(last)? {
+            changed |= !std::mem::replace(&mut self.runs[way.index()], true);
+            changed |= self.taken.insert((block, *way));
+        }
+        Ok(changed)
+    }
+
+    /// `taken_successors`: where an operation can lead. A branch that goes by
+    /// one number has one way: that of the number's lowest bit, or of the
+    /// case that has it.
+    fn ways_from(&self, op: OpId) -> Result<&'a [BlockId], Stop> {
+        let function = self.function;
+        let held = &function[op];
+        let by = held.operands.first();
+        let known = by.and_then(|by| match self.seen[by.index()] {
+            Seen::One(number) => Some((*by, number)),
+            Seen::Nothing | Seen::Many => None,
+        });
+        let way = match (&held.kind, known) {
+            (Kind::Cf(Cf::CondBranch { .. }), Some((_, number))) => {
+                usize::from((number & ONE) == ZERO)
             }
-            Kind::Cf(Cf::Branch)
-            | Kind::Pcode(Pcode::Branch | Pcode::CBranch | Pcode::BranchInd { .. }) => {
-                &held.successors[..]
+            (Kind::Cf(Cf::Switch { cases, .. }), Some((by, number))) => {
+                case_of(cases, number, 8 * function.size_of(by)?)
             }
+            (
+                Kind::Cf(_) | Kind::Pcode(Pcode::Branch | Pcode::CBranch | Pcode::BranchInd { .. }),
+                _,
+            ) => return Ok(&held.successors),
             _ => {
                 return Err(Stop::NotRepeated(
                     "where an operation of a class nothing more is known of leads",
                 ));
             }
         };
-        let mut changed = false;
-        for way in ways {
-            changed |= !std::mem::replace(&mut self.runs[way.index()], true);
-            changed |= self.taken.insert((block, *way));
-        }
-        Ok(changed)
+        held.successors
+            .get(way..=way)
+            .ok_or(Stop::NotRepeated("a branch that has not the way it takes"))
     }
 
     /// Whether `propagate_constants` would write anything: a constant in
@@ -324,6 +328,16 @@ impl<'a> Constants<'a> {
             matches!(held.kind, Kind::Cf(Cf::CondBranch { .. })) && settled && !one_way
         })
     }
+}
+
+/// Which way a switch goes by a number `bits` wide: to the first case of that
+/// number, or to the default, which comes before them all.
+fn case_of(cases: &[i64], number: Number, bits: u32) -> usize {
+    let wide = low_ones(bits);
+    cases
+        .iter()
+        .position(|case| as_bits(*case) & wide == number & wide)
+        .map_or(0, |place| place + 1)
 }
 
 #[cfg(test)]
@@ -386,6 +400,50 @@ mod tests {
         build.op(meet, Pcode::Store, &[x, met], WORD);
         build.other(meet, &[], &[]);
         (build.done(), [left, right], met)
+    }
+
+    /// A switch with a default, a case for -1 and one for 5, which hands their
+    /// blocks 7, 8 and 9. It goes by `number`, or by what nobody knows.
+    fn chosen(number: Option<u64>) -> (Function, [BlockId; 3]) {
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[WORD]);
+        let ways = [(); 3].map(|()| build.block(&[WORD]));
+        let by = match number {
+            Some(number) => build.constant(entry, number, WORD),
+            None => build.argument(entry, 0),
+        };
+        let handed = [7, 8, 9].map(|number| build.constant(entry, number, WORD));
+        let cases = [
+            (-1, ways[1], vec![handed[1]]),
+            (5, ways[2], vec![handed[2]]),
+        ];
+        build.switch(entry, by, (ways[0], &[handed[0]]), &cases);
+        for way in ways {
+            build.other(way, &[], &[]);
+        }
+        (build.done(), ways)
+    }
+
+    /// What the blocks of that switch are known to be handed, where they run.
+    fn reached(number: Option<u64>) -> [Option<Seen>; 3] {
+        let (function, ways) = chosen(number);
+        let found = found(&function);
+        ways.map(|way| {
+            let handed = found.seen[function[way].args[0].index()];
+            assert_eq!(found.runs[way.index()], handed != Seen::Nothing);
+            found.runs[way.index()].then_some(handed)
+        })
+    }
+
+    #[test]
+    fn a_switch_on_a_known_number_goes_one_way() {
+        let [seven, eight, nine] =
+            [7_u32, 8, 9].map(|number| Some(Seen::One(Number::from(number))));
+        assert_eq!(reached(None), [seven, eight, nine]);
+        assert_eq!(reached(Some(5)), [None, None, nine]);
+        // A case is read with its sign, and the number as the bits it has.
+        assert_eq!(reached(Some(0xffff_ffff)), [None, eight, None]);
+        assert_eq!(reached(Some(6)), [seven, None, None]);
     }
 
     #[test]

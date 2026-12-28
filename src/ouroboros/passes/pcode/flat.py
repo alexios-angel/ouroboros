@@ -10,7 +10,7 @@ Both are lists of whole numbers.
 
 What is written:
 
-    6 (the version of this layout)
+    7 (the version of this layout)
     how many types, then for each its width in bits, or -1 when it is no plain integer
     how many other classes, then for each: whether it ends a block, whether it is dead
         once nothing reads it
@@ -139,7 +139,7 @@ from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.graph.simplify_regions import _FACTS, _learn
 from ouroboros.passes.pcode.ssa import STACK
 
-VERSION = 6
+VERSION = 7
 # The classes the compiled side has in its tables are numbered from here, and those it
 # knows nothing more of from there.
 NAMED = 200
@@ -157,6 +157,8 @@ _SIGNED_WORDS = range(-(1 << 63), 1 << 63)
 _FRAME = -1
 # Where a branch with two ways says how many values it hands each.
 _SEGMENTS = "operandSegmentSizes"
+# What a switch calls the numbers of its cases, and how many values it hands each.
+_CASES, _CASE_SEGMENTS = "case_values", "case_operand_segments"
 
 # The operations the tables have. The Python writes the first of them by their names;
 # the others only a twin makes, and only an answer names.
@@ -165,10 +167,10 @@ _WRITTEN: tuple[type[Operation], ...] = (
     *High.operations,
     cf.BranchOp,
     cf.ConditionalBranchOp,
+    cf.SwitchOp,
     func.ReturnOp,
 )
 _MADE: tuple[type[Operation], ...] = (
-    cf.SwitchOp,
     scf.IfOp,
     scf.WhileOp,
     scf.IndexSwitchOp,
@@ -200,7 +202,7 @@ _NEEDS: dict[int, set[str]] = {
     if (needed := {name for name, _holds, optional in carries if not optional})
 }
 _NAMED: dict[type, int] = NUMBER_OF | {made: _TABLE[made.name][0] for made in _WRITTEN}
-CONST, SPLIT = _NAMED[ConstOp], _NAMED[cf.ConditionalBranchOp]
+CONST = _NAMED[ConstOp]
 # What the twin takes for granted of a class it knows by name: how many successors it
 # hands values to, whether it ends a block, and whether it is dead once nothing reads
 # it. A computation is taken for one that does nothing but compute.
@@ -213,12 +215,14 @@ _GRANTED: dict[type, tuple[int, bool, bool]] = {
 # The twin goes by the class itself, so a class made from one of them is not written.
 _KNOWN = (Compute, *_GRANTED)
 # The branches that hand values to the blocks they lead to.
-_HANDS = (cf.BranchOp, cf.ConditionalBranchOp)
-# The property of a class that is written in any case: the twin cannot do without it.
-_HELD: dict[type, str] = {
-    ConstOp: "value",
-    cf.ConditionalBranchOp: _SEGMENTS,
-    BranchIndOp: "targets",
+_HANDS = (cf.BranchOp, cf.ConditionalBranchOp, cf.SwitchOp)
+# The properties of a class that are written in any case: the twin cannot do without
+# them. A switch says twice how many values it hands on, and that is written once.
+_HELD: dict[type, tuple[str, ...]] = {
+    ConstOp: ("value",),
+    cf.ConditionalBranchOp: (_SEGMENTS,),
+    cf.SwitchOp: (_CASES, _CASE_SEGMENTS, _SEGMENTS),
+    BranchIndOp: ("targets",),
 }
 # The number of each class met so far, and the other classes in the order of theirs. A
 # class gets its number when it is first met, which is when what is taken for granted of
@@ -257,17 +261,21 @@ def _kind_of(op: Operation) -> int:
     return kind
 
 
-def _check_handed(branch: Operation, kind: int) -> None:
+def _check_handed(branch: Operation) -> None:
     """A branch hands each block as many values as the block takes, or is not written.
 
     The twin goes by what the blocks take, and the Python by what the branch says.
     """
     takes = [len(block._args) for block in branch._successors]
-    if kind == SPLIT:
-        said: Any = branch.properties[_SEGMENTS]
-        agree = said.get_values() == (1, *takes)
-    else:
-        agree = len(branch._operands) == takes[0]
+    said: Any = branch.properties
+    match branch:
+        case cf.BranchOp():
+            agree = len(branch._operands) == takes[0]
+        case cf.SwitchOp():
+            agree = said[_CASE_SEGMENTS].get_values() == tuple(takes[1:])
+            agree &= said[_SEGMENTS].get_values() == (1, takes[0], sum(takes[1:]))
+        case _:
+            agree = said[_SEGMENTS].get_values() == (1, *takes)
     if not agree:
         raise NotWritten(f"{branch.name} hands on other than its blocks take")
 
@@ -378,14 +386,19 @@ def _carried(op: Operation, number: int, space_of: Mapping[str, int]) -> list[in
     return out
 
 
-def _held_anyway(op: Operation, held: Any) -> list[int]:
-    """What the property of `_HELD` holds, its place in the table first."""
+def _held_anyway(op: Operation) -> list[list[int]]:
+    """What the properties of `_HELD` hold, each with its place in the table first."""
+    held: Any = op.properties
     match op:
         case ConstOp():
-            return [1, *_number(held)]
+            return [[1, *_number(held["value"])]]
         case BranchIndOp():
-            return [1, *_several(INTS, held, _address)]
-    return [1, *_several(COUNTS, held, int)]
+            return [[1, *_several(INTS, held["targets"], _address)]]
+        case cf.SwitchOp():
+            cases = held[_CASES].get_values() if _CASES in held else ()
+            counts = [len(block._args) for block in op._successors]
+            return [[1, COUNTS, len(counts), *counts], [2, INTS, len(cases), *cases]]
+    return [[1, *_several(COUNTS, held[_SEGMENTS], int)]]
 
 
 def _in_part(op: Operation, alike: dict[Any, tuple[int, Operation]]) -> list[int]:
@@ -402,10 +415,10 @@ def _in_part(op: Operation, alike: dict[Any, tuple[int, Operation]]) -> list[int
     if type(at) is IntAttr and 0 <= at.data <= _WORD:
         written.append([0, ADDRESS, as_signed(at.data, 64)])
         attributes = attributes | {AT: None}
-    name = _HELD.get(type(op))
-    if name is not None:
-        written.append(_held_anyway(op, properties[name]))
-        properties = properties | {name: None}
+    names = _HELD.get(type(op))
+    if names is not None:
+        written += _held_anyway(op)
+        properties = properties | dict.fromkeys(names)
     rest = 0
     if any(held is not None for held in chain(attributes.values(), properties.values())):
         carried = (type(op), tuple(attributes.items()), tuple(properties.items()))
@@ -519,7 +532,7 @@ def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
                 if successors:
                     extend([block_id[successor] for successor in successors])
                     if type(op) in _HANDS:
-                        _check_handed(op, number)
+                        _check_handed(op)
                 if op.location is not UNKNOWN_LOC:
                     raise NotWritten(f"{op.name} has a place in a source")
                 if number == CONST:

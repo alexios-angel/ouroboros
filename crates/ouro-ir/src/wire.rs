@@ -21,7 +21,7 @@ use crate::place::Place;
 use ouro_core::number::{Number, WIDEST};
 
 /// The version of the layout this crate reads: `VERSION` of `flat.py`.
-pub const VERSION: i64 = 6;
+pub const VERSION: i64 = 7;
 
 /// What an answer begins with: whether it describes the function as blocks
 /// of one region, for `put` of `rebuild.py`, or region by region, for
@@ -330,7 +330,6 @@ fn read_place(numbers: &mut Numbers<'_>) -> Result<Place, Stop> {
 /// `op.callee` of a computed call.
 pub(crate) fn check_shape(function: &Function, op: &NewOp<'_>) -> Result<(), Stop> {
     let (reads, makes) = (op.operands.len(), op.result_types.len());
-    let leads = op.successors.len();
     let shape = Described::of(&op.kind).is_none_or(|(_, held)| held.takes(reads, makes));
     let makes_one = !matches!(op.kind, Kind::Compute(_)) || makes == 1;
     if !(shape && makes_one) {
@@ -338,12 +337,6 @@ pub(crate) fn check_shape(function: &Function, op: &NewOp<'_>) -> Result<(), Sto
             "an operation of another shape than its class has",
         ));
     }
-    let leads_right = match &op.kind {
-        Kind::Cf(Cf::Branch) | Kind::Pcode(Pcode::Branch) => leads == 1,
-        Kind::Cf(Cf::CondBranch { .. }) | Kind::Pcode(Pcode::CBranch) => leads == 2,
-        Kind::Cf(Cf::Switch { .. }) | Kind::Pcode(Pcode::BranchInd { .. }) => true,
-        other => other.does() == Does::Ends || leads == 0,
-    };
     let is_held = match op.kind {
         Kind::Pcode(Pcode::Const { .. }) | Kind::Upstream(Upstream::Constant { .. }) => {
             let width = function.widths[op.result_types[0].index()];
@@ -351,12 +344,23 @@ pub(crate) fn check_shape(function: &Function, op: &NewOp<'_>) -> Result<(), Sto
         }
         _ => true,
     };
-    if leads_right && is_held {
+    if leads_right(&op.kind, op.successors.len()) && is_held {
         Ok(())
     } else {
         Err(Stop::NotRepeated(
             "an operation of another shape than its class has",
         ))
+    }
+}
+
+/// Whether an operation of this kind may lead to as many blocks as `leads`.
+fn leads_right(kind: &Kind, leads: usize) -> bool {
+    match kind {
+        Kind::Cf(Cf::Branch) | Kind::Pcode(Pcode::Branch) => leads == 1,
+        Kind::Cf(Cf::CondBranch { .. }) | Kind::Pcode(Pcode::CBranch) => leads == 2,
+        Kind::Cf(Cf::Switch { handed, cases }) => leads == handed.len() && leads == cases.len() + 1,
+        Kind::Pcode(Pcode::BranchInd { .. }) => true,
+        other => other.does() == Does::Ends || leads == 0,
     }
 }
 
@@ -1362,6 +1366,59 @@ mod tests {
         };
         is(4, computed.into());
         assert_eq!(write_whole(&function).unwrap(), raised());
+    }
+
+    /// A block that goes by the number it takes: to a block that takes one
+    /// value by default, to one that takes none for -1, and to the first
+    /// again for 5.
+    #[rustfmt::skip]
+    fn chosen() -> Vec<i64> {
+        let [switch, leaves] = ["cf.switch", "pcode.return"].map(class);
+        vec![
+            VERSION,
+            1, 32,
+            0,
+            3,
+            1, 0,
+            1,
+            switch, 0, 2, 1, form::COUNTS, 3, 1, 0, 1, 2, form::INTS, 2, -1, 5,
+                3, 0, 0, 0, 0, 3, 1, 2, 1,
+            1, 0,
+            1,
+            leaves, 0, 0, 0, 0, 0,
+            0,
+            1,
+            leaves, 0, 0, 0, 0, 0,
+            // Who reads the two values, and what leads to the three blocks.
+            3, 0, 2, 0, 1, 0, 0,
+            0,
+            0,
+            2, 0, 2, 0, 0,
+            1, 0, 1,
+        ]
+    }
+
+    #[test]
+    fn a_switch_says_what_it_goes_by_and_hands_each_block() {
+        let chosen = chosen();
+        let function = read(&chosen).unwrap();
+        let switch = Cf::Switch {
+            handed: vec![1, 0, 1],
+            cases: vec![-1, 5],
+        };
+        assert_eq!(function[OpId::new(0)].kind, switch);
+        assert_eq!(write_whole(&function).unwrap(), chosen);
+        // It hands each block what the block takes, and has a number for each
+        // but the default.
+        let hands = [form::COUNTS, 3, 1, 0, 1];
+        let other = changed(&chosen, &hands, &[form::COUNTS, 3, 1, 1, 0]);
+        let amiss = Stop::Malformed("a branch hands on other than its blocks take");
+        assert_eq!(refusal(&other), amiss);
+        let shape = Stop::NotRepeated("an operation of another shape than its class has");
+        let fewer = changed(&chosen, &[form::INTS, 2, -1, 5], &[form::INTS, 1, 5]);
+        assert_eq!(refusal(&fewer), shape);
+        let fewer = changed(&chosen, &hands, &[form::COUNTS, 2, 1, 1]);
+        assert_eq!(refusal(&fewer), shape);
     }
 
     #[test]

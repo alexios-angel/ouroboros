@@ -16,12 +16,14 @@ from xdsl.dialects.builtin import (
     UNKNOWN_LOC,
     ArrayAttr,
     DenseArrayBase,
+    DenseIntElementsAttr,
     IndexType,
     IntAttr,
     IntegerType,
     ModuleOp,
     StringAttr,
     UnitAttr,
+    VectorType,
     i1,
     i32,
     i64,
@@ -32,6 +34,8 @@ from xdsl.ir.core import SSAValues, _Operand, _Successor
 from ouroboros.dialects.pcode import AT, VarnodeAttr, _number, int_type
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.pcode.flat import (
+    _CASE_SEGMENTS,
+    _CASES,
     _FRAME,
     _INDEX,
     _SEGMENTS,
@@ -196,9 +200,28 @@ def _lead(op: Operation, blocks: tuple[Block, ...]) -> None:
     if len(uses) != size:
         more = [_Successor(op, index) for index in range(len(uses), size)]
         op._successor_uses = (*uses[:size], *more)
+    # A branch says how many values it hands each way, as `Edge.assign` has it say.
     if type(op) is cf.ConditionalBranchOp:
-        # It says how many values it hands each way, as `Edge.assign` has it say.
         op.properties[_SEGMENTS] = _segments(len(blocks[0]._args), len(blocks[1]._args))
+    elif type(op) is cf.SwitchOp:
+        _hand_each_case(op, [len(block._args) for block in blocks])
+
+
+def _hand_each_case(op: cf.SwitchOp, handed: list[int]) -> None:
+    """Have a switch say how many values it hands its default and each case.
+
+    The numbers of the cases of a new one get the type of the number it goes by. As xDSL
+    makes one with no case, it says nothing of their numbers.
+    """
+    default, *cases = handed
+    op.properties[_CASE_SEGMENTS] = DenseArrayBase.from_list(i32, cases)
+    op.properties[_SEGMENTS] = DenseArrayBase.from_list(i32, [1, default, sum(cases)])
+    numbers = op.properties.get(_CASES)
+    if not cases:
+        op.properties.pop(_CASES, None)
+    elif isinstance(numbers, DenseArrayBase):
+        kind: Any = VectorType(op._operands[0].type, [len(cases)])
+        op.properties[_CASES] = DenseIntElementsAttr.from_list(kind, numbers.get_values())
 
 
 def _linked(uses: list[Any]) -> Any:

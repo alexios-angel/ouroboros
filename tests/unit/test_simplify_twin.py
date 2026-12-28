@@ -1315,7 +1315,12 @@ def test_the_twin_takes_each_operation_for_what_the_python_does() -> None:
             assert commutative == (number in rules.COMMUTATIVE), number
             assert truth == (number in rules.TRUTH), number
     # What is no computation has no rules.
-    others = (*set(range(80)) - set(COMPUTE), flat.CONST, flat.SPLIT, flat.OTHER)
+    others = (
+        *set(range(80)) - set(COMPUTE),
+        flat.CONST,
+        flat._NAMED[cf.ConditionalBranchOp],
+        flat.OTHER,
+    )
     for number, group in product(others, twinned.values()):
         assert number not in group.rules
         with pytest.raises(ValueError, match="no such computation"):

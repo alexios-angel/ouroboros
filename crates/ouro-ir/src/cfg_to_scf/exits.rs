@@ -2,10 +2,10 @@
 //! `passes/graph/cfg_to_scf.py`.
 
 use super::Lifting;
-use super::multiplexer::make_switch;
 use crate::Stop;
 use crate::function::{BlockId, Function, OpId, RegionId};
 use crate::kinds::{Kind, Pcode};
+use crate::make::switch;
 
 /// Gives every kind of way out one block the whole region leaves by.
 pub(super) struct ExitCombiner {
@@ -59,7 +59,7 @@ impl Lifting<'_> {
         }
         let zero = self.switch_value(0)?;
         let handed = self.function[op].operands.clone();
-        let branch = make_switch(self.function, zero, &[], (leave, &handed));
+        let branch = switch(self.function, zero, &[], (leave, &handed));
         self.function.insert_before(branch, op)?;
         if known.is_some() {
             return self.function.erase_op(op, true);
