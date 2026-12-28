@@ -264,8 +264,8 @@ fn through(
             }
         }
         SubPiece => {
-            let skipped = function.constant(at(inputs, 1)?).unwrap_or(ZERO);
-            match below(skipped, WIDEST / 8) {
+            let skipped = function.constant(at(inputs, 1)?);
+            match skipped.and_then(|skipped| below(skipped, WIDEST / 8)) {
                 Some(bytes) => {
                     let shift = 8 * bytes as usize;
                     Bits {
@@ -508,18 +508,33 @@ mod tests {
     /// The first is one of the last few, by how far back it is.
     type Made = (Opcode, usize, usize);
 
-    /// A function that computes `made` of two numbers and some constants, and
-    /// every value of it.
-    fn computed(made: &[Made]) -> (Function, Vec<ValueId>) {
+    /// What a computation makes of its two inputs, or of the first alone where
+    /// it reads just one. None where it comes to no number.
+    fn worth(opcode: Opcode, inputs: [Option<Number>; 2]) -> Option<Number> {
+        let numbers = [inputs[0]?, inputs[1]?];
+        let of_one = evaluate(opcode, &numbers[..1], &[4], 4);
+        of_one.or_else(|| evaluate(opcode, &numbers, &[4, 4], 4))
+    }
+
+    /// A function that computes `made` of two numbers and some constants. Gives
+    /// each of its values with what that is where the two numbers are `given`,
+    /// and with nothing where it comes to no number.
+    fn computed(given: [u32; 2], made: &[Made]) -> (Function, Vec<(ValueId, Option<Number>)>) {
         let mut build = Build::new(&[32]);
         let entry = build.block(&[0, 0]);
-        let mut values = vec![build.argument(entry, 0), build.argument(entry, 1)];
+        let mut values = vec![
+            (build.argument(entry, 0), Some(Number::from(given[0]))),
+            (build.argument(entry, 1), Some(Number::from(given[1]))),
+        ];
         for settled in [0, 1, 3, 0xf0, 0x8000_0000] {
-            values.push(build.constant(entry, settled, 0));
+            values.push((build.constant(entry, settled, 0), Some(number(settled))));
         }
-        for (opcode, back, any) in made {
-            let inputs = [values[values.len() - 1 - back], values[any % values.len()]];
-            values.push(build.op(entry, *opcode, &inputs, 0));
+        // A join is wider than what it joins, and every value here is as wide.
+        for (opcode, back, any) in made.iter().filter(|made| made.0 != Piece) {
+            let one = values[values.len() - 1 - back];
+            let other = values[any % values.len()];
+            let made = build.op(entry, *opcode, &[one.0, other.0], 0);
+            values.push((made, worth(*opcode, [one.1, other.1])));
         }
         build.other(entry, &[], &[]);
         (build.done(), values)
@@ -528,19 +543,25 @@ mod tests {
     proptest! {
         /// Chains grow longer here than a value is followed back.
         #[test]
-        fn what_is_known_of_a_value_is_the_same_whatever_was_asked_before(
+        fn what_is_known_of_a_value_is_so_and_is_the_same_whatever_was_asked_before(
+            given in any::<[u32; 2]>(),
             made in prop::collection::vec(
                 (prop::sample::select(Opcode::ALL), 0..6_usize, any::<usize>()), 1..80),
             asked in prop::collection::vec((any::<usize>(), 0..=DEPTH), 1..80),
         ) {
-            let (function, values) = computed(&made);
+            let (function, values) = computed(given, &made);
             let mut kept = Kept::default();
             for (any, depth) in asked {
-                let value = values[any % values.len()];
+                let (value, worth) = values[any % values.len()];
                 by_depth(&function, &mut kept, value, depth).unwrap();
+                let found = kept.rows[&value][depth];
                 let mut alone = Kept::default();
                 by_depth(&function, &mut alone, value, depth).unwrap();
-                prop_assert_eq!(kept.rows[&value][depth], alone.rows[&value][depth]);
+                prop_assert_eq!(found, alone.rows[&value][depth]);
+                if let Some(worth) = worth {
+                    prop_assert_eq!(worth & found.zeros, ZERO);
+                    prop_assert_eq!(worth & found.ones, found.ones);
+                }
             }
         }
     }
@@ -615,6 +636,8 @@ mod tests {
             bits(0xf0, 0x0f)
         );
         assert_eq!(one_by(SubPiece, (0, 1), known, 64), NOTHING);
+        // Nor where nobody knows how many are.
+        assert_eq!(one(SubPiece, (0, 1), known, NOTHING), NOTHING);
     }
 
     #[test]
