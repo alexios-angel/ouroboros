@@ -172,3 +172,52 @@ def test_injector_replaces_a_callother(x86: tuple[Decoder, int]) -> None:
     assert library.has("syscall") and len(expanded) == len(ops)
     assert [op.opcode for op in expanded].count(CALLOTHER) == 0
     assert [op.opcode for op in expanded].count(COPY) == [op.opcode for op in ops].count(COPY) + 1
+
+
+@pytest.fixture(scope="module")
+def flows(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Decoder]:
+    """A decoder of `tests/corpus/sleigh/flows.slaspec`."""
+    language = written_language("flows", tmp_path_factory.mktemp("flows"))
+    yield Decoder(language)
+    language.close()
+
+
+@pytest.mark.parametrize(
+    ("code", "text", "kinds", "targets"),
+    [
+        ("00", "nop", [], []),
+        ("0110", "jump 0x1012", [0x30], [0x1012]),
+        # A place in another space than code's is noted as no address, and memory at a
+        # computed address, or a number written in the template, is not noted.
+        ("0210", "jump 0x1012", [0x30], [None]),
+        ("0310", "jump @r0", [0x30], []),
+        ("04", "jump home", [0x30], []),
+        ("05", "jump back", [0x20], []),
+        ("06", "jump on", [0x40], []),
+        ("08", "jump r0", [0x24], []),
+        ("0910", "branch 0x1012", [0x10], [0x1012]),
+        ("0a", "branch on", [0x40], []),
+        # A label counts where it stands among the branches.
+        ("0b", "count", [0x100, 0], []),
+        ("0c", "choose", [0, 0x20, 0x100, 0x100], []),
+        ("0d10", "call 0x1012", [0x08], [0x1012]),
+        ("0e", "call r0", [0x02], []),
+        ("0f1020", "call 0x1013, @r0", [0x08, 0x30], [0x1013]),
+        ("10", "return", [0x21], []),
+    ],
+)
+def test_an_instruction_says_where_control_can_go(
+    flows: Decoder, code: str, text: str, kinds: list[int], targets: list[int | None]
+) -> None:
+    decoded = flows.decode(bytes.fromhex(code) + bytes(4), 0x1000, 0)
+    assert (decoded.text(), decoded.flows()) == (text, (kinds, targets))
+
+
+def test_a_flow_before_the_start_of_memory_goes_to_its_end(flows: Decoder) -> None:
+    assert flows.decode(bytes.fromhex("0180") + bytes(4), 0, 0).flows() == ([0x30], [0xFFFFFF82])
+
+
+def test_a_flow_past_the_next_instruction_is_not_known(flows: Decoder) -> None:
+    decoded = flows.decode(bytes.fromhex("07") + bytes(4), 0x1000, 0)
+    with pytest.raises(DecodeError, match="after the next is not available"):
+        decoded.flows()

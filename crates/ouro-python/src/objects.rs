@@ -88,7 +88,7 @@ impl Objects {
         Ok(object)
     }
 
-    fn varnode(&self, py: Python<'_>, varnode: &Varnode) -> PyResult<Py<PyAny>> {
+    pub fn varnode(&self, py: Python<'_>, varnode: &Varnode) -> PyResult<Py<PyAny>> {
         if let Some(object) = self.made().varnodes.get(varnode) {
             return Ok(object.clone_ref(py));
         }

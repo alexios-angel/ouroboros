@@ -4,10 +4,10 @@ use std::fmt::Write as _;
 
 use super::eval::Point;
 use super::handles::table_index;
-use super::node::NodeId;
+use super::node::{NodeId, Tree};
 use super::{Stop, View};
 use crate::Number;
-use crate::image::{Piece, Symbol, SymbolKind};
+use crate::image::{Operand, Piece, Symbol, SymbolKind};
 
 /// Which half of an instruction's text to print.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,13 +18,20 @@ pub(super) enum Part {
     Body,
 }
 
-impl View<'_> {
-    /// Append one half of the text of the constructor at `node`. Repeats `_print`.
-    pub(super) fn print(&self, node: NodeId, part: Part, text: &mut String) -> Result<(), Stop> {
-        let constructor = self.constructor(node);
-        if let Some(child) = constructor.flow_through() {
-            return self.print(self.child(node, child)?, part, text);
+impl<'a> View<'a> {
+    /// The place in the tree whose constructor prints the instruction.
+    pub(super) fn printer(&self) -> Result<NodeId, Stop> {
+        let mut node = Tree::ROOT;
+        while let Some(child) = self.constructor(node).flow_through() {
+            node = self.child(node, child)?;
         }
+        Ok(node)
+    }
+
+    /// Append one half of the instruction's text.
+    pub(super) fn print(&self, part: Part, text: &mut String) -> Result<(), Stop> {
+        let node = self.printer()?;
+        let constructor = self.constructor(node);
         let pieces = match part {
             Part::Mnemonic => constructor.pieces_before_separator(),
             Part::Body => constructor.pieces_after_separator(),
@@ -44,9 +51,7 @@ impl View<'_> {
             }
             Piece::Operand(index) => index,
         };
-        let operand = self.constructor(node).operand(index).ok_or(Stop::Damaged(
-            "a constructor prints an operand it does not have",
-        ))?;
+        let operand = self.printed_operand(node, index)?;
         let child = self.child(node, index)?;
         if operand.subtable().is_some() {
             // An operand that is itself a constructor is printed whole.
@@ -66,10 +71,28 @@ impl View<'_> {
         Ok(())
     }
 
+    /// Operand `index` of the constructor at `node`, which prints it.
+    pub(super) fn printed_operand(&self, node: NodeId, index: usize) -> Result<Operand<'a>, Stop> {
+        let operand = self.constructor(node).operand(index);
+        operand.ok_or(Stop::Damaged(
+            "a constructor prints an operand it does not have",
+        ))
+    }
+
+    /// The name that a list of names gives at `point`.
+    pub(super) fn name_picked(&self, symbol: Symbol<'a>, point: Point) -> Result<&'a str, Stop> {
+        let expression = symbol
+            .expression()
+            .ok_or(Stop::Damaged("a symbol with no expression"))?;
+        let value = self.eval(expression, point)?;
+        let name = symbol.name_at(table_index(symbol, value)?);
+        name.ok_or_else(|| Stop::no_entry(symbol, value))
+    }
+
     /// Append what a symbol prints as at `point`. Repeats `_symbol_text`.
     fn print_symbol(
         &self,
-        symbol: Symbol<'_>,
+        symbol: Symbol<'a>,
         point: Point,
         text: &mut String,
     ) -> Result<(), Stop> {
@@ -77,20 +100,17 @@ impl View<'_> {
         match kind {
             SymbolKind::Varnode => text.push_str(symbol.name()),
             SymbolKind::Epsilon => text.push('0'),
+            SymbolKind::NameList => text.push_str(self.name_picked(symbol, point)?),
             _ => {
                 let expression = symbol
                     .expression()
                     .ok_or(Stop::Damaged("a symbol with no expression"))?;
                 let value = self.eval(expression, point)?;
-                let no_entry = || Stop::no_entry(symbol, value);
                 match kind {
                     SymbolKind::VarnodeList => {
                         let member = symbol.varnode_at(table_index(symbol, value)?);
-                        text.push_str(member.ok_or_else(no_entry)?.name());
-                    }
-                    SymbolKind::NameList => {
-                        let name = symbol.name_at(table_index(symbol, value)?);
-                        text.push_str(name.ok_or_else(no_entry)?);
+                        let member = member.ok_or_else(|| Stop::no_entry(symbol, value))?;
+                        text.push_str(member.name());
                     }
                     SymbolKind::ValueMap => push_number(
                         text,

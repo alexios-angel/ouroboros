@@ -3,7 +3,7 @@
 //! ```text
 //! constructor      min_length, separator, flow_through, operand_count, operands,
 //!                  context_change_count, context_changes, piece_count, pieces, template
-//! operand          offset, base, min_length, subtable, symbol, expression
+//! operand          offset, base, min_length, subtable, symbol, expression, code
 //! context change   kind, mask (2 words), shift, source
 //! piece            kind (0 text, 1 operand), text or operand index
 //! ```
@@ -57,6 +57,8 @@ pub struct OperandRecord {
     symbol: i64,
     /// Reference to the expression that defines the operand, or zero.
     expression: i64,
+    /// Not zero when the specification says that the operand is an address in code.
+    code: i64,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -318,6 +320,12 @@ impl<'a> Operand<'a> {
     #[must_use]
     pub fn symbol(self) -> Option<Symbol<'a>> {
         reference(self.record.symbol).map(|at| Symbol::new(self.image, at))
+    }
+
+    /// Whether the specification says that the operand is an address in code.
+    #[must_use]
+    pub fn is_code(self) -> bool {
+        self.record.code != 0
     }
 
     /// The expression that defines the operand, when one does.

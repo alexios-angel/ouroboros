@@ -354,11 +354,13 @@ class Instruction(
         return "0x" + self._at(offset).toString(False)
 
     def getDefaultOperandRepresentation(self, index: int) -> str:
-        texts = operands.operand_texts(self._decoding.decoded, self._address_text)
+        found = self._decoding
+        texts = operands.operand_texts(found.language, found.decoded, self._address_text)
         return texts[index] if 0 <= index < len(texts) else "<UNSUPPORTED>"
 
     def toString(self) -> str:
-        return operands.instruction_text(self._decoding.decoded, self._address_text)
+        found = self._decoding
+        return operands.instruction_text(found.language, found.decoded, self._address_text)
 
     __str__ = toString
 

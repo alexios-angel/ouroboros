@@ -1,0 +1,33 @@
+# A processor whose instructions send control to every kind of place an instruction can name:
+# out of it, into it, past it, to an address in a register, and to places that no address of
+# the memory code is in stands for.
+define endian=little;
+define space ram type=ram_space size=4 default;
+define space other type=ram_space size=4;
+define space register type=register_space size=4;
+define register offset=0 size=4 [ r0 r1 ];
+
+define token instr(8) op=(0,7);
+define token distance(8) by=(0,7) signed;
+
+near: at is by [ at = inst_next + by; ] { export *[ram]:4 at; }
+away: at is by [ at = inst_next + by; ] { export *[other]:4 at; }
+held: "@"r0 is by & r0 { at:4 = r0 + by; export *[ram]:4 at; }
+
+:nop is op=0 { }
+:jump near is op=1; near { goto near; }
+:jump away is op=2; away { goto away; }
+:jump held is op=3; held { goto held; }
+:jump "home" is op=4 { goto 0x2000[ram]; }
+:jump "back" is op=5 { goto inst_start; }
+:jump "on" is op=6 { goto inst_next; }
+:jump "over" is op=7 { goto inst_next2; }
+:jump r0 is op=8 & r0 { goto [r0]; }
+:branch near is op=9; near { if (r0 == 0) goto near; r1 = 1; }
+:branch "on" is op=10 { if (r0 == 0) goto inst_next; r1 = 1; }
+:count is op=11 { <again> r0 = r0 - 1; if (r0 != 0) goto <again>; }
+:choose is op=12 { if (r0 == 0) goto <zero>; r1 = 1; goto <end>; <zero> r1 = 2; <end> r0 = 0; }
+:call near is op=13; near { call near; }
+:call r0 is op=14 & r0 { call [r0]; }
+:call near, held is op=15; near; held { call near; goto held; }
+:return is op=16 { return [r1]; }

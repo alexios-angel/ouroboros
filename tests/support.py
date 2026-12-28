@@ -140,6 +140,7 @@ SLEIGH_CASES = (
     ("nops.slaspec", (), "nops.sla", 2),
     ("big.slaspec", (), "big.sla", 1),
     ("modes.slaspec", (), "modes.sla", 6),
+    ("flows.slaspec", (), "flows.sla", 1),
 )
 
 

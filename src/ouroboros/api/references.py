@@ -14,9 +14,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from ouroboros.analysis.session import WINDOW
-from ouroboros.sleigh.decoder import decode
-from ouroboros.sleigh.flows import Noted
-from ouroboros.sleigh.operands import constant, operand_handles, operand_marks, operand_objects
+from ouroboros.sleigh.operands import operand_objects, operands_of, scalar
 from ouroboros.sleigh.types import (
     BRANCH,
     BRANCHIND,
@@ -34,9 +32,8 @@ from ouroboros.sleigh.types import (
 )
 
 if TYPE_CHECKING:
+    from ouroboros._ouro import Decoded, Handle
     from ouroboros.api.flat import FlatProgramAPI
-    from ouroboros.sleigh.decoder import Decoded, State
-    from ouroboros.sleigh.flows import FlowFlag
     from ouroboros.sleigh.language import Language
     from ouroboros.sleigh.operands import Scalar
 
@@ -226,7 +223,7 @@ class Ref:
     made: int = 0
 
 
-def flow_type(flags: list[FlowFlag]) -> RefType:
+def flow_type(flags: list[int]) -> RefType:
     """How control leaves an instruction whose p-code notes `flags`, as Ghidra's prototype
     sums them up: what each operation notes adds to the ones before it, except that one
     which does not fall through counts only when nothing comes after it."""
@@ -240,7 +237,8 @@ def flow_type(flags: list[FlowFlag]) -> RefType:
     return _FLOW_TYPES.get(total, RefType.INVALID)
 
 
-# FlowFlag's numbers, which the table below is written in.
+# What Ghidra's prototype of an instruction notes of an operation that sends control
+# elsewhere, by Ghidra's numbers.
 _RETURN, _CALL_INDIRECT, _BRANCH_INDIRECT, _CALL = 0x01, 0x02, 0x04, 0x08
 _JUMPOUT, _NO_FALLTHRU, _BRANCH_TO_END, _LABEL = 0x10, 0x20, 0x40, 0x100
 _FLOW_TYPES = {
@@ -316,16 +314,16 @@ class _Instruction:
     instruction's references."""
 
     def __init__(self, language: Language, decoded: Decoded) -> None:
-        noted = Noted(decoded)
         self.address = decoded.address
         self.end = decoded.address + decoded.length
-        self.ops = noted.ops
+        self.ops = decoded.pcode()
         # Every address the instruction's branches and calls name, None for one that is not
         # in memory, as Ghidra's `getFlows` gives them.
-        self.flows = noted.flows
-        self.flow = flow_type(noted.flags)
-        self.handles = operand_handles(decoded)
-        self.objects = operand_objects(decoded)
+        flags, self.flows = decoded.flows()
+        self.flow = flow_type(flags)
+        self.operands = operands_of(decoded)
+        self.handles = [operand.handle for operand in self.operands]
+        self.objects = operand_objects(language, decoded)
         self.spaces = language.spaces
         self.ram = language.default_space
         self.read, self.written = _touched(self.ops, self.ram.index)
@@ -374,18 +372,17 @@ class _Instruction:
         is, and whether a computed branch or call goes where it points."""
         if not 0 <= index < len(self.handles):
             return OperandType.DYNAMIC
-        code, indirect = operand_marks(self.decoded)[index]
-        hand = self.handles[index]
+        operand, hand = self.operands[index], self.handles[index]
         if hand is None:
             return OperandType.DYNAMIC
-        flag = OperandType.INDIRECT if indirect else 0
+        flag = OperandType.INDIRECT if operand.indirect else 0
         if hand.offset_space is not None:
             kind = OperandType.DYNAMIC
         elif hand.space == self.language.register_space.index:
             kind = OperandType.REGISTER
         elif hand.space == CONST_SPACE:
             kind = OperandType.SCALAR
-        elif code:
+        elif operand.code:
             kind = OperandType.ADDRESS | OperandType.CODE
         elif self.spaces[hand.space].kind == "ram":
             kind = OperandType.ADDRESS | OperandType.DATA
@@ -413,7 +410,7 @@ class _Instruction:
         hand = self.handles[index]
         if hand is None or hand.space != CONST_SPACE:
             return None
-        return constant(self.language, hand)
+        return scalar(hand.value, hand.size or hand.offset_size or self.ram.size)
 
     def operand_ref_type(self, index: int) -> RefType | None:
         """The type of operand `index`'s references, as Ghidra's prototype gives it
@@ -443,7 +440,7 @@ class _Instruction:
                 read = read or place in op.inputs
         return _read_write(read, written)
 
-    def _dynamic_ref_type(self, hand: State) -> RefType:
+    def _dynamic_ref_type(self, hand: Handle) -> RefType:
         """The type of a memory operand's references: read where the p-code loads into its
         temporary, written where it stores the temporary at its address, and INDIRECTION
         where control goes through the temporary. Ghidra names the temporary as the handle
@@ -686,7 +683,7 @@ class References:
         """The instruction at `address`, as its decoding answers for it."""
         analysis = self.api.analysis
         data = self.database.read(address, WINDOW)
-        decoded = decode(analysis.language, data, address, analysis.contexts.get(address))
+        decoded = analysis.decoder.decode(data, address, analysis.contexts.get(address))
         return _Instruction(analysis.language, decoded)
 
     def to(self, target: int) -> list[Ref]:

@@ -19,6 +19,13 @@ from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.ghidra.objects import Objects
 from ouroboros.api.ghidra.symbols import Reference
 from ouroboros.api.references import (
+    _BRANCH_TO_END,
+    _CALL,
+    _CALL_INDIRECT,
+    _JUMPOUT,
+    _LABEL,
+    _NO_FALLTHRU,
+    _RETURN,
     Ref,
     References,
     RefType,
@@ -30,8 +37,7 @@ from ouroboros.api.references import (
     _touched,
     flow_type,
 )
-from ouroboros.sleigh.decoder import _HANDLE, _NEXT2, decode
-from ouroboros.sleigh.flows import FlowFlag, Noted
+from ouroboros.sleigh.decoder import Decoder
 from ouroboros.sleigh.types import (
     BRANCH,
     BRANCHIND,
@@ -51,7 +57,6 @@ from ouroboros.sleigh.types import (
 RAM = 3
 UNIQUE = 1
 TARGET = 0x30080
-F = FlowFlag
 # The spaces of a made-up language, by index, each a name and a kind. As in a real one, the
 # register space is read as memory is.
 SPACES = (
@@ -100,18 +105,18 @@ def temporary(offset: int) -> Varnode:
     [
         ([], RefType.FALL_THROUGH),
         # A repeated string instruction branches to its end, then not past it.
-        ([F.BRANCH_TO_END, F.NO_FALLTHRU], RefType.FALL_THROUGH),
+        ([_BRANCH_TO_END, _NO_FALLTHRU], RefType.FALL_THROUGH),
         # What does not fall through counts only last, and a label is a branch to the end.
-        ([F.NO_FALLTHRU, F(0)], RefType.FALL_THROUGH),
-        ([F.NO_FALLTHRU, F.LABEL], RefType.FALL_THROUGH),
-        ([F.JUMPOUT | F.NO_FALLTHRU, F.LABEL], RefType.CONDITIONAL_JUMP),
-        ([F.CALL, F.RETURN | F.NO_FALLTHRU], RefType.CALL_TERMINATOR),
-        ([F.CALL_INDIRECT, F.BRANCH_TO_END], RefType.CONDITIONAL_COMPUTED_CALL),
-        ([F.RETURN, F.CALL], RefType.INVALID),
+        ([_NO_FALLTHRU, 0], RefType.FALL_THROUGH),
+        ([_NO_FALLTHRU, _LABEL], RefType.FALL_THROUGH),
+        ([_JUMPOUT | _NO_FALLTHRU, _LABEL], RefType.CONDITIONAL_JUMP),
+        ([_CALL, _RETURN | _NO_FALLTHRU], RefType.CALL_TERMINATOR),
+        ([_CALL_INDIRECT, _BRANCH_TO_END], RefType.CONDITIONAL_COMPUTED_CALL),
+        ([_RETURN, _CALL], RefType.INVALID),
     ],
 )
 def test_an_instruction_s_flags_sum_to_ghidra_s_flow_type(
-    flags: list[FlowFlag], expected: RefType
+    flags: list[int], expected: RefType
 ) -> None:
     assert flow_type(flags) is expected
 
@@ -256,7 +261,7 @@ def test_an_operand_s_reference_type_is_what_the_p_code_does_with_its_place() ->
     # Control goes through a branch's first input alone: AArch64's `csinc x0,x10,x9,eq`
     # branches on the flag its last operand is, and only reads it.
     lang, context = language("AARCH64:LE:64:v8A", False)
-    decoded = decode(lang, bytes.fromhex("4005899a") + bytes(16), 0x10000, context)
+    decoded = Decoder(lang).decode(bytes.fromhex("4005899a") + bytes(16), 0x10000, context)
     assert _Instruction(lang, decoded).operand_ref_type(3) is RefType.READ
     # A register operand is the smallest register that holds its handle's bytes.
     x86, _ = language("x86:LE:64:default", False)
@@ -353,25 +358,6 @@ def test_what_an_instruction_reads_and_writes_is_listed_as_ghidra_lists_it() -> 
     # A store to another space writes nothing of memory.
     stored = RawPcodeOp(STORE, None, (const(4, 4), const(TARGET), temporary(0x20)))
     assert _result_of(stored, RAM) == set()
-
-
-def test_a_branch_out_notes_where_it_goes_as_ghidra_s_flows_do() -> None:
-    hands = [
-        SimpleNamespace(offset_space=None, space=RAM, value=0x2000),
-        # Memory at a computed address, and a place in another space.
-        SimpleNamespace(offset_space=UNIQUE, space=RAM, value=0x3000),
-        SimpleNamespace(offset_space=None, space=4, value=0x4000),
-    ]
-    noted = object.__new__(Noted)
-    noted.flows = []
-    noted.walker = SimpleNamespace(
-        next2_address=lambda: 0x1007,
-        point=SimpleNamespace(subs=hands),
-        language=SimpleNamespace(default_space=SimpleNamespace(index=RAM)),
-    )
-    for destination in ([_HANDLE, 0], [_HANDLE, 1], [_HANDLE, 2], [_NEXT2]):
-        noted._flow(destination)
-    assert noted.flows == [0x2000, None, 0x1007]
 
 
 def test_references_of_two_programs_are_never_equal() -> None:

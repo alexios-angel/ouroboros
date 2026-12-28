@@ -12,7 +12,7 @@ import pytest
 from tests.pcode.test_operands_golden import LANGUAGES, language
 
 from ouroboros.api.references import _Instruction
-from ouroboros.sleigh.decoder import DecodeError, Language, decode
+from ouroboros.sleigh.decoder import DecodeError, Decoder, Language
 
 GOLDEN = Path(__file__).resolve().parents[1] / "corpus" / "golden" / "references"
 FILES = sorted(GOLDEN.glob("*.jsonl.gz"))
@@ -22,7 +22,7 @@ def worked_out(lang: Language, context: int, want: dict[str, Any]) -> Any:
     """What `ouro` gives for the instruction of a golden line, as the line writes Ghidra's."""
     data = bytes.fromhex(want["b"]) + bytes(16)
     try:
-        instruction = _Instruction(lang, decode(lang, data, want["a"], context))
+        instruction = _Instruction(lang, Decoder(lang).decode(data, want["a"], context))
     except DecodeError as error:
         return str(error)
     refs = instruction.references()

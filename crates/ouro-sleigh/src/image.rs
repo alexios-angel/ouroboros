@@ -47,7 +47,7 @@ pub use template::{
 pub use tree::Subtable;
 
 /// The layout this crate reads. `sleigh/image.py` writes the same number.
-pub const FORMAT: i64 = 2;
+pub const FORMAT: i64 = 3;
 
 /// `OUROIMG1` in ASCII, read as one number.
 const MAGIC: i64 = 0x4F55_524F_494D_4731;

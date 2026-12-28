@@ -219,8 +219,7 @@ def decode(
 ) -> Decoded:
     """Decode the instruction at the start of `data`, which sits at `address`.
 
-    This is not how `ouro` reads code. `Decoder` is, and gives the same answers, but it
-    keeps the tree to itself, which `operands.py` and `flows.py` walk.
+    This is not how `ouro` reads code. `Decoder` is, and the tests hold it to this.
 
     `data` should hold as many bytes as the longest instruction; bytes past
     its end read as zero. `next2` gives the address after the following

@@ -14,7 +14,6 @@ from ouroboros.api.flat_memory import FlatMemory
 from ouroboros.api.ghidra.errors import DuplicateNameException, InvalidInputException
 from ouroboros.api.ghidra.offsets import MASK64, java_long
 from ouroboros.db.program import InstructionRow
-from ouroboros.sleigh.decoder import decode
 from ouroboros.sleigh.operands import Scalar, operand_objects
 
 if TYPE_CHECKING:
@@ -43,9 +42,8 @@ class FlatEquates(FlatMemory):
         analysis = self.analysis
         address = instruction.address
         data = self.program.read(address, WINDOW)
-        return operand_objects(
-            decode(analysis.language, data, address, analysis.contexts.get(address))
-        )
+        decoded = analysis.decoder.decode(data, address, analysis.contexts.get(address))
+        return operand_objects(analysis.language, decoded)
 
     def getNumOperands(self, instruction: InstructionRow) -> int:
         return len(self._operands(instruction))

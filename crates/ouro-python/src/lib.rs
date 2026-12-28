@@ -43,7 +43,7 @@ mod module {
     use pyo3::prelude::*;
 
     #[pymodule_export]
-    use crate::decoder::{Decoded, Decoder, Image};
+    use crate::decoder::{Decoded, Decoder, Handle, Image, Operand};
     #[pymodule_export]
     use crate::errors::{DecodeError, IrError};
     #[pymodule_export]

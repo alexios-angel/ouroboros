@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from ouroboros.api.ghidra.addresses import Address, AddressSpace
-from ouroboros.sleigh.decoder import DecodeError, Language, decode
+from ouroboros.sleigh.decoder import DecodeError, Decoder, Language
 from ouroboros.sleigh.operands import Scalar, instruction_text, operand_objects
 from ouroboros.sleigh.specs import psla_path
 
@@ -42,12 +42,13 @@ def shown(lang: Language, context: int, want: dict[str, Any]) -> Any:
     """What `ouro` shows of the instruction a golden's line is of: each operand's objects
     and the instruction's text, or why it decodes nothing."""
     try:
-        decoded = decode(lang, bytes.fromhex(want["b"]) + bytes(16), want["a"], context)
+        data = bytes.fromhex(want["b"]) + bytes(16)
+        decoded = Decoder(lang).decode(data, want["a"], context)
     except DecodeError as error:
         return str(error)
     space = AddressSpace(lang.default_space)
-    objects = [[described(thing) for thing in found] for found in operand_objects(decoded)]
-    text = instruction_text(decoded, lambda at: "0x" + Address(at, space).toString(False))
+    objects = [[described(thing) for thing in found] for found in operand_objects(lang, decoded)]
+    text = instruction_text(lang, decoded, lambda at: "0x" + Address(at, space).toString(False))
     return [objects, text]
 
 

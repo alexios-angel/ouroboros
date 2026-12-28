@@ -4,7 +4,7 @@ use ouro_core::Opcode;
 use smallvec::smallvec;
 
 use super::node::{Handle, NodeId, Pointer};
-use super::{Stop, View};
+use super::{Stop, View, small};
 use crate::Number;
 use crate::image::{
     ConstantKind, HandleField, OpTemplate, TemplateOp, VarnodeShape, VarnodeTemplate,
@@ -16,7 +16,7 @@ use crate::pcode::{CONST_SPACE, Inputs, PcodeOp, Varnode};
 const BITRANGE_EA: u64 = 0x100;
 
 /// Why a template could not be filled in.
-enum Halt {
+pub(super) enum Halt {
     /// A constructor of the instruction has no p-code template. The whole
     /// instruction then stands for one "unimplemented" operation.
     MissingSemantics,
@@ -279,11 +279,6 @@ impl<'a> Emitter<'a, '_> {
         }
         Ok(())
     }
-}
-
-/// A size as a varnode holds it.
-fn small(size: Number) -> Result<u32, Stop> {
-    u32::try_from(size).map_err(|_| Stop::Damaged("a varnode of a size that is not a small number"))
 }
 
 /// The mask of a value `size` bytes wide, for sizes up to eight.

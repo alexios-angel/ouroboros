@@ -6,7 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use ouro_sleigh::context::Context;
-use ouro_sleigh::decoder::{Instruction, Stop};
+use ouro_sleigh::decoder::{self, Instruction, Printed, Shown, Stop};
 use ouro_sleigh::image;
 use ouro_sleigh::pcode::PcodeOp;
 use pyo3::exceptions::PyValueError;
@@ -184,9 +184,97 @@ impl Decoded {
     fn text(&self, py: Python<'_>) -> PyResult<String> {
         self.ask(py, Instruction::text)
     }
+
+    /// What stands after the mnemonic: a list of the operands, each an `Operand`,
+    /// and of the text around them.
+    fn printed<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let printed = PyList::empty(py);
+        for piece in self.ask(py, Instruction::printed)? {
+            match piece {
+                Printed::Text(text) => printed.append(text)?,
+                Printed::Operand(operand) => printed.append(self.operand(py, operand)?)?,
+            }
+        }
+        Ok(printed)
+    }
+
+    /// Where control can go: what each operation that sends it elsewhere does, and
+    /// each label, as Ghidra's flags; then the address that each branch and call
+    /// out of the instruction names, or `None` for one that is not in memory.
+    fn flows(&self, py: Python<'_>) -> PyResult<(Vec<u32>, Vec<Option<u64>>)> {
+        let flows = self.ask(py, Instruction::flows)?;
+        let kinds = flows.kinds.into_iter().map(|kind| kind as u32);
+        Ok((kinds.collect(), flows.targets))
+    }
+}
+
+/// One operand, as an instruction prints it.
+#[pyclass(frozen, get_all, module = "_ouro")]
+pub struct Operand {
+    /// What it prints: text, and a `Varnode` for each register, address and number.
+    shown: Py<PyList>,
+    /// What it stands for in p-code. `None` where its constructor exports nothing.
+    handle: Option<Py<Handle>>,
+    /// Whether the specification says that it is an address in code.
+    code: bool,
+    /// Whether a computed branch or call goes where it points.
+    indirect: bool,
+}
+
+/// What an operand stands for in p-code, field by field as Ghidra has it.
+///
+/// Where `offset_space` is `None` it is the varnode `value` in `space`, or a
+/// number. Else it is memory in `space`, at the address that is held by the
+/// varnode (`offset_space`, `value`, `offset_size`), and the p-code loads it
+/// into the temporary (`temp_space`, `temp_offset`).
+#[pyclass(frozen, get_all, module = "_ouro")]
+pub struct Handle {
+    space: u32,
+    value: i128,
+    size: i128,
+    offset_space: Option<u32>,
+    offset_size: i128,
+    temp_space: u32,
+    temp_offset: i128,
+}
+
+impl From<decoder::Handle> for Handle {
+    fn from(handle: decoder::Handle) -> Self {
+        let pointer = handle.pointer;
+        Self {
+            space: handle.space,
+            value: handle.value,
+            size: handle.size,
+            offset_space: pointer.map(|pointer| pointer.space),
+            offset_size: pointer.map_or(0, |pointer| pointer.size),
+            temp_space: pointer.map_or(0, |pointer| pointer.temp_space),
+            temp_offset: pointer.map_or(0, |pointer| pointer.temp_offset),
+        }
+    }
 }
 
 impl Decoded {
+    fn operand(&self, py: Python<'_>, operand: decoder::Operand) -> PyResult<Operand> {
+        let shown = PyList::empty(py);
+        for thing in operand.shown {
+            match thing {
+                Shown::Text(text) => shown.append(text)?,
+                Shown::Value(varnode) => {
+                    shown.append(self.decoder.get().objects.varnode(py, &varnode)?)?;
+                }
+            }
+        }
+        let handle = operand
+            .handle
+            .map(|handle| Py::new(py, Handle::from(handle)));
+        Ok(Operand {
+            shown: shown.unbind(),
+            handle: handle.transpose()?,
+            code: operand.code,
+            indirect: operand.indirect,
+        })
+    }
+
     /// Ask something of the instruction, which looks again at what it was decoded from.
     fn ask<T>(
         &self,

@@ -7,8 +7,10 @@
 
 mod emit;
 mod eval;
+mod flows;
 mod handles;
 mod node;
+mod operands;
 mod print;
 mod resolve;
 
@@ -16,7 +18,10 @@ use crate::Number;
 use crate::context::{Commit, Context};
 use crate::image::{Image, Symbol};
 use crate::pcode::PcodeOp;
+pub use flows::{Flow, Flows};
+pub use node::{Handle, Pointer};
 use node::{NodeId, Tree};
+pub use operands::{Operand, Printed, Shown};
 
 /// How deep constructors may nest before the bytes are refused.
 const MAX_DEPTH: usize = 64;
@@ -149,7 +154,7 @@ impl Instruction {
     pub fn mnemonic(&self, image: &Image, data: &[u8], address: u64) -> Result<String, Stop> {
         let mut text = String::new();
         self.view(image, data, address)
-            .print(Tree::ROOT, print::Part::Mnemonic, &mut text)?;
+            .print(print::Part::Mnemonic, &mut text)?;
         Ok(text)
     }
 
@@ -162,14 +167,32 @@ impl Instruction {
         let view = self.view(image, data, address);
         // The Python prints the operands first, so their error is the one a caller sees.
         let mut body = String::new();
-        view.print(Tree::ROOT, print::Part::Body, &mut body)?;
+        view.print(print::Part::Body, &mut body)?;
         let mut text = String::new();
-        view.print(Tree::ROOT, print::Part::Mnemonic, &mut text)?;
+        view.print(print::Part::Mnemonic, &mut text)?;
         if !body.is_empty() {
             text.push(' ');
             text.push_str(&body);
         }
         Ok(text)
+    }
+
+    /// What stands after the mnemonic: the operands, and the text around them.
+    ///
+    /// # Errors
+    ///
+    /// As [`decode`].
+    pub fn printed(&self, image: &Image, data: &[u8], address: u64) -> Result<Vec<Printed>, Stop> {
+        self.view(image, data, address).printed()
+    }
+
+    /// Where control can go from the instruction.
+    ///
+    /// # Errors
+    ///
+    /// As [`decode`].
+    pub fn flows(&self, image: &Image, data: &[u8], address: u64) -> Result<Flows, Stop> {
+        self.view(image, data, address).flows()
     }
 
     fn view<'a>(&'a self, image: &'a Image, data: &'a [u8], address: u64) -> View<'a> {
@@ -182,6 +205,11 @@ impl Instruction {
             tree: &self.tree,
         }
     }
+}
+
+/// A size as a varnode holds it.
+fn small(size: Number) -> Result<u32, Stop> {
+    u32::try_from(size).map_err(|_| Stop::Damaged("a varnode of a size that is not a small number"))
 }
 
 impl<'a> View<'a> {
@@ -229,7 +257,7 @@ mod tests {
         let signed_byte = put(&[1, 0, 1, 0, 1, 0, 0xFF, 7]);
         let end = put(&[5]);
         let next = put(&[4, 1, end, 0, 0, 0, 0]);
-        let operand = put(&[0, -1, 1, 0, 0, signed_byte]);
+        let operand = put(&[0, -1, 1, 0, 0, signed_byte, 0]);
         let changes = put(&[
             [0, 0, TOP, 124, wide],
             [1, 0, TOP, 0, 0],

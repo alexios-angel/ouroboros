@@ -29,7 +29,7 @@ from ouroboros.sleigh.language import unpack_text
 if TYPE_CHECKING:
     from ouroboros.sleigh.language import Language
 
-FORMAT = 2
+FORMAT = 3
 _MAGIC = 0x4F55_524F_494D_4731  # "OUROIMG1"
 _HEADER_WORDS = 16
 _M64 = (1 << 64) - 1
@@ -399,7 +399,7 @@ class _Writer:
         _need(change[1] not in self._subtables, "a context change at a table of constructors")
         return 2, low, high, 0, self.symbol(change[1])
 
-    def _operand(self, position: int, entry: dict[str, Any]) -> tuple[int, int, int, int, int, int]:
+    def _operand(self, position: int, entry: dict[str, Any]) -> tuple[int, ...]:
         # The Python finds an operand's place in the tree by `index` in some
         # steps and by its position in others. The two must be the same.
         _need(entry["index"] == position, "an operand out of its place")
@@ -413,6 +413,7 @@ class _Writer:
             subtable,
             0 if symbol is None or subtable else self.symbol(symbol),
             0 if entry["exp"] is None else self.expression(entry["exp"]),
+            bool(entry["code"]),
         )
 
     # Templates (image/template.rs)
