@@ -124,7 +124,7 @@ pub(crate) mod tests {
     use ouro_sleigh::pcode::Inputs;
 
     use super::*;
-    use crate::opcode::COPY;
+    use ouro_core::Opcode::Copy;
 
     /// A node of no operations.
     pub(crate) fn bare(label: Point, successors: &[Point]) -> (Point, Vec<PcodeOp>, Vec<Point>) {
@@ -133,7 +133,7 @@ pub(crate) mod tests {
 
     fn copy(output: Varnode, input: Varnode) -> PcodeOp {
         PcodeOp {
-            opcode: COPY,
+            opcode: Copy,
             output: Some(output),
             inputs: Inputs::from_slice(&[input]),
         }

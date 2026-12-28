@@ -4,6 +4,7 @@
 //! dictionary does. That order is part of the answer: the low part of a
 //! wider place is the first such place in it.
 
+use ouro_core::Opcode;
 use std::rc::Rc;
 
 use indexmap::IndexMap;
@@ -102,8 +103,8 @@ pub struct Same {
 /// A comparison of a place with a number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Comparison {
-    /// The p-code number of the comparison.
-    pub name: u32,
+    /// The comparison.
+    pub opcode: Opcode,
     /// The place compared.
     pub key: Key,
     /// How often the place had been written when it was compared.
@@ -313,7 +314,7 @@ mod tests {
 
     fn comparison(number: i128) -> Rc<Test> {
         Test::compared(Comparison {
-            name: crate::opcode::INT_LESS,
+            opcode: Opcode::IntLess,
             key: place(0, 8),
             version: 1,
             number,

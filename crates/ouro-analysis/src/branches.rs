@@ -4,12 +4,12 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use ouro_core::Opcode::{CBranch, IntEqual, IntLess, IntNotEqual, IntSLess, IntSLessEqual};
 use ouro_sleigh::pcode::CONST_SPACE;
 
 use crate::Stop;
 use crate::evaluate::mask;
 use crate::graph::{Graph, Node};
-use crate::opcode::{CBRANCH, INT_EQUAL, INT_LESS, INT_NOTEQUAL, INT_SLESS, INT_SLESSEQUAL};
 use crate::state::{Comparison, Key, State, Test, Tested};
 use crate::step::{input, signed_step};
 use crate::value_set::{Plain, ValueSet, bits_of, fits};
@@ -24,7 +24,7 @@ pub(crate) fn along<'a>(
     successor: usize,
 ) -> Result<Option<Cow<'a, State>>, Stop> {
     let unchanged = Ok(Some(Cow::Borrowed(after)));
-    let Some(branch) = node.ops.last().filter(|op| op.opcode == CBRANCH) else {
+    let Some(branch) = node.ops.last().filter(|op| op.opcode == CBranch) else {
         return unchanged;
     };
     if node.successors.len() != 2 {
@@ -76,7 +76,7 @@ pub(crate) fn narrow(state: &mut State, test: &Test, holds: bool) -> Result<bool
 /// Apply what a comparison of a place with a number says of the place.
 fn compared(state: &mut State, test: &Comparison, holds: bool) -> Result<bool, Stop> {
     let Comparison {
-        name,
+        opcode,
         key,
         number,
         subject_first,
@@ -85,7 +85,7 @@ fn compared(state: &mut State, test: &Comparison, holds: bool) -> Result<bool, S
     if state.version(&key) != test.version {
         return Ok(true);
     }
-    let equality = matches!(name, INT_EQUAL | INT_NOTEQUAL);
+    let equality = matches!(opcode, IntEqual | IntNotEqual);
     if test.moved && !equality {
         // An order test on a place plus a number says nothing simple once it can wrap.
         return Ok(true);
@@ -98,20 +98,20 @@ fn compared(state: &mut State, test: &Comparison, holds: bool) -> Result<bool, S
         Some(ValueSet::Plain(now)) => now.clone(),
         None => Plain::whole(bits)?,
     };
-    if matches!(name, INT_SLESS | INT_SLESSEQUAL)
+    if matches!(opcode, IntSLess | IntSLessEqual)
         && !(fits(number, bits - 1) && fits(now.high, bits - 1))
     {
         // Signed order is unsigned order while both sides are below the sign bit.
         return Ok(true);
     }
     let new = if equality {
-        if (name == INT_EQUAL) == holds {
+        if (opcode == IntEqual) == holds {
             now.keep(Some(number), Some(number))?
         } else {
             now.without(number)?
         }
     } else {
-        let strict = matches!(name, INT_LESS | INT_SLESS);
+        let strict = matches!(opcode, IntLess | IntSLess);
         // The numbers on the lower side of the bound end at `under`, and
         // those on the upper side start at `over`. Either may be no number.
         let lower_holds = subject_first == holds;
@@ -158,9 +158,9 @@ fn compared(state: &mut State, test: &Comparison, holds: bool) -> Result<bool, S
 mod tests {
     use super::*;
     use crate::TOO_WIDE;
-    use crate::opcode::{COPY, INT_LESSEQUAL};
     use crate::state::Same;
     use crate::testing::{constant, interval, memory, numbers, offsets, op, register};
+    use ouro_core::Opcode::{self, Copy, IntLessEqual};
 
     const PLACE: u64 = 0x100;
 
@@ -175,9 +175,9 @@ mod tests {
         state
     }
 
-    fn test(name: u32, number: i128, subject_first: bool) -> Rc<Test> {
+    fn test(opcode: Opcode, number: i128, subject_first: bool) -> Rc<Test> {
         Test::compared(Comparison {
-            name,
+            opcode,
             key: place(),
             version: 1,
             number,
@@ -211,12 +211,12 @@ mod tests {
     #[test]
     fn an_equality_keeps_the_number_or_takes_it_out() {
         let state = holding(Some(numbers(&[1, 5, 9], 8)));
-        for (name, equal) in [(INT_EQUAL, true), (INT_NOTEQUAL, false)] {
+        for (opcode, equal) in [(IntEqual, true), (IntNotEqual, false)] {
             for first in [true, false] {
-                let test = test(name, 5, first);
+                let test = test(opcode, 5, first);
                 assert_eq!(narrowed(&state, &test, equal), to(&[5]));
                 assert_eq!(narrowed(&state, &test, !equal), to(&[1, 9]));
-                let absent = self::test(name, 4, first);
+                let absent = self::test(opcode, 4, first);
                 assert_eq!(narrowed(&state, &absent, equal), Narrowed::Never);
                 assert_eq!(narrowed(&state, &absent, !equal), to(&[1, 5, 9]));
             }
@@ -224,7 +224,7 @@ mod tests {
         // The one number a place holds cannot be other than itself.
         let one = holding(Some(numbers(&[5], 8)));
         assert_eq!(
-            narrowed(&one, &test(INT_EQUAL, 5, true), false),
+            narrowed(&one, &test(IntEqual, 5, true), false),
             Narrowed::Never
         );
     }
@@ -233,17 +233,17 @@ mod tests {
     fn an_order_keeps_one_side_of_the_bound() {
         let state = holding(Some(numbers(&[1, 5, 9], 8)));
         // place < 5, place <= 5
-        let less = test(INT_LESS, 5, true);
+        let less = test(IntLess, 5, true);
         assert_eq!(narrowed(&state, &less, true), to(&[1]));
         assert_eq!(narrowed(&state, &less, false), to(&[5, 9]));
-        let at_most = test(INT_LESSEQUAL, 5, true);
+        let at_most = test(IntLessEqual, 5, true);
         assert_eq!(narrowed(&state, &at_most, true), to(&[1, 5]));
         assert_eq!(narrowed(&state, &at_most, false), to(&[9]));
         // 5 < place, 5 <= place
-        let more = test(INT_LESS, 5, false);
+        let more = test(IntLess, 5, false);
         assert_eq!(narrowed(&state, &more, true), to(&[9]));
         assert_eq!(narrowed(&state, &more, false), to(&[1, 5]));
-        let at_least = test(INT_LESSEQUAL, 5, false);
+        let at_least = test(IntLessEqual, 5, false);
         assert_eq!(narrowed(&state, &at_least, true), to(&[5, 9]));
         assert_eq!(narrowed(&state, &at_least, false), to(&[1]));
     }
@@ -253,27 +253,27 @@ mod tests {
         let state = holding(Some(numbers(&[0, 255], 8)));
         // Nothing is below nought, and nothing is above the greatest.
         assert_eq!(
-            narrowed(&state, &test(INT_LESS, 0, true), true),
+            narrowed(&state, &test(IntLess, 0, true), true),
             Narrowed::Never
         );
         assert_eq!(
-            narrowed(&state, &test(INT_LESS, 0, true), false),
+            narrowed(&state, &test(IntLess, 0, true), false),
             to(&[0, 255])
         );
         assert_eq!(
-            narrowed(&state, &test(INT_LESSEQUAL, 0, false), false),
+            narrowed(&state, &test(IntLessEqual, 0, false), false),
             Narrowed::Never
         );
         assert_eq!(
-            narrowed(&state, &test(INT_LESSEQUAL, 255, true), false),
+            narrowed(&state, &test(IntLessEqual, 255, true), false),
             Narrowed::Never
         );
         assert_eq!(
-            narrowed(&state, &test(INT_LESS, 255, false), true),
+            narrowed(&state, &test(IntLess, 255, false), true),
             Narrowed::Never
         );
         assert_eq!(
-            narrowed(&state, &test(INT_LESS, 255, false), false),
+            narrowed(&state, &test(IntLess, 255, false), false),
             to(&[0, 255])
         );
         // At sixteen bytes the number past the greatest is no number at all.
@@ -281,7 +281,7 @@ mod tests {
         let mut state = State::default();
         state.set(wide, Some(numbers(&[0, u128::MAX], 128)));
         let top = Comparison {
-            name: INT_LESSEQUAL,
+            opcode: IntLessEqual,
             key: wide,
             version: 1,
             number: -1,
@@ -297,11 +297,11 @@ mod tests {
         let state = holding(Some(numbers(&[1, 255], 8)));
         // Minus one is 255 in one byte, and 0x105 is 5.
         assert_eq!(
-            narrowed(&state, &test(INT_EQUAL, -1, true), true),
+            narrowed(&state, &test(IntEqual, -1, true), true),
             to(&[255])
         );
         assert_eq!(
-            narrowed(&state, &test(INT_LESS, 0x105, true), true),
+            narrowed(&state, &test(IntLess, 0x105, true), true),
             to(&[1])
         );
     }
@@ -309,45 +309,42 @@ mod tests {
     #[test]
     fn signed_order_is_followed_below_the_sign_bit_only() {
         let small = holding(Some(numbers(&[1, 5, 9], 8)));
-        assert_eq!(narrowed(&small, &test(INT_SLESS, 5, true), true), to(&[1]));
+        assert_eq!(narrowed(&small, &test(IntSLess, 5, true), true), to(&[1]));
         assert_eq!(
-            narrowed(&small, &test(INT_SLESSEQUAL, 5, false), true),
+            narrowed(&small, &test(IntSLessEqual, 5, false), true),
             to(&[5, 9])
         );
         // A bound or a member with the sign bit set: nothing is said.
         assert_eq!(
-            narrowed(&small, &test(INT_SLESS, 0x80, true), true),
+            narrowed(&small, &test(IntSLess, 0x80, true), true),
             to(&[1, 5, 9])
         );
         let signed = holding(Some(numbers(&[1, 0x80], 8)));
         assert_eq!(
-            narrowed(&signed, &test(INT_SLESS, 5, true), true),
+            narrowed(&signed, &test(IntSLess, 5, true), true),
             to(&[1, 0x80])
         );
-        assert_eq!(narrowed(&signed, &test(INT_LESS, 5, true), true), to(&[1]));
+        assert_eq!(narrowed(&signed, &test(IntLess, 5, true), true), to(&[1]));
     }
 
     #[test]
     fn a_place_nothing_is_known_of_is_taken_to_hold_every_number() {
         let unknown = holding(None);
         assert_eq!(
-            narrowed(&unknown, &test(INT_LESS, 3, true), true),
+            narrowed(&unknown, &test(IntLess, 3, true), true),
             to(&[0, 1, 2])
         );
-        assert_eq!(
-            narrowed(&unknown, &test(INT_EQUAL, 7, true), true),
-            to(&[7])
-        );
+        assert_eq!(narrowed(&unknown, &test(IntEqual, 7, true), true), to(&[7]));
         // Without one number in its middle it is the same interval, now written down.
         let all = Narrowed::To(Some(interval(8, 1, 0, 255)));
-        assert_eq!(narrowed(&unknown, &test(INT_EQUAL, 7, true), false), all);
+        assert_eq!(narrowed(&unknown, &test(IntEqual, 7, true), false), all);
         let most = Narrowed::To(Some(numbers(&(1..=255).collect::<Vec<_>>(), 8)));
-        assert_eq!(narrowed(&unknown, &test(INT_EQUAL, 0, true), false), most);
+        assert_eq!(narrowed(&unknown, &test(IntEqual, 0, true), false), most);
         // An interval that is written down and does not change stays as it is.
         let written = holding(Some(interval(8, 1, 0, 255)));
         let mut state = written.clone();
         assert_eq!(
-            narrow(&mut state, &test(INT_EQUAL, 7, true), false),
+            narrow(&mut state, &test(IntEqual, 7, true), false),
             Ok(true)
         );
         let (was, is) = (&written.values[&place()], &state.values[&place()]);
@@ -358,7 +355,7 @@ mod tests {
     fn a_stale_or_a_moved_test_and_a_stack_address_say_nothing() {
         let state = holding(Some(numbers(&[1, 5, 9], 8)));
         let stale = Test::compared(Comparison {
-            name: INT_EQUAL,
+            opcode: IntEqual,
             key: place(),
             version: 2,
             number: 5,
@@ -366,9 +363,9 @@ mod tests {
             moved: false,
         });
         assert_eq!(narrowed(&state, &stale, true), to(&[1, 5, 9]));
-        let moved = |name| {
+        let moved = |opcode| {
             Test::compared(Comparison {
-                name,
+                opcode,
                 key: place(),
                 version: 1,
                 number: 5,
@@ -377,12 +374,12 @@ mod tests {
             })
         };
         // An equality of a moved place is followed, an order is not.
-        assert_eq!(narrowed(&state, &moved(INT_LESS), true), to(&[1, 5, 9]));
-        assert_eq!(narrowed(&state, &moved(INT_EQUAL), true), to(&[5]));
-        assert_eq!(narrowed(&state, &moved(INT_NOTEQUAL), true), to(&[1, 9]));
+        assert_eq!(narrowed(&state, &moved(IntLess), true), to(&[1, 5, 9]));
+        assert_eq!(narrowed(&state, &moved(IntEqual), true), to(&[5]));
+        assert_eq!(narrowed(&state, &moved(IntNotEqual), true), to(&[1, 9]));
         let frame = holding(Some(offsets(&[0])));
         let unchanged = Narrowed::To(Some(offsets(&[0])));
-        assert_eq!(narrowed(&frame, &test(INT_EQUAL, 5, true), true), unchanged);
+        assert_eq!(narrowed(&frame, &test(IntEqual, 5, true), true), unchanged);
     }
 
     #[test]
@@ -408,7 +405,7 @@ mod tests {
             add: 0,
         };
         state.same.insert(other, elsewhere);
-        assert_eq!(narrow(&mut state, &test(INT_LESS, 6, true), true), Ok(true));
+        assert_eq!(narrow(&mut state, &test(IntLess, 6, true), true), Ok(true));
         let keys: Vec<Key> = state.values.keys().copied().collect();
         assert_eq!(keys, [place(), copy]);
         assert!(Rc::ptr_eq(&state.values[&place()], &state.values[&copy]));
@@ -416,7 +413,7 @@ mod tests {
         // A narrowing that changes nothing writes nothing.
         let mut state = holding(Some(numbers(&[1, 5], 8)));
         state.same.insert(copy, fact(1, 0));
-        assert_eq!(narrow(&mut state, &test(INT_LESS, 6, true), true), Ok(true));
+        assert_eq!(narrow(&mut state, &test(IntLess, 6, true), true), Ok(true));
         assert_eq!(state.values.len(), 1);
         // An interval narrows alone.
         let word = Key::of(&register(PLACE, 2));
@@ -430,7 +427,7 @@ mod tests {
         };
         state.same.insert(twin, whole);
         let order = Test::compared(Comparison {
-            name: INT_LESS,
+            opcode: IntLess,
             key: word,
             version: 1,
             number: 3000,
@@ -445,7 +442,7 @@ mod tests {
     #[test]
     fn the_opposite_and_both_of_two_tests() {
         let state = holding(Some(numbers(&[1, 5, 9], 8)));
-        let (low, high) = (test(INT_LESS, 9, true), test(INT_LESS, 1, false));
+        let (low, high) = (test(IntLess, 9, true), test(IntLess, 1, false));
         let not = Test::not(&low).expect("two deep");
         assert_eq!(narrowed(&state, &not, true), to(&[9]));
         assert_eq!(narrowed(&state, &not, false), to(&[1, 5]));
@@ -455,7 +452,7 @@ mod tests {
         // Not both: at most 1, or at least 9.
         assert_eq!(narrowed(&state, &both, false), to(&[1, 9]));
         // Both of two tests that cannot both hold cannot be.
-        let never = Test::pair(false, &test(INT_LESS, 5, true), &test(INT_LESS, 5, false));
+        let never = Test::pair(false, &test(IntLess, 5, true), &test(IntLess, 5, false));
         assert_eq!(
             narrowed(&state, &never.expect("two deep"), true),
             Narrowed::Never
@@ -465,13 +462,13 @@ mod tests {
     #[test]
     fn either_of_two_tests_is_what_both_ways_leave_possible() {
         let state = holding(Some(numbers(&[1, 5, 9], 8)));
-        let (low, high) = (test(INT_LESS, 5, true), test(INT_LESS, 5, false));
+        let (low, high) = (test(IntLess, 5, true), test(IntLess, 5, false));
         let either = Test::pair(true, &low, &high).expect("two deep");
         assert_eq!(narrowed(&state, &either, true), to(&[1, 9]));
         // Neither: at least 5 and at most 5.
         assert_eq!(narrowed(&state, &either, false), to(&[5]));
         // One way that cannot be leaves the other.
-        let never = test(INT_LESS, 0, true);
+        let never = test(IntLess, 0, true);
         let one = Test::pair(true, &never, &high).expect("two deep");
         assert_eq!(narrowed(&state, &one, true), to(&[9]));
         let one = Test::pair(true, &high, &never).expect("two deep");
@@ -489,7 +486,7 @@ mod tests {
         let mut state = State::default();
         state.set(wide, None);
         let test = Comparison {
-            name: INT_EQUAL,
+            opcode: IntEqual,
             key: wide,
             version: 1,
             number: 5,
@@ -521,8 +518,8 @@ mod tests {
     #[test]
     fn a_branch_narrows_each_way_out_by_what_it_tested() {
         let flag = register(0x300, 1);
-        let less = op(INT_LESS, Some(flag), &[register(PLACE, 1), constant(5, 1)]);
-        let branch = op(CBRANCH, None, &[memory(0x60, 8), flag]);
+        let less = op(IntLess, Some(flag), &[register(PLACE, 1), constant(5, 1)]);
+        let branch = op(CBranch, None, &[memory(0x60, 8), flag]);
         let graph = graph_of(vec![less, branch], &[(0x60, 0), (0x48, 0)]);
         let after = tested(&graph);
         let taken = along(&graph, &graph.nodes[0], &after, 3).expect("no stop");
@@ -534,9 +531,9 @@ mod tests {
     #[test]
     fn a_branch_inside_an_instruction_is_taken_to_the_operation_it_counts_to() {
         let flag = register(0x300, 1);
-        let less = op(INT_LESS, Some(flag), &[register(PLACE, 1), constant(5, 1)]);
+        let less = op(IntLess, Some(flag), &[register(PLACE, 1), constant(5, 1)]);
         // From the second operation, two on is the fourth: (0x40, 3).
-        let branch = op(CBRANCH, None, &[constant(2, 4), flag]);
+        let branch = op(CBranch, None, &[constant(2, 4), flag]);
         let graph = graph_of(vec![less, branch], &[(0x40, 3), (0x48, 0)]);
         let after = tested(&graph);
         let taken = along(&graph, &graph.nodes[0], &after, 1).expect("no stop");
@@ -548,8 +545,8 @@ mod tests {
     #[test]
     fn an_edge_that_cannot_be_taken_carries_no_state() {
         let flag = register(0x300, 1);
-        let less = op(INT_LESS, Some(flag), &[register(PLACE, 1), constant(1, 1)]);
-        let branch = op(CBRANCH, None, &[memory(0x60, 8), flag]);
+        let less = op(IntLess, Some(flag), &[register(PLACE, 1), constant(1, 1)]);
+        let branch = op(CBranch, None, &[memory(0x60, 8), flag]);
         let graph = graph_of(vec![less, branch], &[(0x60, 0), (0x48, 0)]);
         let after = tested(&graph);
         assert!(
@@ -567,8 +564,8 @@ mod tests {
     #[test]
     fn what_is_no_branch_on_a_test_carries_the_state_as_it_is() {
         let flag = register(0x300, 1);
-        let less = op(INT_LESS, Some(flag), &[register(PLACE, 1), constant(5, 1)]);
-        let branch = op(CBRANCH, None, &[memory(0x60, 8), flag]);
+        let less = op(IntLess, Some(flag), &[register(PLACE, 1), constant(5, 1)]);
+        let branch = op(CBranch, None, &[memory(0x60, 8), flag]);
         let carried = |ops: Vec<_>, successors: &[(u64, u64)]| {
             let graph = graph_of(ops, successors);
             let after = tested(&graph);
@@ -583,7 +580,7 @@ mod tests {
         assert!(carried(vec![less.clone(), branch.clone()], &[(0x60, 0)]));
         let three = [(0x60, 0), (0x48, 0), (0x40, 3)];
         assert!(carried(vec![less.clone(), branch.clone()], &three));
-        let copy = op(COPY, Some(flag), &[register(PLACE, 1)]);
+        let copy = op(Copy, Some(flag), &[register(PLACE, 1)]);
         assert!(carried(vec![copy, branch.clone()], &two));
         // With all of them it is narrowed.
         assert!(!carried(vec![less, branch], &two));
@@ -591,7 +588,7 @@ mod tests {
 
     #[test]
     fn a_branch_with_no_condition_stops_the_twin() {
-        let branch = op(CBRANCH, None, &[memory(0x60, 8)]);
+        let branch = op(CBranch, None, &[memory(0x60, 8)]);
         let graph = graph_of(vec![branch], &[(0x60, 0), (0x48, 0)]);
         let after = tested(&graph);
         assert_eq!(

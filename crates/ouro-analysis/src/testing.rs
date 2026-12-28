@@ -1,6 +1,7 @@
 //! What the tests of this crate share: a small made-up language, a program
 //! that answers from a table, and short ways to write sets and operations.
 
+use ouro_core::Opcode;
 use std::rc::Rc;
 
 use ouro_sleigh::pcode::{CONST_SPACE, Inputs, PcodeOp, Varnode};
@@ -98,7 +99,7 @@ pub(crate) fn constant(value: u64, size: u32) -> Varnode {
     }
 }
 
-pub(crate) fn op(opcode: u32, output: Option<Varnode>, inputs: &[Varnode]) -> PcodeOp {
+pub(crate) fn op(opcode: Opcode, output: Option<Varnode>, inputs: &[Varnode]) -> PcodeOp {
     PcodeOp {
         opcode,
         output,

@@ -53,7 +53,7 @@ mod module {
     use crate::valuesets::{value_sets, value_sets_counts, value_sets_evaluate};
 
     /// Tell the Python which layout of a language image this build reads, the
-    /// p-code numbers `simplify` knows by name and those the value sets do,
+    /// p-code numbers `simplify` knows by name and those of every operation,
     /// the folds of `settle` it can say would find nothing, each with its bit,
     /// and the classes the twins know by name: each with its kind and what
     /// the twins take for granted of it (how many successors it hands values
@@ -64,7 +64,9 @@ mod module {
         module.add("IMAGE_FORMAT", ouro_sleigh::image::FORMAT)?;
         module.add("OPCODE_NAMES", ouro_ir::kinds::OPCODE_NAMES.to_vec())?;
         module.add("SETTLE_FOLDS", ouro_ir::FOLDS.to_vec())?;
-        module.add("VALUE_SET_OPCODES", ouro_analysis::opcode::NAMES.to_vec())?;
+        let opcodes = ouro_core::Opcode::ALL.iter();
+        let opcodes = opcodes.map(|opcode| (opcode.name(), opcode.number()));
+        module.add("OPCODES", opcodes.collect::<Vec<_>>())?;
         let classes: Vec<_> = ouro_ir::kinds::CLASS_NAMES
             .iter()
             .filter_map(|(name, kind)| {

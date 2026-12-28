@@ -5,9 +5,11 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use ouro_analysis::evaluate::evaluate;
 use ouro_analysis::{
     Graph, Key, Point, Program, STACK, Solved, State, Stop, Test, Tested, Told, ValueSet, ValueSets,
 };
+use ouro_core::Opcode;
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
 use pyo3::prelude::*;
 use pyo3::{IntoPyObjectExt, intern};
@@ -20,6 +22,8 @@ static COUNTS: Counts = Counts::new();
 const UNREAD: Stop = Stop("a graph or a language the twin does not read");
 const RAISED: Stop = Stop("the Python raised when it was asked");
 const NOT_HELD: Stop = Stop("the Python answered what the twin does not hold");
+/// The Python fails when it looks up the name of such an operation.
+const UNNAMED: Stop = Stop("an operation of a number that names none");
 
 /// A place as the Python hands it over: its space, its offset and its size.
 type Place = (u32, u64, u32);
@@ -38,23 +42,23 @@ fn varnode((space, offset, size): Place) -> Varnode {
     }
 }
 
-fn op((opcode, output, inputs): Op) -> PcodeOp {
-    PcodeOp {
-        opcode,
+fn op((opcode, output, inputs): Op) -> Result<PcodeOp, Stop> {
+    Ok(PcodeOp {
+        opcode: Opcode::from_number(opcode).ok_or(UNNAMED)?,
         output: output.map(varnode),
         inputs: inputs.into_iter().map(varnode).collect(),
-    }
+    })
 }
 
 /// The graph the Python hands over, node by node.
 fn graph(nodes: &Bound<'_, PyAny>, entry: &Bound<'_, PyAny>) -> Result<Graph, Stop> {
     let nodes: Vec<Node> = nodes.extract().map_err(|_| UNREAD)?;
     let entry: Point = entry.extract().map_err(|_| UNREAD)?;
-    let nodes = nodes
-        .into_iter()
-        .map(|(label, ops, successors)| (label, ops.into_iter().map(op).collect(), successors))
-        .collect();
-    Graph::new(nodes, entry)
+    let nodes = nodes.into_iter().map(|(label, ops, successors)| {
+        let ops = ops.into_iter().map(op).collect::<Result<_, _>>()?;
+        Ok((label, ops, successors))
+    });
+    Graph::new(nodes.collect::<Result<_, _>>()?, entry)
 }
 
 /// What the Python tells of the language and the calling convention: the
@@ -167,7 +171,7 @@ fn test<'py>(py: Python<'py>, told: &Test) -> PyResult<Bound<'py, PyAny>> {
     match &told.what {
         Tested::Compared(found) => (
             "cmp",
-            found.name,
+            found.opcode.number(),
             keyed(&found.key),
             found.version,
             found.number,
@@ -296,7 +300,9 @@ pub enum Evaluated {
     reason = "a Python list is read into a vector of its own"
 )]
 pub fn value_sets_evaluate(code: u32, values: Vec<u128>, sizes: Vec<u32>, size: u32) -> Evaluated {
-    match ouro_analysis::evaluate::evaluate(code, &values, &sizes, size) {
+    let opcode = Opcode::from_number(code).ok_or(UNNAMED);
+    let known = opcode.and_then(|opcode| evaluate(opcode, &values, &sizes, size));
+    match known {
         Ok(known) => Evaluated::Known(known),
         Err(stop) => Evaluated::Left(stop.to_string()),
     }

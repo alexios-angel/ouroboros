@@ -7,11 +7,11 @@ use ouro_sleigh::pcode::Varnode;
 use rustc_hash::FxHashMap;
 
 use crate::graph::{Graph, Point};
-use crate::opcode::BRANCHIND;
 use crate::state::{FAR, Key, STACK, State};
 use crate::step::input;
 use crate::value_set::{Plain, Stack, ValueSet};
 use crate::{Stop, engine};
+use ouro_core::Opcode::BranchInd;
 
 /// What a solve asks of the program: `Known` of `analysis/vsa.py`.
 pub trait Program {
@@ -106,7 +106,7 @@ impl<'a, P: Program> ValueSets<'a, P> {
         let mut jumps = Vec::new();
         for node in &graph.nodes {
             for (index, op) in node.ops.iter().enumerate() {
-                if op.opcode != BRANCHIND {
+                if op.opcode != BranchInd {
                     continue;
                 }
                 let target = input(op, 0)?;
@@ -156,8 +156,8 @@ mod tests {
 
     use super::*;
     use crate::TOO_FEW;
-    use crate::opcode::{CBRANCH, COPY, INT_ADD, INT_AND, INT_LESS, INT_MULT, LOAD};
     use crate::testing::{RAM, SP, Table, constant, memory, op, register, told};
+    use ouro_core::Opcode::{CBranch, Copy, IntAdd, IntAnd, IntLess, IntMult, Load};
 
     const INDEX: u64 = 0x100;
     const TARGET: u64 = 0x108;
@@ -171,7 +171,7 @@ mod tests {
     }
 
     fn jump() -> PcodeOp {
-        op(BRANCHIND, None, &[register(TARGET, 8)])
+        op(BranchInd, None, &[register(TARGET, 8)])
     }
 
     /// A table of four addresses at 0x9000, each of eight bytes.
@@ -190,9 +190,9 @@ mod tests {
     fn through_the_table() -> Vec<PcodeOp> {
         let (index, target) = (register(INDEX, 8), register(TARGET, 8));
         vec![
-            op(INT_MULT, Some(target), &[index, constant(8, 8)]),
-            op(INT_ADD, Some(target), &[target, constant(0x9000, 8)]),
-            op(LOAD, Some(target), &[constant(RAM.into(), 8), target]),
+            op(IntMult, Some(target), &[index, constant(8, 8)]),
+            op(IntAdd, Some(target), &[target, constant(0x9000, 8)]),
+            op(Load, Some(target), &[constant(RAM.into(), 8), target]),
             jump(),
         ]
     }
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn a_jump_through_a_table_goes_where_a_masked_index_can_reach() {
         let index = register(INDEX, 8);
-        let mut ops = vec![op(INT_AND, Some(index), &[index, constant(3, 8)])];
+        let mut ops = vec![op(IntAnd, Some(index), &[index, constant(3, 8)])];
         ops.extend(through_the_table());
         let found = solved(vec![((0x10, 0), ops, vec![])], &mut table()).expect("no stop");
         let expected: Rc<[u128]> = Rc::from([0x400, 0x410, 0x420, 0x430]);
@@ -212,8 +212,8 @@ mod tests {
     fn a_jump_through_a_table_goes_where_a_tested_index_can_reach() {
         let (index, flag) = (register(INDEX, 8), register(FLAG, 1));
         let test = vec![
-            op(INT_LESS, Some(flag), &[index, constant(2, 8)]),
-            op(CBRANCH, None, &[memory(0x20, 8), flag]),
+            op(IntLess, Some(flag), &[index, constant(2, 8)]),
+            op(CBranch, None, &[memory(0x20, 8), flag]),
         ];
         let nodes = vec![
             ((0x10, 0), test, vec![(0x20, 0), (0x30, 0)]),
@@ -231,7 +231,7 @@ mod tests {
         assert!(unknown.expect("no stop").jumps.is_empty());
         // Past the table's end a place is not fixed, and nothing is known.
         let index = register(INDEX, 8);
-        let mut ops = vec![op(INT_AND, Some(index), &[index, constant(7, 8)])];
+        let mut ops = vec![op(IntAnd, Some(index), &[index, constant(7, 8)])];
         ops.extend(through_the_table());
         let past = solved(vec![((0x10, 0), ops, vec![])], &mut table());
         assert!(past.expect("no stop").jumps.is_empty());
@@ -243,13 +243,13 @@ mod tests {
         assert!(found.jumps.is_empty());
         assert!(found.before[1].is_none());
         // A jump to somewhere in the stack frame is no listed target.
-        let frame = op(COPY, Some(register(TARGET, 8)), &[register(SP, 8)]);
+        let frame = op(Copy, Some(register(TARGET, 8)), &[register(SP, 8)]);
         let found = solved(vec![((0x10, 0), vec![frame, jump()], vec![])], &mut table());
         assert!(found.expect("no stop").jumps.is_empty());
     }
 
     fn set_target(to: u64) -> PcodeOp {
-        op(COPY, Some(register(TARGET, 8)), &[constant(to, 8)])
+        op(Copy, Some(register(TARGET, 8)), &[constant(to, 8)])
     }
 
     #[test]
@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn the_twin_stops_at_a_jump_to_nowhere_and_at_a_language_it_cannot_hold() {
-        let no_target = op(BRANCHIND, None, &[]);
+        let no_target = op(BranchInd, None, &[]);
         let stopped = solved(vec![((0x10, 0), vec![no_target], vec![])], &mut table());
         assert_eq!(stopped.err(), Some(TOO_FEW));
         let graph = Graph::new(vec![((0x10, 0), vec![], vec![])], (0x10, 0)).expect("a graph");

@@ -1,5 +1,6 @@
 //! Step three: fill in the p-code templates of an instruction's tree.
 
+use ouro_core::Opcode;
 use smallvec::smallvec;
 
 use super::node::{Handle, NodeId, Pointer};
@@ -8,7 +9,7 @@ use crate::Number;
 use crate::image::{
     ConstantKind, HandleField, OpTemplate, TemplateOp, VarnodeShape, VarnodeTemplate,
 };
-use crate::pcode::{CONST_SPACE, Inputs, PcodeOp, Varnode, opcode};
+use crate::pcode::{CONST_SPACE, Inputs, PcodeOp, Varnode};
 
 /// The temporary that holds a computed address plus a constant sits this far
 /// past the temporaries the specification itself uses.
@@ -69,7 +70,7 @@ pub(super) fn emit(view: View<'_>, root: NodeId, ops: &mut Vec<PcodeOp>) -> Resu
         Err(Halt::MissingSemantics) => {
             ops.clear();
             ops.push(PcodeOp {
-                opcode: opcode::UNIMPLEMENTED,
+                opcode: Opcode::Unimplemented,
                 output: None,
                 inputs: Inputs::new(),
             });
@@ -108,6 +109,11 @@ impl<'a> Emitter<'a, '_> {
                         Stop::invalid("delay slots and crossbuilds are not supported yet").into(),
                     );
                 }
+                TemplateOp::Unnamed => {
+                    return Err(
+                        Stop::Unsupported("an operation of a number that names none").into(),
+                    );
+                }
                 TemplateOp::Op(op) => self.dump(&op, node)?,
             }
         }
@@ -124,7 +130,7 @@ impl<'a> Emitter<'a, '_> {
             if let Some((handle, pointer)) = self.memory(template, node)? {
                 let (space, address) = self.pointer(template, handle, pointer)?;
                 self.ops.push(PcodeOp {
-                    opcode: opcode::LOAD,
+                    opcode: Opcode::Load,
                     output: Some(varnode),
                     inputs: smallvec![space, address],
                 });
@@ -159,7 +165,7 @@ impl<'a> Emitter<'a, '_> {
         if let Some((handle, pointer)) = self.memory(output_template, node)? {
             let (space, address) = self.pointer(output_template, handle, pointer)?;
             self.ops.push(PcodeOp {
-                opcode: opcode::STORE,
+                opcode: Opcode::Store,
                 output: None,
                 inputs: smallvec![space, address, output],
             });
@@ -264,7 +270,7 @@ impl<'a> Emitter<'a, '_> {
             };
             let inputs = smallvec![address, Varnode::constant(plus, size)];
             self.ops.push(PcodeOp {
-                opcode: opcode::INT_ADD,
+                opcode: Opcode::IntAdd,
                 output: Some(sum),
                 inputs,
             });

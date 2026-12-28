@@ -1,0 +1,11 @@
+[package]
+name = "ouro-core"
+version = "0.1.0"
+description = "What every other crate of ouro is written with."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

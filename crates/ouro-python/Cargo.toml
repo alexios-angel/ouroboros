@@ -20,6 +20,7 @@ doctest = false
 [dependencies]
 num-bigint.workspace = true
 ouro-analysis.workspace = true
+ouro-core.workspace = true
 ouro-ir.workspace = true
 ouro-sleigh.workspace = true
 ouro-solver.workspace = true

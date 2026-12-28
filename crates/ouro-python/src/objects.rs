@@ -78,7 +78,7 @@ impl Objects {
             .iter()
             .map(|varnode| self.varnode(py, varnode))
             .collect::<PyResult<_>>()?;
-        let fields = (op.opcode, output, PyTuple::new(py, inputs)?).into_pyobject(py)?;
+        let fields = (op.opcode.number(), output, PyTuple::new(py, inputs)?).into_pyobject(py)?;
         let object = self.named_tuple(&self.op_class, fields)?;
         let mut made = self.made();
         if made.ops.len() >= MAX_OPS {

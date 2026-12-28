@@ -460,7 +460,7 @@ impl Lifter<'_> {
     /// comes back.
     fn call_from(&mut self, op: &PcodeOp) -> Result<(), Stop> {
         let target = input(op, 0)?;
-        let (direct, made) = if op.opcode == opcode::CALL {
+        let (direct, made) = if op.opcode.number() == opcode::CALL {
             (Some(target.offset), self.call(target.offset)?)
         } else {
             let held = self.value(target)?;
@@ -549,15 +549,15 @@ impl Lifter<'_> {
     /// Any other operation: a computation, put where the output says.
     fn computation(&mut self, op: &PcodeOp) -> Result<(), Stop> {
         let output = output(op)?;
-        let known = kinds::is_computation(op.opcode);
-        if !known || !self.machine.computations.contains(&op.opcode) {
+        let number = op.opcode.number();
+        if !op.opcode.is_computation() || !self.machine.computations.contains(&number) {
             return Err(Stop::NotRepeated(
                 "p-code the dialect has no computation for",
             ));
         }
         let inputs = self.values(&op.inputs)?;
         let size = u64::from(output.size);
-        let made = compute(&mut self.function, op.opcode, &inputs, size)?;
+        let made = compute(&mut self.function, number, &inputs, size)?;
         self.add(made)?;
         self.assign(output, self.function.result(made))
     }
@@ -571,20 +571,20 @@ impl Lifter<'_> {
             following,
             calls: ops
                 .iter()
-                .any(|op| matches!(op.opcode, opcode::CALL | opcode::CALLIND)),
+                .any(|op| matches!(op.opcode.number(), opcode::CALL | opcode::CALLIND)),
         };
         // Operations that an inside branch lands on, or that follow one,
         // start blocks.
         let mut leaders: Vec<i128> = Vec::new();
         for (index, op) in ops.iter().enumerate() {
-            if !matches!(op.opcode, opcode::BRANCH | opcode::CBRANCH) {
+            if !matches!(op.opcode.number(), opcode::BRANCH | opcode::CBRANCH) {
                 continue;
             }
             let target = input(op, 0)?;
             if target.space == CONST_SPACE {
                 leaders.push(index as i128 + step(target)?);
             }
-            if op.opcode == opcode::CBRANCH {
+            if op.opcode.number() == opcode::CBRANCH {
                 leaders.push(index as i128 + 1);
             }
         }
@@ -600,7 +600,7 @@ impl Lifter<'_> {
             if self.current.is_none() {
                 continue;
             }
-            match op.opcode {
+            match op.opcode.number() {
                 opcode::CALLIND if entered_kernel => {}
                 opcode::BRANCH => self.branch(here, index, op)?,
                 opcode::CBRANCH => self.branch_if(here, index, op)?,
@@ -715,6 +715,7 @@ pub(crate) fn lift(
 
 #[cfg(test)]
 mod tests {
+    use ouro_core::Opcode;
     use rustc_hash::FxHashMap;
 
     use super::*;
@@ -727,9 +728,9 @@ mod tests {
     const UNIQUE: u32 = 3;
     /// The number the userop at index 0 is written as, and so on upward.
     const NAMED: u32 = 40;
-    /// A number the Python's table of computations might hold that is the
-    /// kind of a class here.
-    const NO_COMPUTATION: u32 = kinds::READ;
+    /// A number the Python's table of computations might hold that is no
+    /// computation here.
+    const NO_COMPUTATION: u32 = Opcode::MultiEqual.number();
 
     fn machine() -> Machine {
         Machine {
@@ -768,7 +769,7 @@ mod tests {
 
     fn op(opcode: u32, output: Option<Varnode>, inputs: &[Varnode]) -> PcodeOp {
         PcodeOp {
-            opcode,
+            opcode: Opcode::from_number(opcode).unwrap(),
             output,
             inputs: inputs.iter().copied().collect(),
         }

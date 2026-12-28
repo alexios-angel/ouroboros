@@ -2,6 +2,7 @@
 //!
 //! These are `Varnode` and `RawPcodeOp` of `src/ouroboros/sleigh/types.py`.
 
+use ouro_core::Opcode;
 use smallvec::SmallVec;
 
 /// The index of the constant space in every language.
@@ -36,23 +37,10 @@ pub type Inputs = SmallVec<[Varnode; 4]>;
 /// One p-code operation exactly as the instruction's specification wrote it.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct PcodeOp {
-    /// The operation's number, as `types.OPCODES` names it.
-    pub opcode: u32,
+    /// What the operation does.
+    pub opcode: Opcode,
     /// Where the result goes, when there is one.
     pub output: Option<Varnode>,
     /// What it reads.
     pub inputs: Inputs,
-}
-
-/// The operations the decoder writes itself. All others pass through from the
-/// language's templates as numbers.
-pub mod opcode {
-    /// The instruction has no p-code in its specification.
-    pub const UNIMPLEMENTED: u32 = 0;
-    /// Read memory through a pointer.
-    pub const LOAD: u32 = 2;
-    /// Write memory through a pointer.
-    pub const STORE: u32 = 3;
-    /// Add two integers.
-    pub const INT_ADD: u32 = 19;
 }

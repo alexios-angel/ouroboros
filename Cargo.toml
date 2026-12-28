@@ -3,6 +3,7 @@
 resolver = "3"
 members = [
     "crates/ouro-analysis",
+    "crates/ouro-core",
     "crates/ouro-ir",
     "crates/ouro-python",
     "crates/ouro-sleigh",
@@ -17,6 +18,7 @@ publish = false
 
 [workspace.dependencies]
 ouro-analysis = { path = "crates/ouro-analysis" }
+ouro-core = { path = "crates/ouro-core" }
 ouro-ir = { path = "crates/ouro-ir" }
 ouro-sleigh = { path = "crates/ouro-sleigh" }
 ouro-solver = { path = "crates/ouro-solver" }

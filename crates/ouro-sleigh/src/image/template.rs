@@ -19,6 +19,7 @@
 //! a handle it selects in bits 8 to 15, and an operand index from bit 16 up.
 
 use bytemuck::{Pod, Zeroable};
+use ouro_core::Opcode;
 
 use super::{Image, reference, words_of};
 
@@ -241,8 +242,8 @@ pub struct HandleTemplate {
 /// One p-code operation with blanks.
 #[derive(Clone, Copy)]
 pub struct OpTemplate<'a> {
-    /// The operation's number, as `sleigh/types.py` lists them.
-    pub opcode: u32,
+    /// What the operation does.
+    pub opcode: Opcode,
     /// Where the result goes, when the operation has one.
     pub output: Option<&'a VarnodeTemplate>,
     /// What the operation reads.
@@ -260,8 +261,32 @@ pub enum TemplateOp<'a> {
     DelaySlot,
     /// Put p-code at another instruction. Not supported.
     CrossBuild,
+    /// An operation of a number that p-code has no name for.
+    Unnamed,
     /// A p-code operation.
     Op(OpTemplate<'a>),
+}
+
+/// What a record is, by its number: a directive, or an operation of p-code.
+fn named<'a>(
+    record: &OpRecord,
+    output: Option<&'a VarnodeTemplate>,
+    inputs: &'a [VarnodeTemplate],
+) -> TemplateOp<'a> {
+    match record.opcode {
+        BUILD => TemplateOp::Build(record.argument as usize),
+        LABEL => TemplateOp::Label(record.argument),
+        DELAY_SLOT => TemplateOp::DelaySlot,
+        CROSS_BUILD => TemplateOp::CrossBuild,
+        number => match u32::try_from(number).ok().and_then(Opcode::from_number) {
+            Some(opcode) => TemplateOp::Op(OpTemplate {
+                opcode,
+                output,
+                inputs,
+            }),
+            None => TemplateOp::Unnamed,
+        },
+    }
 }
 
 /// The p-code template of one constructor.
@@ -307,17 +332,7 @@ impl<'a> Template<'a> {
             });
             let inputs: &[VarnodeTemplate] = image.records(at, record.input_count as usize);
             at += inputs.len() * words_of::<VarnodeTemplate>();
-            match record.opcode {
-                BUILD => TemplateOp::Build(record.argument as usize),
-                LABEL => TemplateOp::Label(record.argument),
-                DELAY_SLOT => TemplateOp::DelaySlot,
-                CROSS_BUILD => TemplateOp::CrossBuild,
-                opcode => TemplateOp::Op(OpTemplate {
-                    opcode: opcode as u32,
-                    output,
-                    inputs,
-                }),
-            }
+            named(record, output, inputs)
         })
     }
 }

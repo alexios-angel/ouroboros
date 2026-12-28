@@ -37,7 +37,6 @@ mod branches;
 mod engine;
 pub mod evaluate;
 pub mod graph;
-pub mod opcode;
 mod reads;
 pub mod state;
 mod step;

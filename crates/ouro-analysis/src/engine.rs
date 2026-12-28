@@ -79,10 +79,10 @@ mod tests {
 
     use super::*;
     use crate::graph::Point;
-    use crate::opcode::{CBRANCH, COPY, INT_ADD, INT_LESS};
     use crate::state::Key;
     use crate::testing::{Table, constant, memory, numbers, offsets, op, register, sets, told};
     use crate::value_set::ValueSet;
+    use ouro_core::Opcode::{CBranch, Copy, IntAdd, IntLess};
 
     const COUNT: u64 = 0x100;
     const FLAG: u64 = 0x200;
@@ -102,13 +102,13 @@ mod tests {
     }
 
     fn set(value: u64) -> PcodeOp {
-        op(COPY, Some(register(COUNT, 8)), &[constant(value, 8)])
+        op(Copy, Some(register(COUNT, 8)), &[constant(value, 8)])
     }
 
     #[test]
     fn two_ways_into_a_node_meet_there() {
         let flag = register(FLAG, 1);
-        let branch = op(CBRANCH, None, &[memory(0x30, 8), flag]);
+        let branch = op(CBranch, None, &[memory(0x30, 8), flag]);
         let before = solved(vec![
             ((0x10, 0), vec![branch], vec![(0x30, 0), (0x20, 0)]),
             ((0x20, 0), vec![set(1)], vec![(0x40, 0)]),
@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn a_count_that_grows_round_a_loop_is_given_up() {
         let count = register(COUNT, 8);
-        let more = op(INT_ADD, Some(count), &[count, constant(1, 8)]);
+        let more = op(IntAdd, Some(count), &[count, constant(1, 8)]);
         let before = solved(vec![
             ((0x10, 0), vec![set(0)], vec![(0x20, 0)]),
             ((0x20, 0), vec![more], vec![(0x20, 0), (0x30, 0)]),
@@ -146,9 +146,9 @@ mod tests {
     #[test]
     fn a_branch_to_neither_way_out_is_not_taken_either_way() {
         let (count, flag) = (register(COUNT, 8), register(FLAG, 1));
-        let less = op(INT_LESS, Some(flag), &[count, constant(4, 8)]);
+        let less = op(IntLess, Some(flag), &[count, constant(4, 8)]);
         // The branch is to its own node, which is no way out of it.
-        let branch = op(CBRANCH, None, &[memory(0x20, 8), flag]);
+        let branch = op(CBranch, None, &[memory(0x20, 8), flag]);
         let ways = |first| {
             let tested = vec![less.clone(), branch.clone()];
             solved(vec![
@@ -170,9 +170,9 @@ mod tests {
     #[test]
     fn a_branch_narrows_what_goes_round_a_loop() {
         let (count, flag) = (register(COUNT, 8), register(FLAG, 1));
-        let more = op(INT_ADD, Some(count), &[count, constant(1, 8)]);
-        let less = op(INT_LESS, Some(flag), &[count, constant(4, 8)]);
-        let again = op(CBRANCH, None, &[memory(0x30, 8), flag]);
+        let more = op(IntAdd, Some(count), &[count, constant(1, 8)]);
+        let less = op(IntLess, Some(flag), &[count, constant(4, 8)]);
+        let again = op(CBranch, None, &[memory(0x30, 8), flag]);
         let before = solved(vec![
             ((0x10, 0), vec![set(0)], vec![(0x20, 0)]),
             ((0x20, 0), vec![less, again], vec![(0x30, 0), (0x40, 0)]),
@@ -191,8 +191,8 @@ mod tests {
     #[test]
     fn an_edge_that_cannot_be_taken_leads_nowhere() {
         let (count, flag) = (register(COUNT, 8), register(FLAG, 1));
-        let less = op(INT_LESS, Some(flag), &[count, constant(4, 8)]);
-        let branch = op(CBRANCH, None, &[memory(0x30, 8), flag]);
+        let less = op(IntLess, Some(flag), &[count, constant(4, 8)]);
+        let branch = op(CBranch, None, &[memory(0x30, 8), flag]);
         let before = solved(vec![
             (
                 (0x10, 0),

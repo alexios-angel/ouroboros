@@ -43,10 +43,10 @@ NO_ROOM = (TOO_WIDE, NOT_HELD, FAR, TOO_MANY_OFFSETS)
 NO_BYTES = "a place of no bytes"
 TOO_MANY = "a computation of more than two inputs"
 NOT_FITTING = "a number wider than the place it is read from"
-NO_INSTRUCTION = (NO_BYTES, TOO_MANY, NOT_FITTING)
+NAMELESS = "an operation of a number that names none"
+NO_INSTRUCTION = (NO_BYTES, TOO_MANY, NOT_FITTING, NAMELESS)
 # What else the twin says it leaves a function to the Python for.
 NO_NODE = "an entry or a successor that is no node"
-NAMELESS = "an operation of a number that names none"
 TOO_FEW = "an operation with fewer inputs than it reads"
 NOT_TWO = "a comparison of other than two inputs"
 NO_SUCH_SPACE = "a place in a space the language does not have"
@@ -731,8 +731,6 @@ def negated(times: int) -> list[RawPcodeOp]:
 
 # Operations that look wrong and that the Python takes in its stride.
 TAKEN = [
-    # Its number names nothing, and nothing asks for its name while it has no result.
-    lone(RawPcodeOp(45, None, (B,))),
     lone(op("CALLIND", None)),
     lone(op("BOOL_NEGATE", FLAG, FLAG, FLAG)),
     # A branch one way is not looked at for what it tested.
@@ -794,6 +792,8 @@ def test_what_the_python_fails_on_is_left_to_it(
 JUMP = [op("COPY", TEMPORARY, const(CODE + 0x40)), op("BRANCHIND", None, TEMPORARY)]
 # What the Python solves and the twin leaves to it, with the twin's reason.
 LEAVES = [
+    # Its number names nothing, and nothing asks for its name while it has no result.
+    (NAMELESS, lone(RawPcodeOp(45, None, (B,)), *JUMP)),
     (TOO_WIDE, lone(op("COPY", VAST, const(1, 32)), *JUMP)),
     (NOT_HELD, lone(op("COPY", VAST, memory(TABLE, 32)), *JUMP)),
     (FAR, lone(op("PIECE", WIDE, const(1), const(0)), store(WIDE, const(7)), *JUMP)),
@@ -879,9 +879,8 @@ def test_the_twin_says_what_it_cannot_read_and_hands_on_what_the_program_raises(
 
 
 def test_the_twin_numbers_the_operations_as_the_python_does() -> None:
-    named = twin().VALUE_SET_OPCODES
-    assert len(named) > 40 and all(OPCODE_NUMBERS[name] == number for name, number in named)
-    # It takes every number up to the last to name an operation, but one.
+    assert dict(twin().OPCODES) == OPCODE_NUMBERS and len(OPCODE_NUMBERS) > 70
+    # Every number up to the last names an operation, but one.
     assert set(OPCODES) == set(range(75)) - {45}
 
 
@@ -901,6 +900,10 @@ def test_one_computation_comes_to_what_the_python_works_out() -> None:
         if not isinstance(got, str):
             assert got == expected, asking
             seen["unknown" if expected is None else "known"] += 1
+            return
+        if code not in OPCODES:
+            assert (got, expected) == (LEFT + NAMELESS, None), asking
+            seen[NAMELESS] += 1
             return
         # The twin says what it does not work out, and only where that is so.
         why, size = got.removeprefix(LEFT), sizes[0]
@@ -926,4 +929,4 @@ def test_one_computation_comes_to_what_the_python_works_out() -> None:
         same(code, [9, 2], [size, size], 17)
     assert seen["known"] > 40_000 and seen["unknown"] > 40_000, seen
     kinds = ("the Python fails", NOT_FITTING, TOO_WIDE, "a computation on a number of no bytes")
-    assert all(seen[kind] for kind in kinds), seen
+    assert all(seen[kind] for kind in (*kinds, NAMELESS)), seen
