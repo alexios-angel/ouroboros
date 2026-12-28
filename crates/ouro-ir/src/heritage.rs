@@ -4,17 +4,24 @@
 //! | Steps                                     | What they leave                      |
 //! |-------------------------------------------|--------------------------------------|
 //! | `to_cf` to `promote`, then `simplify`     | SSA form ([`crate::ssa`])            |
-//! | `trim_calls`, `simplify`, `own_signature` | each call with the arguments it passes, and what the function itself takes ([`crate::prototype`]) |
+//! | `trim_calls`, `join_returns`, `simplify`  | each call with the arguments it passes ([`crate::calls`]), and results that take two registers ([`crate::pairs`]) |
+//! | `find_pairs`, `recover_signature`         | what the function itself takes ([`crate::prototype`]), its floating-point numbers among it ([`crate::reals`]) |
+//! | `take_from_lanes`                         | such numbers out of the wide registers they are kept in ([`crate::lanes`]) |
 //! | [`drop_stack_checks`], `simplify`         | no check of the stack guard          |
 //! | `recover_frame`, `simplify`               | the stack frame ([`crate::frame`])   |
 
+use crate::calls::{Calls, trim_calls};
 use crate::frame::recover_frame;
-use crate::function::{BlockId, Function, NewOp};
+use crate::function::{BlockId, Function, NewOp, OpId};
 use crate::kinds::{Cf, High, Kind};
-use crate::prototype::{Calls, Signature, own_signature, trim_calls, trim_returns};
+use crate::lanes::take_from_lanes;
+use crate::pairs::{Second, find_pairs, join_returns};
+use crate::place::Place;
+use crate::prototype::{Signature, recover_signature};
 use crate::regions::erase_unreachable_blocks;
 use crate::ssa::{self, Changes, Conventions, Runs, Variables};
 use crate::{Group, Host, Stop, rewrite, simplify, wire};
+use rustc_hash::FxHashMap;
 
 /// How far [`apply`] goes. The stops before the last exist so that a test
 /// can hold each step against the Python's; `ouro` itself asks for them all.
@@ -38,7 +45,7 @@ pub enum Upto {
     TrimCalls,
     /// The `simplify` of `recover_prototypes`.
     Trimmed,
-    /// `own_signature`.
+    /// `find_pairs`, `recover_signature` and `take_from_lanes`.
     Signature,
     /// `drop_stack_checks`.
     StackChecks,
@@ -84,8 +91,10 @@ pub struct Done {
     pub rested: bool,
     /// The function, written whole.
     pub function: Vec<i64>,
-    /// What `own_signature` found, once it ran.
+    /// What `recover_signature` found, once it ran.
     pub signature: Option<Signature>,
+    /// The functions a call takes a result of two registers from.
+    pub pairs: Vec<u64>,
     /// Which registers a call of the function may leave changed, once that
     /// was looked for. `None` as well where it is not known.
     pub overwrites: Option<Runs>,
@@ -154,9 +163,87 @@ fn reports_the_guard(function: &Function, block: BlockId, conventions: &Conventi
 
 /// One `simplify`, with the rules of its own group. True when the function
 /// came to rest.
-fn simplify_once(function: &mut Function, host: &mut dyn Host) -> Result<bool, Stop> {
+pub(crate) fn simplify_once(function: &mut Function, host: &mut dyn Host) -> Result<bool, Stop> {
     let mut apply = rewrite::Apply::new(&[Group::Simplify]);
     simplify::simplify(function, host, &mut apply)
+}
+
+/// Work out what the function takes and gives, once its calls are cut down.
+/// `pairs` are the functions whose results were just joined out of two
+/// registers.
+fn sign(
+    function: &mut Function,
+    conventions: &Conventions,
+    (second, pairs): (Second, &[u64]),
+    host: &mut dyn Host,
+) -> Result<Signature, Stop> {
+    let mut simplify = |function: &mut Function| simplify_once(function, host);
+    if !pairs.is_empty() {
+        simplify(function)?;
+    }
+    let signature = recover_signature(function, conventions, second, &mut simplify)?;
+    if take_from_lanes(function, conventions)? {
+        simplify(function)?;
+    }
+    Ok(signature)
+}
+
+/// What the steps of [`apply`] work on and with, and what they found so far.
+struct Steps<'a> {
+    function: &'a mut Function,
+    conventions: &'a Conventions,
+    /// Where the function starts.
+    entry: u64,
+    host: &'a mut dyn Host,
+    calls: &'a mut dyn Calls,
+    /// The registers and temporaries, which `cover` finds and the two steps
+    /// after it work on.
+    places: Vec<Place>,
+    changes: Changes,
+    /// Where each call goes that was cut down.
+    targets: FxHashMap<OpId, u64>,
+    second: Second,
+    pairs: Vec<u64>,
+    signature: Option<Signature>,
+    frame: Option<Vec<(i64, i64)>>,
+}
+
+impl Steps<'_> {
+    /// Run one step. Says whether it left the function at rest, which only a
+    /// `simplify` does.
+    fn run(&mut self, step: Upto) -> Result<bool, Stop> {
+        let (function, conventions) = (&mut *self.function, self.conventions);
+        match step {
+            Upto::Written => {}
+            Upto::ToCf => ssa::to_cf(function)?,
+            Upto::CallEffects => {
+                self.changes = ssa::overwritten(function, conventions, self.entry, self.calls)?;
+                ssa::call_effects(function, conventions, &self.changes)?;
+            }
+            Upto::Cover => self.places = ssa::cover(function, Variables::registers(conventions))?,
+            Upto::Clobber => ssa::clobber(function, conventions, &self.places, &self.changes)?,
+            Upto::Promote => ssa::promote(function, conventions, &self.places)?,
+            Upto::Simplify | Upto::Trimmed | Upto::Checked | Upto::Framed => {
+                return simplify_once(function, self.host);
+            }
+            Upto::TrimCalls => {
+                self.targets = trim_calls(function, conventions, self.calls)?;
+                self.second = join_returns(function, conventions, self.calls.gives_pair()?)?;
+            }
+            Upto::Signature => {
+                self.pairs = find_pairs(function, &self.targets)?;
+                let found = (self.second, &self.pairs[..]);
+                self.signature = Some(sign(function, conventions, found, self.host)?);
+            }
+            Upto::StackChecks => drop_stack_checks(function, conventions)?,
+            Upto::Frame => {
+                let mut simplify = |function: &mut Function| simplify_once(function, self.host);
+                let frame = recover_frame(function, conventions, self.calls, &mut simplify)?;
+                self.frame = Some(frame);
+            }
+        }
+        Ok(false)
+    }
 }
 
 /// Take a function as decoded, which starts at `entry`, through the steps of
@@ -169,51 +256,31 @@ pub(crate) fn apply(
     host: &mut dyn Host,
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
+    let mut steps = Steps {
+        function,
+        conventions,
+        entry,
+        host,
+        calls,
+        places: Vec::new(),
+        changes: Changes::default(),
+        targets: FxHashMap::default(),
+        second: Second::default(),
+        pairs: Vec::new(),
+        signature: None,
+        frame: None,
+    };
     let mut rested = false;
-    let mut signature = None;
-    let mut frame = None;
-    // The registers and temporaries, which `cover` finds and the two steps
-    // after it work on.
-    let mut places = Vec::new();
-    let mut changes = Changes::default();
-    for step in Upto::ALL {
-        if step > upto {
-            break;
-        }
-        // Only a `simplify` leaves a function at rest, and any step after
-        // it ends that.
-        rested = false;
-        match step {
-            Upto::Written => {}
-            Upto::ToCf => ssa::to_cf(function)?,
-            Upto::CallEffects => {
-                changes = ssa::overwritten(function, conventions, entry, calls)?;
-                ssa::call_effects(function, conventions, &changes)?;
-            }
-            Upto::Cover => places = ssa::cover(function, Variables::registers(conventions))?,
-            Upto::Clobber => ssa::clobber(function, conventions, &places, &changes)?,
-            Upto::Promote => ssa::promote(function, conventions, &places)?,
-            Upto::Simplify | Upto::Trimmed | Upto::Checked | Upto::Framed => {
-                rested = simplify_once(function, host)?;
-            }
-            Upto::TrimCalls => {
-                trim_calls(function, conventions, calls)?;
-                trim_returns(function)?;
-            }
-            Upto::Signature => signature = Some(own_signature(function, conventions)?),
-            Upto::StackChecks => drop_stack_checks(function, conventions)?,
-            Upto::Frame => {
-                let mut simplify = |function: &mut Function| simplify_once(function, host);
-                frame = Some(recover_frame(function, conventions, calls, &mut simplify)?);
-            }
-        }
+    for step in Upto::ALL.into_iter().take_while(|step| *step <= upto) {
+        rested = steps.run(step)?;
     }
     Ok(Done {
         rested,
-        function: wire::write_whole(function)?,
-        signature,
-        overwrites: changes.remove(&entry).flatten(),
-        frame,
+        function: wire::write_whole(steps.function)?,
+        signature: steps.signature,
+        pairs: steps.pairs,
+        overwrites: steps.changes.remove(&entry).flatten(),
+        frame: steps.frame,
     })
 }
 
@@ -223,9 +290,10 @@ mod tests {
     use crate::function::ValueId;
     use crate::function::testing::{Build, readers, text};
     use crate::kinds::Pcode;
-    use crate::place::Place;
-    use crate::prototype::{Called, Count, Gives};
-    use crate::testing::{Arithmetic, Callees, GUARD, conventions, register};
+    use crate::testing::{
+        Arithmetic, Callees, GUARD, NOBODY, back, conventions, printed, register, x86, x86_function,
+    };
+    use crate::{Called, Count};
     use ouro_core::Opcode::IntAdd;
 
     /// The one type the functions of the first tests have: 64 bits.
@@ -263,6 +331,20 @@ mod tests {
         let handed = build.argument(left, 0);
         build.append(left, NewOp::reading(Pcode::RETURN, &[handed]));
         build.done()
+    }
+
+    #[test]
+    fn what_joining_two_results_leaves_is_tidied_up_before_the_signature_is_read() {
+        let body = "%n = \"pcode.int_add\"(%eight, %eight) : (i64, i64) -> i64\n";
+        let body = body.to_owned() + &back(&["n", "rax"]);
+        let signed = |pairs: &[u64]| {
+            let mut function = x86_function(&body);
+            let found = (Second::Unsaid, pairs);
+            sign(&mut function, &x86(), found, &mut Arithmetic).unwrap();
+            printed(&function)
+        };
+        assert!(signed(&[]).contains("int_add"));
+        assert!(!signed(&[ENTRY]).contains("int_add"));
     }
 
     #[test]
@@ -379,7 +461,7 @@ mod tests {
         let reports = Called {
             name: Some(GUARD.into()),
             count: Count::Exactly(0),
-            gives: Gives::Unknown,
+            ..NOBODY
         };
         calls.at.insert(0x2000, reports);
         // It sets the first of the two results, and one register more.
@@ -387,74 +469,109 @@ mod tests {
         calls
     }
 
+    /// The function of [`decoded`], taken through the steps one by one here.
+    struct ByHand {
+        function: Function,
+        conventions: Conventions,
+        calls: Callees,
+        /// The function after each step, and whether that left it at rest.
+        after: Vec<(Vec<i64>, bool)>,
+    }
+
+    impl ByHand {
+        fn note(&mut self, rests: bool) {
+            let written = wire::write_whole(&self.function).unwrap();
+            self.after.push((written, rests));
+        }
+
+        fn simplify(&mut self) {
+            let rests = simplify_once(&mut self.function, &mut Arithmetic).unwrap();
+            self.note(rests);
+        }
+
+        /// The steps to SSA form. Gives which registers the function leaves changed.
+        fn make_values(&mut self) -> Option<Runs> {
+            ssa::to_cf(&mut self.function).unwrap();
+            self.note(false);
+            let conventions = self.conventions.clone();
+            let changes = ssa::overwritten(&self.function, &conventions, ENTRY, &mut self.calls);
+            let changes = changes.unwrap();
+            ssa::call_effects(&mut self.function, &conventions, &changes).unwrap();
+            self.note(false);
+            let variables = Variables::registers(&conventions);
+            let places = ssa::cover(&mut self.function, variables).unwrap();
+            self.note(false);
+            ssa::clobber(&mut self.function, &conventions, &places, &changes).unwrap();
+            self.note(false);
+            ssa::promote(&mut self.function, &conventions, &places).unwrap();
+            self.note(false);
+            self.simplify();
+            changes[&ENTRY].clone()
+        }
+
+        /// The steps to what the function takes and gives.
+        fn sign(&mut self) -> Signature {
+            let (function, conventions) = (&mut self.function, &self.conventions);
+            let targets = trim_calls(function, conventions, &mut self.calls).unwrap();
+            let second = join_returns(function, conventions, false).unwrap();
+            self.note(false);
+            self.simplify();
+            let (function, conventions) = (&mut self.function, &self.conventions);
+            let pairs = find_pairs(function, &targets).unwrap();
+            let found = sign(function, conventions, (second, &pairs), &mut Arithmetic).unwrap();
+            self.note(false);
+            found
+        }
+
+        /// The steps to the stack frame. Gives the objects in it.
+        fn frame(&mut self) -> Vec<(i64, i64)> {
+            drop_stack_checks(&mut self.function, &self.conventions).unwrap();
+            self.note(false);
+            self.simplify();
+            let rests = &mut |_: &mut Function| Ok(false);
+            let (function, conventions) = (&mut self.function, &self.conventions);
+            let frame = recover_frame(function, conventions, &mut self.calls, rests).unwrap();
+            self.note(false);
+            self.simplify();
+            frame
+        }
+    }
+
     #[test]
     fn each_stop_runs_the_steps_before_it_and_no_other() {
         let written = decoded();
-        let conventions = two_results();
-        let mut calls = reporting();
-        let host = &mut Arithmetic;
-
-        // The function after each step, the steps run here one by one, and
-        // whether each left it at rest.
-        let mut function = wire::read(&written).unwrap();
-        let mut after = vec![written.clone()];
-        let mut rested = vec![false];
-        let mut note = |function: &Function, rests: bool| {
-            after.push(wire::write_whole(function).unwrap());
-            rested.push(rests);
+        let mut steps = ByHand {
+            function: wire::read(&written).unwrap(),
+            conventions: two_results(),
+            calls: reporting(),
+            after: vec![(written.clone(), false)],
         };
-        ssa::to_cf(&mut function).unwrap();
-        note(&function, false);
-        let changes = ssa::overwritten(&function, &conventions, ENTRY, &mut calls).unwrap();
-        ssa::call_effects(&mut function, &conventions, &changes).unwrap();
-        note(&function, false);
-        let places = ssa::cover(&mut function, Variables::registers(&conventions)).unwrap();
-        note(&function, false);
-        ssa::clobber(&mut function, &conventions, &places, &changes).unwrap();
-        note(&function, false);
-        ssa::promote(&mut function, &conventions, &places).unwrap();
-        note(&function, false);
-        let rests = simplify_once(&mut function, host).unwrap();
-        note(&function, rests);
-        trim_calls(&mut function, &conventions, &mut calls).unwrap();
-        trim_returns(&mut function).unwrap();
-        note(&function, false);
-        let rests = simplify_once(&mut function, host).unwrap();
-        note(&function, rests);
-        let signature = own_signature(&mut function, &conventions).unwrap();
-        note(&function, false);
-        drop_stack_checks(&mut function, &conventions).unwrap();
-        note(&function, false);
-        let rests = simplify_once(&mut function, host).unwrap();
-        note(&function, rests);
-        let rests = &mut |_: &mut Function| Ok(false);
-        let frame = recover_frame(&mut function, &conventions, &mut calls, rests).unwrap();
-        note(&function, false);
-        let rests = simplify_once(&mut function, host).unwrap();
-        note(&function, rests);
-
-        let overwrites = changes[&ENTRY].clone();
+        let overwrites = steps.make_values();
+        let signature = steps.sign();
+        let frame = steps.frame();
         assert_eq!(overwrites, Some(vec![(0, 8), (40, 44)]));
+        assert_eq!((signature.params, signature.returns), (1, true));
 
         // Every step changed the function, so no stop is held against what
         // another stop gives. Some `simplify` left it at rest, so a stop
         // that forgot to say so would show.
+        let after = &steps.after;
         assert_eq!(after.len(), Upto::ALL.len());
-        assert!(after.windows(2).all(|pair| pair[0] != pair[1]));
-        assert!(rested.contains(&true));
-        assert_eq!((signature.params, signature.returns), (1, true));
+        assert!(after.windows(2).all(|pair| pair[0].0 != pair[1].0));
+        assert!(after.iter().any(|(_, rested)| *rested));
 
-        for (stop, (expected, rests)) in Upto::ALL.into_iter().zip(after.iter().zip(rested)) {
-            let found =
-                crate::heritage(&written, &conventions, ENTRY, stop, host, &mut calls).unwrap();
+        for (stop, (function, rested)) in Upto::ALL.into_iter().zip(after) {
+            let (host, calls) = (&mut Arithmetic, &mut steps.calls);
+            let found = crate::heritage(&written, &steps.conventions, ENTRY, stop, host, calls);
             let expected = Done {
-                rested: rests,
-                function: expected.clone(),
-                signature: (stop >= Upto::Signature).then_some(signature),
+                rested: *rested,
+                function: function.clone(),
+                signature: (stop >= Upto::Signature).then(|| signature.clone()),
+                pairs: Vec::new(),
                 overwrites: overwrites.clone().filter(|_| stop >= Upto::CallEffects),
                 frame: (stop >= Upto::Frame).then(|| frame.clone()),
             };
-            assert_eq!(found, expected, "stopped at {stop:?}");
+            assert_eq!(found, Ok(expected), "stopped at {stop:?}");
         }
     }
 }

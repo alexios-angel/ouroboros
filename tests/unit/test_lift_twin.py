@@ -15,12 +15,11 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
-from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.support import LEFT_TO_PYTHON, TRIM, corpus_functions, left_to_python, shape_of
+from tests.support import corpus_functions, shape_of, untouched
 from xdsl.dialects.builtin import IntAttr, ModuleOp
 from xdsl.ir import Block, Operation
 
@@ -48,7 +47,6 @@ from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frontends import Machine
 from ouroboros.passes.pcode import flat, heritage, simplify
-from ouroboros.passes.pcode.frame import depth
 from ouroboros.passes.pcode.lift import Facts, lift_function
 from ouroboros.passes.pcode.prototype import Calls
 from ouroboros.passes.pipeline import PassPipeline
@@ -101,18 +99,18 @@ def lifted_by_both(analysis: Analysis, entry: int, heard: Heard | None = None) -
     The twin is held against it as decoded and, after that, against what the compiled
     steps make of it at each stop. With `heard`, it must ask what the Python asked.
     """
-    told = heritage.told_of(analysis.language, analysis.conventions)
+    told = heritage.told_of(analysis)
     assert told is not None
     listened: Heard = [] if heard is None else heard
     listened.clear()
     module = lift_function(analysis, entry)
     by_python = list(listened)
     written = flat.write(body_of(module), told.spaces).numbers
-    calls = heritage._NumberedCalls(Calls(analysis.program), partial(depth, analysis, entry))
+    calls = heritage.questions_of(analysis, entry)
     for upto in STOPS:
         after = twin().heritage(written, told, calls, entry, upto, evaluate)
         # Stopped before the first step, the function is as it was decoded.
-        assert upto or after == (False, written, None, None)
+        assert upto or after == untouched(written)
         listened.clear()
         # Where the compiled steps leave a function, so does the twin that lifts it.
         expected = None if isinstance(after, str) else after
@@ -133,8 +131,7 @@ def printed_the_same(analysis: Analysis, entry: int, monkeypatch: pytest.MonkeyP
     """Decompile the function with the twin lifting it and with the Python: one text."""
     described, left, faults = twin().lift_counts()
     by_twin = printed(analysis, entry)
-    leaves = left_to_python(analysis, entry)
-    assert twin().lift_counts() == (described + (not leaves), left + leaves, faults)
+    assert twin().lift_counts() == (described + 1, left, faults)
     with monkeypatch.context() as patch:
         patch.setattr(heritage, "lift_by_twin", lambda *_, **__: None)
         assert printed(analysis, entry) == by_twin
@@ -150,7 +147,6 @@ def test_the_twin_lifts_what_the_python_lifts(
     for analysis, entry in corpus_functions(tmp_path, whole_corpus=True):
         module = lifted_by_both(analysis, entry, heard)
         met["functions"] += 1
-        met["functions left to the Python"] += left_to_python(analysis, entry)
         for held in {type(op) for op in body_of(module).walk()}:
             met[held.__name__] += 1
         for name, *arguments, answer in heard:
@@ -180,12 +176,8 @@ def test_the_twin_lifts_what_the_python_lifts(
         "a service without a result",
     ):
         assert met[what], (what, met)
-    # The twin lifted every one of them itself, at every stop, but for those it leaves to
-    # the Python, from the step that finds them on.
-    left += LEFT_TO_PYTHON * (len(STOPS) - TRIM)
-    runs = met["functions"] * len(STOPS) - LEFT_TO_PYTHON * (len(STOPS) - TRIM)
-    assert met["functions left to the Python"] == LEFT_TO_PYTHON
-    assert twin().lift_counts() == (described + runs, left, faults)
+    # The twin lifted every one of them itself, at every stop.
+    assert twin().lift_counts() == (described + met["functions"] * len(STOPS), left, faults)
 
 
 def test_the_pipeline_begins_with_the_twin_and_prints_the_same(
@@ -200,16 +192,13 @@ def test_the_pipeline_begins_with_the_twin_and_prints_the_same(
 
     monkeypatch.setattr(Machine, "lift", lift)
     functions = 0
-    left = 0
     for analysis, entry in corpus_functions(tmp_path):
         lifted.clear()
         printed_the_same(analysis, entry, monkeypatch)
-        # The front end lifted the function only where the twin was kept from it, or had
-        # left it.
-        assert lifted == [entry] * (1 + left_to_python(analysis, entry))
-        left += left_to_python(analysis, entry)
+        # The front end lifted the function only where the twin was kept from it.
+        assert lifted == [entry]
         functions += 1
-    assert functions >= 10 and left == 4
+    assert functions >= 10
 
 
 @contextmanager
@@ -220,6 +209,7 @@ def by_hand(
     *,
     language: str = X86_64,
     base: int = BASE,
+    compiler: str = "default",
 ) -> Generator[Analysis]:
     """A program of the bytes `code` at `base`, with one function that starts there.
 
@@ -230,6 +220,7 @@ def by_hand(
     binary = folder / "code.bin"
     binary.write_bytes(data)
     options: dict[str, str | int] = {"language": language, "base": base, "os": "linux"}
+    options["compiler"] = compiler
     with load_binary(binary, folder / "code.ouro", loader="raw", options=options) as program:
         program.add_function(base)
         for start, stop in blocks or [(0, len(data))]:
@@ -795,13 +786,25 @@ def test_begin_says_that_it_began_and_apply_goes_on_from_there(
         assert not context.begun and operations(module, ReadOp)
 
 
-def test_the_twin_begins_no_function_a_caller_takes_two_registers_from(tmp_path: Path) -> None:
-    with by_hand(tmp_path / "p", PLAIN) as analysis:
-        begin = registry.get("passes", "heritage").begin
-        assert begin(FunctionContext(analysis, BASE)) is not None
-        analysis.program.set_meta(f"pair.{BASE:x}", 1)
-        context = FunctionContext(analysis, BASE)
-        assert begin(context) is None and not context.begun
+# `mov rax, rdi; mov rdx, rsi` and `ret`: both registers of a result are set.
+BOTH = "4889f84889f2" + RET
+
+
+def test_a_function_a_caller_takes_two_registers_from_hands_back_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, code, second, kind in (
+        ("both", BOTH, "pair", "uint128_t"),
+        # The second register is as the caller left it, and the function gives one.
+        ("one", PLAIN, "keeps", "uint64_t"),
+    ):
+        with by_hand(tmp_path / name, code, compiler="gcc") as analysis:
+            begin = registry.get("passes", "heritage").begin
+            assert printed_the_same(analysis, BASE, monkeypatch).startswith("uint64_t ")
+            analysis.program.set_meta(f"pair.{BASE:x}", 1)
+            context = FunctionContext(analysis, BASE)
+            assert begin(context) is not None and context.notes["signature"][second] is True
+            assert printed_the_same(analysis, BASE, monkeypatch).startswith(f"{kind} ")
 
 
 # `push rbp; mov rbp, rsp; mov [rbp - 8], rdi; lea rax, [rbp - 8]; and rax, 7; pop rbp`

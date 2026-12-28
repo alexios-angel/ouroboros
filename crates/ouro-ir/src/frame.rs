@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use rustc_hash::FxHashMap;
 
 use crate::Stop;
+use crate::calls::Calls;
 use crate::frame_sums::{
     Steps, begun, both, filled, gather_constants, is_walked_down, steps_from, walked_from,
 };
@@ -23,7 +24,6 @@ use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, write_of};
 use crate::number::{Number, mask};
 use crate::place::Place;
-use crate::prototype::Calls;
 use crate::rules::at;
 use crate::ssa::{Conventions, Variables, cover, promote};
 use ouro_core::Opcode::{IntAdd, IntEqual, IntLess, IntLessEqual, IntNotEqual};

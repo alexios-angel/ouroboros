@@ -223,6 +223,19 @@ class Calls:
         text = c_string(self.program, address)
         return None if text is None else prototypes.conversions(text)
 
+    def takes(self, name: str, address: int, word: int, windows: bool) -> list[int] | None:
+        """How many bits each value is read at that the format text at `address` asks for in a
+        call of `name`, with `printf.REAL` for a floating-point number; None when that takes
+        no format, or the text does not say. The scanf family has conversions of its own,
+        each a pointer."""
+        known = prototypes.known(name)
+        text = c_string(self.program, address)
+        # A star says here that what is read goes nowhere, and not that a number is passed.
+        if known is None or text is None or (known.scans and "*" in text):
+            return None
+        read = printf.takes(text, word=word, windows=windows)
+        return [8 * word] * len(read) if read and known.scans else read
+
     def _called(self, name: str | None, signature: dict[str, Any] | None) -> Called:
         program = self.program
         # A mangled import is written under the identifier chosen for it.
@@ -297,17 +310,11 @@ def asked(
 ) -> list[int] | None:
     """How many bits each value is read at that the format of a call asks for, with
     `printf.REAL` for a floating-point number; None when the call takes no format, or its
-    text is not known. The scanf family has conversions of its own, each a pointer."""
-    known = prototypes.known(called.name)
-    if called.way != FORMATTED or called.format >= len(whole) or known is None:
+    text is not known."""
+    if called.way != FORMATTED or called.format >= len(whole) or called.name is None:
         return None
     where = constant(whole[called.format])
-    text = None if where is None else c_string(calls.program, where)
-    # A star says here that what is read goes nowhere, and not that a number is passed.
-    if text is None or (known.scans and "*" in text):
-        return None
-    read = printf.takes(text, word=word, windows=windows)
-    return [8 * word] * len(read) if read and known.scans else read
+    return None if where is None else calls.takes(called.name, where, word, windows)
 
 
 def stack_words(op: CallOp | CallIndOp, widths: list[int], stack: Stacked) -> list[SSAValue]:
@@ -381,16 +388,16 @@ def in_registers(
 
 
 def past_registers(
-    op: CallOp | CallIndOp, read: list[int] | None, first: int,
+    op: CallOp | CallIndOp, calls: Calls, called: Called, whole: list[SSAValue],
     given: dict[int, SSAValue | None], stack: Stacked,
 ) -> dict[int, SSAValue]:  # fmt: skip
     """The arguments of a call no register holds, which are None in `given`, read off the
-    stack. `read` says how wide each is that a format asks for, from the argument `first`
-    on."""
+    stack, each as wide as a format says."""
     beyond = [i for i, value in given.items() if value is None]
     if not beyond:
         return {}
-    widths = dict(enumerate(read or (), first))
+    read = asked(calls, called, whole, stack.word, stack.windows)
+    widths = dict(enumerate(read or (), called.count))
     words = stack_words(op, [widths.get(i) or 8 * stack.word for i in beyond], stack)
     return dict(zip(beyond, words, strict=True))
 
@@ -412,9 +419,7 @@ def pass_reals(
         return None
     given = in_registers(how, reals, count, (whole, real))
     if stack is not None:
-        given |= past_registers(
-            op, asked(calls, called, whole, stack.word, stack.windows), called.count, given, stack
-        )
+        given |= past_registers(op, calls, called, whole, given, stack)
     kept = [(i, value) for i, value in given.items() if value is not None]
     values = [cut(value, reals[i], op) if i in reals else value for i, value in kept]
     return values, [place for place, (i, _) in enumerate(kept) if i in reals]

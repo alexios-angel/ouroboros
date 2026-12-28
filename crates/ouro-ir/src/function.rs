@@ -406,6 +406,19 @@ impl Function {
         self.blocks_of(RegionId::TOP)
     }
 
+    /// The operations of those blocks, as they are now.
+    pub(crate) fn ops_in_order(&self) -> Vec<OpId> {
+        let blocks = self.blocks_in_order();
+        blocks.flat_map(|block| self.ops_of(block)).collect()
+    }
+
+    /// The returns among them.
+    pub(crate) fn exits(&self) -> Vec<OpId> {
+        let mut ops = self.ops_in_order();
+        ops.retain(|op| matches!(self[*op].kind, Kind::Pcode(Pcode::Return { .. })));
+        ops
+    }
+
     pub(crate) fn blocks_of(&self, region: RegionId) -> BlocksOf<'_> {
         BlocksOf {
             function: self,
@@ -1114,6 +1127,20 @@ impl Function {
                     source,
                     index: branch.index as usize,
                 })
+            })
+            .collect()
+    }
+
+    /// The values that branches hand a block for one of its arguments.
+    pub(crate) fn arriving(&self, block: BlockId, index: u32) -> Result<Vec<ValueId>, Stop> {
+        let edges = self.predecessors(block)?.into_iter();
+        edges
+            .map(|edge| {
+                let handed = self.edge_operands(edge)?;
+                let value = handed.get(index as usize).copied();
+                value.ok_or(Stop::Malformed(
+                    "a branch that hands on less than its block takes",
+                ))
             })
             .collect()
     }

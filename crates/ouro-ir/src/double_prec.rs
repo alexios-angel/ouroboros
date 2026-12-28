@@ -152,7 +152,7 @@ fn halves_of_one_value(b: &mut Builder<'_>, op: OpId) -> Answer {
 /// The Python pairs the sides with `zip(..., strict=True)`, which fails when
 /// one computation has more sides than the other, once every pair before
 /// agreed.
-fn each_side_has_its_low_half(
+pub(crate) fn each_side_has_its_low_half(
     function: &Function,
     whole: &[ValueId],
     low: &[ValueId],

@@ -1,9 +1,13 @@
 //! What the tests of more than one module share.
 
+use std::fmt::Write;
+
 use ouro_core::Opcode;
 use rustc_hash::FxHashMap;
 
+use crate::function::Function;
 use crate::number::{Number, mask};
+use crate::text;
 use crate::{Called, Calls, Conventions, Count, Gives, Host, Place, Runs, Stop};
 
 /// The spaces of the language these tests make their functions in.
@@ -46,6 +50,8 @@ pub(crate) fn conventions() -> Conventions {
         integers: vec![register(0, 8), register(8, 8)],
         integer_result: Some(register(0, 8)),
         reals: vec![register(64, 16)],
+        by_place: false,
+        stack: None,
         guards: vec![GUARD.into()],
         writes: vec![(WRITER.into(), 0, 1)],
         memory_bigendian: false,
@@ -57,6 +63,8 @@ pub(crate) fn conventions() -> Conventions {
 pub(crate) const NOBODY: Called = Called {
     name: None,
     count: Count::AsSet,
+    reals: Vec::new(),
+    real_result: None,
     gives: Gives::Unknown,
 };
 
@@ -68,20 +76,25 @@ pub(crate) enum Question {
     Nobody,
     Overwrites(u64),
     Conversions(u64),
+    Takes(u64),
     Depth,
+    GivesPair,
 }
 
 /// A program as a test says it is: the functions at addresses, what is
 /// imported at slots, which registers functions leave changed, and how
-/// many values the format texts at addresses ask for. Of anything else it
-/// knows nothing. It keeps what it was asked, in order.
+/// many values the format texts at addresses ask for, and how wide each
+/// is. Of anything else it knows nothing. It keeps what it was asked, in
+/// order.
 #[derive(Default)]
 pub(crate) struct Callees {
     pub at: FxHashMap<u64, Called>,
     pub through: FxHashMap<u64, Called>,
     pub overwrites: FxHashMap<u64, Runs>,
     pub formats: FxHashMap<u64, u32>,
+    pub takes: FxHashMap<u64, Vec<u32>>,
     pub depth: i64,
+    pub gives_pair: bool,
     pub asked: Vec<Question>,
 }
 
@@ -111,9 +124,25 @@ impl Calls for Callees {
         Ok(self.formats.get(&address).copied())
     }
 
+    fn takes(
+        &mut self,
+        _: &crate::Name,
+        address: u64,
+        _: u32,
+        _: bool,
+    ) -> Result<Option<Vec<u32>>, Stop> {
+        self.asked.push(Question::Takes(address));
+        Ok(self.takes.get(&address).cloned())
+    }
+
     fn depth(&mut self) -> Result<i64, Stop> {
         self.asked.push(Question::Depth);
         Ok(self.depth)
+    }
+
+    fn gives_pair(&mut self) -> Result<bool, Stop> {
+        self.asked.push(Question::GivesPair);
+        Ok(self.gives_pair)
     }
 }
 
@@ -147,4 +176,108 @@ impl Host for Arithmetic {
     fn extras(&mut self, _: u32) -> Result<u32, Stop> {
         Ok(0)
     }
+}
+
+/// The registers of x86-64 the functions of [`x86_function`] are given.
+pub(crate) const RAX: Place = register(0, 8);
+pub(crate) const RDX: Place = register(0x10, 8);
+pub(crate) const RSP: Place = register(0x20, 8);
+pub(crate) const RSI: Place = register(0x30, 8);
+pub(crate) const RDI: Place = register(0x38, 8);
+pub(crate) const XMM0: Place = register(0x1200, 8);
+pub(crate) const XMM1: Place = register(0x1220, 8);
+
+/// How two whole numbers and two floating-point ones are passed on Linux.
+pub(crate) fn x86() -> Conventions {
+    let integers = vec![RDI, RSI];
+    let reals = vec![XMM0, XMM1];
+    Conventions {
+        arguments: [&integers[..], &reals].concat(),
+        results: vec![RAX, XMM0, RDX],
+        pointer: RSP,
+        integers,
+        integer_result: Some(RAX),
+        reals,
+        ..conventions()
+    }
+}
+
+/// A function from its text after the registers it is given and some
+/// constants: what the tests of numbers and of calls are written in.
+pub(crate) fn x86_function(body: &str) -> Function {
+    let mut text = String::from("func.func @f() {\n");
+    let wide = |register| Place {
+        size: 16,
+        ..register
+    };
+    for (name, place) in [
+        ("rax", RAX),
+        ("rdi", RDI),
+        ("rsi", RSI),
+        ("rsp", RSP),
+        ("rdx", RDX),
+        ("xmm0", wide(XMM0)),
+        ("xmm1", wide(XMM1)),
+    ] {
+        let (offset, size) = (place.offset, place.size);
+        let bits = 8 * size;
+        let place = format!("#pcode.varnode<\"register\", {offset}, {size}>");
+        writeln!(
+            text,
+            "%{name} = \"pcode.input\"() <{{varnode = {place}}}> : () -> i{bits}"
+        )
+        .unwrap();
+    }
+    for (name, value, bits) in [
+        ("zero", 0, 32),
+        ("half", 0x3FE0_0000_0000_0000_u64, 64),
+        ("eight", 8, 64),
+        ("address", 0x10_1180, 64),
+    ] {
+        let held = format!("{value} : i{bits}");
+        writeln!(
+            text,
+            "%{name} = \"pcode.const\"() <{{value = {held}}}> : () -> i{bits}"
+        )
+        .unwrap();
+    }
+    text::read(&(text + body + "}"), &spaces()).unwrap()
+}
+
+/// The text of a function, to hold one against another.
+pub(crate) fn printed(function: &Function) -> String {
+    text::write(function, "f", &spaces())
+}
+
+/// Values with their types, as an operation reads them. One that names no
+/// type has 64 bits: `r`, or `w: i128`.
+fn typed(values: &[&str]) -> (String, String) {
+    let typed = |value| str::split_once(value, ": ").unwrap_or((value, "i64"));
+    let (names, types): (Vec<_>, Vec<_>) = values.iter().map(|value| typed(value)).unzip();
+    let names: Vec<_> = names.iter().map(|name| format!("%{name}")).collect();
+    (names.join(", "), types.join(", "))
+}
+
+/// A return of values.
+pub(crate) fn back(values: &[&str]) -> String {
+    let (names, types) = typed(values);
+    format!("\"pcode.return\"({names}) : ({types}) -> ()\n")
+}
+
+/// A call of what is at 0x1000 before its arguments are found: it reads each
+/// value in its register. `given` are its results, of 64 bits each.
+pub(crate) fn untrimmed(given: &str, held: &[(&str, Place)]) -> String {
+    let place = |place: &Place| {
+        let Place { offset, size, .. } = place;
+        format!("#pcode.varnode<\"register\", {offset}, {size}>")
+    };
+    let places: Vec<_> = held.iter().map(|(_, register)| place(register)).collect();
+    let values: Vec<_> = held.iter().map(|(value, _)| *value).collect();
+    let (names, types) = typed(&values);
+    format!(
+        "{given} = \"pcode.call\"({names}) <{{target = 4096 : ui64, inputs = [{}]}}> : \
+         ({types}) -> ({})\n",
+        places.join(", "),
+        vec!["i64"; given.split(',').count()].join(", ")
+    )
 }

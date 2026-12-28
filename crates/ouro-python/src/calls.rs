@@ -1,6 +1,6 @@
 //! Where a function's calls go, as the twin of `heritage` asks the Python.
 //!
-//! [`Callees`] is `ouroboros.passes.pcode.prototype.Calls` seen from the twin. It
+//! [`Callees`] is `ouroboros.passes.pcode.heritage.Questions` seen from the twin. It
 //! answers the Python's own `trim_calls` as well, so both are told the same.
 
 use ouro_ir::{Called, Calls, Count, Gives, Name, Runs, Stop};
@@ -11,12 +11,22 @@ use pyo3::types::PyString;
 
 use crate::host::{NOT_HELD, ask};
 
-/// A callee as the Python hands it over: its name, when it has one, then the
-/// way its arguments are counted and the two numbers that go with the way, as
-/// `ouro_ir::Count::from_numbers` takes them,
-/// and which registers it gives something back in, as
-/// `ouro_ir::Gives::from_number` takes it.
-type Answered = (Option<String>, u32, u32, u32, u32);
+/// A callee as the Python hands it over: its `Called`.
+#[derive(FromPyObject)]
+struct Answered {
+    name: Option<String>,
+    /// How its arguments are counted, with the two numbers that go with the
+    /// way, as `ouro_ir::Count::from_numbers` takes them.
+    way: u32,
+    count: u32,
+    format: u32,
+    reals: Vec<(u32, u32)>,
+    /// How wide a floating-point result is, or 0.
+    real_result: u32,
+    /// Which registers it gives something back in, as
+    /// `ouro_ir::Gives::from_number` takes it.
+    gives: u32,
+}
 
 /// The Python's `Calls`.
 pub struct Callees<'a, 'py> {
@@ -40,11 +50,14 @@ impl<'a, 'py> Callees<'a, 'py> {
         A: PyCallArgs<'py>,
     {
         let told = ask(self.calls, question, arguments, &mut self.interrupt)?;
-        let (name, way, count, format, gives): Answered = told.extract().map_err(|_| NOT_HELD)?;
-        let count = Count::from_numbers(way, count, format).ok_or(NOT_HELD)?;
-        let gives = Gives::from_number(gives).ok_or(NOT_HELD)?;
-        let name = name.map(Name::from);
-        Ok(Called { name, count, gives })
+        let told: Answered = told.extract().map_err(|_| NOT_HELD)?;
+        Ok(Called {
+            name: told.name.map(Name::from),
+            count: Count::from_numbers(told.way, told.count, told.format).ok_or(NOT_HELD)?,
+            reals: told.reals,
+            real_result: Some(told.real_result).filter(|width| *width > 0),
+            gives: Gives::from_number(told.gives).ok_or(NOT_HELD)?,
+        })
     }
 }
 
@@ -82,8 +95,27 @@ impl Calls for Callees<'_, '_> {
         told.extract().map_err(|_| NOT_HELD)
     }
 
+    fn takes(
+        &mut self,
+        name: &Name,
+        address: u64,
+        word: u32,
+        windows: bool,
+    ) -> Result<Option<Vec<u32>>, Stop> {
+        let question = intern!(self.calls.py(), "takes");
+        let about = (&**name, address, word, windows);
+        let told = ask(self.calls, question, about, &mut self.interrupt)?;
+        told.extract().map_err(|_| NOT_HELD)
+    }
+
     fn depth(&mut self) -> Result<i64, Stop> {
         let question = intern!(self.calls.py(), "depth");
+        let told = ask(self.calls, question, (), &mut self.interrupt)?;
+        told.extract().map_err(|_| NOT_HELD)
+    }
+
+    fn gives_pair(&mut self) -> Result<bool, Stop> {
+        let question = intern!(self.calls.py(), "gives_pair");
         let told = ask(self.calls, question, (), &mut self.interrupt)?;
         told.extract().map_err(|_| NOT_HELD)
     }

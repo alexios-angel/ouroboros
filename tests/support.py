@@ -50,7 +50,8 @@ from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.passes.pcode import heritage as heritage_module
 from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pcode.frame import recover_frame
-from ouroboros.passes.pcode.pairs import join_returns
+from ouroboros.passes.pcode.lanes import take_from_lanes
+from ouroboros.passes.pcode.pairs import find_pairs, join_returns
 from ouroboros.passes.pcode.prototype import (
     Calls,
     integer_registers,
@@ -942,28 +943,6 @@ def corpus_functions(scratch: Path, whole_corpus: bool = False) -> Iterator[tupl
                 yield analysis, entry
 
 
-# The step of `heritage` that finds what each call is passed. The compiled twins leave a
-# function to the Python there that works on floating-point numbers, that has to do with a
-# result of two registers, or that passes a call more than the registers hold.
-TRIM = 7
-# How many functions of the whole corpus those are.
-LEFT_TO_PYTHON = 26
-# Those of `wide.c` among them, and the programs whose `main` has so much printed at once.
-ON_WIDE_NUMBERS = ("average", "scale", "main", "mul128", "add128", "muldiv")
-PRINTS_MUCH = ("basic.O2", "basic.stripped", "data.O0", "data.O2")
-PRINTS_MUCH = (*(f"-x86_64-{name}" for name in PRINTS_MUCH), "mba.O0", "mba.O1", "vm.O0", "vm.O1")
-
-
-def left_to_python(analysis: Analysis, entry: int) -> bool:
-    """Whether the compiled twins leave a function of the corpus to the Python."""
-    function = analysis.program.function_at(entry)
-    assert function is not None
-    built = analysis.program.path.parent.name
-    if "-wide." in built:
-        return function.name in ON_WIDE_NUMBERS
-    return function.name == "main" and built.endswith(PRINTS_MUCH)
-
-
 def ssa_steps(
     analysis: Analysis,
     region: Region,
@@ -998,8 +977,43 @@ def ssa_steps(
         covered,
         lambda: clobber(region, language, analysis.conventions, places, changed),
         lambda: promote(region, places, heritage_module.entered(language, analysis.conventions)),
-        lambda: simplify_module._rounds(region, (simplify_module.GROUP,)),
+        rounds_of(region),
     ]
+
+
+def rounds_of(region: Region) -> Callable[[], bool]:
+    """A `simplify` of a function by the Python alone. It gives whether that came to rest."""
+    return lambda: simplify_module._rounds(region, (simplify_module.GROUP,))
+
+
+def signature_steps(
+    analysis: Analysis, region: Region, entry: int, calls: Calls, changes: dict[int, Any]
+) -> list[Callable[[], Any]]:
+    """What `recover_prototypes` does to a function, a step at a time: its calls are cut
+    down, it is simplified, and what it takes and gives is found, which the last step gives
+    as the pass has noted it by then. `changes` says what a call of it may leave changed."""
+    language, prototype = analysis.language, analysis.conventions.default
+    integers, result = integer_registers(language, prototype)
+    how, rounds = reals_of(analysis), rounds_of(region)
+    targets: dict[Operation, int] = {}
+    second: dict[str, bool] = {}
+
+    def trimmed() -> None:
+        targets.update(trim_calls(region, calls, integers, stacked_of(analysis), how))
+        given = analysis.program.gives_pair(entry)
+        second.update(join_returns(region, second_register(language, prototype), given))
+
+    def signed() -> dict[str, Any]:
+        pairs = find_pairs(region, targets)
+        if pairs:
+            rounds()
+        found, registers = recover_signature(region, integers, result, how)
+        if take_from_lanes(region, language.default_space.bigendian):
+            rounds()
+        own = {} if changes[entry] is None else {"overwrites": changes[entry]}
+        return {"pairs": pairs, "signature": found | second | own, "parameters": registers}
+
+    return [trimmed, rounds, signed]
 
 
 def heritage_steps(
@@ -1008,25 +1022,13 @@ def heritage_steps(
     """What `Heritage.apply` does to a lifted function, a step at a time.
 
     Each is run after the one before it. A `simplify`, by the Python alone, gives whether
-    the function came to rest; `recover_signature` gives the signature, with what a call of
-    the function overwrites, and the step that recovers the stack frame gives the frame.
-    `calls` answers where each call goes, in place of the program.
+    the function came to rest; the step that recovers the signature gives what the pass has
+    noted by then, and the one that recovers the stack frame gives the frame. `calls`
+    answers where each call goes, in place of the program.
     """
-    language, prototype = analysis.language, analysis.conventions.default
-    integers, result = integer_registers(language, prototype)
     calls = Calls(analysis.program) if calls is None else calls
     changes: dict[int, Any] = {}
-
-    def trimmed() -> None:
-        trim_calls(region, calls, integers, stacked_of(analysis), reals_of(analysis))
-        join_returns(region, second_register(language, prototype), False)
-
-    def signed() -> dict[str, Any]:
-        signature = recover_signature(region, integers, result, reals_of(analysis))[0]
-        return {**signature, "overwrites": changes[entry]}
-
-    def rounds() -> bool:
-        return simplify_module._rounds(region, (simplify_module.GROUP,))
+    rounds = rounds_of(region)
 
     def framed() -> list[tuple[int, int]]:
         context = FunctionContext(analysis, entry)
@@ -1035,14 +1037,18 @@ def heritage_steps(
 
     return [
         *ssa_steps(analysis, region, entry, calls, changes),
-        trimmed,
-        rounds,
-        signed,
+        *signature_steps(analysis, region, entry, calls, changes),
         lambda: heritage_module.drop_stack_checks(region),
         rounds,
         framed,
         rounds,
     ]
+
+
+def untouched(numbers: list[int]) -> dict[str, Any]:
+    """What the compiled `heritage` answers of a function when stopped before its first
+    step."""
+    return {"rested": False, "function": numbers, "signature": None, "pairs": [], "frame": None}
 
 
 def through_the_pipeline(

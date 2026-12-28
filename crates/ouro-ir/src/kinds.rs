@@ -90,6 +90,14 @@ impl Kind {
         }
     }
 
+    /// Whether it is a call.
+    pub(crate) const fn is_call(&self) -> bool {
+        matches!(
+            self,
+            Self::Pcode(Pcode::Call { .. } | Pcode::CallInd { .. }) | Self::High(High::Call { .. })
+        )
+    }
+
     /// Its name in the text form, when it has an entry in a table.
     pub(crate) const fn name(&self) -> Option<&'static str> {
         match self {

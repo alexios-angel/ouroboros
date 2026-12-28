@@ -25,14 +25,14 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from functools import partial
 from types import MappingProxyType
-from typing import Any, Final, NamedTuple
+from typing import Any, Final, NamedTuple, TypedDict
 
 from xdsl.dialects import cf
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Region
 from xdsl.rewriter import Rewriter
 
-from ouroboros.abi import printf, prototypes
+from ouroboros.abi import prototypes
 from ouroboros.abi.profiles import Conventions
 from ouroboros.analysis.session import WINDOW, Analysis
 from ouroboros.core import native
@@ -45,14 +45,8 @@ from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
 from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.passes.pcode.frame import depth, recover_frame
 from ouroboros.passes.pcode.lift import Facts, module_of
-from ouroboros.passes.pcode.pairs import KEPT, PAIR, arithmetic_of
-from ouroboros.passes.pcode.prototype import (
-    Called,
-    Calls,
-    c_string,
-    integer_registers,
-    recover_prototypes,
-)
+from ouroboros.passes.pcode.prototype import Calls, recover_prototypes, stacked_of
+from ouroboros.passes.pcode.reals import reals_of
 from ouroboros.passes.pcode.rebuild import laid_out
 from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.pcode.simplify import simplify, twin_repeats
@@ -81,21 +75,44 @@ Place = tuple[int, int, int]
 # The twin's number for all its steps. The numbers below it stop after one of them, so
 # that a test can hold each against the Python's.
 EVERY_STEP = 13
-# What the twin answers with: whether its last `simplify` left the function at rest, the
-# function as the numbers `rebuild.build` takes, and what it found on the way, each once
-# its step ran: how many parameters the function reads, whether it hands a value back and
-# which registers a call of it may leave changed, and where each object in its stack frame
-# starts and how many bytes it is.
-Answer = tuple[bool, list[int], tuple[int, bool, Runs | None] | None, list[tuple[int, int]] | None]
-# A callee as the twin is told it: its name, the way its arguments are counted with the two
-# numbers that go with the way, and which registers it gives something back in.
-Counted = tuple[str | None, int, int, int, int]
 # One more than the largest address the twin holds.
 _WORDS: Final = 1 << 64
 # Functions the compiler calls when its stack guard was overwritten.
 GUARD_FAILURES = frozenset(
     {"__stack_chk_fail", "__stack_chk_fail_local", "__security_check_cookie"}
 )
+
+
+class Signature(TypedDict):
+    """What the twin finds a function to take and give."""
+
+    params: int
+    returns: bool
+    # How many bytes wide the floating-point number is that it gives, when it does.
+    real_result: int | None
+    # Which parameters are floating-point numbers, each with how many bytes wide it is.
+    reals: list[tuple[int, int]]
+    # What a signature is stored with for the second register of a result: `pair`, `keeps`.
+    second: str | None
+    # The register each parameter comes in.
+    registers: list[Place]
+    # Which registers a call of the function may leave changed, where that is known.
+    overwrites: Runs | None
+
+
+class Answer(TypedDict):
+    """A function as the twin gives it back, and what it found on the way, each once its
+    step ran."""
+
+    # Whether its last `simplify` left the function at rest.
+    rested: bool
+    # The function as the numbers `rebuild.build` takes, or held by the twin.
+    function: Any
+    signature: Signature | None
+    # The functions it takes a result of two registers from.
+    pairs: list[int]
+    # Where each object in the stack frame starts and how many bytes it is.
+    frame: list[tuple[int, int]] | None
 
 
 def drop_stack_checks(region: Region) -> None:
@@ -162,8 +179,13 @@ class Told(NamedTuple):
     # one such a result comes back in.
     integers: list[Place]
     integer_result: Place | None
-    # The registers floating-point numbers are passed in.
+    # The registers floating-point numbers are passed in, and whether an argument's place
+    # decides its register.
     reals: list[Place]
+    by_place: bool
+    # Where a call is passed what its registers do not hold: how far past the stack pointer
+    # the first word is, how many bytes one has, and whether a `long` has 32 bits.
+    stack: tuple[int, int, bool] | None
     # `GUARD_FAILURES`.
     guards: list[str]
     # `WRITES` of `abi/prototypes.py`: the name of each function and its two numbers.
@@ -174,17 +196,20 @@ class Told(NamedTuple):
     entered: list[tuple[Place, int]]
 
 
-def told_of(language: Language, conventions: Conventions) -> Told | None:
-    """What the twin is told for a language and its convention. None when it cannot hold it."""
+def places_of(language: Language, registers: Iterable[str | None]) -> list[Place]:
+    """The places of the registers of these names, but for those the language has none of."""
+    found = [language.register(name) for name in registers if name]
+    return [place for place in found if place is not None]
+
+
+def told_of(analysis: Analysis) -> Told | None:
+    """What the twin is told of a program's language and convention. None when it cannot hold
+    it."""
+    language, conventions = analysis.language, analysis.conventions
+    places = partial(places_of, language)
     names = tuple(space.name for space in language.spaces)
-    prototype = conventions.default
-
-    def places(registers: Iterable[str | None]) -> list[Place]:
-        found = [language.register(name) for name in registers if name]
-        return [place for place in found if place is not None]
-
+    prototype, stacked = conventions.default, stacked_of(analysis)
     pointer = places([conventions.stack_pointer])
-    extra_pop = prototype.extra_pop or 0
     second = places([prototype.second_result] if second_register(language, prototype) else [])
     arguments = places((*prototype.integer_arguments, *prototype.float_arguments))
     arguments += pointer if prototype.stack_arguments is not None else []
@@ -199,70 +224,69 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
         places((prototype.integer_result, prototype.float_result)) + second,
         places(conventions.kept),
         pointer[0] if pointer else (0, 0, 0),
-        extra_pop,
+        prototype.extra_pop or 0,
         # What `integer_registers` of `passes/pcode/prototype.py` finds, as places.
         places(prototype.integer_arguments),
         next(iter(places([prototype.integer_result])), None),
         places(prototype.float_arguments),
+        reals_of(analysis).by_place,
+        stacked and (stacked.first, stacked.word, stacked.windows),
         sorted(GUARD_FAILURES),
         [(name, *arguments) for name, arguments in prototypes.WRITES.items()],
         language.default_space.bigendian,
         [(places([name])[0], held) for name, held in conventions.entered.items()],
     )
+    # With no stack pointer the Python has its say.
+    return told if pointer and is_held(told) else None
+
+
+def is_held(told: Told) -> bool:
+    """Whether the twin has room for all that a language and its convention say."""
     # The registers of whole numbers are among the arguments and the results.
-    held = all(
-        0 <= offset < 1 << 64 and 0 <= size < 1 << 32
-        for _, offset, size in (*told.arguments, *told.results, *told.unaffected, told.pointer)
-    )
+    places = (*told.arguments, *told.results, *told.unaffected, told.pointer)
+    held = all(0 <= offset < 1 << 64 and 0 <= size < 1 << 32 for _, offset, size in places)
     # The Python knows a space by its name and the twin by its place, so two spaces of
-    # one name are not for the twin. With no stack pointer the Python has its say.
-    if len(set(names)) != len(names) or not pointer or not held or abs(extra_pop) >= 1 << 63:
-        return None
+    # one name are not for the twin.
     # ponytail: a language with a space named `stack`, as the Python calls the slots of a
     # frame, is left to the Python; none of Ghidra's has one.
-    return None if STACK in names else told
+    named = len(set(told.spaces)) == len(told.spaces) and STACK not in told.spaces
+    return held and named and abs(told.extra_pop) < 1 << 63
 
 
-class _NumberedCalls:
-    """What the twin asks of the program: `Calls`, with each callee as a few numbers, and
-    how deep the stack frame of the function goes."""
+class Questions:
+    """What the twin asks of the program: all that `Calls` answers, how deep the stack frame
+    of the function goes, and whether its callers take a result of two registers from it."""
 
-    __slots__ = ("_calls", "depth")
-
-    def __init__(self, calls: Calls, deep: Callable[[], int]) -> None:
+    def __init__(self, calls: Calls, deep: Callable[[], int], paired: Callable[[], bool]) -> None:
         self._calls = calls
         self.depth = deep
+        self.gives_pair = paired
 
-    def at(self, target: int) -> Counted:
-        return _numbered(self._calls.at(target))
-
-    def through(self, slot: int) -> Counted:
-        return _numbered(self._calls.through(slot))
-
-    def nobody(self) -> Counted:
-        return _numbered(self._calls.nobody())
-
-    def overwrites(self, target: int) -> Runs | None:
-        return self._calls.overwrites(target)
-
-    def conversions(self, address: int) -> int | None:
-        text = c_string(self._calls.program, address)
-        if text is not None and printf.REAL in (printf.takes(text, word=8, windows=False) or ()):
-            raise NotNumbered
-        return self._calls.conversions(address)
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._calls, name)
 
 
-class NotNumbered(Exception):
-    """A call passes floating-point numbers or hands one back, or its result takes two
-    registers: the function is left to the Python, as with anything raised where the twin
-    asks."""
+def questions_of(analysis: Analysis, entry: int) -> Questions:
+    """What the twin may ask for the function at `entry`."""
+    program = analysis.program
+    return Questions(
+        Calls(program), partial(depth, analysis, entry), partial(program.gives_pair, entry)
+    )
 
 
-def _numbered(called: Called) -> Counted:
-    wide = called.gives in (PAIR, KEPT) or any(arithmetic_of(called.name, n) for n in (4, 8))
-    if called.reals or called.real_result or wide:
-        raise NotNumbered
-    return called.name, called.way, called.count, called.format, called.gives
+def signature_of(found: Signature) -> dict[str, Any]:
+    """A signature as it is stored, which says nothing of what the function has not."""
+    signature: dict[str, Any] = {"params": found["params"], "returns": found["returns"]}
+    if found["real_result"]:
+        signature |= {"returns_real": True, "return_size": found["real_result"]}
+    if found["reals"]:
+        signature["reals"] = [index for index, _ in found["reals"]]
+        signature["param_sizes"] = {str(index): width for index, width in found["reals"]}
+    if found["second"]:
+        signature[found["second"]] = True
+    if found["overwrites"] is not None:
+        signature["overwrites"] = found["overwrites"]
+    return signature
 
 
 def _made(context: FunctionContext, region: Region, answer: Answer) -> None:
@@ -271,26 +295,22 @@ def _made(context: FunctionContext, region: Region, answer: Answer) -> None:
     It is what `Heritage.apply` leaves of a function and of its context.
     """
     spaces = [space.name for space in context.analysis.language.spaces]
-    rebuild.build(region, answer[1], spaces)
+    rebuild.build(region, answer["function"], spaces)
     _noted(context, answer)
 
 
 def _noted(context: FunctionContext, answer: Answer) -> None:
     """Note what the twin found of the function it answered with, as `Heritage.apply` does."""
-    analysis = context.analysis
-    rested, _, signature, frame = answer
-    assert signature is not None and frame is not None
-    # A function that takes a result of two registers is left to the Python.
-    context.notes["pairs"] = []
-    params, returns, overwrites = signature
-    found: dict[str, Any] = {"params": params, "returns": returns}
-    if overwrites is not None:
-        found["overwrites"] = overwrites
-    context.notes["signature"] = found
-    integers, _ = integer_registers(analysis.language, analysis.conventions.default)
-    context.notes["parameters"] = integers
-    context.notes["frame"] = frame
-    if rested:
+    spaces = context.analysis.language.spaces
+    found = answer["signature"]
+    assert found is not None and answer["frame"] is not None
+    context.notes["pairs"] = answer["pairs"]
+    context.notes["signature"] = signature_of(found)
+    context.notes["parameters"] = [
+        (spaces[space].name, offset, size) for space, offset, size in found["registers"]
+    ]
+    context.notes["frame"] = answer["frame"]
+    if answer["rested"]:
         context.left_at_rest = frozenset((SIMPLIFY,))
 
 
@@ -304,14 +324,14 @@ def _by_twin(region: Region, context: FunctionContext) -> bool:
     if twin is None or not twin_repeats((SIMPLIFY,)):
         return False
     analysis = context.analysis
-    told = told_of(analysis.language, analysis.conventions)
-    if told is None or analysis.program.gives_pair(context.entry):
+    told = told_of(analysis)
+    if told is None:
         return False
     try:
         written = flat.write(region, told.spaces)
     except flat.NotWritten:
         return False
-    calls = _NumberedCalls(Calls(analysis.program), partial(depth, analysis, context.entry))
+    calls = questions_of(analysis, context.entry)
     answer = twin.heritage(written.numbers, told, calls, context.entry, EVERY_STEP, evaluate)
     # A reason in words says the twin left the function to the Python.
     if isinstance(answer, str):
@@ -351,10 +371,10 @@ def lift_by_twin(
     if type(registry.get("frontends", analysis.frontend)) is not Machine:
         return None
     language, program = analysis.language, analysis.program
-    told = told_of(language, analysis.conventions)
+    told = told_of(analysis)
     image = image_of(language)
     context = analysis.contexts.everywhere()
-    if told is None or image is None or context is None or program.gives_pair(entry):
+    if told is None or image is None or context is None:
         return None
     blocks = [
         (start, stop, program.read_run(start, stop, WINDOW)) for start, stop in program.spans(entry)
@@ -375,7 +395,7 @@ def lift_by_twin(
         len(told.spaces),
         analysis.pointer_size,
     )
-    calls = _NumberedCalls(Calls(program), partial(depth, analysis, entry))
+    calls = questions_of(analysis, entry)
     facts = Facts(analysis)
     answer = twin.lift(decoding, told, facts, calls, entry, blocks, upto, evaluate, hold)
     # A reason in words says the twin left the function to the Python.
@@ -401,7 +421,7 @@ class Heritage:
         made = lift_by_twin(analysis, context.entry, hold=True)
         if made is None:
             return None
-        context.held = made[1]
+        context.held = made["function"]
         _noted(context, made)
         context.begun = True
         return module_of(analysis.program, context.entry, Region())

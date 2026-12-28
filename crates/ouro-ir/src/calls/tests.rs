@@ -1,0 +1,826 @@
+use super::*;
+use crate::function::BlockId;
+use crate::function::testing::{Build, readers, text};
+use crate::number::ONE;
+use crate::testing::{
+    Callees, NOBODY, Question, RAX, RDI, RDX, RSI, RSP, XMM0, XMM1, back, conventions, printed,
+    register, untrimmed, x86, x86_function,
+};
+
+/// The one type these functions have: 64 bits.
+const QUAD: usize = 0;
+
+/// What a register held when the function was entered.
+fn input(build: &mut Build, block: BlockId, varnode: Place) -> ValueId {
+    build.op(block, Pcode::Input { varnode }, &[], QUAD)
+}
+
+/// A return of `values`, that came from 0x1009.
+fn ret(build: &mut Build, block: BlockId, values: &[ValueId]) -> OpId {
+    build.noted(block, (Pcode::RETURN, Some(0x1009)), values, &[], &[])
+}
+
+/// A function of one block whose values a test asks about: one a
+/// computation made, one nothing is known of, and one as the caller left
+/// it.
+fn three_values() -> (Function, [ValueId; 3]) {
+    let mut build = Build::new(&[64]);
+    let block = build.block(&[]);
+    let entry = input(&mut build, block, register(0, 8));
+    let unknown = build.op(block, Pcode::Undef, &[], QUAD);
+    let made = build.op(block, IntAdd, &[entry, entry], QUAD);
+    ret(&mut build, block, &[]);
+    (build.done(), [made, unknown, entry])
+}
+
+#[test]
+fn each_way_of_counting_has_its_number() {
+    let fixed = Count::Formatted {
+        fixed: 7,
+        format: 2,
+    };
+    let ways = [0, 1, 2, 3, 4].map(|way| Count::from_numbers(way, 7, 2));
+    let expected = [
+        Count::Exactly(7),
+        fixed,
+        Count::AtLeast(7),
+        Count::Mangled(7),
+        Count::AsSet,
+    ];
+    assert_eq!(ways, expected.map(Some));
+    assert_eq!(Count::from_numbers(5, 7, 2), None);
+}
+
+#[test]
+fn a_value_is_set_unless_nothing_here_wrote_it() {
+    let (function, [made, unknown, entry]) = three_values();
+    assert_eq!(is_set(&function, made), Ok(true));
+    assert_eq!(is_set(&function, unknown), Ok(false));
+    assert_eq!(is_set(&function, entry), Ok(false));
+}
+
+/// A function whose last block takes three arguments from two blocks:
+/// one both set, one only the first sets, and one the last block hands
+/// itself round a loop.
+fn joined() -> (Function, [ValueId; 3]) {
+    let mut build = Build::new(&[64]);
+    let first = build.block(&[]);
+    let second = build.block(&[]);
+    let join = build.block(&[QUAD, QUAD, QUAD]);
+    let set = build.constant(first, 1, QUAD);
+    build.split(first, set, (join, &[set, set, set]), (second, &[]));
+    let unknown = build.op(second, Pcode::Undef, &[], QUAD);
+    build.branch(second, join, &[set, unknown, set]);
+    let arguments = [0, 1, 2].map(|index| build.argument(join, index));
+    let again = [arguments[0], arguments[1], arguments[2]];
+    build.branch(join, join, &again);
+    (build.done(), arguments)
+}
+
+#[test]
+fn a_value_that_arrives_from_several_places_is_set_if_all_set_it() {
+    let (function, [both, one, round]) = joined();
+    assert_eq!(is_set(&function, both), Ok(true));
+    assert_eq!(is_set(&function, one), Ok(false));
+    // Round the loop it is handed itself, which says nothing against it.
+    assert_eq!(is_set(&function, round), Ok(true));
+}
+
+#[test]
+fn a_block_nothing_leads_to_is_handed_nothing() {
+    let mut build = Build::new(&[64]);
+    let block = build.block(&[QUAD]);
+    let argument = build.argument(block, 0);
+    ret(&mut build, block, &[]);
+    assert_eq!(is_set(&build.done(), argument), Ok(false));
+}
+
+/// A value handed on through `blocks` blocks, one to the next: the
+/// argument of the last.
+fn handed_through(blocks: usize) -> (Function, ValueId) {
+    let mut build = Build::new(&[64]);
+    let first = build.block(&[]);
+    let mut value = build.constant(first, 1, QUAD);
+    let mut from = first;
+    for _ in 0..blocks {
+        let next = build.block(&[QUAD]);
+        build.branch(from, next, &[value]);
+        value = build.argument(next, 0);
+        from = next;
+    }
+    ret(&mut build, from, &[]);
+    (build.done(), value)
+}
+
+#[test]
+fn a_value_is_followed_through_any_number_of_blocks() {
+    for blocks in [1, 200, 20_000] {
+        let (function, value) = handed_through(blocks);
+        assert_eq!(is_set(&function, value), Ok(true));
+    }
+}
+
+#[test]
+fn a_branch_that_hands_on_less_than_its_block_takes_is_an_error() {
+    let mut build = Build::new(&[64]);
+    let first = build.block(&[]);
+    let second = build.block(&[QUAD]);
+    build.branch(first, second, &[]);
+    let argument = build.argument(second, 0);
+    ret(&mut build, second, &[]);
+    let stop = Stop::Malformed("a branch that hands on less than its block takes");
+    assert_eq!(is_set(&build.done(), argument), Err(stop));
+}
+
+#[test]
+fn the_registers_set_are_all_up_to_the_last_one_set() {
+    let (function, [made, unknown, entry]) = three_values();
+    assert_eq!(set_count(&function, &[]), Ok(0));
+    assert_eq!(set_count(&function, &[unknown, entry]), Ok(0));
+    assert_eq!(set_count(&function, &[made, unknown]), Ok(1));
+    assert_eq!(set_count(&function, &[unknown, made, entry]), Ok(2));
+}
+
+#[test]
+fn a_count_that_is_known_is_kept_and_what_was_set_fills_in_the_rest() {
+    let (function, [made, unknown, entry]) = three_values();
+    // Three registers, of which the first two count as set.
+    let values = [unknown, made, entry];
+    let mut calls = Callees::default();
+    let mut count = |way| argument_count(&function, &mut calls, way, &values);
+
+    assert_eq!(count(Count::Exactly(1)), Ok(1));
+    // No call passes more than the registers there are.
+    assert_eq!(count(Count::Exactly(9)), Ok(3));
+    assert_eq!(count(Count::AtLeast(1)), Ok(2));
+    assert_eq!(count(Count::AtLeast(3)), Ok(3));
+    // One more than the name states is kept only when one more was set.
+    assert_eq!(count(Count::Mangled(1)), Ok(2));
+    assert_eq!(count(Count::Mangled(2)), Ok(2));
+    assert_eq!(count(Count::Mangled(0)), Ok(1));
+    assert_eq!(count(Count::Mangled(9)), Ok(3));
+    assert_eq!(count(Count::AsSet), Ok(2));
+    // None of these asks anything of the program.
+    assert_eq!(calls.asked, []);
+}
+
+/// A function of one block with the values a call of a function that
+/// takes a format might pass: the address of a text that asks for three
+/// values, the address of none, a value nothing is known of and one a
+/// computation made.
+fn formats() -> (Function, [ValueId; 4], Callees) {
+    let mut build = Build::new(&[64]);
+    let block = build.block(&[]);
+    let text = build.constant(block, 0x4000, QUAD);
+    let no_text = build.constant(block, 0x5000, QUAD);
+    let unknown = build.op(block, Pcode::Undef, &[], QUAD);
+    let made = build.op(block, IntAdd, &[text, text], QUAD);
+    ret(&mut build, block, &[]);
+    let mut calls = Callees::default();
+    calls.formats.insert(0x4000, 3);
+    (build.done(), [text, no_text, unknown, made], calls)
+}
+
+#[test]
+fn a_format_adds_an_argument_for_each_value_it_asks_for() {
+    let (function, [text, no_text, unknown, made], mut calls) = formats();
+    let format = |fixed, format| Count::Formatted { fixed, format };
+
+    // The format is the second argument, and its text asks for three more.
+    let values = [unknown, text, unknown, unknown, unknown, unknown];
+    let counted = argument_count(&function, &mut calls, format(2, 1), &values);
+    assert_eq!(counted, Ok(5));
+    assert_eq!(calls.asked, [Question::Conversions(0x4000)]);
+
+    // No text is where the format points: what was set is gone by.
+    let values = [no_text, unknown, made, unknown];
+    let counted = argument_count(&function, &mut calls, format(1, 0), &values);
+    assert_eq!(counted, Ok(3));
+    let counted = argument_count(&function, &mut calls, format(4, 0), &values);
+    assert_eq!(counted, Ok(4));
+    assert_eq!(calls.asked[1..], [Question::Conversions(0x5000); 2]);
+
+    // The format is no constant: nothing is asked.
+    let values = [made, unknown, unknown];
+    let counted = argument_count(&function, &mut calls, format(2, 0), &values);
+    assert_eq!(counted, Ok(2));
+    // More is asked for than there are registers for: the rest is on the
+    // stack.
+    let counted = argument_count(&function, &mut calls, format(2, 0), &[text, made, made]);
+    assert_eq!(counted, Ok(3));
+    calls.asked.pop();
+    // The call has fewer registers than reach the format.
+    let counted = argument_count(&function, &mut calls, format(1, 3), &values);
+    assert_eq!(counted, Ok(1));
+    assert_eq!(calls.asked.len(), 3);
+}
+
+#[test]
+fn no_format_is_at_an_address_wider_than_64_bits() {
+    let (mut function, [text, ..], mut calls) = formats();
+    let maker = function.maker(text).unwrap();
+    function[maker].kind = Pcode::Const { value: ONE << 64 }.into();
+    let count = Count::Formatted {
+        fixed: 1,
+        format: 0,
+    };
+    let counted = argument_count(&function, &mut calls, count, &[text]);
+    assert_eq!(counted, Ok(1));
+    assert_eq!(calls.asked, []);
+}
+
+/// A function that calls 0x2000 with two argument registers, the first
+/// set and the second not, and returns what the call gives.
+fn calling(call: Pcode) -> Function {
+    let mut build = Build::new(&[64]);
+    let block = build.block(&[]);
+    let set = build.constant(block, 5, QUAD);
+    let entry = input(&mut build, block, register(8, 8));
+    build.op(block, IntAdd, &[set, entry], QUAD);
+    let call = build.noted(block, (call, Some(0x1000)), &[set, entry], &[QUAD], &[]);
+    let given = build.result(call);
+    ret(&mut build, block, &[given]);
+    build.done()
+}
+
+/// A call of 0x2000 that gives its result in the first register.
+fn reads(arguments: &[Place]) -> Pcode {
+    Pcode::call(0x2000).with_registers(arguments, &[register(0, 8)])
+}
+
+/// One that reads both of the registers for arguments.
+fn both() -> Pcode {
+    reads(&[register(0, 8), register(8, 8)])
+}
+
+#[test]
+fn a_call_of_a_function_with_a_name_becomes_a_call_by_that_name() {
+    let mut function = calling(both());
+    let mut calls = Callees::default();
+    let named = Called {
+        name: Some("puts".into()),
+        count: Count::Exactly(2),
+        ..NOBODY
+    };
+    calls.at.insert(0x2000, named);
+    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    let expected = "^0(): v0 = const 5; v1 = input[2:8:8](); v2 = INT_ADD(v0, v1); \
+                    v4 = high.call[named#puts @1000](v0, v1); return[@1009](v4)";
+    assert_eq!(text(&function), [expected]);
+    assert_eq!(calls.asked, [Question::At(0x2000)]);
+    // The new call reads its arguments after everything that read them.
+    let set = ValueId::new(0);
+    assert_eq!(readers(&function, set), [(5, 0), (2, 0)]);
+}
+
+#[test]
+fn a_call_of_no_name_stays_a_call_and_keeps_where_it_goes() {
+    let mut function = calling(both());
+    let mut calls = Callees::default();
+    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    // Nothing is known of the callee, so the one register set is passed.
+    let expected = "^0(): v0 = const 5; v1 = input[2:8:8](); v2 = INT_ADD(v0, v1); \
+                    v4 = call[->2000 out(2:0:8) @1000](v0); return[@1009](v4)";
+    assert_eq!(text(&function), [expected]);
+    assert_eq!(calls.asked, [Question::At(0x2000)]);
+}
+
+/// A function that calls 0x2000, stores what the call leaves in each of
+/// its three result registers, and returns the last of them.
+fn giving_three() -> Function {
+    let mut build = Build::new(&[64]);
+    let block = build.block(&[]);
+    let outputs = [register(0, 8), register(64, 8), register(8, 8)];
+    let called = Pcode::call(0x2000).with_registers(&[], &outputs);
+    let call = build.noted(block, (called, Some(0x1000)), &[], &[QUAD, QUAD, QUAD], &[]);
+    let first = build.result(call);
+    let results = [0, 1, 2].map(|index| ValueId::new(first.index() + index));
+    for value in &results[..2] {
+        build.append(block, NewOp::reading(Pcode::Store, &[*value, *value]));
+    }
+    ret(&mut build, block, &[results[0], results[1], results[2]]);
+    build.done()
+}
+
+#[test]
+fn what_a_callee_does_not_give_is_nothing_known() {
+    let after = |gives| {
+        let mut function = giving_three();
+        let mut calls = Callees::default();
+        calls.at.insert(0x2000, Called { gives, ..NOBODY });
+        trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+        text(&function).remove(0)
+    };
+    let count = |gives| after(gives).matches("= undef()").count();
+    assert_eq!(count(Gives::Unknown), 0);
+    assert_eq!(count(Gives::One), 1);
+    assert_eq!(count(Gives::Nothing), 3);
+    assert!(after(Gives::One).ends_with("return[@1009](v3, v4, v6)"));
+    let numbers = [0, 1, 2, 3, 4].map(Gives::from_number);
+    let ways = [
+        Gives::Nothing,
+        Gives::One,
+        Gives::Pair,
+        Gives::Kept,
+        Gives::Unknown,
+    ];
+    assert_eq!(numbers, ways.map(Some));
+    assert_eq!(Gives::from_number(5), None);
+}
+
+#[test]
+fn the_second_register_after_a_call_is_not_set_by_it() {
+    let function = giving_three();
+    let set = [0, 1, 2].map(|index| is_set(&function, ValueId::new(index)));
+    assert_eq!(set, [Ok(true), Ok(true), Ok(false)]);
+}
+
+#[test]
+fn a_call_that_names_no_registers_is_passed_over() {
+    let mut function = calling(Pcode::call(0x2000));
+    let before = text(&function);
+    let mut calls = Callees::default();
+    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    assert_eq!(text(&function), before);
+    assert_eq!(calls.asked, []);
+}
+
+#[test]
+fn only_the_registers_of_whole_numbers_are_counted() {
+    // The second register is none of the two that whole numbers go in.
+    let mut function = calling(reads(&[register(40, 8), register(8, 8)]));
+    let mut calls = Callees::default();
+    let named = Called {
+        name: None,
+        count: Count::Exactly(2),
+        ..NOBODY
+    };
+    calls.at.insert(0x2000, named);
+    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    let expected = "^0(): v0 = const 5; v1 = input[2:8:8](); v2 = INT_ADD(v0, v1); \
+                    v4 = call[->2000 out(2:0:8) @1000](v1); return[@1009](v4)";
+    assert_eq!(text(&function), [expected]);
+}
+
+#[test]
+fn a_call_that_reads_other_than_its_registers_is_an_error() {
+    let mut function = calling(reads(&[register(0, 8)]));
+    let found = trim_calls(&mut function, &conventions(), &mut Callees::default());
+    let stop = Stop::Malformed("a call that reads other than its registers");
+    assert_eq!(found, Err(stop));
+}
+
+/// A function that calls through a pointer: one loaded from 0x3000 when
+/// `loaded`, and one it was handed otherwise.
+fn calling_through(loaded: bool) -> Function {
+    let mut build = Build::new(&[64]);
+    let block = build.block(&[]);
+    let slot = build.constant(block, 0x3000, QUAD);
+    let pointer = if loaded {
+        build.op(block, Pcode::Load, &[slot], QUAD)
+    } else {
+        input(&mut build, block, register(16, 8))
+    };
+    let first = [register(0, 8)];
+    let called = Pcode::computed_call().with_registers(&first, &first);
+    let call = build.noted(
+        block,
+        (called, Some(0x1000)),
+        &[pointer, slot],
+        &[QUAD],
+        &[],
+    );
+    let given = build.result(call);
+    build.append(block, NewOp::reading(Pcode::Store, &[slot, given]));
+    ret(&mut build, block, &[]);
+    build.done()
+}
+
+#[test]
+fn a_call_through_a_pointer_loaded_from_a_constant_is_of_what_is_imported_there() {
+    let mut function = calling_through(true);
+    let mut calls = Callees::default();
+    let named = Called {
+        name: Some("free".into()),
+        count: Count::AsSet,
+        ..NOBODY
+    };
+    calls.through.insert(0x3000, named);
+    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    // The call by name no longer reads the pointer.
+    let expected = "^0(): v0 = const 12288; v1 = load(v0); \
+                    v3 = high.call[named#free @1000](v0); store(v0, v3); return[@1009]()";
+    assert_eq!(text(&function), [expected]);
+    assert_eq!(calls.asked, [Question::Through(0x3000)]);
+}
+
+#[test]
+fn a_computed_call_of_no_name_keeps_its_pointer() {
+    let mut function = calling_through(true);
+    let mut calls = Callees::default();
+    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    let expected = "^0(): v0 = const 12288; v1 = load(v0); \
+                    v3 = callind[out(2:0:8) @1000](v1, v0); store(v0, v3); return[@1009]()";
+    assert_eq!(text(&function), [expected]);
+    assert_eq!(calls.asked, [Question::Through(0x3000)]);
+}
+
+#[test]
+fn of_any_other_computed_call_nothing_is_known() {
+    let mut function = calling_through(false);
+    let mut calls = Callees::default();
+    // The slot is known, but the pointer was not loaded from it.
+    calls.through.insert(0x3000, NOBODY);
+    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    let expected = "^0(): v0 = const 12288; v1 = input[2:10:8](); \
+                    v3 = callind[out(2:0:8) @1000](v1, v0); store(v0, v3); return[@1009]()";
+    assert_eq!(text(&function), [expected]);
+    assert_eq!(calls.asked, [Question::Nobody]);
+}
+
+#[test]
+fn nothing_is_imported_at_an_address_wider_than_64_bits() {
+    let mut function = calling_through(true);
+    function[OpId::new(0)].kind = Pcode::Const { value: ONE << 64 }.into();
+    let mut calls = Callees::default();
+    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    assert_eq!(calls.asked, [Question::Nobody]);
+}
+
+/// Numbers and whole numbers for a call to pass, and one nothing is known of.
+const VALUES: &str = "%x = \"pcode.subpiece\"(%xmm0, %zero) : (i128, i32) -> i64\n\
+     %r = \"pcode.float_add\"(%x, %x) : (i64, i64) -> i64\n\
+     %n = \"pcode.int_add\"(%rdi, %rsi) : (i64, i64) -> i64\n\
+     %none = \"pcode.undef\"() : () -> i64\n";
+
+/// A call before its arguments are found: it reads every register of
+/// [`x86`], which hold `held` and the stack pointer.
+fn call(given: &str, held: [&str; 4]) -> String {
+    let [whole, other, real, second] = held;
+    let registers = [
+        (whole, RDI),
+        (other, RSI),
+        (real, XMM0),
+        (second, XMM1),
+        ("rsp", RSP),
+    ];
+    untrimmed(given, &registers)
+}
+
+/// The call of `held` once it passes only `values`, those at `reals` as
+/// floating-point numbers. A call by `name` is one of no address.
+fn passing(name: &str, values: &str, reals: &str) -> String {
+    let is_named = !name.is_empty();
+    let operation = if is_named { "high.call" } else { "pcode.call" };
+    let mut held = vec![];
+    if is_named {
+        held.push(format!("callee = \"{name}\""));
+    }
+    if !reals.is_empty() {
+        held.push(format!("reals = array<i32: {reals}>"));
+    }
+    if !is_named {
+        held.push("target = 4096 : ui64".to_owned());
+    }
+    let types = values.split(", ").map(|value| match value {
+        "%half_word" => "i32",
+        "%quarter" => "i16",
+        _ => "i64",
+    });
+    let types = types.collect::<Vec<_>>().join(", ");
+    let held = held.join(", ");
+    format!("%a, %b = \"{operation}\"({values}) <{{{held}}}> : ({types}) -> (i64, i64)\n")
+}
+
+/// The text of a function that does `body` and hands back what its last call
+/// gives.
+fn whole(body: &str) -> Function {
+    x86_function(&(VALUES.to_owned() + body + &back(&["a", "b"])))
+}
+
+/// The function of `body` once its calls, all of `called`, are cut down.
+fn trimmed(
+    body: &str,
+    conventions: &Conventions,
+    called: &Called,
+    takes: &[u32],
+) -> Result<String, Stop> {
+    let mut function = whole(body);
+    let mut calls = Callees::default();
+    calls.at.insert(4096, called.clone());
+    calls.takes.insert(FORMAT, takes.to_vec());
+    calls.formats.insert(FORMAT, takes.len() as u32);
+    trim_calls(&mut function, conventions, &mut calls)?;
+    Ok(printed(&function))
+}
+
+/// Where `%address` points: at the text of a format.
+const FORMAT: u64 = 0x10_1180;
+
+/// A callee of no name that takes `count` arguments, of which `reals` are
+/// floating-point numbers of eight bytes.
+fn taking(count: Count, reals: &[u32]) -> Called {
+    let reals = reals.iter().map(|index| (*index, 8)).collect();
+    Called {
+        count,
+        reals,
+        ..NOBODY
+    }
+}
+
+/// The function of the library that writes by a format, its first argument.
+fn printf() -> Called {
+    let count = Count::Formatted {
+        fixed: 1,
+        format: 0,
+    };
+    Called {
+        name: Some("printf".into()),
+        count,
+        ..NOBODY
+    }
+}
+
+#[test]
+fn a_call_passes_the_numbers_its_callee_takes() {
+    let set = ["n", "rsi", "r", "x"];
+    for (called, held, values, reals) in [
+        (taking(Count::Exactly(2), &[0]), set, "%r, %n", "0"),
+        (taking(Count::Exactly(2), &[1]), set, "%n, %r", "1"),
+        (taking(Count::Exactly(1), &[]), set, "%n", ""),
+        // Of a callee nothing is known of, what the caller set counts, and
+        // the numbers come first.
+        (NOBODY, ["n", "rsi", "r", "none"], "%r, %n", "0"),
+        (NOBODY, ["n", "rsi", "r", "half"], "%r, %half, %n", "0, 1"),
+        (NOBODY, ["n", "rsi", "none", "none"], "%n", ""),
+        (NOBODY, ["n", "rsi", "half", "none"], "%half, %n", "0"),
+        // Compilers move two pointers at once through such a register.
+        (NOBODY, ["n", "rsi", "address", "none"], "%n", ""),
+        // A header says that one comes before any that vary.
+        (
+            taking(Count::AtLeast(1), &[]),
+            ["n", "none", "r", "none"],
+            "%n, %r",
+            "1",
+        ),
+        // A C++ name does not say that an object comes before its numbers.
+        (
+            taking(Count::Mangled(2), &[1]),
+            ["n", "none", "r", "none"],
+            "%n, %r",
+            "1",
+        ),
+        (
+            taking(Count::Mangled(2), &[1]),
+            ["n", "n", "r", "none"],
+            "%n, %n, %r",
+            "2",
+        ),
+    ] {
+        let found = trimmed(&call("%a, %b", held), &x86(), &called, &[]);
+        let expected = printed(&whole(&passing("", values, reals)));
+        assert_eq!(found, Ok(expected), "{called:?} with {held:?}");
+    }
+}
+
+#[test]
+fn a_number_that_is_used_otherwise_is_not_passed_by_a_guess() {
+    let stored = "\"pcode.store\"(%rdi, %r) : (i64, i64) -> ()\n";
+    let body = stored.to_owned() + &call("%a, %b", ["rdi", "rsi", "r", "x"]);
+    let nothing = "%a, %b = \"pcode.call\"() <{target = 4096 : ui64}> : () -> (i64, i64)\n";
+    let expected = printed(&whole(&(stored.to_owned() + nothing)));
+    assert_eq!(trimmed(&body, &x86(), &NOBODY, &[]), Ok(expected));
+}
+
+#[test]
+fn where_a_place_decides_the_register_each_argument_is_in_the_one_of_its_place() {
+    let windows = Conventions {
+        by_place: true,
+        ..x86()
+    };
+    for (called, held, values, reals) in [
+        (
+            taking(Count::Exactly(2), &[1]),
+            ["n", "rsi", "x", "r"],
+            "%n, %r",
+            "1",
+        ),
+        (NOBODY, ["n", "rsi", "x", "r"], "%n, %r", "1"),
+        // The first place holds a whole number, so what is in the other
+        // register of that place is none.
+        (NOBODY, ["n", "rsi", "r", "none"], "%n", ""),
+        (NOBODY, ["none", "none", "none", "r"], "%none, %r", "1"),
+    ] {
+        let found = trimmed(&call("%a, %b", held), &windows, &called, &[]);
+        let expected = printed(&whole(&passing("", values, reals)));
+        assert_eq!(found, Ok(expected), "{called:?} with {held:?}");
+    }
+}
+
+/// What reads a word of the stack, `offset` past the stack pointer.
+fn word(name: &str, offset: u32, bits: u32) -> String {
+    format!(
+        "%o{offset} = \"pcode.const\"() <{{value = {offset} : i64}}> : () -> i64\n\
+         %p{offset} = \"pcode.int_add\"(%rsp, %o{offset}) : (i64, i64) -> i64\n\
+         %{name} = \"pcode.load\"(%p{offset}) : (i64) -> i{bits}\n"
+    )
+}
+
+/// The convention of Linux with what the registers do not hold on the stack,
+/// a word past the pointer.
+fn on_the_stack() -> Conventions {
+    let stack = StackArguments {
+        first: 8,
+        word: 8,
+        windows: false,
+    };
+    Conventions {
+        stack: Some(stack),
+        ..x86()
+    }
+}
+
+/// Say that a call of `printf` whose format asks for `takes` becomes one that
+/// is passed `values`, those at `reals` as floating-point numbers, once
+/// `before` is done.
+fn prints(conventions: &Conventions, takes: &[u32], before: &str, (values, reals): (&str, &str)) {
+    let held = call("%a, %b", ["address", "n", "r", "x"]);
+    let found = trimmed(&held, conventions, &printf(), takes);
+    let expected = before.to_owned() + &passing("printf", values, reals);
+    assert_eq!(found, Ok(printed(&whole(&expected))), "{takes:?}");
+}
+
+#[test]
+fn what_the_registers_do_not_hold_is_read_off_the_stack() {
+    let takes = [64, 32, 64, 16];
+    let values = ("%address, %n, %half_word, %word, %quarter", "");
+    // A number narrower than its word is in the low bytes of that.
+    let little = [
+        word("half_word", 8, 32),
+        word("word", 16, 64),
+        word("quarter", 24, 16),
+    ];
+    prints(&on_the_stack(), &takes, &little.concat(), values);
+    let big = [
+        word("half_word", 12, 32),
+        word("word", 16, 64),
+        word("quarter", 30, 16),
+    ];
+    let high_byte_first = Conventions {
+        memory_bigendian: true,
+        ..on_the_stack()
+    };
+    prints(&high_byte_first, &takes, &big.concat(), values);
+    // With no place for them named, they are passed over.
+    prints(&x86(), &takes, "", ("%address, %n", ""));
+}
+
+#[test]
+fn the_registers_of_numbers_run_out_before_those_of_whole_ones() {
+    let takes = [REAL, REAL, REAL, 32];
+    let values = ("%address, %r, %x, %word, %n", "1, 2, 3");
+    prints(&on_the_stack(), &takes, &word("word", 8, 64), values);
+    prints(&x86(), &takes, "", ("%address, %r, %x, %n", "1, 2"));
+    prints(&on_the_stack(), &[REAL, 64], "", ("%address, %r, %n", "1"));
+}
+
+#[test]
+fn a_signature_says_what_is_on_the_stack_when_numbers_are_among_it() {
+    let linux = on_the_stack();
+    let held = call("%a, %b", ["n", "rsi", "r", "x"]);
+    let called = taking(Count::Exactly(4), &[0]);
+    let expected = word("word", 8, 64) + &passing("", "%r, %n, %rsi, %word", "0");
+    assert_eq!(
+        trimmed(&held, &linux, &called, &[]),
+        Ok(printed(&whole(&expected)))
+    );
+    // As many as no compiler lets a call have are no signature's.
+    let odd = |count| taking(Count::Exactly(count), &[0]);
+    let stop = Stop::Malformed("a call of more arguments than any has");
+    for count in [0x1_0000, u32::MAX] {
+        assert_eq!(trimmed(&held, &linux, &odd(count), &[]), Err(stop.clone()));
+    }
+    // One fewer may be. Here only those in registers are looked for.
+    let expected = passing("", "%r, %n, %rsi", "0");
+    assert_eq!(
+        trimmed(&held, &x86(), &odd(0xFFFF), &[]),
+        Ok(printed(&whole(&expected)))
+    );
+}
+
+#[test]
+fn what_a_call_left_in_a_register_is_no_argument_by_a_guess() {
+    let first = call("%c, %d, %left", ["none"; 4]);
+    let body = first.clone() + &call("%a, %b", ["left", "n", "none", "none"]);
+    let gave = |values: &str, types: &str| {
+        format!(
+            "%c, %d, %left = \"pcode.call\"({values}) <{{target = 4096 : ui64}}> : \
+             ({types}) -> (i64, i64, i64)\n"
+        )
+    };
+    // Only a callee known to take it says that the call before gives it.
+    let known = gave("%none, %none", "i64, i64") + &passing("", "%left, %n", "");
+    let found = trimmed(&body, &x86(), &taking(Count::Exactly(2), &[]), &[]);
+    assert_eq!(found, Ok(printed(&whole(&known))));
+    let lost = "%lost = \"pcode.undef\"() : () -> i64\n";
+    let guessed = gave("", "") + lost + &passing("", "%lost, %n", "");
+    assert_eq!(
+        trimmed(&body, &x86(), &NOBODY, &[]),
+        Ok(printed(&whole(&guessed)))
+    );
+}
+
+#[test]
+fn a_call_passes_nothing_in_registers_where_the_convention_has_none_for_it() {
+    // 32-bit x86 passes all on the stack, and gives back in two registers
+    // all the same.
+    let bare = Conventions {
+        integers: vec![],
+        reals: vec![],
+        ..x86()
+    };
+    let divides = Called {
+        name: Some("__udivti3".into()),
+        count: Count::Exactly(2),
+        ..NOBODY
+    };
+    let found = trimmed(&call("%a, %b, %c", ["none"; 4]), &bare, &divides, &[]);
+    let expected =
+        "%a, %b, %c = \"high.call\"() <{callee = \"__udivti3\"}> : () -> (i64, i64, i64)\n";
+    assert_eq!(found, Ok(printed(&whole(expected))));
+}
+
+#[test]
+fn a_callee_that_gives_a_number_gives_it_alone() {
+    let gives = Called {
+        real_result: Some(4),
+        ..taking(Count::Exactly(1), &[])
+    };
+    let found = trimmed(
+        &call("%a, %b", ["n", "rsi", "none", "none"]),
+        &x86(),
+        &gives,
+        &[],
+    );
+    let expected = "%f = \"pcode.call\"(%n) <{returns_real, target = 4096 : ui64}> : (i64) -> i32\n\
+                    %b = \"pcode.int_zext\"(%f) : (i32) -> i64\n\
+                    %a = \"pcode.undef\"() : () -> i64\n";
+    assert_eq!(found, Ok(printed(&whole(expected))));
+}
+
+#[test]
+fn a_number_is_not_looked_for_where_a_call_gives_none() {
+    let gives = Called {
+        real_result: Some(8),
+        ..taking(Count::Exactly(1), &[])
+    };
+    let other = "%b = \"pcode.undef\"() : () -> i64\n";
+    let body = other.to_owned() + &call("%a", ["n", "rsi", "none", "none"]);
+    let expected =
+        other.to_owned() + "%a = \"pcode.call\"(%n) <{target = 4096 : ui64}> : (i64) -> i64\n";
+    assert_eq!(
+        trimmed(&body, &x86(), &gives, &[]),
+        Ok(printed(&whole(&expected)))
+    );
+}
+
+#[test]
+fn a_second_register_the_callee_leaves_alone_holds_what_it_did() {
+    let keeps = Called {
+        gives: Gives::Kept,
+        ..taking(Count::Exactly(1), &[])
+    };
+    let registers = [("n", RDI), ("rsi", RSI), ("r", RDX), ("rsp", RSP)];
+    let after = "%b = \"pcode.int_add\"(%c, %n) : (i64, i64) -> i64\n";
+    let found = trimmed(
+        &(untrimmed("%a, %f, %c", &registers) + after),
+        &x86(),
+        &keeps,
+        &[],
+    );
+    let called =
+        "%a, %f, %c = \"pcode.call\"(%n) <{target = 4096 : ui64}> : (i64) -> (i64, i64, i64)\n";
+    let expected = called.to_owned() + &after.replace("%c", "%r");
+    assert_eq!(found, Ok(printed(&whole(&expected))));
+}
+
+#[test]
+fn a_call_of_the_compilers_own_division_is_a_division() {
+    // Each of the two numbers is in two registers, its low word first.
+    let four = [("n", RDI), ("rsi", RSI), ("r", RDX), ("x", RAX)];
+    let conventions = Conventions {
+        integers: four.map(|(_, register)| register).to_vec(),
+        ..x86()
+    };
+    let divides = |name: &str| Called {
+        name: Some(name.into()),
+        ..NOBODY
+    };
+    let body = untrimmed("%a, %b, %c", &four);
+    let found = trimmed(&body, &conventions, &divides("__udivti3"), &[]).unwrap();
+    assert!(found.contains("\"pcode.int_div\"") && !found.contains("call"));
+    assert!(found.contains("(i128, i128) -> i128"), "{found}");
+    // The name says that its words are of 32 bits.
+    let found = trimmed(&body, &conventions, &divides("__udivdi3"), &[]).unwrap();
+    assert!(found.contains("callee = \"__udivdi3\"") && !found.contains("int_div"));
+}

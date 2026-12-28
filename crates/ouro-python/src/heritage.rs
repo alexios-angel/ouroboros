@@ -7,7 +7,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ouro_ir::{Conventions, Done, Name, Place, Runs, Stop, Upto};
+use ouro_ir::{Conventions, Done, Name, Place, Runs, Second, StackArguments, Stop, Upto};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -73,17 +73,7 @@ impl Counts {
         hold: bool,
     ) -> Answer {
         match self.tally(run, failed) {
-            Ok(done) => {
-                let signature = done
-                    .signature
-                    .map(|found| (found.params, found.returns, done.overwrites));
-                if hold {
-                    let held = Held::of(done.function);
-                    Answer::Held((done.rested, held, signature, done.frame))
-                } else {
-                    Answer::Described((done.rested, done.function, signature, done.frame))
-                }
-            }
+            Ok(done) => Answer::Described(Described::of(done, hold)),
             Err(why) => Answer::Left(why),
         }
     }
@@ -95,23 +85,83 @@ impl Counts {
     }
 }
 
-/// A function as the Python is given it: whether it is at rest, the
-/// function itself, and what was found of it on the way, each once its step
-/// ran: its signature, and where each object in its stack frame starts and
-/// how many bytes it is.
-type Described<Function> = (bool, Function, Option<Signature>, Option<Vec<(i64, i64)>>);
+/// A function as the Python is given it, by the names of these fields.
+#[derive(IntoPyObject)]
+pub struct Described {
+    /// Whether it is at rest.
+    rested: bool,
+    function: Function,
+    /// What it takes and hands back, once that was looked for.
+    signature: Option<Signature>,
+    /// The functions it takes a result of two registers from.
+    pairs: Vec<u64>,
+    /// Where each object in its stack frame starts and how many bytes it is,
+    /// once that was looked for.
+    frame: Option<Vec<(i64, i64)>>,
+}
 
-/// How many parameters a function reads, whether it hands a value back, and
-/// which registers a call of it may leave changed, where that is known.
-type Signature = (u32, bool, Option<Runs>);
+/// The function itself.
+#[derive(IntoPyObject)]
+enum Function {
+    /// As the list `rebuild.build` takes.
+    Written(Vec<i64>),
+    /// Held here for the pass after.
+    Held(Held),
+}
+
+/// `ouro_ir::Signature`, and which registers a call of the function may leave
+/// changed, where that is known.
+#[derive(IntoPyObject)]
+struct Signature {
+    params: u32,
+    returns: bool,
+    real_result: Option<u32>,
+    reals: Vec<(u32, u32)>,
+    /// What a signature is stored with for the second register of a result.
+    second: Option<&'static str>,
+    registers: Vec<Told>,
+    overwrites: Option<Runs>,
+}
+
+impl Described {
+    fn of(done: Done, hold: bool) -> Self {
+        let overwrites = done.overwrites;
+        let signature = done.signature.map(|found| Signature {
+            params: found.params,
+            returns: found.returns,
+            real_result: found.real_result,
+            reals: found.reals,
+            second: match found.second {
+                Second::Unsaid => None,
+                Second::Pair => Some("pair"),
+                Second::Kept => Some("keeps"),
+            },
+            registers: found
+                .registers
+                .iter()
+                .map(|home| (home.space, home.offset, home.size))
+                .collect(),
+            overwrites,
+        });
+        Self {
+            rested: done.rested,
+            function: if hold {
+                Function::Held(Held::of(done.function))
+            } else {
+                Function::Written(done.function)
+            },
+            signature,
+            pairs: done.pairs,
+            frame: done.frame,
+        }
+    }
+}
 
 /// What [`heritage`] gives back, and `lift` of this module's neighbour.
 #[derive(IntoPyObject)]
 pub enum Answer {
-    /// The function as it now is, as the list `rebuild.build` takes.
-    Described(Described<Vec<i64>>),
-    /// The same, with the function held here for the pass after.
-    Held(Described<Held>),
+    /// The function as it now is.
+    Described(Described),
     /// Why the function is left to the Python, in words. Nothing was changed.
     Left(String),
 }
@@ -147,6 +197,10 @@ pub struct Facts {
     integers: Vec<Told>,
     integer_result: Option<Told>,
     reals: Vec<Told>,
+    by_place: bool,
+    /// How far past the stack pointer a call's first argument on the stack
+    /// is, how many bytes a word has, and whether a `long` has 32 bits.
+    stack: Option<(i64, u32, bool)>,
     guards: Vec<String>,
     writes: Vec<(String, usize, usize)>,
     memory_bigendian: bool,
@@ -168,6 +222,12 @@ impl From<Facts> for Conventions {
             integers: places(facts.integers),
             integer_result: facts.integer_result.map(place),
             reals: places(facts.reals),
+            by_place: facts.by_place,
+            stack: facts.stack.map(|(first, word, windows)| StackArguments {
+                first,
+                word,
+                windows,
+            }),
             guards: facts.guards.into_iter().map(Name::from).collect(),
             writes: facts
                 .writes

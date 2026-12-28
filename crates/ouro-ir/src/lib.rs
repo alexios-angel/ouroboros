@@ -75,6 +75,7 @@
 use ouro_core::Opcode;
 
 mod attribute;
+mod calls;
 mod cfg_to_scf;
 mod cleanups;
 mod constants;
@@ -88,6 +89,7 @@ mod function;
 mod heritage;
 pub mod kinds;
 mod known_bits;
+mod lanes;
 mod lift;
 mod liveness;
 mod loop_guards;
@@ -96,6 +98,7 @@ mod mba;
 mod merge_blocks;
 mod nested;
 mod number;
+mod pairs;
 mod place;
 mod prototype;
 mod reals;
@@ -114,15 +117,17 @@ mod wire;
 mod worklist;
 
 pub use attribute::{Attr, Attributes, Name};
+pub use calls::{Called, Calls, Count, REAL};
 pub use constants::Seen;
 pub use folds::FOLDS;
 pub use heritage::{Done, Upto};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use number::Number;
+pub use pairs::{Gives, Second};
 pub use place::Place;
-pub use prototype::{Called, Calls, Count, Gives, Signature};
+pub use prototype::Signature;
 pub use rules::Rule;
-pub use ssa::{Conventions, Runs};
+pub use ssa::{Conventions, Runs, StackArguments};
 pub use structuring::Until;
 
 /// Why the twin gave a function back untouched.

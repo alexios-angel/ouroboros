@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from tests.support import corpus_functions, left_to_python, shape_of
+from tests.support import corpus_functions, shape_of
 from tests.unit.test_lift_twin import BASE, by_hand
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Region
@@ -110,11 +110,8 @@ THIRD = (
 
 
 def functions(scratch: Path, whole_corpus: bool = False) -> Iterator[tuple[Analysis, int]]:
-    """`corpus_functions`, but for those the twins leave to the Python and so do not hold;
-    and a function by hand for the rules of `double_prec`."""
-    for analysis, entry in corpus_functions(scratch, whole_corpus):
-        if not left_to_python(analysis, entry):
-            yield analysis, entry
+    """`corpus_functions`, and a function by hand for the rules of `double_prec`."""
+    yield from corpus_functions(scratch, whole_corpus)
     with by_hand(scratch / "third", THIRD) as analysis:
         yield analysis, BASE
 
@@ -218,7 +215,7 @@ def test_the_twin_answers_of_a_function_it_holds_what_it_answers_of_one_written_
         for stop in BEFORE_A_SIMPLIFY:
             made = heritage.lift_by_twin(analysis, entry, upto=stop, hold=True)
             assert made is not None, hex(entry)
-            held = made[1]
+            held = made["function"]
             for groups, look in ASKED:
                 where = (analysis.program.path.parent.name, hex(entry), stop, groups)
                 told = simplify_module._told(groups)
@@ -355,7 +352,7 @@ def test_a_held_function_nobody_says_is_at_rest_is_simplified_unasked(
         # The function before its first `simplify`: there is much left to do.
         made = heritage.lift_by_twin(analysis, entry, upto=BEFORE_A_SIMPLIFY[0], hold=True)
         assert made is not None
-        held = made[1]
+        held = made["function"]
         ours = FunctionContext(analysis, entry, held=held)
         module = module_of(analysis.program, entry, Region())
         doubling.apply(module, ours)

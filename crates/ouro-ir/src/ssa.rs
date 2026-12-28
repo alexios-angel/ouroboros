@@ -27,13 +27,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Stop;
 use crate::attribute::Name;
+use crate::calls::Calls;
 use crate::dominance::DominatorTree;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::{Cf, Kind, NO_PCODE, Pcode};
 use crate::make::{compute, constant_of, int_type, read_of, write_of};
-use crate::number::Number;
+use crate::number::{Number, as_bits};
 use crate::place::Place;
-use crate::prototype::Calls;
 use crate::regions::erase_unreachable_blocks;
 use ouro_core::Opcode::{IntAdd, Piece, SubPiece};
 
@@ -64,9 +64,15 @@ pub struct Conventions {
     pub integers: Vec<Place>,
     /// The register a whole number comes back in, when there is one.
     pub integer_result: Option<Place>,
-    /// The registers a call passes floating-point numbers in. What is in them
-    /// is only looked at to see whether the Python has to: see `reals`.
+    /// The registers a call passes floating-point numbers in, in their order.
     pub reals: Vec<Place>,
+    /// Whether an argument's place decides its register, as on 64-bit
+    /// Windows, where the second argument is in the second register of either
+    /// kind.
+    pub by_place: bool,
+    /// Where a call is passed what its registers do not hold, when the
+    /// convention says.
+    pub stack: Option<StackArguments>,
     /// `GUARD_FAILURES`: the functions a compiler calls when its stack guard
     /// was overwritten.
     pub guards: Vec<Name>,
@@ -80,6 +86,18 @@ pub struct Conventions {
     /// The registers known to hold a number wherever a function starts, as
     /// the direction flag of x86 is 0, each with the number.
     pub entered: Vec<(Place, u64)>,
+}
+
+/// Where a call is passed what its registers do not hold: a word each, one
+/// after the other.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct StackArguments {
+    /// How far past the stack pointer the first of them is as the call is made.
+    pub first: i64,
+    /// How many bytes a word has.
+    pub word: u32,
+    /// Whether a C `long` has 32 bits, as on Windows.
+    pub windows: bool,
 }
 
 impl Conventions {
@@ -129,17 +147,6 @@ impl Variables {
     /// Whether the places of a space are variables.
     fn holds(self, space: u32) -> bool {
         self.spaces.contains(&Some(space))
-    }
-}
-
-/// A whole number of the Python's, which may be below zero, as the bits it
-/// has once it is cut to a width: `number & mask` there.
-fn as_bits(number: i64) -> Number {
-    let size = Number::from(number.unsigned_abs());
-    if number < 0 {
-        Number::ZERO.wrapping_sub(size)
-    } else {
-        size
     }
 }
 

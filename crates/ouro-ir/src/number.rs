@@ -22,6 +22,17 @@ pub(crate) fn mask(size: u32) -> Option<Number> {
         .map(low_ones)
 }
 
+/// A whole number that may be below zero, as the bits it has once it is cut
+/// to a width.
+pub(crate) fn as_bits(number: i64) -> Number {
+    let size = Number::from(number.unsigned_abs());
+    if number.is_negative() {
+        size.wrapping_neg()
+    } else {
+        size
+    }
+}
+
 /// `(1 << bits) - 1`: the lowest `bits` bits, set. Every bit, when a number
 /// has no more than that.
 pub(crate) fn low_ones(bits: u32) -> Number {
