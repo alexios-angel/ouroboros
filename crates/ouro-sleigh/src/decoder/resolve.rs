@@ -76,8 +76,7 @@ impl<'a> Resolver<'a> {
 
     /// Pick the constructors below `node` and work out its length.
     ///
-    /// Repeats `Decoder._resolve`: the constructor's changes to the context
-    /// come first, then its operands in order, each starting where its base
+    /// The constructor's changes to the context come first, then its operands in order, each starting where its base
     /// ends.
     fn resolve(&mut self, node: NodeId, depth: usize) -> Result<(), Stop> {
         if depth > MAX_DEPTH {

@@ -40,9 +40,7 @@ INT_ADD = 19
 
 # Inside a constructor template these four opcodes stand for directives.
 TPL_BUILD = 60
-TPL_DELAY_SLOT = 61
 TPL_LABEL = 65
-TPL_CROSSBUILD = 66
 
 # The constant space always has index zero; the others come from the language.
 CONST_SPACE = 0

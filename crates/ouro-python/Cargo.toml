@@ -11,7 +11,7 @@ publish.workspace = true
 # Python finds the module by this name, so it is not the crate's.
 name = "_ouro"
 crate-type = ["cdylib"]
-# The module is tested from Python (`tests/unit/test_decoder_twin.py`,
+# The module is tested from Python (`tests/unit/test_decoder_recorded.py`,
 # `test_simplify.py`): a test program of an extension module does not link
 # without the interpreter.
 test = false

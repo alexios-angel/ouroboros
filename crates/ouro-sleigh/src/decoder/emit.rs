@@ -36,7 +36,7 @@ struct LabelReference {
     label: Number,
 }
 
-/// Fills in the templates of one instruction. Repeats `_Emitter`.
+/// Fills in the templates of one instruction.
 struct Emitter<'a, 'ops> {
     view: View<'a>,
     ops: &'ops mut Vec<PcodeOp>,
@@ -52,7 +52,7 @@ struct Emitter<'a, 'ops> {
     unique: u64,
 }
 
-/// Write the p-code of the instruction whose root is `root` into `ops`. Repeats `_Emitter.emit`.
+/// Write the p-code of the instruction whose root is `root` into `ops`.
 pub(super) fn emit(view: View<'_>, root: NodeId, ops: &mut Vec<PcodeOp>) -> Result<(), Stop> {
     ops.clear();
     let unique = (view.address & view.image.unique_mask()) << 8;
@@ -81,7 +81,7 @@ pub(super) fn emit(view: View<'_>, root: NodeId, ops: &mut Vec<PcodeOp>) -> Resu
 }
 
 impl<'a> Emitter<'a, '_> {
-    /// Fill in the template of the constructor at `node`. Repeats `_Emitter.build`.
+    /// Fill in the template of the constructor at `node`.
     fn build(&mut self, node: NodeId) -> Result<(), Halt> {
         let constructor = self.view.constructor(node);
         let template = constructor.template().ok_or(Halt::MissingSemantics)?;
@@ -120,7 +120,7 @@ impl<'a> Emitter<'a, '_> {
     }
 
     /// Fill in one operation. Memory it reads is loaded before it, and memory
-    /// it writes is stored after it. Repeats `_Emitter.dump`.
+    /// it writes is stored after it.
     fn dump(&mut self, op: &OpTemplate<'_>, node: NodeId) -> Result<(), Stop> {
         let mut inputs = Inputs::new();
         for template in op.inputs {
@@ -171,7 +171,7 @@ impl<'a> Emitter<'a, '_> {
         Ok(())
     }
 
-    /// The varnode a template stands for at `node`. Repeats `_Emitter.location`.
+    /// The varnode a template stands for at `node`.
     fn location(&self, template: &VarnodeTemplate, node: NodeId) -> Result<Varnode, Stop> {
         let view = &self.view;
         // The two usual shapes are filled in at once. What they give is what
@@ -217,7 +217,6 @@ impl<'a> Emitter<'a, '_> {
     }
 
     /// The handle a varnode template reads through, when that handle is memory.
-    /// Repeats `_Emitter.dynamic`.
     fn memory(
         &self,
         template: &VarnodeTemplate,
@@ -233,7 +232,7 @@ impl<'a> Emitter<'a, '_> {
     /// The space constant and the address varnode of a memory handle.
     ///
     /// When the template adds a constant to the address, the sum is computed
-    /// into a temporary first. Repeats `_Emitter.pointer`.
+    /// into a temporary first.
     fn pointer(
         &mut self,
         template: &VarnodeTemplate,

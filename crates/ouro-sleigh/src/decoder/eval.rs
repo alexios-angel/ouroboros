@@ -74,7 +74,7 @@ impl View<'_> {
     }
 
     /// The value of operand `index` of `constructor`, which must be at or
-    /// above `point`. Repeats `Language._operand_value` and `Walker.out_of_band`.
+    /// above `point`.
     fn operand_value(
         &self,
         constructor: ConstructorId,
@@ -137,9 +137,9 @@ pub(super) fn add_offset(offset: u32, more: i64) -> Result<u32, Stop> {
         .map_err(|_| Stop::Damaged("an offset far outside the instruction"))
 }
 
-/// What an operator gives. Repeats `_BINARY` in `language.py`.
+/// What an operator gives.
 fn binary(operator: BinaryOperator, left: Number, right: Number) -> Result<Number, Stop> {
-    // A shift moves by the low six bits of its right side, as the Python's `b & 63`.
+    // A shift moves by the low six bits of its right side.
     let amount = (right & 63) as u32;
     Ok(match operator {
         BinaryOperator::Add => wrap_signed_64(left.wrapping_add(right)),

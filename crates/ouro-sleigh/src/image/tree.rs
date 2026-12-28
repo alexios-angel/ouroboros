@@ -85,7 +85,7 @@ impl<'a> Subtable<'a> {
     /// The constructor this table picks for the bytes of `data` from `base` on.
     ///
     /// Bytes past the end of `data` read as zero. `None` means that no
-    /// constructor of the table matches. Repeats `_match` in `decoder.py`.
+    /// constructor of the table matches.
     #[must_use]
     pub fn pick(self, data: &[u8], base: usize, context: Context) -> Option<ConstructorId> {
         let image = self.image;

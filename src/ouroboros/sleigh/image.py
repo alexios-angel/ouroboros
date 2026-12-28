@@ -138,7 +138,10 @@ class _Writer:
         _need(all(space.size <= 8 for space in language.spaces), "an address wider than 8 bytes")
         _need(0 <= language.unique_base <= _M64 - 0x100, "temporaries outside 64 bits")
         masks = self.put(*(_bits(space.mask, "a space's mask") for space in language.spaces))
-        root = self.tree(language.root.id)
+        (instruction,) = self._db.execute(
+            "SELECT id FROM subtables WHERE name = 'instruction'"
+        ).fetchone()
+        root = self.tree(instruction)
         for key, at in self._constructors.items():
             self.constructor(key, at)
         self.words[:_HEADER_WORDS] = array("q", [

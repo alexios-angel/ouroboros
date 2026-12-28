@@ -5,7 +5,7 @@ from tests.support import written_language
 
 from ouroboros.core.registry import registry
 from ouroboros.sleigh.context import ContextDatabase
-from ouroboros.sleigh.decoder import DecodeError, Decoder, Language
+from ouroboros.sleigh.decoder import DecodeError, Decoder, Language, image_of
 from ouroboros.sleigh.inject import InjectContext, PcodeInjectLibrary
 from ouroboros.sleigh.types import CALLOTHER, COPY, OPCODES, RawPcodeOp, Varnode
 
@@ -16,15 +16,10 @@ def x86() -> tuple[Decoder, int]:
     return Decoder(language), language.default_context()
 
 
-def test_a_decision_tree_is_built_once_for_a_file() -> None:
+def test_a_language_is_read_once_for_a_file() -> None:
     first, second = Language("x86:LE:64:default"), Language("x86:LE:64:default")
     try:
-        # The tree every instruction starts at is most of what opening costs.
-        assert first.root is second.root
-        assert second.subtable(first.root.id) is first.root
-        # A file that is written again counts as another.
-        stat = first.path.stat()
-        assert first._file == (str(first.path), stat.st_mtime_ns, stat.st_size)
+        assert image_of(first) is image_of(second)
     finally:
         first.close()
         second.close()

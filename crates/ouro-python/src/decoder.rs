@@ -90,7 +90,7 @@ impl Decoder {
 /// Run a step of the decoder, and raise what stops it: a [`DecodeError`] where the
 /// bytes are no instruction, and a `ValueError` where the language is damaged.
 ///
-/// A language that is not what the Python lays out may cause a panic. It is raised
+/// An image that `sleigh/image.py` did not write may cause a panic. It is raised
 /// as a `ValueError` too, since Python's own exception for a panic is no `Exception`.
 fn run<T>(step: impl FnOnce() -> Result<T, Stop>) -> PyResult<T> {
     match catch_unwind(AssertUnwindSafe(step)) {
@@ -114,7 +114,7 @@ pub(crate) fn context_from(value: &Bound<'_, PyAny>) -> PyResult<Context> {
     }))
 }
 
-/// A context as the Python has it: a whole number.
+/// A context as Python sees it: a whole number.
 fn context_number(py: Python<'_>, context: Context) -> PyResult<Bound<'_, PyInt>> {
     Ok(match u64::try_from(context.0) {
         Ok(bits) => bits.into_pyobject(py)?,
@@ -122,7 +122,7 @@ fn context_number(py: Python<'_>, context: Context) -> PyResult<Bound<'_, PyInt>
     })
 }
 
-/// A change of the context elsewhere, as the Python has it: where, which bits,
+/// A change of the context elsewhere, as Python sees it: where, which bits,
 /// and what they become.
 type Committed<'py> = (u64, Bound<'py, PyInt>, Bound<'py, PyInt>);
 

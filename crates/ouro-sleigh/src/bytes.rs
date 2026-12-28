@@ -1,8 +1,7 @@
 //! Reading numbers out of instruction bytes.
 //!
-//! Bytes past the end of the data read as zero, as the padded slices of the
-//! Python do. No number here is wider than eight bytes: `sleigh/image.py`
-//! refuses a language that would need more.
+//! Bytes past the end of the data read as zero. No number here is wider than
+//! eight bytes: `sleigh/image.py` refuses a language that would need more.
 
 /// `count` bytes from `start`, most significant first.
 pub(crate) fn big_endian(data: &[u8], start: usize, count: usize) -> u64 {

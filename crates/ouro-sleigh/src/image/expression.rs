@@ -156,7 +156,7 @@ impl Image {
 impl TokenField {
     /// The field's value in the instruction bytes that start at `base`.
     ///
-    /// Bytes past the end of `data` read as zero. Repeats `_token` in `language.py`.
+    /// Bytes past the end of `data` read as zero.
     #[must_use]
     pub fn read(&self, data: &[u8], base: usize) -> Number {
         let (start, count) = (base + self.byte_start as usize, self.byte_count as usize);
@@ -175,7 +175,7 @@ impl TokenField {
 }
 
 impl ContextField {
-    /// The field's value in this context. Repeats `_context` in `language.py`.
+    /// The field's value in this context.
     #[must_use]
     pub fn read(&self, context: Context) -> Number {
         extend_sign(
@@ -197,7 +197,7 @@ fn extend_sign(field: u64, signed: bool, top_bit: i64, mask: i64) -> Number {
     }
 }
 
-/// Keep the low 64 bits of a number and read them as signed, as `_s64` in `language.py` does.
+/// Keep the low 64 bits of a number and read them as signed, as SLEIGH's arithmetic does.
 #[must_use]
 pub fn wrap_signed_64(number: Number) -> Number {
     Number::from(number as i64)

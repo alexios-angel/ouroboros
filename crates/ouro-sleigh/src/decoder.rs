@@ -1,9 +1,9 @@
-//! Turns instruction bytes into p-code: the twin of `sleigh/decoder.py`.
+//! Turns instruction bytes into p-code.
 //!
 //! [`decode`] gives an [`Instruction`]: the tree of constructors that matched,
 //! with the handle of each. P-code and text are produced from it when asked
-//! for, as the Python's `Decoded` does, so an error in a template shows when
-//! the p-code is asked for and not before.
+//! for, so an error in a template shows when the p-code is asked for and not
+//! before.
 
 mod emit;
 mod eval;
@@ -69,7 +69,7 @@ struct View<'a> {
     address: u64,
     /// The address after the instruction. While the tree is still being
     /// resolved the length is not known, and this is the instruction's own
-    /// address, as it is in the Python.
+    /// address.
     next_address: Number,
     context: Context,
     tree: &'a Tree,
@@ -131,7 +131,7 @@ impl Instruction {
     /// Write the instruction's p-code into `ops`, replacing what is there.
     ///
     /// `image`, `data` and `address` must be the ones the instruction was
-    /// decoded with. Repeats `Decoded.pcode`.
+    /// decoded with.
     ///
     /// # Errors
     ///
@@ -146,7 +146,7 @@ impl Instruction {
         emit::emit(self.view(image, data, address), Tree::ROOT, ops)
     }
 
-    /// The instruction's mnemonic. Repeats `Decoded.mnemonic`.
+    /// The instruction's mnemonic.
     ///
     /// # Errors
     ///
@@ -158,7 +158,7 @@ impl Instruction {
         Ok(text)
     }
 
-    /// The disassembly: the mnemonic, a space and the operands. Repeats `Decoded.text`.
+    /// The disassembly: the mnemonic, a space and the operands.
     ///
     /// # Errors
     ///

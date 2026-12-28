@@ -13,7 +13,7 @@ use crate::image::{
 use crate::pcode::CONST_SPACE;
 
 impl Resolver<'_> {
-    /// The changes for code elsewhere, once every node has its handle. Repeats `_commit`.
+    /// The changes for code elsewhere, once every node has its handle.
     pub fn commits(&self) -> Result<Vec<Commit>, Stop> {
         let view = self.view();
         let memory = view.space_mask(view.image.default_space().index as u32)?;
@@ -36,7 +36,7 @@ impl Resolver<'_> {
 
     /// Fill in the handle of `node` and of every node below it.
     ///
-    /// Repeats `Decoder._handles`: operands first, in order, then the handle
+    /// The operands come first, in order, then the handle
     /// the constructor itself exports, which is made from theirs.
     pub fn fill_handles(&mut self, node: NodeId) -> Result<(), Stop> {
         let constructor = self.constructor(node);
@@ -68,7 +68,7 @@ impl<'a> View<'a> {
         Ok(Handle::constant(self.eval(expression, point)?))
     }
 
-    /// The handle a symbol stands for at `point`. Repeats `_symbol_handle`.
+    /// The handle a symbol stands for at `point`.
     fn symbol_handle(&self, symbol: Symbol<'_>, point: Point) -> Result<Handle, Stop> {
         let value = || match symbol.expression() {
             Some(expression) => self.eval(expression, point),
@@ -93,7 +93,7 @@ impl<'a> View<'a> {
         })
     }
 
-    /// The handle a constructor exports. Repeats `_fix_handle`.
+    /// The handle a constructor exports.
     fn exported_handle(&self, template: &HandleTemplate, node: NodeId) -> Result<Handle, Stop> {
         if template.pointer_space.kind() == ConstantKind::Real {
             // A varnode or a constant, possibly one operand passed on as it is.
@@ -151,7 +151,7 @@ impl<'a> View<'a> {
         })
     }
 
-    /// The number a template constant stands for at `node`. Repeats `_fix`.
+    /// The number a template constant stands for at `node`.
     pub(super) fn fix(&self, constant: &Constant, node: NodeId) -> Result<Number, Stop> {
         Ok(match constant.kind() {
             ConstantKind::Real | ConstantKind::Relative => Number::from(constant.real()),
@@ -179,7 +179,7 @@ impl<'a> View<'a> {
         })
     }
 
-    /// The address space a template constant stands for at `node`. Repeats `_fix_space`.
+    /// The address space a template constant stands for at `node`.
     pub(super) fn fix_space(&self, constant: &Constant, node: NodeId) -> Result<u32, Stop> {
         match constant.kind() {
             ConstantKind::SpaceId => Ok(constant.value() as u32),

@@ -1,9 +1,5 @@
 //! The instruction decoder of `ouro`.
 //!
-//! `src/ouroboros/sleigh/decoder.py` does the same in Python, for the modules
-//! beside it that walk the tree of an instruction. A test holds the two to the
-//! same p-code, the same text and the same errors.
-//!
 //! Decoding has three steps, each a module of [`decoder`]:
 //!
 //! 1. *Resolution* picks a constructor for the instruction and, through its

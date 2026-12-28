@@ -42,7 +42,7 @@ impl<'a> View<'a> {
         Ok(())
     }
 
-    /// Append one piece of the constructor at `node`. Repeats `_piece`.
+    /// Append one piece of the constructor at `node`.
     fn print_piece(&self, node: NodeId, piece: Piece<'_>, text: &mut String) -> Result<(), Stop> {
         let index = match piece {
             Piece::Text(literal) => {
@@ -89,7 +89,7 @@ impl<'a> View<'a> {
         name.ok_or_else(|| Stop::no_entry(symbol, value))
     }
 
-    /// Append what a symbol prints as at `point`. Repeats `_symbol_text`.
+    /// Append what a symbol prints as at `point`.
     fn print_symbol(
         &self,
         symbol: Symbol<'a>,
@@ -124,7 +124,7 @@ impl<'a> View<'a> {
     }
 }
 
-/// Append a number as the Python's `_number` writes it: `0x1f`, `-0x8`.
+/// Append a number the way Ghidra shows it: `0x1f`, `-0x8`.
 fn push_number(text: &mut String, value: Number) {
     let sign = if value < 0 { "-" } else { "" };
     write!(text, "{sign}0x{:x}", value.unsigned_abs()).expect("writing to a string cannot fail");
