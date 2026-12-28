@@ -1,10 +1,9 @@
 """A function's region written out as numbers, and the layout of those numbers.
 
-The compiled twins of the decompiler's passes work on a copy of the function that holds
-no Python object. `write` makes that copy, and `put` of `rebuild.py` gives the function
-the shape an answer describes. Between the two nothing on the Python side is touched, so
-an answer that says "not done" leaves the function exactly as it was and the Python runs
-instead.
+The compiled passes work on a copy of the function that holds no Python object. `write`
+makes that copy, and `put` of `rebuild.py` gives the function the shape an answer
+describes. Between the two nothing on the Python side is touched, so a pass that cannot go
+on raises `IrError` and leaves the function exactly as it was.
 
 Both are lists of whole numbers.
 
@@ -53,13 +52,12 @@ What one holds is its form and then:
     8  a constant's number: how many 64-bit words it is, and each, the lowest first
 
 Given the names of the language's spaces, `write` writes all that the operations carry.
-The numbers are then all of the function, and `build` makes it anew from them. A twin that
+The numbers are then all of the function, and `build` makes it anew from them. A pass that
 works on a function no Python object was made for answers in this same layout. Without the
-names it only writes what a twin cannot do without: where an operation came from, a
+names it only writes what no pass can do without: where an operation came from, a
 constant's number, how many values a branch hands each way, and where a computed jump goes.
 
-What comes back, when the twin did the work (when it did not, it gives its reason in
-words and no numbers):
+What comes back:
 
     what the step answered: for `simplify` and `settle`, 1 when the function came to rest
     how many new types, then the width of each, or -2 for the type `index`
@@ -118,7 +116,6 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.graph.simplify_regions import _FACTS, _learn
-from ouroboros.passes.pcode.ssa import STACK
 
 VERSION = 8
 # The classes the compiled side has in its tables are numbered from here, and those it
@@ -134,7 +131,9 @@ WIDEST = 512
 _WORD = (1 << 64) - 1
 # The numbers one signed 64-bit word holds.
 _SIGNED_WORDS = range(-(1 << 63), 1 << 63)
-# What a slot of the stack frame is written with for its space.
+# The space of a slot of the stack frame, which is none of the language's: a slot is
+# counted from the stack pointer on entry, below zero or not. And what it is written with.
+STACK = "stack"
 _FRAME = -1
 # Where a branch with two ways says how many values it hands each.
 _SEGMENTS = "operandSegmentSizes"

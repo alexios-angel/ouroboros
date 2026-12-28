@@ -1,88 +1,15 @@
-//! The decompiler's `heritage`: one run of it on a function written whole.
-//!
-//! [`heritage`] takes the place of the steps of `Heritage.apply` in
-//! `ouroboros.passes.pcode.heritage`, between `ouroboros.passes.pcode.flat.write` with
-//! the language's spaces and `rebuild.build`. What it computes is `ouro_ir`.
+//! The decompiler's `heritage`: one run of it on a function written whole, by
+//! `ouroboros.passes.pcode.flat.write` with the names of the language's spaces.
+//! `rebuild.build` makes the function it gives back. What it computes is
+//! `ouro_ir`.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use ouro_ir::{Conventions, Done, Name, Place, Runs, Second, StackArguments, Stop, Upto};
+use ouro_ir::{Conventions, Done, Name, Place, Runs, Second, StackArguments, Upto};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::calls::Callees;
+use crate::errors;
 use crate::held::Held;
-
-static COUNTS: Counts = Counts::new();
-
-/// How often a twin answered for a function.
-pub struct Counts {
-    /// How many functions the twin described.
-    described: AtomicU64,
-    /// How many it left to the Python.
-    left: AtomicU64,
-    /// How many of those because of a fault of its own.
-    faults: AtomicU64,
-}
-
-impl Counts {
-    pub const fn new() -> Self {
-        Self {
-            described: AtomicU64::new(0),
-            left: AtomicU64::new(0),
-            faults: AtomicU64::new(0),
-        }
-    }
-
-    /// Count one run of a twin: what it made, or why the function is left
-    /// to the Python, in words. `run` is what `catch_unwind` gave: a panic
-    /// in the twin leaves the function to the Python like any stop, and
-    /// `failed` says so.
-    pub fn tally<T, S: ToString>(
-        &self,
-        run: std::thread::Result<Result<T, S>>,
-        failed: &str,
-    ) -> Result<T, String> {
-        let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
-        match run {
-            Ok(Ok(made)) => {
-                count(&self.described);
-                Ok(made)
-            }
-            Ok(Err(stop)) => {
-                count(&self.left);
-                Err(stop.to_string())
-            }
-            Err(_) => {
-                count(&self.left);
-                count(&self.faults);
-                Err(failed.to_owned())
-            }
-        }
-    }
-
-    /// What the Python is given for one run of `heritage` or of `lift`,
-    /// counted as [`Counts::tally`] counts it. With `hold` the function stays
-    /// here, held, and the Python is given that in place of its numbers.
-    pub fn answer(
-        &self,
-        run: std::thread::Result<Result<Done, Stop>>,
-        failed: &str,
-        hold: bool,
-    ) -> Answer {
-        match self.tally(run, failed) {
-            Ok(done) => Answer::Described(Described::of(done, hold)),
-            Err(why) => Answer::Left(why),
-        }
-    }
-
-    /// The three counts, in the order they stand in.
-    pub fn read(&self) -> (u64, u64, u64) {
-        let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-        (read(&self.described), read(&self.left), read(&self.faults))
-    }
-}
 
 /// A function as the Python is given it, by the names of these fields.
 #[derive(IntoPyObject)]
@@ -123,7 +50,9 @@ struct Signature {
 }
 
 impl Described {
-    fn of(done: Done, hold: bool) -> Self {
+    /// With `hold` the function stays here, held, and the Python is given that
+    /// in place of its numbers.
+    pub fn of(done: Done, hold: bool) -> Self {
         let overwrites = done.overwrites;
         let signature = done.signature.map(|found| Signature {
             params: found.params,
@@ -154,15 +83,6 @@ impl Described {
             frame: done.frame,
         }
     }
-}
-
-/// What [`heritage`] gives back, and `lift` of this module's neighbour.
-#[derive(IntoPyObject)]
-pub enum Answer {
-    /// The function as it now is.
-    Described(Described),
-    /// Why the function is left to the Python, in words. Nothing was changed.
-    Left(String),
 }
 
 /// A place as the Python hands it over: its space, its offset and its size.
@@ -243,13 +163,14 @@ impl From<Facts> for Conventions {
     }
 }
 
-/// Take a function as decoded through the steps of `Heritage.apply`.
+/// Take a function as decoded through the steps of `heritage`.
 ///
 /// `written` is the function as `flat.write` wrote it whole, which starts at
 /// `entry`. `calls` answers where each call goes, and `upto` is the number of
 /// an `ouro_ir::Upto`: 13 is every step, and the numbers below it stop after
-/// one of the steps before. Gives the function as it then is or, when it is
-/// left to the Python, the reason in words.
+/// one of the steps before. Gives the function as it then is.
+///
+/// Raises what `calls` raised, or `IrError` when it cannot go on.
 #[pyfunction]
 #[expect(
     clippy::needless_pass_by_value,
@@ -261,23 +182,13 @@ pub fn heritage(
     calls: &Bound<'_, PyAny>,
     entry: u64,
     upto: u32,
-) -> PyResult<Answer> {
+) -> PyResult<Described> {
     let upto = Upto::from_number(upto).ok_or_else(|| PyValueError::new_err("no such step"))?;
     let conventions = Conventions::from(facts);
     let mut callees = Callees::new(calls);
-    // A panic in the twin leaves the function to the Python, like any stop.
-    let run = catch_unwind(AssertUnwindSafe(|| {
-        ouro_ir::heritage(&written, &conventions, entry, upto, &mut callees)
-    }));
-    if let Some(interrupt) = callees.interrupt {
-        return Err(interrupt);
-    }
-    Ok(COUNTS.answer(run, "the compiled heritage failed", false))
-}
-
-/// How many functions the twin described, how many it left to the Python,
-/// and how many of those because of a fault of its own.
-#[pyfunction]
-pub fn heritage_counts() -> (u64, u64, u64) {
-    COUNTS.read()
+    let done = errors::run(|| ouro_ir::heritage(&written, &conventions, entry, upto, &mut callees));
+    callees
+        .raised
+        .map_or(done, Err)
+        .map(|done| Described::of(done, false))
 }

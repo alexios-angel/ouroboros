@@ -34,9 +34,9 @@ from ouroboros.passes.roads import DEFAULT_PASSES
 # The passes that go on from a function that is held, in the order the pipeline runs them.
 HOLDING = ("heritage", "double_prec", "mba", "known_bits")
 SIMPLIFY = simplify_module.GROUP
-# The stops of the twin of `heritage` after which its next step is a `simplify`: the
+# The stops of the compiled `heritage` after which its next step is a `simplify`: the
 # function is promoted, its calls are cut down, its stack guard's check is taken out,
-# and its frame is recovered. `heritage_steps` of `tests/support.py` lists the steps.
+# and its frame is recovered. `Upto` of `heritage.rs` lists the steps.
 BEFORE_A_SIMPLIFY = (5, 7, 10, 12)
 # The rule groups a function that is held is asked: those of `heritage`, of `double_prec`
 # and of `mba`.

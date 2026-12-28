@@ -21,10 +21,9 @@ from ouroboros.dialects import high
 from ouroboros.dialects.pcode import CallOp, InputOp, ReturnOp
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.graph.edges import predecessors
-from ouroboros.passes.pcode.prototype import integer_registers
+from ouroboros.passes.pcode.registers import Key, integer_registers
 from ouroboros.passes.pcode.rules import match
 from ouroboros.passes.pcode.simplify import simplify
-from ouroboros.passes.pcode.ssa import Key
 
 
 def callee(program: ProgramDB, op: Operation) -> Function | None:

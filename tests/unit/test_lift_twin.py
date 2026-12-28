@@ -23,6 +23,7 @@ from tests.support import corpus_functions, shape_of, untouched
 from xdsl.dialects.builtin import IntAttr, ModuleOp
 from xdsl.ir import Block, Operation
 
+from ouroboros import _ouro
 from ouroboros.analysis.session import Analysis
 from ouroboros.core import native
 from ouroboros.core.registry import registry
@@ -99,7 +100,6 @@ def lifted_by_both(analysis: Analysis, entry: int, heard: Heard | None = None) -
     steps make of it at each stop. With `heard`, it must ask what the Python asked.
     """
     told = heritage.told_of(analysis)
-    assert told is not None
     listened: Heard = [] if heard is None else heard
     listened.clear()
     module = lift_function(analysis, entry)
@@ -107,13 +107,11 @@ def lifted_by_both(analysis: Analysis, entry: int, heard: Heard | None = None) -
     written = flat.write(body_of(module), told.spaces).numbers
     calls = heritage.questions_of(analysis, entry)
     for upto in STOPS:
-        after = twin().heritage(written, told, calls, entry, upto)
+        after = _ouro.heritage(written, told, calls, entry, upto)
         # Stopped before the first step, the function is as it was decoded.
         assert upto or after == untouched(written)
         listened.clear()
-        # Where the compiled steps leave a function, so does the twin that lifts it.
-        expected = None if isinstance(after, str) else after
-        assert heritage.lift_by_twin(analysis, entry, upto) == expected, (hex(entry), upto)
+        assert heritage.lift_by_twin(analysis, entry, upto) == after, (hex(entry), upto)
         assert listened == by_python, (hex(entry), upto)
     return module
 
@@ -636,10 +634,9 @@ def test_a_function_the_twin_cannot_be_shown_is_left_to_the_python(
             patch.setattr(native, "twin", lambda name: None)
             assert heritage.lift_by_twin(analysis, BASE) is None
         assert twin().lift_counts() == counts
-        for name in ("told_of", "image_of"):
-            with monkeypatch.context() as patch:
-                patch.setattr(heritage, name, lambda *_: None)
-                assert left(analysis), name
+        with monkeypatch.context() as patch:
+            patch.setattr(heritage, "image_of", lambda _: None)
+            assert left(analysis)
         # A front end of somebody else's lifts its functions itself.
         other = type("Other", (Machine,), {"name": "other"})()
         with monkeypatch.context() as patch:
@@ -704,18 +701,18 @@ def test_a_function_the_twin_stops_at_is_left_to_the_python(
         def failing(*_: object) -> int:
             raise RuntimeError("the program could not say")
 
+        assert twin().lift_counts() == (described + 1, left + 9, faults)
+        # What the program raises when it is asked is raised again, by both alike.
         with monkeypatch.context() as patch:
             patch.setattr(Facts, "callee", failing)
-            assert heritage.lift_by_twin(analysis, BASE) is None
-            # The Python's own lifting meets the same failure.
+            with pytest.raises(RuntimeError, match="could not say"):
+                heritage.lift_by_twin(analysis, BASE)
             with pytest.raises(RuntimeError, match="could not say"):
                 lift_function(analysis, BASE)
-        assert twin().lift_counts() == (described + 1, left + 10, faults)
 
         def interrupted(*_: object) -> int:
             raise KeyboardInterrupt
 
-        # What is no failure of the program's is not taken for one.
         with monkeypatch.context() as patch:
             patch.setattr(Facts, "callee", interrupted)
             with pytest.raises(KeyboardInterrupt):
@@ -723,14 +720,13 @@ def test_a_function_the_twin_stops_at_is_left_to_the_python(
 
         # The steps after lifting ask where each call goes, and it is the same with
         # what the program answers then.
-        counts = twin().lift_counts()
         with monkeypatch.context() as patch:
             patch.setattr(Calls, "at", failing)
-            assert heritage.lift_by_twin(analysis, BASE) is None
+            with pytest.raises(RuntimeError, match="could not say"):
+                heritage.lift_by_twin(analysis, BASE)
             # Stopped before the calls are cut down, the twin has nothing to ask.
             assert heritage.lift_by_twin(analysis, BASE, upto=6) is not None
             assert printed(analysis, BASE) == "RuntimeError: the program could not say"
-        assert twin().lift_counts() == (counts[0] + 1, counts[1] + 2, counts[2])
         with monkeypatch.context() as patch:
             patch.setattr(Calls, "at", interrupted)
             with pytest.raises(KeyboardInterrupt):
@@ -740,19 +736,14 @@ def test_a_function_the_twin_stops_at_is_left_to_the_python(
 def test_begin_says_that_it_began_and_apply_goes_on_from_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    steps: list[str] = []
-    by_twin, by_python = heritage._by_twin, heritage.into_ssa
+    worked: list[int] = []
+    laid_out = heritage.laid_out
 
-    def compiled(*arguments: Any) -> bool:
-        steps.append("compiled")
-        return by_twin(*arguments)
+    def noting(module: ModuleOp, context: FunctionContext) -> Any:
+        worked.append(context.entry)
+        return laid_out(module, context)
 
-    def python(*arguments: Any) -> None:
-        steps.append("python")
-        by_python(*arguments)
-
-    monkeypatch.setattr(heritage, "_by_twin", compiled)
-    monkeypatch.setattr(heritage, "into_ssa", python)
+    monkeypatch.setattr(heritage, "laid_out", noting)
     first = registry.get("passes", "heritage")
     with by_hand(tmp_path / "p", PLAIN) as analysis:
         context = FunctionContext(analysis, BASE)
@@ -768,7 +759,7 @@ def test_begin_says_that_it_began_and_apply_goes_on_from_there(
         # it leaves. `apply` has nothing to do but to hand that on.
         context.found_at_rest, context.left_at_rest = context.left_at_rest, frozenset()
         first.apply(module, context)
-        assert not context.begun and not steps
+        assert not context.begun and not worked
         assert context.left_at_rest == rested and context.notes == noted
         begun = shape_of(module)
         # A function somebody lifted is put into SSA form by `apply`.
@@ -776,7 +767,7 @@ def test_begin_says_that_it_began_and_apply_goes_on_from_there(
         assert operations(module, ReadOp)
         context = FunctionContext(analysis, BASE)
         first.apply(module, context)
-        assert steps == ["compiled"] and shape_of(module) == begun
+        assert worked == [BASE] and shape_of(module) == begun
         assert context.left_at_rest == rested and context.notes == noted
         # And one the twin leaves is lifted by the front end, for `apply` as before.
         with monkeypatch.context() as patch:

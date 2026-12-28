@@ -19,11 +19,14 @@
 //! | `place`        | a run of bytes in a register, a temporary, the stack |
 //! | `make`         | the operations the steps make often                 |
 //! | `lift`         | `lift.py`: one function as decoded                  |
-//! | `ssa`          | the steps of `ssa.py`, which `heritage.py` runs     |
-//! | `prototype`    | `prototype.py`: what calls pass and a function takes |
-//! | `reals`        | when `reals.py` and `lanes.py` have something to do |
-//! | `frame`        | `frame.py`: the stack frame                         |
-//! | `heritage`     | `Heritage.apply` of `heritage.py`: those, in order  |
+//! | `ssa`          | the steps that put a function into SSA form         |
+//! | `calls`        | what each call passes                               |
+//! | `pairs`        | results that take two registers                     |
+//! | `prototype`    | what a function takes and gives                     |
+//! | `reals`        | which registers carry floating-point numbers        |
+//! | `lanes`        | such numbers taken out of the wide registers        |
+//! | `frame`        | the stack frame                                     |
+//! | `heritage`     | those steps in their order                          |
 //! | `simplify`     | the rules and the clean-ups, round after round      |
 //! | `rewrite`      | how the rules are applied all over a function       |
 //! | `worklist`     | the operations still to be looked at                |
@@ -323,18 +326,16 @@ pub fn promote(written: &[i64]) -> Result<Vec<i64>, Stop> {
     wire::write(&function, i64::from(rested))
 }
 
-/// Take a function as decoded through `Heritage.apply` of
-/// `passes/pcode/heritage.py`, as far as `upto` says: into SSA form, each call cut
-/// down to the arguments it passes, the check of the stack guard taken out
-/// and the stack frame recovered, with a `simplify` after each.
+/// Take a function as decoded as far as `upto` says: into SSA form, each call
+/// cut down to the arguments it passes, the check of the stack guard taken
+/// out and the stack frame recovered, with a `simplify` after each.
 ///
 /// `written` is the function written whole, and `entry` where it starts.
 /// `calls` answers where each call goes.
 ///
 /// # Errors
 ///
-/// A [`Stop`], when this crate cannot do what the Python would. Nothing has
-/// happened then that the caller could see.
+/// A [`Stop`], when the numbers are no function or a step cannot go on.
 pub fn heritage(
     written: &[i64],
     conventions: &Conventions,
@@ -372,9 +373,8 @@ pub struct Layout<'a> {
     pub spans: &'a [(u64, u64)],
 }
 
-/// Lift a function and do with it as [`heritage`] does: all of
-/// `lift_function` of `passes/pcode/lift.py`, and then `Heritage.apply`, as far as
-/// `upto` says.
+/// Lift a function, which is `lift_function` of `passes/pcode/lift.py`, and do
+/// with it as [`heritage`] does.
 ///
 /// # Errors
 ///

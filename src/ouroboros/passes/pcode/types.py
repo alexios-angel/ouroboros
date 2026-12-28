@@ -15,7 +15,7 @@ that only works while the objects lie in memory as they did in the program.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Set
+from collections.abc import Callable, Iterator, Set
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -48,18 +48,26 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
-from ouroboros.passes.graph.edges import predecessors
-from ouroboros.passes.pcode.frame import carried
+from ouroboros.passes.graph.edges import predecessors, successor_edges
 from ouroboros.passes.pcode.prototype import by_header, c_string
 from ouroboros.passes.pcode.rules import match, name_of
 from ouroboros.passes.pcode.simplify import simplify
-from ouroboros.passes.pcode.ssa import INT_ADD, PIECE, SUBPIECE
 from ouroboros.passes.pcode.structures import recover_structures, scaled
-from ouroboros.sleigh.types import OPCODE_NUMBERS
+from ouroboros.sleigh.types import INT_ADD, OPCODE_NUMBERS
 
 INT_SUB = OPCODE_NUMBERS["INT_SUB"]
+PIECE, SUBPIECE = OPCODE_NUMBERS["PIECE"], OPCODE_NUMBERS["SUBPIECE"]
 # A constant offset past this is not taken for a field of anything.
 FARTHEST_FIELD = 1 << 16
+
+
+def carried(value: SSAValue) -> Iterator[SSAValue]:
+    """The arguments of blocks that `value` is handed on as."""
+    for block in {use.operation.parent for use in value.uses if use.operation.successors}:
+        assert block is not None
+        for edge in successor_edges(block):
+            pairs = zip(edge.successor.args, edge.operands, strict=True)
+            yield from (argument for argument, handed in pairs if handed is value)
 
 
 def readable(text: str) -> bool:

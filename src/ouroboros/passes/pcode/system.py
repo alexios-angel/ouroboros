@@ -31,8 +31,8 @@ from ouroboros.dialects.pcode import (
     size_of,
 )
 from ouroboros.passes.context import FunctionContext, body_of, ops_of
+from ouroboros.passes.pcode.registers import register_key
 from ouroboros.passes.pcode.rules import match
-from ouroboros.passes.pcode.ssa import register_key
 
 BLOCK = "direct access to a process or thread block"
 WRITTEN = "process or thread block written"

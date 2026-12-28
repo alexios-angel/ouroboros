@@ -673,6 +673,39 @@ fn what_the_registers_do_not_hold_is_read_off_the_stack() {
     prints(&high_byte_first, &takes, &big.concat(), values);
     // With no place for them named, they are passed over.
     prints(&x86(), &takes, "", ("%address, %n", ""));
+    // Words of four bytes follow each other four bytes apart.
+    let stack = StackArguments {
+        first: 8,
+        word: 4,
+        windows: false,
+    };
+    let narrow = Conventions {
+        stack: Some(stack),
+        ..x86()
+    };
+    let before = word("half_word", 8, 32) + &word("quarter", 12, 16);
+    let values = ("%address, %n, %half_word, %quarter", "");
+    prints(&narrow, &[64, 32, 16], &before, values);
+}
+
+#[test]
+fn a_format_whose_values_have_no_registers_reads_nothing_off_the_stack() {
+    // Nobody says which registers hold the number that is asked for, so
+    // nobody knows which of the values are on the stack.
+    let whole_only = Conventions {
+        reals: vec![],
+        ..on_the_stack()
+    };
+    prints(&whole_only, &[32, 32, REAL], "", ("%address, %n", ""));
+    // Without a register for the format itself, what it asks for is not known.
+    let bare = Conventions {
+        integers: vec![],
+        ..whole_only
+    };
+    let held = call("%a, %b", ["address", "n", "r", "x"]);
+    let expected = "%a, %b = \"high.call\"() <{callee = \"printf\"}> : () -> (i64, i64)\n";
+    let found = trimmed(&held, &bare, &printf(), &[32, 32]);
+    assert_eq!(found, Ok(printed(&whole(expected))));
 }
 
 #[test]

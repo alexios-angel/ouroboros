@@ -11,18 +11,81 @@ once the frame is recovered, which is after the parameters were first counted.
 
 from __future__ import annotations
 
+from xdsl.dialects import cf
 from xdsl.dialects.builtin import ModuleOp
-from xdsl.ir import Region
+from xdsl.ir import Operation, Region, SSAValue
+from xdsl.irdl import Operand
 from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
-from ouroboros.dialects.pcode import Compute, compute, size_of
+from ouroboros.dialects.pcode import Compute, compute, constant, size_of
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.pcode.lanes import demands
-from ouroboros.passes.pcode.prototype import registers_read
-from ouroboros.passes.pcode.rules import match
+from ouroboros.passes.graph.edges import successor_edges
+from ouroboros.passes.pcode.registers import registers_read
+from ouroboros.passes.pcode.rules import match, name_of
 from ouroboros.passes.pcode.simplify import simplify
 from ouroboros.sleigh.types import OPCODE_NUMBERS
+
+BRANCHES = (cf.BranchOp, cf.ConditionalBranchOp, cf.SwitchOp)
+# The computations each low byte of whose result is made of no higher byte of what they
+# are given. A shift to the left is one in what it shifts.
+CARRY_UP = (
+    "COPY", "INT_ZEXT", "INT_SEXT", "INT_ADD", "INT_SUB", "INT_MULT", "INT_2COMP",
+    "INT_NEGATE", "INT_AND", "INT_OR", "INT_XOR",
+)  # fmt: skip
+
+
+def edge_demand(op: Operation, index: int, need: dict[SSAValue, int]) -> int:
+    """How many low bytes are read of the value a branch hands on as its operand `index`."""
+    block = op.parent
+    assert block is not None
+    at = 0 if isinstance(op, cf.BranchOp) else 1
+    if index < at:
+        return size_of_operand(op, index)
+    for edge in successor_edges(block):
+        given = len(edge.operands)
+        if index < at + given:
+            return need.get(edge.successor.args[index - at], 0)
+        at += given
+    return size_of_operand(op, index)
+
+
+def size_of_operand(op: Operation, index: int) -> int:
+    value: Operand = op.operands[index]
+    return (getattr(value.type, "bitwidth", 64) + 7) // 8
+
+
+def demand(op: Operation, index: int, need: dict[SSAValue, int]) -> int:
+    """How many low bytes `op` reads of its operand `index`, given how many are read of
+    what it makes."""
+    if isinstance(op, BRANCHES):
+        return edge_demand(op, index, need)
+    whole = size_of_operand(op, index)
+    name = name_of(op.results[0]) if op.results else None
+    if name not in ("SUBPIECE", "PIECE", "INT_LEFT", *CARRY_UP) or (
+        name in ("SUBPIECE", "INT_LEFT") and index
+    ):
+        return whole
+    wanted = need.get(op.results[0], 0)
+    if name == "SUBPIECE":
+        start = constant(op.operands[1])
+        return whole if start is None else min(whole, start + wanted) if wanted else 0
+    if name == "PIECE" and index == 0:
+        return min(whole, max(0, wanted - size_of(op.operands[1])))
+    return min(whole, wanted)
+
+
+def demands(region: Region) -> dict[SSAValue, int]:
+    """How many of each value's low bytes something reads, other than to carry them on."""
+    values = [arg for block in region.blocks for arg in block.args]
+    values += [result for op in region.walk() for result in op.results]
+    need = dict.fromkeys(values, 0)
+    before = None
+    while need != before:
+        before = dict(need)
+        for value in reversed(values):
+            need[value] = max((demand(u.operation, u.index, need) for u in value.uses), default=0)
+    return need
 
 
 def forget_upper(region: Region) -> bool:

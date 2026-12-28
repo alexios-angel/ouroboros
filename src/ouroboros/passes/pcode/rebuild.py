@@ -42,10 +42,10 @@ from ouroboros.passes.pcode.flat import (
     _WORD,
     CARRIES,
     CLASS_OF,
+    STACK,
     VERSION,
     Written,
 )
-from ouroboros.passes.pcode.ssa import STACK
 
 _NOTHING_READ: SSAValues[SSAValue] = SSAValues()
 

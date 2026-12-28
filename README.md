@@ -521,9 +521,9 @@ with the Python it replaces over the whole test corpus.
 - **Done so far:** reading instructions, SSA form, tidying up, loops and branches,
   and the solver. Types, the C printer, the loaders and the emulator are still
   Python.
-- **For now** the first steps, up to SSA form, are there twice. Where the Rust
-  meets something it does not know yet, it says so and the Python does that
-  function.
+- **For now** two first steps are there twice: turning a function's instructions
+  into p-code, and finding where a computed jump leads. Where the Rust meets
+  something it does not know yet, it says so and the Python does that function.
 - **Staying in Python:** the command line, everything that speaks Ghidra, the
   readers for C, Java and JavaScript source, and the place to try out a new pass.
   It stands on [xDSL](https://xdsl.dev), [lark](https://github.com/lark-parser/lark),

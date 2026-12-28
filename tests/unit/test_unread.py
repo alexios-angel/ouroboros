@@ -13,8 +13,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.dialects.pcode import ConstOp, compute
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.pcode.lanes import demands
-from ouroboros.passes.pcode.unread import Unread
+from ouroboros.passes.pcode.unread import Unread, demands
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 

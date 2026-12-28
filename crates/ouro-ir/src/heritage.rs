@@ -1,5 +1,5 @@
-//! `Heritage.apply` of `passes/pcode/heritage.py`: the steps that take a function
-//! as decoded to the form the passes after it work on, in their order.
+//! The steps that take a function as decoded to the form the passes after them
+//! work on, in their order.
 //!
 //! | Steps                                     | What they leave                      |
 //! |-------------------------------------------|--------------------------------------|
@@ -24,7 +24,7 @@ use crate::{Group, Stop, rewrite, simplify, wire};
 use rustc_hash::FxHashMap;
 
 /// How far [`apply`] goes. The stops before the last exist so that a test
-/// can hold each step against the Python's; `ouro` itself asks for them all.
+/// can look at what each step leaves; `ouro` itself asks for them all.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Upto {
     /// Nothing is done: the function is read and written back.

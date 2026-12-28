@@ -1,10 +1,9 @@
-"""Floating-point numbers: which registers carry them, what holds them, how they are written."""
+"""Floating-point numbers: how they are written, converted and worked out."""
 
 from __future__ import annotations
 
 import math
 from fractions import Fraction
-from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -19,24 +18,12 @@ from ouroboros.abi.printf import REAL, takes
 from ouroboros.codegen.spelling import decimal
 from ouroboros.core.floating import encode, operate, read
 from ouroboros.dialects.high import High
-from ouroboros.dialects.pcode import CallOp, Pcode, ReturnOp, size_of
+from ouroboros.dialects.pcode import Pcode
 from ouroboros.passes.clike.numbers import REAL as REAL_KIND
 from ouroboros.passes.clike.numbers import converted, real_operated
-from ouroboros.passes.pcode.lanes import take_from_lanes
-from ouroboros.passes.pcode.prototype import (
-    AS_SET,
-    EXACTLY,
-    Called,
-    Calls,
-    recover_signature,
-    trim_calls,
-)
-from ouroboros.passes.pcode.reals import Reals
 
 RAX, RDI, RSI, RSP = (("register", at, 8) for at in (0x0, 0x38, 0x30, 0x20))
 XMM0, XMM1 = (("register", at, 8) for at in (0x1200, 0x1220))
-LINUX = Reals([XMM0, XMM1], XMM0, RSP, by_place=False)
-WINDOWS = LINUX._replace(by_place=True)
 
 
 def given(name: str, at: int, size: int) -> str:
@@ -55,10 +42,6 @@ INPUTS = (
     + number("zero", 0, 4) + number("half", 0x3FE0000000000000, 8) + number("eight", 8, 8)
     + number("address", 0x101180, 8)
 )  # fmt: skip
-LOW = '%x = "pcode.subpiece"(%xmm0, %zero) : (i128, i32) -> i64\n'
-TWICE = '%r = "pcode.float_add"(%x, %x) : (i64, i64) -> i64\n'
-LOAD = '%r = "pcode.load"(%rdi) : (i64) -> i64\n'
-SUM = '%n = "pcode.int_add"(%rdi, %rsi) : (i64, i64) -> i64\n'
 
 
 def function(body: str) -> Region:
@@ -80,187 +63,6 @@ def back(*values: str) -> str:
 
 def store(address: str, value: str) -> str:
     return f'"pcode.store"(%{address}, %{value}) : (i64, i64) -> ()\n'
-
-
-# What a function does, and what it is found to take and give back: the floating-point
-# parameters, how many parameters there are, and the width of a floating-point result.
-SHAPES = {
-    "a number worked out": (LOW + TWICE + back("rax", "r"), [0], 1, 8),
-    "a number loaded": (LOAD + back("rax", "r"), None, 1, 8),
-    "a number, and an address left over": (
-        '%p = "pcode.int_add"(%rdi, %eight) : (i64, i64) -> i64\n'
-        '%r = "pcode.load"(%p) : (i64) -> i64\n' + back("p", "r"), None, 1, 8,
-    ),
-    "a number on its way through the other register": (LOW + TWICE + back("r", "r"), [0], 1, 8),
-    "a number stored": (LOW + TWICE + store("rdi", "r") + back("rax", "r"), [0], 2, None),
-    "a number kept in the frame": (
-        LOW + TWICE + '%p = "pcode.int_add"(%rsp, %eight) : (i64, i64) -> i64\n'
-        + store("p", "r") + back("rax", "r"), [0], 1, 8,
-    ),
-    "eight bytes copied": (LOAD + store("rsi", "r") + back("rax", "r"), None, 2, None),
-    "a whole number": (SUM + back("n", "xmm"), None, 2, None),
-    # Nothing reads the other number, so what it was made of is no parameter.
-    "a whole number beside one worked out": (LOW + TWICE + SUM + back("n", "r"), None, 2, None),
-    # The other register is where an address was worked out, and nothing reads the number.
-    "a number, and an address used on the way": (
-        '%r = "pcode.load"(%address) : (i64) -> i64\n' + back("address", "r"), None, 0, 8,
-    ),
-    "a number stored, and an address used on the way": (
-        '%r = "pcode.load"(%address) : (i64) -> i64\n' + store("rdi", "r")
-        + back("address", "r"), None, 1, None,
-    ),
-    "a number a call gave, and an address used on the way": (
-        '%r = "pcode.load"(%address) : (i64) -> i64\n' + store("address", "eight")
-        + '%c = "high.call"(%r) <{callee = "f", returns_real}> : (i64) -> i64\n'
-        + back("address", "c"), None, 0, None,
-    ),
-    "a sum of a loop, and the address it stepped": (
-        "cf.br ^turn(%address, %half : i64, i64)\n^turn(%p: i64, %s: i64):\n"
-        '%v = "pcode.load"(%p) : (i64) -> i64\n'
-        '%r = "pcode.float_add"(%s, %v) : (i64, i64) -> i64\n'
-        '%n = "pcode.int_add"(%p, %eight) : (i64, i64) -> i64\n'
-        '%t = "pcode.bool"(%rdi) : (i64) -> i1\n'
-        "cf.cond_br %t, ^turn(%n, %r : i64, i64), ^end\n^end:\n" + back("n", "r"), None, 1, 8,
-    ),
-    "a sum of a loop tested first, and the address it stepped": (
-        "cf.br ^turn(%address, %half : i64, i64)\n^turn(%p: i64, %s: i64):\n"
-        '%t = "pcode.bool"(%rdi) : (i64) -> i1\ncf.cond_br %t, ^body, ^end\n^body:\n'
-        '%v = "pcode.load"(%p) : (i64) -> i64\n'
-        '%r = "pcode.float_add"(%s, %v) : (i64, i64) -> i64\n'
-        '%n = "pcode.int_add"(%p, %eight) : (i64, i64) -> i64\n'
-        "cf.br ^turn(%n, %r : i64, i64)\n^end:\n" + back("p", "s"), None, 1, 8,
-    ),
-    "a whole number made of one": (
-        LOW + TWICE + '%n = "pcode.trunc"(%r) : (i64) -> i64\n' + back("n", "r"), [0], 1, None,
-    ),
-    "a constant": (back("rax", "half"), None, 0, 8),
-    "a constant beside a whole number": (SUM + back("n", "half"), None, 2, None),
-    "a constant stored": (store("rdi", "half") + back("rax", "half"), None, 1, None),
-    "a whole vector kept": (
-        '"pcode.store"(%rdi, %xmm0) : (i64, i128) -> ()\n' + back("rax", "xmm"), None, 1, None,
-    ),
-    "the upper half read": (
-        '%u = "pcode.subpiece"(%xmm0, %eight) : (i128, i64) -> i64\n'
-        + store("rdi", "u") + back("rax", "xmm"), None, 1, None,
-    ),
-    "the second register alone": (
-        '%x = "pcode.subpiece"(%xmm1, %zero) : (i128, i32) -> i64\n' + TWICE + back("rax", "r"),
-        [0, 1], 2, 8,
-    ),
-}  # fmt: skip
-
-
-@pytest.mark.parametrize("case", SHAPES)
-def test_what_a_function_does_with_a_register_says_whether_it_carries_a_number(case: str) -> None:
-    body, reals, params, width = SHAPES[case]
-    if "%xmm)" in body or "%xmm," in body:
-        body = body.replace("%xmm)", "%low)").replace("%xmm,", "%low,")
-        body = '%low = "pcode.subpiece"(%xmm0, %zero) : (i128, i32) -> i64\n' + body
-    region = function(body)
-    signature, keys = recover_signature(region, [RDI, RSI], RAX, LINUX)
-    assert signature.get("reals") == reals
-    assert signature["params"] == params
-    assert (signature["return_size"] if "returns_real" in signature else None) == width
-    # The registers of the numbers come first, and those of the others after them.
-    assert keys == [*LINUX.arguments[: len(reals or ())], RDI, RSI]
-    returned = [op for op in region.walk() if isinstance(op, ReturnOp)]
-    assert all((op.returns_real is not None) == (width is not None) for op in returned)
-    assert all(size_of(value) == (width or 8) for op in returned for value in op.values)
-
-
-def test_where_a_place_decides_the_register_the_second_parameter_is_in_the_second() -> None:
-    second = LOW.replace("%xmm0", "%xmm1")
-    region = function(second + TWICE + LOAD.replace("%r ", "%y ") + back("rax", "r"))
-    signature, keys = recover_signature(region, [RDI, RSI], RAX, WINDOWS)
-    assert (signature["params"], signature["reals"], keys) == (2, [1], [RDI, XMM1])
-
-
-def call(*registers: str) -> str:
-    """A call before its arguments are found: it is given every register."""
-    places = {"rdi": RDI, "rsi": RSI, "xmm0": XMM0, "xmm1": XMM1}
-    order = list(places.values())
-    inputs = ", ".join(
-        f'#pcode.varnode<"register", #builtin.int<{at}>, #builtin.int<{size}>>'
-        for _, at, size in order
-    )
-    names = ", ".join(f"%{name}" for name in registers)
-    return (
-        f'%a, %b = "pcode.call"({names}) <{{target = #builtin.int<4096>, inputs = [{inputs}]}}>'
-        " : (i64, i64, i64, i64) -> (i64, i64)\n"
-    )
-
-
-# A callee, what is in the registers of the call, and what of it is passed: each argument's
-# name, and which are floating-point numbers.
-PASSED = {
-    "a signature": (Called(None, EXACTLY, 2, 0, ((0, 8),)), ("n", "rsi", "r", "x"), "r n", [0]),
-    "a signature, the number last": (
-        Called(None, EXACTLY, 2, 0, ((1, 8),)), ("n", "rsi", "r", "x"), "n r", [1],
-    ),
-    "a signature of whole numbers": (Called(None, EXACTLY, 1, 0), ("n", "rsi", "r", "x"), "n", []),
-    "nothing known": (Called(None, AS_SET, 0, 0), ("n", "rsi", "r", "undefined"), "r n", [0]),
-    "nothing known, and no number": (
-        Called(None, AS_SET, 0, 0), ("n", "rsi", "undefined", "undefined"), "n", [],
-    ),
-    "nothing known, and a constant": (
-        Called(None, AS_SET, 0, 0), ("n", "rsi", "half", "undefined"), "half n", [0],
-    ),
-    # Compilers move two pointers at once through the register.
-    "nothing known, and an address": (
-        Called(None, AS_SET, 0, 0), ("n", "rsi", "address", "undefined"), "n", [],
-    ),
-}  # fmt: skip
-
-
-@pytest.mark.parametrize("case", PASSED)
-def test_a_call_is_passed_the_numbers_its_callee_takes(case: str) -> None:
-    called, registers, wanted, reals = PASSED[case]
-    region = function(
-        LOW + TWICE + SUM + '%undefined = "pcode.undef"() : () -> i64\n' + call(*registers)
-        + back("a", "b")
-    )  # fmt: skip
-    named = {op.results[0].name_hint: op.results[0] for op in region.walk() if op.results}
-    trim_calls(region, answering(called), [RDI, RSI], how=LINUX)
-    (made,) = [op for op in region.walk() if isinstance(op, CallOp)]
-    assert list(made.arguments) == [named[name] for name in wanted.split()]
-    assert [index.data for index in made.reals or ()] == reals
-
-
-def test_a_number_used_otherwise_is_not_passed_to_a_callee_nothing_is_known_of() -> None:
-    region = function(
-        LOW + TWICE + store("rdi", "r") + call("rdi", "rsi", "r", "x") + back("a", "b")
-    )
-    trim_calls(region, answering(Called(None, AS_SET, 0, 0)), [RDI, RSI], how=LINUX)
-    (made,) = [op for op in region.walk() if isinstance(op, CallOp)]
-    assert made.reals is None and not made.arguments
-
-
-def answering(called: Called) -> Calls:
-    return cast(Calls, SimpleNamespace(at=lambda target: called, conversions=lambda at: None))
-
-
-def test_a_number_carried_in_a_wide_register_is_taken_out_of_it() -> None:
-    """`do { x += x; } while (p);`, the upper half of the register carried along."""
-    region = function(
-        "cf.br ^loop(%xmm0 : i128)\n^loop(%w: i128):\n"
-        '%x = "pcode.subpiece"(%w, %zero) : (i128, i32) -> i64\n' + TWICE
-        + '%u = "pcode.subpiece"(%w, %eight) : (i128, i64) -> i64\n'
-        '%next = "pcode.piece"(%u, %r) : (i64, i64) -> i128\n'
-        '%t = "pcode.load"(%rdi) : (i64) -> i1\n'
-        "cf.cond_br %t, ^loop(%next : i128), ^end\n^end:\n" + back("rax", "r")
-    )  # fmt: skip
-    assert take_from_lanes(region, bigendian=False)
-    assert [size_of(arg) for block in region.blocks for arg in block.args] == [8]
-
-
-def test_a_register_whose_upper_half_is_read_stays_wide() -> None:
-    region = function(
-        LOW.replace("%x ", "%x0 ") + "cf.br ^next(%xmm0 : i128)\n^next(%w: i128):\n"
-        '%x = "pcode.subpiece"(%w, %zero) : (i128, i32) -> i64\n' + TWICE
-        + '%u = "pcode.subpiece"(%w, %eight) : (i128, i64) -> i64\n'
-        + store("rdi", "u") + back("rax", "r")
-    )  # fmt: skip
-    assert not take_from_lanes(region, bigendian=False)
 
 
 @pytest.mark.parametrize(

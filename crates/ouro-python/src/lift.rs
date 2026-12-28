@@ -9,8 +9,9 @@
 //! Everything else it asks goes to `ouroboros.passes.pcode.lift.Facts`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use ouro_ir::{Callee, Conventions, Layout, Machine, Program, Stop, Upto, Userop};
+use ouro_ir::{Callee, Conventions, Done, Layout, Machine, Program, Stop, Upto, Userop};
 use ouro_sleigh::decoder::decode;
 use ouro_sleigh::image;
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
@@ -22,10 +23,86 @@ use pyo3::types::{PyBytes, PyString};
 
 use crate::calls::Callees;
 use crate::decoder::Image;
-use crate::heritage::{Answer, Counts, Facts};
-use crate::host::{NOT_HELD, ask, raised};
+use crate::heritage::{Described, Facts};
+use crate::host::{NOT_HELD, ask, stopped};
 
 static COUNTS: Counts = Counts::new();
+
+/// How often a twin answered for a function.
+pub struct Counts {
+    /// How many functions the twin described.
+    described: AtomicU64,
+    /// How many it left to the Python.
+    left: AtomicU64,
+    /// How many of those because of a fault of its own.
+    faults: AtomicU64,
+}
+
+impl Counts {
+    pub const fn new() -> Self {
+        Self {
+            described: AtomicU64::new(0),
+            left: AtomicU64::new(0),
+            faults: AtomicU64::new(0),
+        }
+    }
+
+    /// Count one run of a twin: what it made, or why the function is left
+    /// to the Python, in words. `run` is what `catch_unwind` gave: a panic
+    /// in the twin leaves the function to the Python like any stop, and
+    /// `failed` says so.
+    pub fn tally<T, S: ToString>(
+        &self,
+        run: std::thread::Result<Result<T, S>>,
+        failed: &str,
+    ) -> Result<T, String> {
+        let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
+        match run {
+            Ok(Ok(made)) => {
+                count(&self.described);
+                Ok(made)
+            }
+            Ok(Err(stop)) => {
+                count(&self.left);
+                Err(stop.to_string())
+            }
+            Err(_) => {
+                count(&self.left);
+                count(&self.faults);
+                Err(failed.to_owned())
+            }
+        }
+    }
+
+    /// What the Python is given for one run of [`lift`], counted as
+    /// [`Counts::tally`] counts it. `hold` is for [`Described::of`].
+    fn answer(
+        &self,
+        run: std::thread::Result<Result<Done, Stop>>,
+        failed: &str,
+        hold: bool,
+    ) -> Answer {
+        match self.tally(run, failed) {
+            Ok(done) => Answer::Described(Described::of(done, hold)),
+            Err(why) => Answer::Left(why),
+        }
+    }
+
+    /// The three counts, in the order they stand in.
+    pub fn read(&self) -> (u64, u64, u64) {
+        let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        (read(&self.described), read(&self.left), read(&self.faults))
+    }
+}
+
+/// What [`lift`] gives back.
+#[derive(IntoPyObject)]
+pub enum Answer {
+    /// The function as it now is.
+    Described(Described),
+    /// Why the function is left to the Python, in words. Nothing was changed.
+    Left(String),
+}
 
 /// What the Python tells of the language and of how the program's
 /// instructions are decoded: an object with these attributes. The last three
@@ -66,9 +143,9 @@ struct Shown<'a, 'py> {
     blocks: &'a [Block<'py>],
     /// `ouroboros.passes.pcode.lift.Facts`.
     facts: &'a Bound<'py, PyAny>,
-    /// What the Python raised that is no error of its own, to be raised
-    /// again once the twin has stopped.
-    interrupt: Option<PyErr>,
+    /// What the Python raised when it was asked, to be raised again once the
+    /// twin has stopped.
+    raised: Option<PyErr>,
 }
 
 impl<'py> Shown<'_, 'py> {
@@ -81,7 +158,7 @@ impl<'py> Shown<'_, 'py> {
     where
         A: PyCallArgs<'py>,
     {
-        ask(self.facts, question, arguments, &mut self.interrupt)
+        ask(self.facts, question, arguments, &mut self.raised)
     }
 }
 
@@ -124,7 +201,7 @@ impl Program for Shown<'_, '_> {
         let told = self.ask(intern!(py, "no_return"), (address, direct))?;
         // The Python asks no more of the answer than whether it is true.
         told.is_truthy()
-            .map_err(|error| raised(py, error, &mut self.interrupt))
+            .map_err(|error| stopped(error, &mut self.raised))
     }
 
     fn jumps(&mut self, address: u64) -> Result<Vec<u64>, Stop> {
@@ -195,7 +272,7 @@ pub fn lift<'py>(
         window: decoding.window,
         blocks: &blocks,
         facts: program,
-        interrupt: None,
+        raised: None,
     };
     let layout = Layout {
         entry,
@@ -213,8 +290,8 @@ pub fn lift<'py>(
             &mut callees,
         )
     }));
-    if let Some(interrupt) = shown.interrupt.or(callees.interrupt) {
-        return Err(interrupt);
+    if let Some(raised) = shown.raised.or(callees.raised) {
+        return Err(raised);
     }
     Ok(COUNTS.answer(run, "the compiled lifting failed", hold))
 }

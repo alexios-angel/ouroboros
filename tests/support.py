@@ -20,6 +20,7 @@ from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr, Unit
 from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.printer import Printer
 
+from ouroboros import _ouro
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import registry
@@ -50,31 +51,6 @@ from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.passes.pcode import heritage as heritage_module
 from ouroboros.passes.pcode import known_bits as known_bits_module
 from ouroboros.passes.pcode import simplify as simplify_module
-from ouroboros.passes.pcode.frame import recover_frame
-from ouroboros.passes.pcode.lanes import take_from_lanes
-from ouroboros.passes.pcode.pairs import find_pairs, join_returns
-from ouroboros.passes.pcode.prototype import (
-    Calls,
-    integer_registers,
-    recover_signature,
-    stacked_of,
-    trim_calls,
-)
-from ouroboros.passes.pcode.reals import reals_of
-from ouroboros.passes.pcode.ssa import (
-    REGISTER,
-    STACK,
-    UNIQUE,
-    Key,
-    call_effects,
-    clobber,
-    cover,
-    overwritten,
-    promote,
-    register_key,
-    second_register,
-    to_cf,
-)
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.roads import DEFAULT_PASSES
 from ouroboros.sleigh.types import OPCODE_NUMBERS
@@ -941,112 +917,33 @@ def corpus_functions(scratch: Path, whole_corpus: bool = False) -> Iterator[tupl
                 yield analysis, entry
 
 
-def ssa_steps(
-    analysis: Analysis,
-    region: Region,
-    entry: int = 0,
-    calls: Calls | None = None,
-    changes: dict[int, Any] | None = None,
-) -> list[Callable[[], object]]:
-    """What `into_ssa` of `passes/pcode/heritage.py` does to a function, a step at a time.
-
-    Each is run after the one before it. The last is the `simplify`, by the Python alone,
-    and gives whether the function came to rest. `changes` is told what a call of each
-    function may leave changed, as `calls` answers it, and of this one, at `entry`.
-    """
-    language, prototype = analysis.language, analysis.conventions.default
-    pointer = register_key(language, analysis.conventions.stack_pointer)
-    assert pointer is not None
-    places: list[Key] = []
-    asked = Calls(analysis.program) if calls is None else calls
-    changed: dict[int, Any] = {} if changes is None else changes
-
-    def effects() -> None:
-        changed.update(overwritten(region, entry, asked.overwrites))
-        call_effects(region, language, prototype, pointer, changed)
-
-    def covered() -> None:
-        bigendian = language.register_space.bigendian
-        places[:] = cover(region, lambda space: space in (REGISTER, UNIQUE), bigendian)
-
-    return [
-        lambda: to_cf(region),
-        effects,
-        covered,
-        lambda: clobber(region, language, analysis.conventions, places, changed),
-        lambda: promote(region, places, heritage_module.entered(language, analysis.conventions)),
-        rounds_of(region),
-    ]
-
-
-def rounds_of(region: Region) -> Callable[[], bool]:
-    """A `simplify` of a function. It gives whether that came to rest."""
-    return lambda: simplify_module.simplify(region)
-
-
-def signature_steps(
-    analysis: Analysis, region: Region, entry: int, calls: Calls, changes: dict[int, Any]
-) -> list[Callable[[], Any]]:
-    """What `recover_prototypes` does to a function, a step at a time: its calls are cut
-    down, it is simplified, and what it takes and gives is found, which the last step gives
-    as the pass has noted it by then. `changes` says what a call of it may leave changed."""
-    language, prototype = analysis.language, analysis.conventions.default
-    integers, result = integer_registers(language, prototype)
-    how, rounds = reals_of(analysis), rounds_of(region)
-    targets: dict[Operation, int] = {}
-    second: dict[str, bool] = {}
-
-    def trimmed() -> None:
-        targets.update(trim_calls(region, calls, integers, stacked_of(analysis), how))
-        given = analysis.program.gives_pair(entry)
-        second.update(join_returns(region, second_register(language, prototype), given))
-
-    def signed() -> dict[str, Any]:
-        pairs = find_pairs(region, targets)
-        if pairs:
-            rounds()
-        found, registers = recover_signature(region, integers, result, how)
-        if take_from_lanes(region, language.default_space.bigendian):
-            rounds()
-        own = {} if changes[entry] is None else {"overwrites": changes[entry]}
-        return {"pairs": pairs, "signature": found | second | own, "parameters": registers}
-
-    return [trimmed, rounds, signed]
-
-
-def heritage_steps(
-    analysis: Analysis, region: Region, calls: Calls | None = None, entry: int = 0
-) -> list[Callable[[], Any]]:
-    """What `Heritage.apply` does to a lifted function, a step at a time.
-
-    Each is run after the one before it. A `simplify` gives whether the function came to
-    rest; the step that recovers the signature gives what the pass has noted by then, and
-    the one that recovers the stack frame gives the frame. `calls` answers where each call
-    goes, in place of the program.
-    """
-    calls = Calls(analysis.program) if calls is None else calls
-    changes: dict[int, Any] = {}
-    rounds = rounds_of(region)
-
-    def framed() -> list[tuple[int, int]]:
-        context = FunctionContext(analysis, entry)
-        recover_frame(region, context, lambda _: rounds())
-        return context.notes["frame"]
-
-    return [
-        *ssa_steps(analysis, region, entry, calls, changes),
-        *signature_steps(analysis, region, entry, calls, changes),
-        lambda: heritage_module.drop_stack_checks(region),
-        rounds,
-        framed,
-        rounds,
-    ]
-
-
 def untouched(numbers: list[int]) -> dict[str, Any]:
     """What the compiled `heritage` answers of a function when stopped before its first
     step."""
     return {"rested": False, "function": numbers, "signature": None, "pairs": [], "frame": None}
+
+
+# The steps of `heritage` that tidy the whole function up, as `simplify` does.
+TIDYING = (6, 8, 11, 13)
+
+
+def before_each_simplify(module: ModuleOp, analysis: Analysis, entry: int) -> Iterator[ModuleOp]:
+    """A lifted function as `heritage` has it before each of its steps that is a `simplify`."""
+    told = heritage_module.told_of(analysis)
+    questions = heritage_module.questions_of(analysis, entry)
+    written = flat.write(body_of(module), told.spaces).numbers
+    for step in TIDYING:
+        shown = module.clone()
+        answer = _ouro.heritage(written, told, questions, entry, step - 1)
+        rebuild.build(body_of(shown), answer["function"], told.spaces)
+        yield shown
+
+
+def put_everywhere(patch: pytest.MonkeyPatch, name: str, held: object, other: object) -> None:
+    """Put `other` in place of `held` in every module of the program that has it by `name`."""
+    for module in [sys.modules[key] for key in sys.modules if key.startswith("ouroboros.")]:
+        if getattr(module, name, None) is held:
+            patch.setattr(module, name, other)
 
 
 def through_the_pipeline(
@@ -1059,7 +956,8 @@ def through_the_pipeline(
     `corpus_functions` gives.
 
     `settle` begins with a `simplify` that is compiled into it. `around` is told of one
-    that runs right before, and leaves that one nothing to do.
+    that runs right before, and leaves that one nothing to do. Those of `heritage` are
+    run beside it, each on the function as it is by then.
     """
     for name in DEFAULT_PASSES:
         registry.get("passes", name)
@@ -1078,21 +976,16 @@ def through_the_pipeline(
         around(now[-1], region, groups, run)
         return settle(region, context, groups, variables)
 
-    for name, held in list(sys.modules.items()):
-        if not name.startswith("ouroboros."):
-            continue
-        if getattr(held, "simplify", None) is whole:
-            monkeypatch.setattr(held, "simplify", watched)
-        if getattr(held, "settle", None) is settle:
-            monkeypatch.setattr(held, "settle", watched_settle)
-    # The compiled `heritage` runs every `simplify` of the pass itself, where `around`
-    # would not be asked. Here the Python does the pass, so every run is seen.
-    monkeypatch.setattr(heritage_module, "_by_twin", lambda *_: False)
-    # The whole corpus is checked after every pass by the decompile tests.
-    pipeline = PassPipeline(debug=not whole_corpus)
+    put_everywhere(monkeypatch, "simplify", whole, watched)
+    put_everywhere(monkeypatch, "settle", settle, watched_settle)
     for analysis, entry in corpus_functions(tmp_path, whole_corpus):
-        now.append(registry.get("frontends", analysis.frontend).lift(analysis, entry))
-        pipeline.run_passes(now[-1], FunctionContext(analysis, entry))
+        lifted = registry.get("frontends", analysis.frontend).lift(analysis, entry)
+        for shown in before_each_simplify(lifted, analysis, entry):
+            now.append(shown)
+            watched(body_of(shown))
+        now.append(lifted)
+        # The whole corpus is checked after every pass by the decompile tests.
+        PassPipeline(debug=not whole_corpus).run_passes(lifted, FunctionContext(analysis, entry))
 
 
 # The address spaces of a language, in their order: a place names its space by its place here.
@@ -1217,9 +1110,9 @@ def every_form() -> tuple[ModuleOp, Region]:
         properties={"offset": IntAttr(-24), "size": IntAttr(16)}, result_types=[int_type(8)]
     )
     # A slot of the stack frame lies below the stack pointer on entry, or above it.
-    below = ReadOp.of(STACK, -8, 8)
+    below = ReadOp.of(flat.STACK, -8, 8)
     second.add_ops(noted(0x1020, trimmed, named))
-    second.add_ops([through, held, below, WriteOp.of(STACK, 16, 8, below.result)])
+    second.add_ops([through, held, below, WriteOp.of(flat.STACK, 16, 8, below.result)])
     second.add_ops(known_by_name(given, nothing.result))
     region = Region([entry, first, second])
     return ModuleOp([func.FuncOp("f", ((int_type(8),), ()), region)]), region

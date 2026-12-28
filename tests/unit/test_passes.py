@@ -9,31 +9,24 @@ from typing import Any, cast
 
 import pytest
 from tests.support import CORPUS, analysed, corpus_functions
-from tests.unit.test_ssa_twin import call_of, call_through, machine
 from xdsl.dialects import cf, func, scf
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr, i1
-from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
+from xdsl.dialects.builtin import IntAttr, ModuleOp, StringAttr, i1
+from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 
 from ouroboros import _ouro
+from ouroboros.abi import printf
 from ouroboros.analysis.session import Analysis
 from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
-    NO_PCODE,
     BoolOp,
-    BranchIndOp,
-    CallOp,
-    CallOtherOp,
     ConstOp,
     LoadOp,
     ReturnOp,
     StoreOp,
-    UndefOp,
-    VarnodeAttr,
-    WriteOp,
     compute,
     constant,
     int_type,
@@ -50,21 +43,11 @@ from ouroboros.passes.graph.simplify_regions import (
     successor_operands,
 )
 from ouroboros.passes.pcode import double_prec, flat, known_bits, mba
-from ouroboros.passes.pcode.prototype import (
-    EXACTLY,
-    FORMATTED,
-    Called,
-    Calls,
-    Stacked,
-    pass_reals,
-    pass_whole,
-    stacked_of,
-)
-from ouroboros.passes.pcode.reals import Reals
+from ouroboros.passes.pcode.heritage import told_of
+from ouroboros.passes.pcode.prototype import Calls
 from ouroboros.passes.pcode.rules import COMPILED, match, name_of
 from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY
 from ouroboros.passes.pcode.simplify import run_step, simplify
-from ouroboros.passes.pcode.ssa import call_effects, clobber, overwritten, register_key
 from ouroboros.passes.pcode.types import narrow_calls, narrow_returns
 from ouroboros.passes.pipeline import PassPipeline, callee_first
 from ouroboros.passes.roads import DEFAULT_PASSES
@@ -718,52 +701,21 @@ def test_ir_objects_hash_with_the_built_in_hash() -> None:
         assert not hash_by_identity(cls) and vars(cls).get("__hash__") is own, cls
 
 
-def _read_at(load: SSAValue) -> tuple[int | None, Attribute]:
-    """How far past the stack pointer `load` reads, and the type it reads."""
-    address = cast(Operation, load.owner).operands[0]
-    return constant(cast(Operation, address.owner).operands[1]), load.type
-
-
-def _off_the_stack(
-    name: str, way: int, text: bytes, stack: Stacked, registers: int = 6, reals: int = 0
-) -> list[tuple[int | None, Attribute]]:
-    """What a call of `name`, given its format `text` in the first of `registers` for whole
-    numbers, is passed off the stack: how far past the stack pointer each value is read,
-    and at what type. There are `reals` registers for floating-point numbers, and on
-    Windows an argument's place decides which register it is in."""
-    whole = [("register", 0x100 + 8 * at, 8) for at in range(registers)]
-    real = [("register", 0x1000 + 16 * at, 16) for at in range(reals)]
-    held = [*whole, *real, stack.pointer]
-    given = [ConstOp.of(0x100, size) for *_, size in held]
-    call = CallOp.build(
-        operands=[[op.result for op in given]],
-        properties={
-            "target": IntAttr(0x2000),
-            "inputs": ArrayAttr([VarnodeAttr.of(*key) for key in held]),
-        },
-        result_types=[[]],
-    )
-    Block([*given, call])
-    calls = Calls(cast(ProgramDB, SimpleNamespace(read=lambda address, size: text)))
-    called = Called(name, way, 1, 0)
-    how = Reals(real, None, stack.pointer, stack.windows)
-    made = pass_reals(call, calls, called, (whole, how), stack)
-    passed = pass_whole(call, calls, called, whole, stack) if made is None else made[0]
-    return [_read_at(value) for value in passed if isinstance(value.owner, LoadOp)]
-
-
 def test_the_stack_is_read_as_the_program_and_its_language_say(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The first value on the stack is past the return address, and past the room kept
     # for the four registers' values as well on Windows.
     with analysed(tmp_path, CORPUS / "elf-x86_64" / "data.O2") as linux:
-        assert stacked_of(linux) == Stacked(("register", 0x20, 8), 8, 8, False, False)
+        told = told_of(linux)
+        assert told.stack == (8, 8, False)
+        assert not told.by_place and not told.memory_bigendian
         monkeypatch.setattr(linux.language.default_space, "bigendian", True)
-        flipped = stacked_of(linux)
-        assert flipped is not None and flipped.bigendian
+        assert told_of(linux).memory_bigendian
     with analysed(tmp_path, CORPUS / "pe-x86_64" / "data.O1.exe") as windows:
-        assert stacked_of(windows) == Stacked(("register", 0x20, 8), 0x28, 8, True, False)
+        told = told_of(windows)
+        # An argument's place decides there which register it is in.
+        assert told.stack == (0x28, 8, True) and told.by_place
 
 
 def test_an_empty_format_that_can_be_written_over_is_not_known(tmp_path: Path) -> None:
@@ -779,58 +731,29 @@ def test_an_empty_format_that_can_be_written_over_is_not_known(tmp_path: Path) -
         assert calls.conversions(0x1001) == calls.conversions(0x2001) == 1
 
 
-def test_a_printf_call_is_given_what_its_format_asks_for_beyond_the_registers() -> None:
-    linux = Stacked(("register", 0x20, 8), 8, 8, windows=False, bigendian=False)
-    seven = b"%d %d %d %d %d %d %ld\0"
-    # The format is in the first of six registers and five values in the others, so two
-    # more are read off the stack, each at its width and a word past the one before.
-    assert _off_the_stack("printf", FORMATTED, seven, linux) == [
-        (8, int_type(4)),
-        (16, int_type(8)),
-    ]
-    # A long is 32 bits on Windows, and a value narrower than its word is at the word's
-    # end where memory keeps the high byte first.
-    windows = linux._replace(windows=True)
-    assert _off_the_stack("printf", FORMATTED, seven, windows) == [
-        (8, int_type(4)),
-        (16, int_type(4)),
-    ]
-    big = linux._replace(bigendian=True)
-    assert _off_the_stack("printf", FORMATTED, seven, big) == [(12, int_type(4)), (16, int_type(8))]
-    # A value wider than a word is a word at a time, as the format reads it.
-    narrow = linux._replace(word=4)
-    long_long = b"%d %d %d %d %d %lld\0"
-    assert _off_the_stack("printf", FORMATTED, long_long, narrow) == [
-        (8, int_type(4)),
-        (12, int_type(4)),
-    ]
-    # The scanf family is passed the address of each value it reads, however wide that is.
-    assert _off_the_stack("scanf", FORMATTED, seven, linux) == [
-        (8, int_type(8)),
-        (16, int_type(8)),
-    ]
-    # Nothing more is passed where the registers hold all the format asks for, nor to a
-    # call of no format, one passed nothing in registers, or one that reads a value and
-    # stores it nowhere.
-    assert _off_the_stack("printf", FORMATTED, b"%d %s\0", linux) == []
-    assert _off_the_stack("puts", EXACTLY, seven, linux) == []
-    assert _off_the_stack("scanf", FORMATTED, seven[:-1] + b" %*d\0", linux) == []
-    assert _off_the_stack("printf", FORMATTED, seven, linux, registers=0) == []
-    # Where nobody says which registers hold floating-point numbers, none is looked for.
-    assert _off_the_stack("printf", FORMATTED, b"%f %d %d %d %d %d %d\0", linux) == []
-
-
-def test_a_printf_call_is_given_the_floating_point_numbers_its_format_asks_for() -> None:
-    linux = Stacked(("register", 0x20, 8), 8, 8, windows=False, bigendian=False)
-    windows = linux._replace(first=0x28, windows=True)
-    # Each kind of number has registers of its own, and those left over of both kinds
-    # follow each other on the stack.
-    five = b"%d %d %f %d %f %d %f %d %d\0"
-    passed = _off_the_stack("printf", FORMATTED, five, linux, reals=2)
-    assert passed == [(8, int_type(8)), (16, int_type(4))]
-    # On Windows the first four arguments are in registers, of whichever kind.
-    passed = _off_the_stack("printf", FORMATTED, b"%f %d %f %d %f\0", windows, 4, reals=4)
-    assert passed == [(0x28, int_type(4)), (0x30, int_type(8))]
+@pytest.mark.parametrize(
+    ("name", "text", "word", "windows", "widths"),
+    [
+        ("printf", b"%d %ld\0", 8, False, [32, 64]),
+        # A long is 32 bits on Windows.
+        ("printf", b"%d %ld\0", 8, True, [32, 32]),
+        # A value wider than a word is a word at a time.
+        ("printf", b"%d %lld\0", 4, False, [32, 32, 32]),
+        ("printf", b"%f %d\0", 8, False, [printf.REAL, 32]),
+        # The scanf family is passed the address of each value it reads, however wide that
+        # is. One that it reads and stores nowhere is not known here.
+        ("scanf", b"%d %ld\0", 8, False, [64, 64]),
+        ("scanf", b"%d %*d\0", 8, False, None),
+        # No text ends there, and a function nobody knows.
+        ("printf", b"%d", 8, False, None),
+        ("nobody_knows", b"%d\0", 8, False, None),
+    ],
+)
+def test_a_format_says_how_wide_each_value_is_read(
+    name: str, text: bytes, word: int, windows: bool, widths: list[int] | None
+) -> None:
+    calls = Calls(cast(ProgramDB, SimpleNamespace(read=lambda address, size: text)))
+    assert calls.takes(name, 0x1000, word, windows) == widths
 
 
 ZEXT, SEXT = "INT_ZEXT", "INT_SEXT"
@@ -925,89 +848,3 @@ def test_a_register_nothing_called_writes_is_what_it_was(
         entries = sorted((f.entry for f in analysis.program.functions()), reverse=True)
         texts = [PassPipeline().decompile(analysis, entry) for entry in entries]
     assert read in texts[-1], texts[-1]
-
-
-def calling(*more: Operation) -> Region:
-    """A function at 0x1000 that writes the first eight bytes of the registers in two halves,
-    and a temporary, and calls the one at 0x2000, itself and that one again."""
-    one = ConstOp.of(1, 4)
-    places = [("register", 4), ("register", 0), ("unique", 0x100)]
-    writes = [WriteOp.of(space, at, 4, one.result) for space, at in places]
-    calls = [call_of(target) for target in (0x2000, 0x1000, 0x2000)]
-    return Region(Block([one, *writes, *calls, *more]))
-
-
-def named_only(name: str) -> CallOtherOp:
-    return CallOtherOp.build(
-        operands=[[]], properties={"userop": StringAttr(name)}, result_types=[[]]
-    )
-
-
-def test_a_function_overwrites_what_it_writes_and_what_those_it_calls_do() -> None:
-    told: dict[int, Any] = {0x2000: [(8, 10), (40, 41)]}
-    asked: list[int] = []
-
-    def known(target: int) -> Any:
-        asked.append(target)
-        return told.get(target)
-
-    changes = overwritten(calling(), 0x1000, known)
-    # Runs that touch are one, and a temporary is no register.
-    assert changes == {**told, 0x1000: [(0, 10), (40, 41)]} and asked == [0x2000]
-    # Not all is known where it calls what nobody knows, goes nobody knows where, or has an
-    # instruction of which only the name is known.
-    to = [ConstOp.of(0, 8) for _ in range(3)]
-    ways = {"properties": {"targets": ArrayAttr([IntAttr(0)])}, "successors": [[Block()]]}
-    lost = {"properties": {"targets": ArrayAttr([])}, "successors": [[]]}
-    for more, whole in (
-        ([call_of(0x3000)], False),
-        ([to[0], call_through(to[0].result)], False),
-        ([to[1], BranchIndOp.build(operands=[to[1].result], **lost)], False),
-        ([to[2], BranchIndOp.build(operands=[to[2].result], **ways)], True),
-        ([named_only(NO_PCODE)], False),
-        ([named_only("cpuid")], True),
-    ):
-        own = overwritten(calling(*more), 0x1000, known)[0x1000]
-        assert (own is not None) == whole, more[-1]
-
-
-# What a callee may leave changed; whether its result is then taken from it, the first eight
-# bytes of the registers; and which registers are lost of the ones at 8, 32 and 96.
-LEFT_ALONE: list[tuple[list[tuple[int, int]] | None, bool, list[int]]] = [
-    (None, True, [8, 96]),
-    ([], False, []),
-    ([(8, 9)], False, [8]),
-    ([(7, 8), (16, 96), (104, 105)], True, []),
-    ([(0, 1), (103, 104)], True, [96]),
-]
-
-
-def test_a_register_known_as_a_function_starts_is_known_after_a_call() -> None:
-    analysis = machine()
-    language, conventions = analysis.language, analysis.conventions
-    conventions.entered = {"r0": 5}
-    held, other = register_key(language, "r0"), register_key(language, "a1")
-    assert held is not None and other is not None
-    region = Region(Block([call_of(0x2000)]))
-    clobber(region, language, conventions, [held, other], {0x2000: None})
-    left = {op.varnode.key: op.value.owner for op in region.walk() if isinstance(op, WriteOp)}
-    assert isinstance(left[other], UndefOp)
-    assert isinstance(known := left[held], ConstOp) and known.number == 5
-
-
-@pytest.mark.parametrize("runs, taken, lost", LEFT_ALONE)
-def test_a_call_loses_what_the_callee_overwrites(
-    runs: list[tuple[int, int]] | None, taken: bool, lost: list[int]
-) -> None:
-    analysis = machine()
-    language, conventions = analysis.language, analysis.conventions
-    region = Region(Block([call_of(0x2000)]))
-    changes = {0x2000: runs}
-    call_effects(region, language, conventions.default, ("register", 32, 8), changes)
-    writes = [op.varnode.key for op in region.walk() if isinstance(op, WriteOp)]
-    assert (("register", 0, 8) in writes) == taken
-    places = [("register", at, 8) for at in (0, 8, 32, 96)]
-    clobber(region, language, conventions, places, changes)
-    nothing = {op.result for op in region.walk() if isinstance(op, UndefOp)}
-    writes = [op for op in region.walk() if isinstance(op, WriteOp) and op.value in nothing]
-    assert [op.varnode.key[1] for op in writes] == lost

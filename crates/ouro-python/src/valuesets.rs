@@ -13,8 +13,8 @@ use ouro_sleigh::pcode::{PcodeOp, Varnode};
 use pyo3::prelude::*;
 use pyo3::{IntoPyObjectExt, intern};
 
-use crate::heritage::Counts;
 use crate::host::ask;
+use crate::lift::Counts;
 
 static COUNTS: Counts = Counts::new();
 
@@ -90,21 +90,21 @@ impl From<Facts> for Told {
 /// The Python's `Known`, as a solve asks it of the program.
 struct Asked<'a, 'py> {
     known: &'a Bound<'py, PyAny>,
-    /// What the Python raised that is no error of its own (the user's
-    /// Ctrl+C), to be raised again once the twin has stopped.
-    interrupt: Option<PyErr>,
+    /// What the Python raised when it was asked, to be raised again once the
+    /// twin has stopped.
+    raised: Option<PyErr>,
 }
 
 impl Program for Asked<'_, '_> {
     fn fixed(&mut self, address: u64, size: u32) -> Result<Option<u128>, Stop> {
         let question = intern!(self.known.py(), "fixed");
-        let told = ask(self.known, question, (address, size), &mut self.interrupt);
+        let told = ask(self.known, question, (address, size), &mut self.raised);
         told.map_err(|_| RAISED)?.extract().map_err(|_| NOT_HELD)
     }
 
     fn leaves_memory(&mut self, address: u64) -> Result<bool, Stop> {
         let question = intern!(self.known.py(), "leaves_memory");
-        let told = ask(self.known, question, (address,), &mut self.interrupt);
+        let told = ask(self.known, question, (address,), &mut self.raised);
         told.map_err(|_| RAISED)?.extract().map_err(|_| NOT_HELD)
     }
 }
@@ -248,7 +248,7 @@ pub fn value_sets<'py>(
     let py = known.py();
     let mut asked = Asked {
         known,
-        interrupt: None,
+        raised: None,
     };
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| -> Result<Solved, Stop> {
@@ -256,8 +256,8 @@ pub fn value_sets<'py>(
         let told: Told = known.extract::<Facts>().map_err(|_| UNREAD)?.into();
         ValueSets::new(&told, &mut asked).solve(&graph)
     }));
-    if let Some(interrupt) = asked.interrupt {
-        return Err(interrupt);
+    if let Some(raised) = asked.raised {
+        return Err(raised);
     }
     let solved = match COUNTS.tally(run, "the compiled value sets failed") {
         Ok(solved) => solved,

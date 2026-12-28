@@ -846,7 +846,7 @@ def test_the_twin_says_what_it_cannot_read_and_hands_on_what_the_program_raises(
     why = "a language with a space the twin keeps for the stack"
     assert solve([node], (CODE, 0), known, True) == LEFT + why
 
-    # What the program raises when it is asked, the Python's own solve raises too.
+    # What the program raises when it is asked is raised again as it is.
     def failing(error: BaseException, asked_for: str = "segment_at") -> Any:
         def raising(address: int) -> None:
             raise error
@@ -856,10 +856,10 @@ def test_the_twin_says_what_it_cannot_read_and_hands_on_what_the_program_raises(
         return broken
 
     broken, graph = failing(OSError("the file is gone")), graph_of(node)
-    assert asked(broken, graph) == LEFT + "the Python raised when it was asked"
-    with pytest.raises(OSError, match="the file is gone"):
-        jump_targets(broken, graph)
-    # The user's Ctrl+C is no failure of a solve: the twin stops, and it is raised again.
+    for solved in (asked, jump_targets):
+        with pytest.raises(OSError, match="the file is gone"):
+            solved(broken, graph)
+    # So is the user's Ctrl+C.
     with pytest.raises(KeyboardInterrupt):
         asked(failing(KeyboardInterrupt()), graph)
     # So it is with what a call asks of its callee.
@@ -867,9 +867,9 @@ def test_the_twin_says_what_it_cannot_read_and_hands_on_what_the_program_raises(
         failing(OSError("no such table"), "function_at"),
         lone(op("CALL", None, memory(STRLEN))),
     )
-    assert asked(broken, called) == LEFT + "the Python raised when it was asked"
-    with pytest.raises(OSError, match="no such table"):
-        jump_targets(broken, called)
+    for solved in (asked, jump_targets):
+        with pytest.raises(OSError, match="no such table"):
+            solved(broken, called)
     # The Python takes any answer for yes or no; the twin only a truth value.
     known = Known(analysis)
     known.leaves_memory = lambda address: 1

@@ -19,7 +19,6 @@ from tests.support import (
     noted,
     shape_of,
     small,
-    ssa_steps,
     through_the_pipeline,
     unchanged,
     well_linked,
@@ -46,6 +45,7 @@ from xdsl.dialects.builtin import (
 from xdsl.ir import Attribute, Block, Operation, Region
 from xdsl.rewriter import Rewriter
 
+from ouroboros import _ouro
 from ouroboros.core.registry import registry
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
@@ -68,7 +68,7 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.passes.context import body_of
 from ouroboros.passes.graph import simplify_regions
-from ouroboros.passes.pcode import flat, rebuild
+from ouroboros.passes.pcode import flat, heritage, rebuild
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD = OPCODE_NUMBERS["INT_ADD"]
@@ -829,27 +829,24 @@ def test_an_operation_made_bare_is_the_one_xdsl_makes() -> None:
             assert all(result.op is ours for result in ours.results)
 
 
-def test_a_function_made_anew_goes_on_as_the_one_it_was_made_from(tmp_path: Path) -> None:
-    """Decoded, and after every step to SSA form: the steps cannot tell the two apart."""
-    lift = registry.get("frontends", "machine").lift
+def test_a_function_made_anew_is_written_as_the_one_it_was_made_from(tmp_path: Path) -> None:
+    """Decoded, and after every step of `heritage`: whoever writes it cannot tell them apart."""
     met: Counter[str] = Counter()
     for analysis, entry in corpus_functions(tmp_path):
-        spaces = [space.name for space in analysis.language.spaces]
-        kept, module = lift(analysis, entry), lift(analysis, entry)
+        told, asked = heritage.told_of(analysis), heritage.questions_of(analysis, entry)
+        module = registry.get("frontends", "machine").lift(analysis, entry)
         region = body_of(module)
-        steps = zip(ssa_steps(analysis, body_of(kept)), ssa_steps(analysis, region), strict=True)
-        for step_kept, step in [(bool, bool), *steps]:
-            assert step_kept() == step()
-            numbers = flat.write(region, spaces).numbers
-            rebuild.build(region, numbers, spaces)
+        decoded = flat.write(region, told.spaces).numbers
+        for upto in range(heritage.EVERY_STEP + 1):
+            answer = _ouro.heritage(decoded, told, asked, entry, upto)
+            rebuild.build(region, answer["function"], told.spaces)
             module.verify()
-            assert shape_of(module) == shape_of(kept)
+            assert flat.write(region, told.spaces).numbers == answer["function"], upto
             met["made anew"] += 1
-            met["carry something"] += sum(map(bool, carried_in(numbers)))
-        for name in {type(op).name for op in region.walk()}:
-            met[name] += 1
-    assert met["made anew"] >= 80 and met["carry something"] >= 2000, met
-    assert all(met[name] for name in ("cf.br", "cf.cond_br", "pcode.input", "pcode.call")), met
+            met["carry something"] += sum(map(bool, carried_in(answer["function"])))
+            met.update({type(op).name for op in region.walk()})
+    assert met["made anew"] >= 160 and met["carry something"] >= 4000, met
+    assert met.keys() >= {"cf.br", "cf.cond_br", "pcode.input", "pcode.call", "high.call"}, met
 
 
 def refusal_whole(*ops: Operation) -> str:

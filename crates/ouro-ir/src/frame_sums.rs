@@ -1,7 +1,6 @@
 //! Sums with an address of the stack frame: what is added to where an object
-//! starts, and how far one more of each index moves on in it. The parts of
-//! `passes/pcode/frame.py` that [`crate::frame`] asks before it cuts the frame into
-//! objects.
+//! starts, and how far one more of each index moves on in it. [`crate::frame`]
+//! asks it before it cuts the frame into objects.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec};

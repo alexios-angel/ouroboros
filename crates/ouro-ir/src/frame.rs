@@ -1,5 +1,5 @@
 //! The stack frame: which stack slots are plain variables and which are
-//! objects in memory. `passes/pcode/frame.py`.
+//! objects in memory.
 //!
 //! Every stack address is the stack pointer on entry plus a constant. A slot
 //! the function only ever loads from and stores to directly becomes a

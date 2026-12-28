@@ -1,4 +1,4 @@
-//! The steps that put a function into SSA form: `passes/pcode/ssa.py`.
+//! The steps that put a function into SSA form.
 //!
 //! A function comes in as decoded: every operation reads its inputs from
 //! registers and temporaries with `pcode.read` and puts its output back with
@@ -13,8 +13,8 @@
 //! | [`clobber`]      | after a call, the registers a callee may overwrite hold nothing known |
 //! | [`promote`]      | reads and writes become values and block arguments     |
 //!
-//! Each makes its operations in the order the Python makes them, because the
-//! order in which a value gains its readers is part of the answer.
+//! The order each makes its operations in counts: a value keeps its readers in
+//! the order they came, and the passes after go by that.
 //!
 //! [`cover`] and [`promote`] run a second time, on the slots of the stack
 //! frame, when `frame` makes values of those: [`Variables`] says which places
@@ -47,7 +47,7 @@ pub struct Conventions {
     /// The space named `unique`, where temporaries are.
     pub unique: Option<u32>,
     /// For each space of the language, where its name stands among all their
-    /// names put in order. The Python orders places by the name of the space.
+    /// names put in order. Places are sorted by the name of their space.
     pub ranks: Vec<u32>,
     /// The registers a call reads its arguments from.
     pub arguments: Vec<Place>,
@@ -101,8 +101,8 @@ pub struct StackArguments {
 }
 
 impl Conventions {
-    /// What the Python sorts a place by: the name of its space, its offset
-    /// and its size. Slots of the stack frame are only ever sorted among
+    /// What a place is sorted by: the name of its space, its offset and its
+    /// size. Slots of the stack frame are only ever sorted among
     /// themselves, so their space needs no place among the others.
     fn sort_key(&self, place: Place) -> Result<(u32, u64, u32), Stop> {
         if place.space == Place::STACK {
@@ -117,8 +117,7 @@ impl Conventions {
 }
 
 /// Which places a run of [`cover`] takes for variables, and how their bytes
-/// are ordered: the `wanted` and the `bigendian` that `cover` of
-/// `passes/pcode/ssa.py` is given.
+/// are ordered.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Variables {
     /// The spaces whose places are variables.
@@ -231,9 +230,9 @@ pub type Runs = Vec<(u64, u64)>;
 /// convention does not have it keep.
 pub(crate) type Changes = FxHashMap<u64, Option<Runs>>;
 
-/// `overwritten`: what a call of each function this one calls may leave
-/// changed, as the Python tells it, and what a call of this one may, which
-/// starts at `entry`: what it writes, and what those it calls do.
+/// What a call of each function this one calls may leave changed, as `calls`
+/// tells it, and what a call of this one may, which starts at `entry`: what
+/// it writes, and what those it calls do.
 pub(crate) fn overwritten(
     function: &Function,
     conventions: &Conventions,
@@ -984,7 +983,7 @@ mod tests {
             )]
         );
         // A call is given its registers once. Its results are read by then,
-        // and the Python cannot take such a call away either.
+        // so another cannot take its place.
         let why = "a value that is still read is erased";
         let again = call_effects(&mut function, &conventions(), &Changes::default());
         assert_eq!(again, Err(Stop::NotRepeated(why)));
@@ -1129,8 +1128,8 @@ mod tests {
             popping(0, register(32, 8)),
             ["^0(): call[->2000 in() out() @1000](); return()"]
         );
-        // A step the other way is the number the Python cuts to the width of
-        // the pointer, whatever that width: here 2 to the 128th, less 8.
+        // A step the other way is a number as wide as the pointer, whatever
+        // that width: here 2 to the 128th, less 8.
         let pushing = popping(-8, register(32, 16));
         let step = "v1 = const 340282366920938463463374607431768211448;";
         assert!(pushing[0].contains(step), "{pushing:?}");
@@ -1517,8 +1516,8 @@ mod tests {
         let bit = build.constant(entry, 1, BIT);
         build.split(entry, bit, (side, &[]), (after, &[]));
         let one = build.constant(side, 1, QUAD);
-        // Written in the order the Python does not sort them in: by size
-        // they would come the other way round.
+        // Written in another order than they are sorted in: by size they
+        // would come the other way round.
         write(&mut build, side, register(40, 4), one);
         write(&mut build, side, register(0, 8), one);
         // Written and then read in one block, and read nowhere else: no

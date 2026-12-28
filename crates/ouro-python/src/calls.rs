@@ -1,7 +1,5 @@
-//! Where a function's calls go, as the twin of `heritage` asks the Python.
-//!
-//! [`Callees`] is `ouroboros.passes.pcode.heritage.Questions` seen from the twin. It
-//! answers the Python's own `trim_calls` as well, so both are told the same.
+//! Where a function's calls go, as `heritage` asks the Python: [`Callees`] is
+//! `ouroboros.passes.pcode.heritage.Questions` seen from here.
 
 use ouro_ir::{Called, Calls, Count, Gives, Name, Runs, Stop};
 use pyo3::call::PyCallArgs;
@@ -31,16 +29,16 @@ struct Answered {
 /// The Python's `Calls`.
 pub struct Callees<'a, 'py> {
     calls: &'a Bound<'py, PyAny>,
-    /// What the Python raised that is no error of its own (the user's
-    /// Ctrl+C), to be raised again once the twin has stopped.
-    pub interrupt: Option<PyErr>,
+    /// What the Python raised when it was asked, to be raised again once the
+    /// pass has stopped.
+    pub raised: Option<PyErr>,
 }
 
 impl<'a, 'py> Callees<'a, 'py> {
     pub fn new(calls: &'a Bound<'py, PyAny>) -> Self {
         Self {
             calls,
-            interrupt: None,
+            raised: None,
         }
     }
 
@@ -49,7 +47,7 @@ impl<'a, 'py> Callees<'a, 'py> {
     where
         A: PyCallArgs<'py>,
     {
-        let told = ask(self.calls, question, arguments, &mut self.interrupt)?;
+        let told = ask(self.calls, question, arguments, &mut self.raised)?;
         let told: Answered = told.extract().map_err(|_| NOT_HELD)?;
         Ok(Called {
             name: told.name.map(Name::from),
@@ -80,7 +78,7 @@ impl Calls for Callees<'_, '_> {
     fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {
         let py = self.calls.py();
         let question = intern!(py, "overwrites");
-        let told = ask(self.calls, question, (target,), &mut self.interrupt)?;
+        let told = ask(self.calls, question, (target,), &mut self.raised)?;
         told.extract().map_err(|_| NOT_HELD)
     }
 
@@ -90,7 +88,7 @@ impl Calls for Callees<'_, '_> {
             self.calls,
             intern!(py, "conversions"),
             (address,),
-            &mut self.interrupt,
+            &mut self.raised,
         )?;
         told.extract().map_err(|_| NOT_HELD)
     }
@@ -104,19 +102,19 @@ impl Calls for Callees<'_, '_> {
     ) -> Result<Option<Vec<u32>>, Stop> {
         let question = intern!(self.calls.py(), "takes");
         let about = (&**name, address, word, windows);
-        let told = ask(self.calls, question, about, &mut self.interrupt)?;
+        let told = ask(self.calls, question, about, &mut self.raised)?;
         told.extract().map_err(|_| NOT_HELD)
     }
 
     fn depth(&mut self) -> Result<i64, Stop> {
         let question = intern!(self.calls.py(), "depth");
-        let told = ask(self.calls, question, (), &mut self.interrupt)?;
+        let told = ask(self.calls, question, (), &mut self.raised)?;
         told.extract().map_err(|_| NOT_HELD)
     }
 
     fn gives_pair(&mut self) -> Result<bool, Stop> {
         let question = intern!(self.calls.py(), "gives_pair");
-        let told = ask(self.calls, question, (), &mut self.interrupt)?;
+        let told = ask(self.calls, question, (), &mut self.raised)?;
         told.extract().map_err(|_| NOT_HELD)
     }
 }

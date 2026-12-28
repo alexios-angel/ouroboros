@@ -48,9 +48,13 @@ from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.graph.edges import bits_of, handed_on, numbered
 from ouroboros.passes.graph.joined import Joined
-from ouroboros.passes.pcode.reals import MAKES_REAL
 from ouroboros.sleigh.types import OPCODES
 
+# Operations whose result is a floating-point number.
+MAKES_REAL = frozenset({
+    "FLOAT_ADD", "FLOAT_SUB", "FLOAT_MULT", "FLOAT_DIV", "FLOAT_NEG", "FLOAT_ABS",
+    "FLOAT_SQRT", "INT2FLOAT", "FLOAT2FLOAT", "CEIL", "FLOOR", "ROUND",
+})  # fmt: skip
 # Per two-input operation: how C spells it, and whether its inputs are read as signed numbers.
 OPERATORS: dict[str, tuple[str, bool]] = {
     "INT_ADD": ("+", False), "INT_SUB": ("-", False), "INT_MULT": ("*", False),

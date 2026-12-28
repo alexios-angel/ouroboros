@@ -14,9 +14,8 @@ pub struct Place {
 }
 
 impl Place {
-    /// The space the slots of the stack frame are in: `STACK` of
-    /// `passes/pcode/ssa.py`. It is no space of the language, and so has no place
-    /// among them.
+    /// The space the slots of the stack frame are in. It is no space of the
+    /// language, and so has no place among them.
     pub const STACK: u32 = u32::MAX;
 
     /// The bit that says whether a number is below zero.

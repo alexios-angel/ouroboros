@@ -9,7 +9,7 @@ gives both the same questions and requires the same answers.
 | --- | --- | --- |
 | `crates/ouro-core` | the operations of p-code, by number and by name (`sleigh/types.py`): one enum that the other crates share. What a computation makes of known numbers is worked out here alone, for the Python too | `evaluate` |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
-| `crates/ouro-ir` | alone: `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`); `settle`, which runs that and folds what is settled (loads of memory that cannot change, jumps through a table, branches on what is known, and values that are one number on every way that can run); `structure`, which raises a function's blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`; and a function read from its text and written as text. It repeats `simplify_regions.py`; `passes/pcode/heritage.py` with what it runs: the steps of `passes/pcode/ssa.py` that put a decoded function into SSA form, `passes/pcode/prototype.py`, the taking out of the stack guard's check and `passes/pcode/frame.py`, with the `simplify` after each; and `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it | `simplify`, `settle`, `structure`, `Held` |
+| `crates/ouro-ir` | alone: `heritage`, which puts a decoded function into SSA form, cuts each call down to the arguments it passes, finds what the function itself takes and gives, takes out the check of the stack guard and recovers the stack frame; `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`); `settle`, which runs that and folds what is settled (loads of memory that cannot change, jumps through a table, branches on what is known, and values that are one number on every way that can run); `structure`, which raises a function's blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`; and a function read from its text and written as text. It repeats `simplify_regions.py` and `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it | `heritage`, `simplify`, `settle`, `promote`, `structure`, `Held` |
 | `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py` and the order `analysis/dataflow/graph.py` gives a function's nodes | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | alone: bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn). `solver/expr.py` is made from it | `Expr`, `Exprs` |
@@ -66,9 +66,18 @@ name some 150 crates that are never built.
   the function is still what it was.
 - A function may stay here from one pass to the next, as `Held`: the numbers it is
   written whole in. No Python object is made for it until a pass needs one.
-- `settle` asks the Python what the program has stored at an address, and only where
-  the program cannot change it. What the Python raises then is raised again once the
-  pass has ended, and the function is still what it was.
+- `heritage` is given a decoded function written whole: the same numbers, and with
+  each operation all that it carries (the address it came from, the place it reads or
+  writes, where a call goes). It answers with the function as the pass leaves it,
+  written the same way, and with the signature and the stack frame it found.
+  `rebuild.build` makes that anew in place of the decoded one: most of what was decoded
+  is gone by then.
+- Some passes ask the Python while they work. `heritage` asks `Calls` of
+  `passes/pcode/prototype.py` what is known of a callee: its name, how its arguments
+  are counted, how many values a format's text asks for. `settle` asks what the program
+  has stored at an address, and only where the program cannot change it. What the
+  Python raises then is raised again once the pass has ended, and the function is still
+  what it was.
 
 What took the place of Python is held to what that Python answered:
 `tests/recorded/` has its answers, for every function of the corpus and for those the
@@ -81,18 +90,6 @@ are meant to change.
   stops (`Stop::Unsupported` in the decoder, `Stop::NotRepeated` in the others)
   and the Python does that one piece of work: one instruction, or one function. A
   panic is caught and treated the same way, and counted.
-- `heritage` is given a decoded function written whole: the same numbers,
-  and with each operation all that it carries (the address it came from,
-  the place it reads or writes, where a call goes). It answers with
-  the function as the pass leaves it (in SSA form, each call cut down to
-  the arguments it passes, the stack frame recovered), written the same
-  way, and with the signature and the frame it found. `rebuild.build` makes
-  that anew in place of the decoded one. Most of what was decoded is gone
-  by then, so no Python object is made for it. What the twin has to know
-  of a callee (its name, how its arguments are counted, how many values a
-  format's text asks for) it asks the Python: `Calls` of
-  `passes/pcode/prototype.py`, which answers the Python's own pass too. A stop
-  leaves the decoded function as it was, and the Python's own pass runs.
 - Lifting is given the bytes of each of the function's blocks and decodes
   them itself. What else it has to know of the program (where a call really
   goes, whether it comes back, where a computed jump leads, which service a
@@ -101,7 +98,8 @@ are meant to change.
   `heritage`, so no Python object is made for the function as decoded. A
   stop (an instruction the compiled decoder does not take, an answer there
   is no room for) leaves the function to the Python's lifter, which meets
-  there whatever the twin stopped at.
+  there whatever the twin stopped at. What the Python raises when it is
+  asked is raised again as it is, here and by the value sets.
 - The value sets are given a function's graph node by node, and what
   `Known` of `analysis/vsa.py` tells of the language and the calling
   convention. What the file fixes at an address, and whether a callee
