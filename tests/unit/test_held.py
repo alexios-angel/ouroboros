@@ -171,8 +171,7 @@ def held_with_much_to_do(scratch: Path) -> Iterator[tuple[Analysis, int, _ouro.H
     """Each function of the corpus as the compiled `heritage` has it before each `simplify`."""
     for analysis, entry in functions(scratch, whole_corpus=True):
         for stop in BEFORE_A_SIMPLIFY:
-            made = heritage.lift_by_twin(analysis, entry, upto=stop, hold=True)
-            assert made is not None, hex(entry)
+            made = heritage.lifted(analysis, entry, upto=stop, hold=True)
             yield analysis, entry, made["function"]
 
 
@@ -346,8 +345,7 @@ def test_a_held_function_nobody_says_is_at_rest_is_simplified_unasked(
     monkeypatch.setattr(_ouro.Held, "fits", lambda *_: asked.append(1))
     for analysis, entry in functions(tmp_path):
         # The function before its first `simplify`: there is much left to do.
-        made = heritage.lift_by_twin(analysis, entry, upto=BEFORE_A_SIMPLIFY[0], hold=True)
-        assert made is not None
+        made = heritage.lifted(analysis, entry, upto=BEFORE_A_SIMPLIFY[0], hold=True)
         held = made["function"]
         ours = FunctionContext(analysis, entry, held=held)
         module = module_of(analysis.program, entry, Region())

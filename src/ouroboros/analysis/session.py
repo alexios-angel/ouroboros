@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from ouroboros._ouro import Decoded
+from ouroboros._ouro import ContextDatabase, Decoded
 from ouroboros.abi.profiles import conventions, profile_for
 from ouroboros.db.program import ProgramDB
-from ouroboros.sleigh.context import ContextDatabase
 from ouroboros.sleigh.decoder import Decoder, Language
 from ouroboros.sleigh.types import RawPcodeOp
 
@@ -49,6 +48,7 @@ class Analysis:
         # ponytail: context commits are kept in memory only. A processor that
         # switches modes mid-program (ARM and Thumb) needs them stored in the
         # project so that a resumed run decodes the same way.
+        # The decoder state that is not in an instruction's bytes, at every address.
         self.contexts = ContextDatabase(self.language.default_context())
         # The length and p-code of instructions decoded lately, by address, with how
         # many changes the bytes and the context had seen then.

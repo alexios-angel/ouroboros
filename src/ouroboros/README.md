@@ -130,12 +130,12 @@ in `passes/pcode/`.
 
 ## Compiled code
 
-`crates/` has the Rust. Most of it does its work alone: `heritage`, which puts a function into
-SSA form and finds its arguments and its stack frame, `simplify` and its rules, the raising
-to loops and branches, the decoder, the solver, and what a computation makes of known
-numbers. The rest are twins of Python modules that do the same, slower: `lift` and the value
-sets. It is the twin that runs. Their tests ask both the same questions, so change both sides
-together. `OURO_PURE=1` in the environment runs the Python of those instead.
+`crates/` has the Rust. Most of it does its work alone: the decoder, the lifting of a function
+to p-code, `heritage`, which puts it into SSA form and finds its arguments and its stack frame,
+`simplify` and its rules, the raising to loops and branches, the solver, and what a
+computation makes of known numbers. The value sets are still the twin of a Python module that
+does the same, slower. It is the twin that runs. Their tests ask both the same questions, so
+change both sides together. `OURO_PURE=1` in the environment runs the Python instead.
 
 ## Before a commit
 

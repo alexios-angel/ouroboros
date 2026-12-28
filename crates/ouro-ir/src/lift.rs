@@ -1,20 +1,12 @@
-//! One function of a program as decoded: `passes/pcode/lift.py`.
+//! One function of a program as decoded.
 //!
 //! The function's blocks are its basic blocks, cut again wherever an
 //! instruction branches inside its own p-code. Nothing is simplified here:
 //! every input is a `pcode.read` and every output a `pcode.write`.
 //!
-//! | Python, in `_Lifter`    | Here                                           |
-//! |-------------------------|------------------------------------------------|
-//! | `run`                   | [`Lifter::run`]                                |
-//! | `instruction`           | [`Lifter::instruction`], and a method for each kind of operation |
-//! | `block`, `enter`, `end` | the methods of those names                     |
-//! | `value`, `assign`       | the methods of those names                     |
-//! | `call`, `leave_to`      | the methods of those names                     |
-//! | `facts`, and decoding   | a [`Program`], which is asked                  |
-//!
-//! Each operation is made when the Python makes it, because the order in
-//! which a block gains the branches that lead to it is part of the answer.
+//! The order in which operations are made matters: a block's predecessors are
+//! in the order in which it gained the branches that lead to it, and what the
+//! passes after this one make follows that order.
 //!
 //! Two kinds of operation meet here and share names. `Opcode::Call` is the
 //! p-code operation as an instruction's specification wrote it, and
@@ -44,7 +36,7 @@ pub struct Machine {
     pub pointer_size: u32,
 }
 
-/// Where a call of an address really goes: what `Facts.callee` answers.
+/// Where a call of an address really goes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Callee {
     /// To the function at this address.
@@ -54,7 +46,7 @@ pub enum Callee {
     Held(Varnode),
 }
 
-/// What a `CALLOTHER` stands for: what `Facts.userop` answers.
+/// What a `CALLOTHER` stands for.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Userop {
     /// What the language declares under this name.
@@ -70,23 +62,22 @@ pub enum Userop {
     },
 }
 
-/// What lifting asks of the program: `Analysis.pcode`, and `Facts` of
-/// `passes/pcode/lift.py`.
+/// What lifting asks of the program.
 pub trait Program {
     /// Put the p-code of the instruction at `address` into `ops`, in place of
-    /// what is there, and give the instruction's length: `Analysis.pcode`.
-    /// `span` says which of the function's blocks the address is in.
+    /// what is there, and give the instruction's length. `span` says which of
+    /// the function's blocks the address is in.
     ///
     /// # Errors
     ///
-    /// When the instruction is one the Python has to decode, or none at all.
+    /// When there is no instruction at the address.
     fn pcode(&mut self, span: usize, address: u64, ops: &mut Vec<PcodeOp>) -> Result<u32, Stop>;
 
     /// Where a call of `target` really goes.
     ///
     /// # Errors
     ///
-    /// When the Python fails, or answers what this crate does not hold.
+    /// When whoever is asked fails, or answers what this crate does not hold.
     fn callee(&mut self, target: u64) -> Result<Callee, Stop>;
 
     /// Whether the call at `address` never comes back. `direct` is where the
@@ -114,10 +105,10 @@ pub trait Program {
 }
 
 /// A block's name while the function is lifted: an address, and how many
-/// operations into the p-code of the instruction there. `Label` of `lift.py`.
+/// operations into the p-code of the instruction there.
 ///
 /// The count is as wide as it is because a branch inside an instruction may
-/// step by any number 64 bits hold, and the Python adds without going round.
+/// step by any number 64 bits hold, forwards or back.
 type Label = (u64, i128);
 
 /// One instruction as it is lifted.
@@ -144,7 +135,7 @@ impl Instruction {
     }
 }
 
-/// `_step`: how many operations a branch inside an instruction moves by. The
+/// How many operations a branch inside an instruction moves by. The
 /// offset of its target is a number with a sign, as wide as the target says.
 fn step(target: Varnode) -> Result<i128, Stop> {
     let offset = i128::from(target.offset);
@@ -160,7 +151,7 @@ fn step(target: Varnode) -> Result<i128, Stop> {
     }
 }
 
-/// Input `index` of an operation. The Python fails where there is none.
+/// Input `index` of an operation.
 fn input(op: &PcodeOp, index: usize) -> Result<Varnode, Stop> {
     op.inputs.get(index).copied().ok_or(Stop::NotRepeated(
         "p-code with fewer inputs than its operation takes",
@@ -178,8 +169,8 @@ struct Lifter<'a> {
     program: &'a mut dyn Program,
     machine: &'a Machine,
     function: Function,
-    /// The blocks made so far. The Python puts them in the order of their
-    /// labels when it is done, which is the order this keeps them in.
+    /// The blocks made so far. They end up in the function in the order of
+    /// their labels, which is the order this keeps them in.
     blocks: BTreeMap<Label, BlockId>,
     /// The block operations are added to. None where control does not get.
     current: Option<BlockId>,
@@ -189,7 +180,7 @@ struct Lifter<'a> {
 }
 
 impl Lifter<'_> {
-    /// `block`: the block of a label, made when it is first asked for.
+    /// The block of a label, made when it is first asked for.
     fn block(&mut self, label: Label) -> BlockId {
         *self
             .blocks
@@ -202,7 +193,7 @@ impl Lifter<'_> {
         self.blocks.get(&(address, 0)).copied()
     }
 
-    /// `add`: put an operation last in the block control is in.
+    /// Put an operation last in the block control is in.
     fn add(&mut self, op: OpId) -> Result<(), Stop> {
         let block = self.current.ok_or(Stop::NotRepeated(
             "an operation is added where control does not get",
@@ -211,14 +202,14 @@ impl Lifter<'_> {
         Ok(())
     }
 
-    /// `end`: add a terminator. What follows in the instruction is not reached.
+    /// Add a terminator. What follows in the instruction is not reached.
     fn end(&mut self, op: OpId) -> Result<(), Stop> {
         self.add(op)?;
         self.current = None;
         Ok(())
     }
 
-    /// `enter`: carry on in the block for `label`, falling into it if control
+    /// Carry on in the block for `label`, falling into it if control
     /// gets here.
     fn enter(&mut self, label: Label) -> Result<(), Stop> {
         let block = self.block(label);
@@ -234,7 +225,7 @@ impl Lifter<'_> {
         Ok(())
     }
 
-    /// `branch`: a jump to a block, that came from the instruction at `at`.
+    /// A jump to a block, that came from the instruction at `at`.
     /// In no block yet, like every operation the methods below give back.
     fn jump(&mut self, to: BlockId, at: Option<u64>) -> OpId {
         self.function.create(
@@ -256,8 +247,7 @@ impl Lifter<'_> {
         self.end(made)
     }
 
-    /// The place a varnode names. The Python fails for a space the language
-    /// has not.
+    /// The place a varnode names, in a space the language has.
     fn place(&self, varnode: Varnode) -> Result<Place, Stop> {
         if varnode.space >= self.machine.spaces {
             return Err(Stop::NotRepeated(
@@ -279,7 +269,7 @@ impl Lifter<'_> {
         Ok(self.function.result(address))
     }
 
-    /// `value`: what a varnode holds, read where control is.
+    /// What a varnode holds, read where control is.
     fn value(&mut self, varnode: Varnode) -> Result<ValueId, Stop> {
         let made = if varnode.space == CONST_SPACE {
             let number = Number::from(varnode.offset);
@@ -304,7 +294,7 @@ impl Lifter<'_> {
             .collect()
     }
 
-    /// `assign`: put a value where a varnode says.
+    /// Put a value where a varnode says.
     fn assign(&mut self, varnode: Varnode, value: ValueId) -> Result<(), Stop> {
         let made = if varnode.space == self.machine.ram {
             let address = self.address_of(varnode)?;
@@ -330,7 +320,7 @@ impl Lifter<'_> {
             .create(NewOp::reading(Pcode::computed_call(), &[held]).from(at))
     }
 
-    /// `call`: a call of the function at `target`, or of what it passes
+    /// A call of the function at `target`, or of what it passes
     /// control on to.
     fn call(&mut self, target: u64) -> Result<OpId, Stop> {
         Ok(match self.program.callee(target)? {
@@ -346,7 +336,7 @@ impl Lifter<'_> {
         })
     }
 
-    /// `leave_to`: what ends a block that jumps to `target`: a branch, or a
+    /// What ends a block that jumps to `target`: a branch, or a
     /// call and a return.
     fn leave_to(&mut self, target: u64) -> Result<OpId, Stop> {
         if let Some(block) = self.block_at(target) {
@@ -536,7 +526,7 @@ impl Lifter<'_> {
         self.assign(output, self.function.result(made))
     }
 
-    /// `instruction`: the p-code of one instruction, where control gets.
+    /// Lift the p-code of one instruction, where control gets.
     fn instruction(&mut self, address: u64, ops: &[PcodeOp], following: u64) -> Result<(), Stop> {
         self.address = address;
         let here = Instruction {
@@ -612,7 +602,7 @@ impl Lifter<'_> {
         self.end(made)
     }
 
-    /// `run`: lift the function's blocks, and put the blocks made in order.
+    /// Lift the function's blocks, and put the blocks made in order.
     fn run(mut self, entry: u64, spans: &[(u64, u64)]) -> Result<Function, Stop> {
         for (start, _) in spans {
             self.block((*start, 0));
@@ -665,7 +655,7 @@ impl Lifter<'_> {
     }
 }
 
-/// `lift_function`: the function at `entry` as decoded.
+/// The function at `entry` as decoded.
 ///
 /// `spans` are the function's blocks as the program has them, each from its
 /// first address to one past its last, in the order of where they start.
@@ -1322,17 +1312,20 @@ mod tests {
         assert_eq!(widths(&function), [520, 520]);
     }
 
+    /// Hold that an instruction with this one operation is refused, and why.
+    fn refuses(cases: &[(&'static str, PcodeOp)]) {
+        for (why, one) in cases {
+            let stop = stopped(vec![one.clone()]);
+            assert_eq!(stop, Stop::NotRepeated(why), "{one:?}");
+        }
+    }
+
     #[test]
-    fn what_the_python_would_fail_on_is_left_to_it() {
+    fn an_operation_without_all_its_parts_is_refused() {
         let out = Some(register(0, 8));
         let space = number(u64::from(RAM), 4);
-        let nowhere = Varnode {
-            space: UNIQUE + 1,
-            size: 8,
-            offset: 0,
-        };
         let few = "p-code with fewer inputs than its operation takes";
-        let cases = [
+        refuses(&[
             (
                 "a branch by a number of no bytes",
                 op(Opcode::Branch, None, &[number(1, 0)]),
@@ -1349,6 +1342,18 @@ mod tests {
                 "p-code with no output where its operation makes a value",
                 op(Opcode::Copy, None, &[register(8, 8)]),
             ),
+        ]);
+    }
+
+    #[test]
+    fn an_operation_on_what_the_language_has_not_is_refused() {
+        let out = Some(register(0, 8));
+        let nowhere = Varnode {
+            space: UNIQUE + 1,
+            size: 8,
+            offset: 0,
+        };
+        refuses(&[
             (
                 "a varnode in a space the language has not",
                 copy(register(0, 8), nowhere),
@@ -1369,18 +1374,11 @@ mod tests {
                 "a value of no bytes, or of too many",
                 copy(register(0, 8), register(8, 0)),
             ),
-        ];
-        for (why, one) in cases {
-            assert_eq!(
-                stopped(vec![one.clone()]),
-                Stop::NotRepeated(why),
-                "{one:?}"
-            );
-        }
+        ]);
     }
 
     #[test]
-    fn a_function_that_is_not_laid_out_as_one_is_left_to_the_python() {
+    fn a_function_that_is_not_laid_out_as_one_is_refused() {
         let leave = vec![op(Opcode::Return, None, &[register(0, 8)])];
 
         let mut plain = program(&[(0x1000, leave.clone())]);

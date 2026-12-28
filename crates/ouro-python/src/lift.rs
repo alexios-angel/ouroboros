@@ -1,109 +1,26 @@
 //! Lifting: one function made from the bytes of its blocks and taken through
 //! `heritage`, with no Python object made for the function as decoded.
 //!
-//! [`lift`] takes the place of `ouroboros.passes.pcode.lift.lift_function`, of
-//! `ouroboros.passes.pcode.flat.write` and of [`heritage`](crate::heritage::heritage)
-//! after them. What it computes is `ouro_ir::lift`. The instructions that
-//! asks for are decoded here by `ouro_sleigh`, each from the bytes
-//! `Analysis.pcode` of `ouroboros.analysis.session` would show its decoder.
+//! What it computes is `ouro_ir::lift`. The instructions that asks for are
+//! decoded here by `ouro_sleigh`, each in the context of its address.
 //! Everything else it asks goes to `ouroboros.passes.pcode.lift.Facts`.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use ouro_ir::{Callee, Conventions, Done, Layout, Machine, Program, Stop, Upto, Userop};
-use ouro_sleigh::context::Context;
+use ouro_ir::{Callee, Conventions, Layout, Machine, Program, Stop, Upto, Userop};
 use ouro_sleigh::decoder::decode;
 use ouro_sleigh::image;
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
 use pyo3::call::PyCallArgs;
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyLookupError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 
 use crate::calls::Callees;
-use crate::decoder::{Image, context_from};
+use crate::contexts::ContextDatabase;
+use crate::decoder::{Image, run};
+use crate::errors;
 use crate::heritage::{Described, Facts};
 use crate::host::{NOT_HELD, ask, stopped};
-
-static COUNTS: Counts = Counts::new();
-
-/// How often a twin answered for a function.
-pub struct Counts {
-    /// How many functions the twin described.
-    described: AtomicU64,
-    /// How many it left to the Python.
-    left: AtomicU64,
-    /// How many of those because of a fault of its own.
-    faults: AtomicU64,
-}
-
-impl Counts {
-    pub const fn new() -> Self {
-        Self {
-            described: AtomicU64::new(0),
-            left: AtomicU64::new(0),
-            faults: AtomicU64::new(0),
-        }
-    }
-
-    /// Count one run of a twin: what it made, or why the function is left
-    /// to the Python, in words. `run` is what `catch_unwind` gave: a panic
-    /// in the twin leaves the function to the Python like any stop, and
-    /// `failed` says so.
-    pub fn tally<T, S: ToString>(
-        &self,
-        run: std::thread::Result<Result<T, S>>,
-        failed: &str,
-    ) -> Result<T, String> {
-        let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
-        match run {
-            Ok(Ok(made)) => {
-                count(&self.described);
-                Ok(made)
-            }
-            Ok(Err(stop)) => {
-                count(&self.left);
-                Err(stop.to_string())
-            }
-            Err(_) => {
-                count(&self.left);
-                count(&self.faults);
-                Err(failed.to_owned())
-            }
-        }
-    }
-
-    /// What the Python is given for one run of [`lift`], counted as
-    /// [`Counts::tally`] counts it. `hold` is for [`Described::of`].
-    fn answer(
-        &self,
-        run: std::thread::Result<Result<Done, Stop>>,
-        failed: &str,
-        hold: bool,
-    ) -> Answer {
-        match self.tally(run, failed) {
-            Ok(done) => Answer::Described(Described::of(done, hold)),
-            Err(why) => Answer::Left(why),
-        }
-    }
-
-    /// The three counts, in the order they stand in.
-    pub fn read(&self) -> (u64, u64, u64) {
-        let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-        (read(&self.described), read(&self.left), read(&self.faults))
-    }
-}
-
-/// What [`lift`] gives back.
-#[derive(IntoPyObject)]
-pub enum Answer {
-    /// The function as it now is.
-    Described(Described),
-    /// Why the function is left to the Python, in words. Nothing was changed.
-    Left(String),
-}
 
 /// What the Python tells of the language and of how the program's
 /// instructions are decoded: an object with these attributes. The last three
@@ -112,9 +29,8 @@ pub enum Answer {
 pub struct Decoding<'py> {
     /// The language, as `ouroboros.sleigh.image` laid it out.
     image: Bound<'py, Image>,
-    /// The context every instruction of the program is decoded in.
-    #[pyo3(from_py_with = context_from)]
-    context: Context,
+    /// The context each address of the program is decoded in.
+    contexts: Bound<'py, ContextDatabase>,
     /// How many bytes a decoder is shown: `WINDOW` of `analysis/session.py`.
     window: usize,
     ram: u32,
@@ -122,9 +38,20 @@ pub struct Decoding<'py> {
     pointer_size: u32,
 }
 
+impl From<&Decoding<'_>> for Machine {
+    fn from(told: &Decoding<'_>) -> Self {
+        Self {
+            ram: told.ram,
+            spaces: told.spaces,
+            pointer_size: told.pointer_size,
+        }
+    }
+}
+
 /// One of the function's blocks: where it starts, where it ends, and the
-/// program's bytes from its start to a decoder's window past its end.
-type Block<'py> = (u64, u64, Bound<'py, PyBytes>);
+/// program's bytes from its start to a decoder's window past its end. There are
+/// none where one read does not give them: each instruction is read then.
+type Block<'py> = (u64, u64, Option<Bound<'py, PyBytes>>);
 
 /// A varnode as the Python hands it over: its space, its offset and its size.
 type Told = (u32, u64, u32);
@@ -140,13 +67,13 @@ fn varnode((space, offset, size): Told) -> Varnode {
 /// The program as lifting asks it.
 struct Shown<'a, 'py> {
     image: &'a image::Image,
-    context: Context,
+    contexts: &'a Bound<'py, ContextDatabase>,
     window: usize,
     blocks: &'a [Block<'py>],
     /// `ouroboros.passes.pcode.lift.Facts`.
     facts: &'a Bound<'py, PyAny>,
-    /// What the Python raised when it was asked, to be raised again once the
-    /// twin has stopped.
+    /// What the Python raised when it was asked, or what is wrong with an
+    /// instruction: raised once the lifting has stopped.
     raised: Option<PyErr>,
 }
 
@@ -162,34 +89,37 @@ impl<'py> Shown<'_, 'py> {
     {
         ask(self.facts, question, arguments, &mut self.raised)
     }
+
+    /// Decode the instruction that `bytes` start with, and give its length.
+    fn decoded(&self, bytes: &[u8], address: u64, ops: &mut Vec<PcodeOp>) -> PyResult<u32> {
+        let context = self.contexts.borrow().inner.get(address);
+        let instruction = run(|| decode(self.image, bytes, address, context))?;
+        for change in instruction.commits() {
+            let mut contexts = self.contexts.borrow_mut();
+            contexts
+                .inner
+                .set(change.address, change.mask, change.value);
+        }
+        ops.clear();
+        run(|| instruction.pcode(self.image, bytes, address, ops))?;
+        Ok(instruction.length())
+    }
 }
 
 impl Program for Shown<'_, '_> {
     fn pcode(&mut self, span: usize, address: u64, ops: &mut Vec<PcodeOp>) -> Result<u32, Stop> {
-        // An instruction the decoder here does not take is met again by the
-        // Python's own lifting, which does with it what it always did.
-        const PYTHONS: Stop = Stop::NotRepeated("an instruction the Python has to decode");
-        let rest = self
-            .blocks
-            .get(span)
-            .and_then(|(start, _, bytes)| {
-                let from = usize::try_from(address.checked_sub(*start)?).ok()?;
-                bytes.as_bytes().get(from..)
-            })
-            .ok_or(Stop::NotRepeated(
-                "an instruction outside the bytes of its block",
-            ))?;
-        let shown = &rest[..rest.len().min(self.window)];
-        let instruction = decode(self.image, shown, address, self.context).map_err(|_| PYTHONS)?;
-        if !instruction.commits().is_empty() {
-            // Code elsewhere is read in another context, and there is only one here.
-            return Err(PYTHONS);
-        }
-        ops.clear();
-        instruction
-            .pcode(self.image, shown, address, ops)
-            .map_err(|_| PYTHONS)?;
-        Ok(instruction.length())
+        let (start, _, block) = &self.blocks[span];
+        let read;
+        let bytes = if let Some(block) = block {
+            let from = usize::try_from(address - start).map_err(|_| NOT_HELD)?;
+            block.as_bytes().get(from..).ok_or(NOT_HELD)?
+        } else {
+            read = self.ask(intern!(self.facts.py(), "read"), (address,))?;
+            read.cast::<PyBytes>().map_err(|_| NOT_HELD)?.as_bytes()
+        };
+        let shown = &bytes[..bytes.len().min(self.window)];
+        let decoded = self.decoded(shown, address, ops);
+        decoded.map_err(|error| stopped(error, &mut self.raised))
     }
 
     fn callee(&mut self, target: u64) -> Result<Callee, Stop> {
@@ -238,10 +168,14 @@ impl Program for Shown<'_, '_> {
 /// calling convention. `program` answers what lifting asks of the program,
 /// and `calls` where each call goes. `blocks` are the function's blocks,
 /// lowest first, each with its bytes. `upto` is the number of an
-/// `ouro_ir::Upto`, and what is given back is what
-/// [`heritage`](crate::heritage::heritage) gives for the function as the
-/// Python would have lifted and written it. With `hold` the function is
-/// given as a [`Held`](crate::held::Held), for the pass after to go on from.
+/// `ouro_ir::Upto`: at 0 the function is as it was decoded. What is given back
+/// is what [`heritage`](crate::heritage::heritage) gives. With `hold` the
+/// function is given as a [`Held`](crate::held::Held), for the pass after to
+/// go on from.
+///
+/// Raises what `program` or `calls` raised, `DecodeError` where there is no
+/// instruction, `LookupError` where no block starts at `entry`, or `IrError`
+/// when it cannot go on.
 #[pyfunction]
 #[expect(
     clippy::needless_pass_by_value,
@@ -260,21 +194,19 @@ pub fn lift<'py>(
     blocks: Vec<Block<'py>>,
     upto: u32,
     hold: bool,
-) -> PyResult<Answer> {
+) -> PyResult<Described> {
     let upto = Upto::from_number(upto).ok_or_else(|| PyValueError::new_err("no such step"))?;
-    let machine = Machine {
-        ram: decoding.ram,
-        spaces: decoding.spaces,
-        pointer_size: decoding.pointer_size,
-    };
+    if blocks.iter().all(|(start, _, _)| *start != entry) {
+        let text = format!("no code was found at the function's entry, {entry:#x}");
+        return Err(PyLookupError::new_err(text));
+    }
+    let machine = Machine::from(&decoding);
     let conventions = Conventions::from(facts);
-    let spans: Vec<(u64, u64)> = blocks
-        .iter()
-        .map(|(start, stop, _)| (*start, *stop))
-        .collect();
+    let spans = blocks.iter().map(|(start, stop, _)| (*start, *stop));
+    let spans: Vec<(u64, u64)> = spans.collect();
     let mut shown = Shown {
         image: &decoding.image.get().inner,
-        context: decoding.context,
+        contexts: &decoding.contexts,
         window: decoding.window,
         blocks: &blocks,
         facts: program,
@@ -285,8 +217,7 @@ pub fn lift<'py>(
         spans: &spans,
     };
     let mut callees = Callees::new(calls);
-    // A panic in the twin leaves the function to the Python, like any stop.
-    let run = catch_unwind(AssertUnwindSafe(|| {
+    let done = errors::run(|| {
         ouro_ir::lift(
             &mut shown,
             &machine,
@@ -295,16 +226,9 @@ pub fn lift<'py>(
             upto,
             &mut callees,
         )
-    }));
-    if let Some(raised) = shown.raised.or(callees.raised) {
-        return Err(raised);
-    }
-    Ok(COUNTS.answer(run, "the compiled lifting failed", hold))
-}
-
-/// How many functions the twin lifted, how many it left to the Python, and
-/// how many of those because of a fault of its own.
-#[pyfunction]
-pub fn lift_counts() -> (u64, u64, u64) {
-    COUNTS.read()
+    });
+    let raised = shown.raised.or(callees.raised);
+    raised
+        .map_or(done, Err)
+        .map(|done| Described::of(done, hold))
 }

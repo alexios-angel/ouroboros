@@ -10,18 +10,19 @@
 //! # When something cannot go on
 //!
 //! Nothing here guesses. What is compiled alone, as `simplify` is, raises an
-//! `IrError` and leaves the function as it was.
+//! `IrError` and leaves the function as it was. Bytes that are no instruction
+//! are a `DecodeError`.
 //!
-//! What is still a *twin* of some Python raises none. Where the Python would
+//! The value sets are still a *twin* of some Python, and raise none. Where the Python would
 //! do something a twin does not repeat, the twin stops, and the Python does
-//! the work instead: for that one instruction, or that one function, with the
-//! same arguments. A panic inside a twin is caught and treated the same way,
+//! the work instead for that one function, with the same arguments. A panic inside a twin is caught and treated the same way,
 //! and is counted, so that a test can require that there were none.
 //!
 //! What the Python raises when it is asked something is raised again as it is,
 //! once the compiled side has stopped.
 
 mod calls;
+mod contexts;
 mod decoder;
 mod errors;
 mod exprs;
@@ -43,6 +44,8 @@ mod module {
     use pyo3::prelude::*;
 
     #[pymodule_export]
+    use crate::contexts::ContextDatabase;
+    #[pymodule_export]
     use crate::decoder::{Decoded, Decoder, Handle, Image, Operand};
     #[pymodule_export]
     use crate::errors::{DecodeError, IrError};
@@ -53,7 +56,7 @@ mod module {
     #[pymodule_export]
     use crate::heritage::heritage;
     #[pymodule_export]
-    use crate::lift::{lift, lift_counts};
+    use crate::lift::lift;
     #[pymodule_export]
     use crate::numbers::evaluate;
     #[pymodule_export]

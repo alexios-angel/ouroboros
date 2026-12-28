@@ -1,10 +1,8 @@
-"""The compiled lifter against the Python's: every function as decoded, number for number.
+"""Lifting: one function made from the bytes of its blocks.
 
-`Heritage.begin` has the twin lift a function from the bytes of its blocks and go on
-through every step of the pass. Here the twin is stopped before those steps, and must
-have written what `lift_function` builds and `flat.write` writes of it; at each later
-stop it must give what the compiled steps give for that. It must also ask the program
-what the Python asks, in the Python's order.
+What it makes of a function as decoded is held to what the lifter in Python made of it,
+which commit e37f1d99f762 has last, and so is what it asks of the program for that. At each later
+stop of `heritage` it must give what the steps give that are shown the decoded function.
 
 Functions put together by hand, from a few bytes and the facts about them, stand for
 what no function of the corpus does.
@@ -12,6 +10,7 @@ what no function of the corpus does.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
@@ -19,13 +18,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.support import corpus_functions, shape_of, untouched
+from tests.answers import recorded
+from tests.support import corpus_functions, shape_of, untouched, written_language
 from xdsl.dialects.builtin import IntAttr, ModuleOp
-from xdsl.ir import Block, Operation
+from xdsl.ir import Block, Operation, Region
 
 from ouroboros import _ouro
-from ouroboros.analysis.session import Analysis
-from ouroboros.core import native
+from ouroboros.analysis.session import WINDOW, Analysis
 from ouroboros.core.registry import registry
 from ouroboros.dialects.pcode import (
     AT,
@@ -46,18 +45,17 @@ from ouroboros.dialects.pcode import (
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.frontends import Machine
-from ouroboros.passes.pcode import flat, heritage, simplify
-from ouroboros.passes.pcode.lift import Facts, lift_function
+from ouroboros.passes.pcode import flat, heritage, rebuild, simplify
+from ouroboros.passes.pcode.lift import Facts
 from ouroboros.passes.pcode.prototype import Calls
 from ouroboros.passes.pipeline import PassPipeline
-from ouroboros.sleigh.context import ContextDatabase
-from ouroboros.sleigh.decoder import DecodeError
-from ouroboros.sleigh.types import CBRANCH, CONST_SPACE, COPY, RawPcodeOp, Varnode
+from ouroboros.sleigh.decoder import DecodeError, image_of
+from ouroboros.sleigh.types import Varnode
 
 X86_64, X86_32, AARCH64 = "x86:LE:64:default", "x86:LE:32:default", "AARCH64:LE:64:v8A"
 # Where a program put together by hand lies, and where its one function starts.
 BASE = 0x1000
-# The twin stopped before its first step, and after each.
+# Stopped before the first step of `heritage`, and after each.
 STOPS = range(heritage.EVERY_STEP + 1)
 # What lifting asks of a program besides its instructions.
 QUESTIONS = ("callee", "no_return", "jumps", "userop")
@@ -68,12 +66,7 @@ PLAIN = "4889d8" + RET
 RET_A64 = "c0035fd6"
 
 Heard = list[tuple[Any, ...]]
-
-
-def twin() -> Any:
-    compiled = native.twin("lift")
-    assert compiled is not None
-    return compiled
+KEPT = recorded("lift")
 
 
 def listen(monkeypatch: pytest.MonkeyPatch) -> Heard:
@@ -93,26 +86,39 @@ def listen(monkeypatch: pytest.MonkeyPatch) -> Heard:
     return heard
 
 
-def lifted_by_both(analysis: Analysis, entry: int, heard: Heard | None = None) -> ModuleOp:
-    """The function at `entry` as the Python lifts it, which the twin must lift the same.
+def lift_function(analysis: Analysis, entry: int) -> ModuleOp:
+    """The function at `entry` as decoded, as the front end gives it."""
+    return registry.get("frontends", "machine").lift(analysis, entry)
 
-    The twin is held against it as decoded and, after that, against what the compiled
-    steps make of it at each stop. With `heard`, it must ask what the Python asked.
+
+def code_of(analysis: Analysis, entry: int) -> list[tuple[int, int, bytes]]:
+    """The blocks of a function, each with its bytes."""
+    spans = analysis.program.spans(entry)
+    return [(start, stop, analysis.program.read(start, stop - start)) for start, stop in spans]
+
+
+def lifted(analysis: Analysis, entry: int, heard: Heard) -> ModuleOp:
+    """The function at `entry` as decoded, held to what is recorded of it, and so is what
+    was asked of the program for it, which `listen` puts into `heard`.
+
+    It is lifted again for each stop of `heritage`, and must be what the steps make of the
+    decoded function. The program must be asked the same each time.
     """
     told = heritage.told_of(analysis)
-    listened: Heard = [] if heard is None else heard
-    listened.clear()
+    heard.clear()
     module = lift_function(analysis, entry)
-    by_python = list(listened)
+    asked = list(heard)
     written = flat.write(body_of(module), told.spaces).numbers
+    language = analysis.program.meta("language")
+    KEPT.hold((language, entry, code_of(analysis, entry), asked), written)
     calls = heritage.questions_of(analysis, entry)
     for upto in STOPS:
         after = _ouro.heritage(written, told, calls, entry, upto)
         # Stopped before the first step, the function is as it was decoded.
         assert upto or after == untouched(written)
-        listened.clear()
-        assert heritage.lift_by_twin(analysis, entry, upto) == after, (hex(entry), upto)
-        assert listened == by_python, (hex(entry), upto)
+        heard.clear()
+        assert heritage.lifted(analysis, entry, upto) == after, (hex(entry), upto)
+        assert heard == asked, (hex(entry), upto)
     return module
 
 
@@ -124,39 +130,44 @@ def printed(analysis: Analysis, entry: int) -> str:
         return f"{type(why).__name__}: {why}"
 
 
+def by_the_front_end(patch: pytest.MonkeyPatch) -> None:
+    """Have `heritage` begin no function, so that the front end lifts each one for it."""
+    patch.setattr(heritage.Heritage, "begin", lambda *_: None)
+
+
 def printed_the_same(analysis: Analysis, entry: int, monkeypatch: pytest.MonkeyPatch) -> str:
-    """Decompile the function with the twin lifting it and with the Python: one text."""
-    described, left, faults = twin().lift_counts()
-    by_twin = printed(analysis, entry)
-    assert twin().lift_counts() == (described + 1, left, faults)
+    """Decompile the function as `heritage` begins it, and from what the front end lifts:
+    one text."""
+    begun = printed(analysis, entry)
     with monkeypatch.context() as patch:
-        patch.setattr(heritage, "lift_by_twin", lambda *_, **__: None)
-        assert printed(analysis, entry) == by_twin
-    return by_twin
+        by_the_front_end(patch)
+        assert printed(analysis, entry) == begun
+    return begun
 
 
-def test_the_twin_lifts_what_the_python_lifts(
+def kind_of(name: str, arguments: Sequence[Any], answer: Any) -> str:
+    """What kind of question the program was asked, with its answer."""
+    if name == "callee":
+        return f"a call {'of' if answer == arguments[0] else 'not of'} the function it names"
+    if name == "no_return":
+        direct = "computed" if arguments[1] is None else "direct"
+        return f"a {direct} call that {'never comes' if answer else 'comes'} back"
+    if name == "jumps":
+        return f"a computed jump that leads {'somewhere known' if answer else 'away'}"
+    kind = "a name" if isinstance(answer, str) else "a service"
+    return f"{kind} {'with' if arguments[2] else 'without'} a result"
+
+
+def test_every_function_is_lifted_as_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     heard = listen(monkeypatch)
-    described, left, faults = twin().lift_counts()
     met: Counter[str] = Counter()
     for analysis, entry in corpus_functions(tmp_path, whole_corpus=True):
-        module = lifted_by_both(analysis, entry, heard)
+        module = lifted(analysis, entry, heard)
         met["functions"] += 1
-        for held in {type(op) for op in body_of(module).walk()}:
-            met[held.__name__] += 1
-        for name, *arguments, answer in heard:
-            if name == "callee":
-                met["a call of the function it names"] += answer == arguments[0]
-            elif name == "no_return":
-                direct = "computed" if arguments[1] is None else "direct"
-                met[f"a {direct} call that {'never comes' if answer else 'comes'} back"] += 1
-            elif name == "jumps":
-                met[f"a computed jump that leads {'somewhere known' if answer else 'away'}"] += 1
-            else:
-                kind = "a name" if isinstance(answer, str) else "a service"
-                met[f"{kind} {'with' if arguments[2] else 'without'} a result"] += 1
+        met.update({type(op).__name__ for op in body_of(module).walk()})
+        met.update(kind_of(name, arguments, answer) for name, *arguments, answer in heard)
     assert met["functions"] >= 600, met
     # What the corpus is a witness for. The functions made by hand below are for the rest.
     for what in (
@@ -173,27 +184,25 @@ def test_the_twin_lifts_what_the_python_lifts(
         "a service without a result",
     ):
         assert met[what], (what, met)
-    # The twin lifted every one of them itself, at every stop.
-    assert twin().lift_counts() == (described + met["functions"] * len(STOPS), left, faults)
 
 
-def test_the_pipeline_begins_with_the_twin_and_prints_the_same(
+def test_the_pipeline_begins_with_heritage_and_prints_the_same(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lifted: list[int] = []
-    by_python = Machine.lift
+    asked: list[int] = []
+    front_ends = Machine.lift
 
     def lift(self: Machine, analysis: Analysis, entry: int) -> ModuleOp:
-        lifted.append(entry)
-        return by_python(self, analysis, entry)
+        asked.append(entry)
+        return front_ends(self, analysis, entry)
 
     monkeypatch.setattr(Machine, "lift", lift)
     functions = 0
     for analysis, entry in corpus_functions(tmp_path):
-        lifted.clear()
+        asked.clear()
         printed_the_same(analysis, entry, monkeypatch)
-        # The front end lifted the function only where the twin was kept from it.
-        assert lifted == [entry]
+        # The front end lifted the function only where `heritage` was kept from it.
+        assert asked == [entry]
         functions += 1
     assert functions >= 10
 
@@ -250,7 +259,7 @@ def test_a_conditional_jump_out_of_the_function_is_a_call_in_a_block_of_its_own(
 ) -> None:
     # `jz` to an address the function has no block at, then `ret`.
     with by_hand(tmp_path / "p", "7410" + RET, [(0, 2), (2, 3)]) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         (split,) = operations(module, CBranchOp)
         taken, otherwise = split.successors
         assert [type(op) for op in taken.ops] == [CallOp, ReturnOp]
@@ -270,7 +279,7 @@ def test_a_branch_past_the_last_operation_goes_on_in_the_next_instruction(
 ) -> None:
     following = BASE + len(code) // 2
     with by_hand(tmp_path / "p", code + RET) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         last = body_of(module).blocks[-1]
         # The block the branch goes to holds the next instruction, though no block of
         # the function starts there.
@@ -289,7 +298,7 @@ def test_a_block_nothing_fills_returns(
 ) -> None:
     # The function stops with the instruction, so nothing is lifted to where it jumps.
     with by_hand(tmp_path / "p", code) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         (only,) = body_of(module).blocks[-1].ops
         assert isinstance(only, ReturnOp) and not only.attributes
         printed_the_same(analysis, BASE, monkeypatch)
@@ -301,7 +310,7 @@ def test_a_block_nothing_fills_is_not_run_into_the_block_after_it(
     # `cmpxchg` jumps to the address after it, where no block of the function starts.
     # Two bytes further on a block does, with `ret`.
     with by_hand(tmp_path / "p", "0fb018" + "9090" + RET, [(0, 3), (5, 6)]) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         blocks = list(body_of(module).blocks)
         alone = [
             at
@@ -318,7 +327,7 @@ def test_a_block_that_is_filled_is_not_lifted_again(
 ) -> None:
     # The second block starts at the `ret` that the first one runs into.
     with by_hand(tmp_path / "p", PLAIN, [(0, 4), (3, 4)]) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         assert len(operations(module, ReturnOp)) == 1
         printed_the_same(analysis, BASE, monkeypatch)
 
@@ -337,13 +346,13 @@ def test_control_that_runs_off_a_block_goes_into_the_next_or_leaves(
 ) -> None:
     # `mov` and nothing after it: the function returns where its code stops.
     with by_hand(tmp_path / "alone", "4889d8") as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         (leaves,) = operations(module, ReturnOp)
         assert address_of(leaves) == BASE
         printed_the_same(analysis, BASE, monkeypatch)
     # With a block after it, control goes on into that.
     with by_hand(tmp_path / "two", PLAIN, [(0, 3), (3, 4)]) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         _, first, second = body_of(module).blocks
         (goes_on,) = operations(module, BranchOp)[1:]
         assert goes_on is first.last_op and list(goes_on.successors) == [second]
@@ -352,7 +361,7 @@ def test_control_that_runs_off_a_block_goes_into_the_next_or_leaves(
     # An instruction that runs past the end of its block is lifted whole, and what
     # comes after the block is not decoded.
     with by_hand(tmp_path / "cut", PLAIN, [(0, 2)]) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         assert operations(module, WriteOp) and noted_at(body_of(module).walk()) == {BASE}
         printed_the_same(analysis, BASE, monkeypatch)
 
@@ -374,7 +383,7 @@ def test_a_branch_back_inside_an_instruction_makes_a_loop_of_its_blocks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with by_hand(tmp_path / "p", code, language=language) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         blocks: list[Block] = list(body_of(module).blocks)
         place = {block: at for at, block in enumerate(blocks)}
         goes_back = [
@@ -392,7 +401,7 @@ def test_an_instruction_with_no_p_code_is_named_unimplemented(
 ) -> None:
     # A word the AArch64 language names and gives no p-code for.
     with by_hand(tmp_path / "p", "ffdeffe7" + RET_A64, language=AARCH64) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         (named,) = operations(module, CallOtherOp)
         assert named.properties["userop"].data == "unimplemented"
         assert not named.operands and not named.results
@@ -404,18 +413,18 @@ def test_only_the_address_a_call_comes_back_to_is_not_stored(
 ) -> None:
     # `callf [rax]` pushes the code segment as well, and that is stored.
     with by_hand(tmp_path / "far", "ff18" + RET) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         assert len(operations(module, StoreOp)) == 1 and len(operations(module, CallIndOp)) == 1
         printed_the_same(analysis, BASE, monkeypatch)
     # `call rax` pushes that address alone.
     with by_hand(tmp_path / "near", "ffd0" + RET) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         assert not operations(module, StoreOp) and len(operations(module, CallIndOp)) == 1
     # At 0x100 `callf [rax]` comes back to 0x102, and 0x102 is also where the code
     # segment register lies among the registers. It is a register and no address, so
     # it is stored all the same.
     with by_hand(tmp_path / "low", "ff18" + RET, base=0x100) as analysis:
-        module = lifted_by_both(analysis, 0x100, listen(monkeypatch))
+        module = lifted(analysis, 0x100, listen(monkeypatch))
         (stored,) = operations(module, StoreOp)
         pushed = stored.value.owner
         assert isinstance(pushed, ReadOp) and pushed.varnode.key[1:] == (0x102, 2)
@@ -442,7 +451,7 @@ def test_a_call_goes_where_its_stub_passes_control_on(
         program.execute(add, (stubs[2], "pointer", None, None, ""))
         program.execute(add, (stubs[3], "register", None, None, "no such register"))
         heard = listen(monkeypatch)
-        module = lifted_by_both(analysis, BASE, heard)
+        module = lifted(analysis, BASE, heard)
         rax = language.register("RAX")
         assert rax is not None
         assert [answer for name, *_, answer in heard if name == "callee"] == [
@@ -472,7 +481,7 @@ def test_nothing_follows_a_computed_call_that_never_comes_back(
         analysis.program.add_xref(BASE, 0x3000, "slot")
         analysis.program.add_import(0x3000, "abort")
         heard = listen(monkeypatch)
-        module = lifted_by_both(analysis, BASE, heard)
+        module = lifted(analysis, BASE, heard)
         assert ("no_return", BASE, None, True) in heard
         # What is decoded after it is not lifted.
         assert noted_at(body_of(module).walk()) == {BASE}
@@ -482,14 +491,14 @@ def test_nothing_follows_a_computed_call_that_never_comes_back(
         for answer, same in ((["never"], True), ("", False)):
             with monkeypatch.context() as patch:
                 patch.setattr(Facts, "no_return", lambda *_, answer=answer: answer)
-                again = shape_of(lifted_by_both(analysis, BASE))
+                again = shape_of(lifted(analysis, BASE, listen(patch)))
                 assert (again == shape_of(module)) is same, answer
     # `int3` is a call of its handler and a return after it, in one instruction. Where
     # that call never comes back, the return after it is not lifted either.
     with by_hand(tmp_path / "q", "cc" + RET) as analysis:
         analysis.program.add_xref(BASE, 0x3000, "slot")
         analysis.program.add_import(0x3000, "abort")
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         assert len(operations(module, CallIndOp)) == 1
         assert len(operations(module, ReturnOp)) == 1
         printed_the_same(analysis, BASE, monkeypatch)
@@ -501,7 +510,7 @@ def test_what_follows_a_jump_in_its_block_is_not_lifted(
     # `jmp` to the next instruction, which starts no block of the function: a call of
     # that address and a return. Then `nop` and `ret`, in the same block.
     with by_hand(tmp_path / "p", "eb00" + "90" + RET) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         assert noted_at(body_of(module).walk()) == {BASE}
         (called,) = operations(module, CallOp)
         assert called.properties["target"].data == BASE + 2
@@ -509,7 +518,7 @@ def test_what_follows_a_jump_in_its_block_is_not_lifted(
     # The same with `bsf eax, ebx` after the jump, which branches inside itself: where
     # nothing gets to an instruction, it makes no blocks for its branches either.
     with by_hand(tmp_path / "q", "eb00" + "0fbcc3" + RET) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         assert noted_at(body_of(module).walk()) == {BASE}
         assert len(body_of(module).blocks) == 2
         printed_the_same(analysis, BASE, monkeypatch)
@@ -521,7 +530,7 @@ def test_a_jump_to_a_small_address_is_no_jump_inside_its_instruction(
     # At address 0, `jmp` to address 1: an address, though the number is as small as
     # a count of operations. Then `nop` and `ret`, which nothing gets to.
     with by_hand(tmp_path / "p", "ebff" + "90" + RET, base=0) as analysis:
-        module = lifted_by_both(analysis, 0, listen(monkeypatch))
+        module = lifted(analysis, 0, listen(monkeypatch))
         assert noted_at(body_of(module).walk()) == {0}
         (called,) = operations(module, CallOp)
         assert called.properties["target"].data == 1
@@ -538,7 +547,7 @@ def test_a_computed_jump_goes_only_to_blocks_of_its_function(
         # A reference of another kind is no place the jump leads.
         analysis.program.add_xref(BASE, BASE, "data")
         heard = listen(monkeypatch)
-        module = lifted_by_both(analysis, BASE, heard)
+        module = lifted(analysis, BASE, heard)
         assert heard == [("jumps", BASE, [BASE + 2, BASE + 3, 0x5000])]
         (jump,) = operations(module, BranchIndOp)
         assert [target.data for target in jump.properties["targets"].data] == [BASE + 2, BASE + 3]
@@ -548,7 +557,7 @@ def test_a_computed_jump_goes_only_to_blocks_of_its_function(
         in_order = Facts.jumps
         with monkeypatch.context() as patch:
             patch.setattr(Facts, "jumps", lambda self, address: in_order(self, address)[::-1])
-            assert shape_of(lifted_by_both(analysis, BASE)) == shape_of(module)
+            assert shape_of(lifted(analysis, BASE, listen(patch))) == shape_of(module)
 
 
 def test_a_system_call_is_a_call_of_its_service(
@@ -561,7 +570,7 @@ def test_a_system_call_is_a_call_of_its_service(
         analysis.program.set_service(BASE, 1)
         analysis.program.set_service(BASE + 4, 0x9999)
         heard = listen(monkeypatch)
-        module = lifted_by_both(analysis, BASE, heard)
+        module = lifted(analysis, BASE, heard)
         calls = operations(module, CallOtherOp)
         assert [op.properties["userop"].data for op in calls] == ["write", "syscall", "syscall"]
         assert [len(op.operands) for op in calls] == [3, 1, 1]
@@ -578,7 +587,7 @@ def test_an_interrupt_that_is_a_system_call_does_not_call_its_handler(
     with by_hand(tmp_path / "p", "cd80" * 2 + RET, language=X86_32) as analysis:
         analysis.program.set_service(BASE, 4)
         heard = listen(monkeypatch)
-        module = lifted_by_both(analysis, BASE, heard)
+        module = lifted(analysis, BASE, heard)
         assert [asked[3] for asked in heard if asked[0] == "userop"] == [True, True]
         assert [op.properties["userop"].data for op in operations(module, CallOtherOp)] == [
             "write",
@@ -598,7 +607,7 @@ def test_an_address_is_as_wide_as_the_programs_pointers(
     # way; `ret`.
     code = "e800000000" + "a144332211" + "a344332211" + RET
     with by_hand(tmp_path / "p", code, [(0, 5), (5, 16)], language=X86_32) as analysis:
-        module = lifted_by_both(analysis, BASE, listen(monkeypatch))
+        module = lifted(analysis, BASE, listen(monkeypatch))
         assert not operations(module, CallOp) and not operations(module, CallIndOp)
         # No operation of the first instruction calls, so what it pushes is stored
         # like any value.
@@ -618,125 +627,128 @@ def test_a_patched_instruction_is_lifted_as_patched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with by_hand(tmp_path / "p", PLAIN) as analysis:
-        before = shape_of(lifted_by_both(analysis, BASE))
+        heard = listen(monkeypatch)
+        before = shape_of(lifted(analysis, BASE, heard))
         # Three of `nop` over the `mov`.
         analysis.program.add_patch(BASE, bytes.fromhex("909090"))
-        assert shape_of(lifted_by_both(analysis, BASE)) != before
+        assert shape_of(lifted(analysis, BASE, heard)) != before
         printed_the_same(analysis, BASE, monkeypatch)
 
 
-def test_a_function_the_twin_cannot_be_shown_is_left_to_the_python(
+def test_a_front_end_of_somebody_elses_lifts_its_functions_itself(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    counts = twin().lift_counts()
+    other = type("Other", (Machine,), {"name": "other"})()
+    monkeypatch.setitem(registry._plugins["frontends"], "other", other)
+    with by_hand(tmp_path / "p", PLAIN) as analysis:
+        monkeypatch.setattr(analysis, "frontend", "other")
+        context = FunctionContext(analysis, BASE)
+        module = PassPipeline().begin(context)
+        assert not context.begun and shape_of(module) == shape_of(lift_function(analysis, BASE))
 
-    def left(analysis: Analysis, entry: int = BASE) -> bool:
-        """Whether the twin is kept from the function, and not even asked."""
-        return heritage.lift_by_twin(analysis, entry) is None and twin().lift_counts() == counts
 
-    with by_hand(tmp_path / "plain", PLAIN) as analysis:
-        program = analysis.program
-        # The function every refusal below is shown on is one the twin lifts.
-        assert heritage.lift_by_twin(analysis, BASE) is not None
-        counts = twin().lift_counts()
-        with monkeypatch.context() as patch:
-            patch.setattr(native, "twin", lambda name: None)
-            assert heritage.lift_by_twin(analysis, BASE) is None
-        assert twin().lift_counts() == counts
-        # A front end of somebody else's lifts its functions itself.
-        other = type("Other", (Machine,), {"name": "other"})()
-        with monkeypatch.context() as patch:
-            patch.setitem(registry._plugins["frontends"], "other", other)
-            patch.setattr(analysis, "frontend", "other")
-            assert left(analysis)
-            assert shape_of(PassPipeline().begin(FunctionContext(analysis, BASE))) == shape_of(
-                lift_function(analysis, BASE)
-            )
-        # Numbers the twin has no room for.
-        with monkeypatch.context() as patch:
-            patch.setattr(analysis, "pointer_size", 1 << 32)
-            assert left(analysis)
-        with monkeypatch.context() as patch:
-            patch.setattr(analysis, "contexts", ContextDatabase(1 << 64))
-            assert left(analysis)
-        assert left(analysis, -1)
-        assert heritage.lift_by_twin(analysis, BASE) is not None
-        counts = twin().lift_counts()
-        # A patch longer than a read looks back for.
-        program.add_patch(BASE + 1, bytes(17))
-        assert left(analysis)
-    with by_hand(tmp_path / "context", PLAIN) as analysis:
-        # An address that is decoded in a context of its own.
-        analysis.contexts.set(BASE + 3, 0, 0)
-        assert left(analysis)
-    # A block that runs out of its segment.
+def test_code_that_no_one_read_gives_is_read_by_the_instruction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    heard = listen(monkeypatch)
+    # A patch longer than a read looks back for: what a read gives of it depends on where
+    # the read begins, and an instruction is what the read at its address gives.
+    with by_hand(tmp_path / "patched", "90" * 24 + RET) as analysis:
+        analysis.program.add_patch(BASE + 1, bytes.fromhex("4889d8" * 6))
+        assert analysis.program.read_run(BASE, BASE + 25, WINDOW) is None
+        module = lifted(analysis, BASE, heard)
+        assert operations(module, WriteOp)
+    # A block that runs out of its segment: there is nothing to decode past the end.
     with by_hand(tmp_path / "long", PLAIN, [(0, 5)]) as analysis:
-        assert left(analysis)
+        assert analysis.program.read_run(BASE, BASE + 5, WINDOW) is None
+        with pytest.raises(DecodeError, match="at 0x1004 runs past the available bytes"):
+            lift_function(analysis, BASE)
 
 
-def test_a_function_the_twin_stops_at_is_left_to_the_python(
+def test_an_instruction_is_read_in_the_context_of_its_address(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    described, left, faults = twin().lift_counts()
-    # A byte that starts no instruction of 64-bit x86.
-    with by_hand(tmp_path / "undecoded", "06" + RET) as analysis:
-        assert heritage.lift_by_twin(analysis, BASE) is None
-        with pytest.raises(DecodeError):
+    # `mov rax, rbx` twice and `ret`. In 32-bit mode the first byte is an instruction of
+    # its own, `dec eax`, and the other two are `mov eax, ebx`.
+    with by_hand(tmp_path / "p", "4889d8" + PLAIN) as analysis:
+        for name, value in (("longMode", 0), ("addrsize", 1), ("opsize", 1)):
+            analysis.contexts.set(BASE + 3, *analysis.language.context_mask(name, value))
+        analysis.contexts.set(BASE + 6, *analysis.language.context_mask("longMode", 1))
+        module = lifted(analysis, BASE, listen(monkeypatch))
+        sizes = [op.varnode.size.data for op in operations(module, WriteOp)]
+        assert sizes[0] == 8 and 4 in sizes
+
+
+def test_code_elsewhere_is_read_in_the_context_an_instruction_gives_it(tmp_path: Path) -> None:
+    language = written_language("modes", tmp_path)
+    # `jump` to the instruction after it, in whose context a zero byte is `halt`, a branch
+    # to itself. In the context the program starts in it is `nop`, and the function returns.
+    with by_hand(tmp_path / "p", "600000", [(0, 2), (2, 3)]) as analysis:
+        contexts = _ouro.ContextDatabase(language.default_context())
+        spaces = [space.name for space in language.spaces]
+        decoding = heritage.Decoding(
+            image_of(language), contexts, WINDOW, language.default_space.index, len(spaces), 4
+        )
+        asked = heritage.told_of(analysis), Facts(analysis), heritage.questions_of(analysis, BASE)
+        blocks = [(BASE, BASE + 2, bytes.fromhex("600000")), (BASE + 2, BASE + 3, None)]
+        answer = _ouro.lift(decoding, *asked, BASE, blocks, 0, False)
+        rebuild.build(region := Region(), answer["function"], spaces)
+        assert contexts.changes == 1 and contexts.get(BASE) != contexts.get(BASE + 2)
+        halt = region.blocks[-1]
+        assert isinstance(halt.last_op, BranchOp) and list(halt.last_op.successors) == [halt]
+    language.close()
+
+
+# A byte that starts no instruction of 64-bit x86, and sixteen prefixes before `nop`: an
+# instruction longer than a decoder is shown.
+@pytest.mark.parametrize("code", ["06", "66" * 16 + "90"])
+def test_a_function_that_cannot_be_decoded_says_why(code: str, tmp_path: Path) -> None:
+    with by_hand(tmp_path / "p", code + RET) as analysis:
+        with pytest.raises(DecodeError) as why:
+            analysis.pcode(BASE)
+        with pytest.raises(DecodeError, match=re.escape(str(why.value))):
             lift_function(analysis, BASE)
-        # The pipeline then meets what the twin stopped at.
-        assert printed(analysis, BASE).startswith("DecodeError")
-    # Sixteen prefixes and `nop`: an instruction longer than a decoder is shown.
-    with by_hand(tmp_path / "long", "66" * 16 + "90" + RET) as analysis:
-        assert heritage.lift_by_twin(analysis, BASE) is None
-        with pytest.raises(DecodeError):
-            lift_function(analysis, BASE)
-    with by_hand(tmp_path / "plain", PLAIN) as analysis:
-        # No block of a function starts where there is no function.
-        assert heritage.lift_by_twin(analysis, BASE + 1) is None
-        with pytest.raises(LookupError):
-            lift_function(analysis, BASE + 1)
-        assert twin().lift_counts() == (described, left + 4, faults)
+        assert printed(analysis, BASE) == f"DecodeError: {why.value}"
+
+
+def test_a_function_with_no_code_at_its_entry_says_so(tmp_path: Path) -> None:
+    # No block of a function starts where there is no function.
+    nowhere = pytest.raises(LookupError, match=r"at the function's entry, 0x1001$")
+    with by_hand(tmp_path / "plain", PLAIN) as analysis, nowhere:
+        lift_function(analysis, BASE + 1)
+
+
+@pytest.mark.parametrize("raised", [RuntimeError, KeyboardInterrupt])
+# `Calls` is asked by the steps after lifting.
+@pytest.mark.parametrize(("held", "name"), [(Facts, "callee"), (Calls, "at")])
+def test_what_the_program_raises_when_it_is_asked_is_raised_again(
+    held: type,
+    name: str,
+    raised: type[BaseException],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def failing(*_: object) -> int:
+        raise raised("the program could not say")
+
+    monkeypatch.setattr(held, name, failing)
     with by_hand(tmp_path / "call", "e8" + "00" * 4 + RET) as analysis:
-        assert heritage.lift_by_twin(analysis, BASE) is not None
-        for told in (-1, "nowhere", None, (1, 2), (1, 2, 3, 4)):
-            # An answer the twin has no room for.
-            with monkeypatch.context() as patch:
-                patch.setattr(Facts, "callee", lambda *_, told=told: told)
-                assert heritage.lift_by_twin(analysis, BASE) is None, told
-
-        def failing(*_: object) -> int:
-            raise RuntimeError("the program could not say")
-
-        assert twin().lift_counts() == (described + 1, left + 9, faults)
-        # What the program raises when it is asked is raised again, by both alike.
-        with monkeypatch.context() as patch:
-            patch.setattr(Facts, "callee", failing)
-            with pytest.raises(RuntimeError, match="could not say"):
-                heritage.lift_by_twin(analysis, BASE)
-            with pytest.raises(RuntimeError, match="could not say"):
-                lift_function(analysis, BASE)
-
-        def interrupted(*_: object) -> int:
-            raise KeyboardInterrupt
-
-        with monkeypatch.context() as patch:
-            patch.setattr(Facts, "callee", interrupted)
-            with pytest.raises(KeyboardInterrupt):
-                heritage.lift_by_twin(analysis, BASE)
-
-        # The steps after lifting ask where each call goes, and it is the same with
-        # what the program answers then.
-        with monkeypatch.context() as patch:
-            patch.setattr(Calls, "at", failing)
-            with pytest.raises(RuntimeError, match="could not say"):
-                heritage.lift_by_twin(analysis, BASE)
-            # Stopped before the calls are cut down, the twin has nothing to ask.
-            assert heritage.lift_by_twin(analysis, BASE, upto=6) is not None
+        with pytest.raises(raised, match="could not say"):
+            heritage.lifted(analysis, BASE)
+        # Stopped before the calls are cut down, nothing is asked of `Calls`.
+        assert held is Facts or heritage.lifted(analysis, BASE, upto=6)
+        if raised is RuntimeError:
             assert printed(analysis, BASE) == "RuntimeError: the program could not say"
-        with monkeypatch.context() as patch:
-            patch.setattr(Calls, "at", interrupted)
-            with pytest.raises(KeyboardInterrupt):
-                heritage.lift_by_twin(analysis, BASE)
+
+
+@pytest.mark.parametrize("told", [-1, "nowhere", None, (1, 2), (1, 2, 3, 4)])
+def test_an_answer_of_another_kind_is_an_error(
+    told: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with by_hand(tmp_path / "call", "e8" + "00" * 4 + RET) as analysis:
+        monkeypatch.setattr(Facts, "callee", lambda *_: told)
+        with pytest.raises(_ouro.IrError, match="an answer of another kind than was asked for"):
+            lift_function(analysis, BASE)
 
 
 def test_begin_says_that_it_began_and_apply_goes_on_from_there(
@@ -775,11 +787,6 @@ def test_begin_says_that_it_began_and_apply_goes_on_from_there(
         first.apply(module, context)
         assert worked == [BASE] and shape_of(module) == begun
         assert context.left_at_rest == rested and context.notes == noted
-        # And one the twin leaves is lifted by the front end, for `apply` as before.
-        with monkeypatch.context() as patch:
-            patch.setattr(heritage, "lift_by_twin", lambda *_, **__: None)
-            module = PassPipeline().begin(context)
-        assert not context.begun and operations(module, ReadOp)
 
 
 # `mov rax, rdi; mov rdx, rsi` and `ret`: both registers of a result are set.
@@ -826,71 +833,12 @@ def test_an_object_whose_address_is_only_masked_is_a_number(tmp_path: Path) -> N
     assert "    uint64_t frame_10;\n" in text and "return (uint64_t)&frame_10 & 0x7;" in text
 
 
-# What lifting makes of a copy from one register to another.
-COPIED = ["pcode.read", "pcode.copy", "pcode.write"]
-
-
-@pytest.mark.parametrize(
-    ("first", "step", "expected", "taken"),
-    [
-        # Back to before the instruction's first operation: a block of that name, which
-        # stands before the instruction's own and stays empty.
-        (False, -2, [["pcode.return"], [*COPIED, "pcode.read", "pcode.cbranch"]], 1),
-        # Back to the first operation of the second instruction of a block. The block
-        # goes on through that operation, so no block starts there, and the branch
-        # leads to a block of that name that nothing fills.
-        (True, -1, [[*COPIED, *COPIED, "pcode.read", "pcode.cbranch"], ["pcode.return"]], 2),
-    ],
-)
-def test_p_code_no_instruction_has_is_lifted_as_the_crates_tests_say(
-    first: bool,
-    step: int,
-    expected: list[list[str]],
-    taken: int,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The twin decodes for itself, so it cannot be shown p-code written by hand.
-
-    Its own tests are (`a_block_nothing_fills_returns` and
-    `a_branch_to_the_first_operation_starts_no_block_there` in the crate's `lift.rs`),
-    and they say what the Python builds from the same p-code. Here the Python is shown
-    it, and builds that.
-    """
-    with by_hand(tmp_path / "p", "90" * 8) as analysis:
-        register = analysis.language.register
-        rax, rbx, flag = (
-            Varnode(*found) for name in ("RAX", "RBX", "ZF") if (found := register(name))
-        )
-        back = RawPcodeOp(CBRANCH, None, (Varnode(CONST_SPACE, step % (1 << 32), 4), flag))
-        branching = [RawPcodeOp(COPY, rax, (rbx,)), back]
-        # One instruction that branches back and is the block, or a plain one before it.
-        scripted = {BASE: (8, branching)}
-        if first:
-            scripted = {
-                BASE: (4, [RawPcodeOp(COPY, rax, (rbx,))]),
-                BASE + 4: (4, [*branching, RawPcodeOp(COPY, rbx, (rax,))]),
-            }
-        monkeypatch.setattr(Analysis, "pcode", lambda _, address: scripted[address])
-        module = lift_function(analysis, BASE)
-        module.verify()
-        blocks = list(body_of(module).blocks)
-        names = [[op.name for op in block.ops] for block in blocks]
-        # The block that enters comes first, and what the last operations make comes last.
-        last = [[*COPIED, "pcode.return"]] if first else [["pcode.return"]]
-        assert names == [["pcode.branch"], *expected, *last]
-        (branch,) = operations(module, CBranchOp)
-        assert list(branch.successors) == [blocks[taken], blocks[3]]
-        assert [op.name for op in blocks[taken].ops] == ["pcode.return"]
-
-
 @pytest.mark.parametrize("passes", [(), ("mba", "heritage")])
 def test_a_pipeline_that_heritage_does_not_start_lifts_by_the_front_end(
     passes: tuple[str, ...], tmp_path: Path
 ) -> None:
     with by_hand(tmp_path / "p", PLAIN) as analysis:
-        counts = twin().lift_counts()
         context = FunctionContext(analysis, BASE)
         module = PassPipeline(passes=passes).begin(context)
-        assert not context.begun and twin().lift_counts() == counts
+        assert not context.begun
         assert shape_of(module) == shape_of(lift_function(analysis, BASE))

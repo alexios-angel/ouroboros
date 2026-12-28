@@ -43,7 +43,7 @@ from ouroboros.passes.graph.simplify_regions import (
     successor_operands,
 )
 from ouroboros.passes.pcode import double_prec, flat, known_bits, mba
-from ouroboros.passes.pcode.heritage import told_of
+from ouroboros.passes.pcode.heritage import Heritage, told_of
 from ouroboros.passes.pcode.prototype import Calls
 from ouroboros.passes.pcode.rules import COMPILED, match, name_of
 from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY
@@ -827,7 +827,7 @@ OVER_CALLS = {
 }
 
 
-@pytest.mark.parametrize("twins", ["all", "all but the one that lifts", "none"])
+@pytest.mark.parametrize("twins", ["all", "all but the front end lifts", "none"])
 @pytest.mark.parametrize("case", OVER_CALLS)
 def test_a_register_nothing_called_writes_is_what_it_was(
     case: str, twins: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -838,11 +838,10 @@ def test_a_register_nothing_called_writes_is_what_it_was(
     options: dict[str, str | int] = {"language": "x86:LE:64:default", "base": 0x1000}
     options |= {"os": "linux", "compiler": "gcc"}
     load_binary(binary, tmp_path / "code.bin.ouro", loader="raw", options=options).close()
-    twin = native.twin
     if twins == "none":
         monkeypatch.setattr(native, "twin", lambda name: None)
     elif twins != "all":
-        monkeypatch.setattr(native, "twin", lambda name: None if name == "lift" else twin(name))
+        monkeypatch.setattr(Heritage, "begin", lambda *_: None)
     with analysed(tmp_path, binary) as analysis:
         # Here each function comes before those it calls.
         entries = sorted((f.entry for f in analysis.program.functions()), reverse=True)

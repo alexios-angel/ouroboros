@@ -18,7 +18,7 @@
 //! | `attribute`    | what an operation carries, as it looks from outside |
 //! | `place`        | a run of bytes in a register, a temporary, the stack |
 //! | `make`         | the operations the steps make often                 |
-//! | `lift`         | `lift.py`: one function as decoded                  |
+//! | `lift`         | one function as decoded                             |
 //! | `ssa`          | the steps that put a function into SSA form         |
 //! | `calls`        | what each call passes                               |
 //! | `pairs`        | results that take two registers                     |
@@ -373,13 +373,12 @@ pub struct Layout<'a> {
     pub spans: &'a [(u64, u64)],
 }
 
-/// Lift a function, which is `lift_function` of `passes/pcode/lift.py`, and do
-/// with it as [`heritage`] does.
+/// Lift a function from its p-code, and do with it as [`heritage`] does.
 ///
 /// # Errors
 ///
-/// A [`Stop`], when this crate cannot do what the Python would. Nothing has
-/// happened then that the caller could see.
+/// A [`Stop`], when `program` gives one, when its p-code is not such as an
+/// instruction has, or when a step cannot go on.
 pub fn lift(
     program: &mut dyn Program,
     machine: &Machine,
@@ -390,8 +389,8 @@ pub fn lift(
 ) -> Result<Done, Stop> {
     let function = lift::lift(program, machine, layout.entry, layout.spans)?;
     // ponytail: the function is written out and read back, so the steps after
-    // see exactly what they see of a function the Python wrote. Hand it over
-    // as it is when a profile shows the round trip.
+    // see exactly what they see of a function they are given written. Hand it
+    // over as it is when a profile shows the round trip.
     let written = wire::write_whole(&function)?;
     heritage(&written, conventions, layout.entry, upto, calls)
 }

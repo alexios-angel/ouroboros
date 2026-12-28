@@ -92,7 +92,7 @@ impl Decoder {
 ///
 /// An image that `sleigh/image.py` did not write may cause a panic. It is raised
 /// as a `ValueError` too, since Python's own exception for a panic is no `Exception`.
-fn run<T>(step: impl FnOnce() -> Result<T, Stop>) -> PyResult<T> {
+pub(crate) fn run<T>(step: impl FnOnce() -> Result<T, Stop>) -> PyResult<T> {
     match catch_unwind(AssertUnwindSafe(step)) {
         Ok(done) => done.map_err(|stop| match stop {
             Stop::Invalid(text) => DecodeError::new_err(text),
@@ -115,7 +115,7 @@ pub(crate) fn context_from(value: &Bound<'_, PyAny>) -> PyResult<Context> {
 }
 
 /// A context as Python sees it: a whole number.
-fn context_number(py: Python<'_>, context: Context) -> PyResult<Bound<'_, PyInt>> {
+pub(crate) fn context_number(py: Python<'_>, context: Context) -> PyResult<Bound<'_, PyInt>> {
     Ok(match u64::try_from(context.0) {
         Ok(bits) => bits.into_pyobject(py)?,
         Err(_) => context.0.into_pyobject(py)?,

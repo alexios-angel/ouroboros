@@ -13,18 +13,17 @@ With constants folded, each call is cut down to the arguments its callee
 takes, the compiler's check of its stack guard is taken out, and the stack
 frame is read off.
 
-All of it is compiled. It is given the function written out as numbers and
-gives it back as it then is, and the function is made anew from that, so no
-object is made for what the steps only make to take away again. Where the
-compiled lifting can take the function as well, that comes first, and no object
-is made for the function as decoded at all.
+All of it is compiled, and so is the lifting that comes before it, which makes
+the function from its instructions. `lifted` does both, and no object is made for
+the function as decoded. A function that somebody else lifted is given to the steps
+written out as numbers and is made anew from what they give back.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from functools import partial
-from typing import Any, Final, NamedTuple, TypedDict
+from typing import Any, NamedTuple, TypedDict
 
 from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Region
@@ -32,11 +31,9 @@ from xdsl.ir import Region
 from ouroboros import _ouro
 from ouroboros.abi import prototypes
 from ouroboros.analysis.session import WINDOW, Analysis
-from ouroboros.core import native
 from ouroboros.core.bits import as_signed
-from ouroboros.core.registry import register_pass, registry
+from ouroboros.core.registry import register_pass
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.frontends import Machine
 from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.passes.pcode.lift import Facts, module_of
 from ouroboros.passes.pcode.prototype import Calls
@@ -51,8 +48,6 @@ from ouroboros.sleigh.types import INT_ADD, OPCODE_NUMBERS
 Place = tuple[int, int, int]
 # The number of all the steps. The numbers below it stop after one of them, for the tests.
 EVERY_STEP = 13
-# One more than the largest address the twin holds.
-_WORDS: Final = 1 << 64
 # Functions the compiler calls when its stack guard was overwritten.
 GUARD_FAILURES = frozenset(
     {"__stack_chk_fail", "__stack_chk_fail_local", "__security_check_cookie"}
@@ -252,12 +247,12 @@ def _noted(context: FunctionContext, answer: Answer) -> None:
 
 
 class Decoding(NamedTuple):
-    """What the compiled twin of lifting is told of the language and of how it is decoded."""
+    """What the compiled lifting is told of the language and of how it is decoded."""
 
     # The language, as the compiled decoder reads it.
     image: Any
-    # The context every instruction of the program is decoded in.
-    context: int
+    # The context each address of the program is decoded in.
+    contexts: _ouro.ContextDatabase
     # How many bytes a decoder is shown.
     window: int
     # The space memory is in, and how many spaces the language has.
@@ -266,71 +261,52 @@ class Decoding(NamedTuple):
     pointer_size: int
 
 
-def lift_by_twin(
-    analysis: Analysis, entry: int, upto: int = EVERY_STEP, hold: bool = False
-) -> Answer | None:
-    """Have the compiled twin lift the function at `entry` and go on with the steps.
+def lifted(analysis: Analysis, entry: int, upto: int = EVERY_STEP, hold: bool = False) -> Answer:
+    """Lift the function at `entry` and take it through the steps, up to the one of number
+    `upto`. At 0 it is as it was decoded.
 
-    None when the twin does not make it: the Python then lifts the function itself, and
-    meets there whatever the twin stopped at. With `hold` the function is not given as
-    the numbers `rebuild.build` takes: the twin holds it, for the pass after to go on from.
+    With `hold` the function is not given as the numbers `rebuild.build` takes: it stays
+    on the compiled side, for the pass after to go on from.
     """
-    twin = native.twin("lift")
-    if twin is None:
-        return None
-    # Only what the stock front end lifts is the twin's to lift.
-    if type(registry.get("frontends", analysis.frontend)) is not Machine:
-        return None
-    language, program = analysis.language, analysis.program
-    told = told_of(analysis)
-    context = analysis.contexts.everywhere()
-    if context is None:
-        return None
+    language, program, told = analysis.language, analysis.program, told_of(analysis)
     blocks = [
         (start, stop, program.read_run(start, stop, WINDOW)) for start, stop in program.spans(entry)
     ]
-    held = (
-        0 <= entry < _WORDS
-        and 0 <= context < _WORDS
-        and 0 <= analysis.pointer_size < 1 << 32
-        and all(data is not None for _, _, data in blocks)
-    )
-    if not held:
-        return None
+    ram, spaces = language.default_space.index, len(told.spaces)
     decoding = Decoding(
-        image_of(language),
-        context,
-        WINDOW,
-        language.default_space.index,
-        len(told.spaces),
-        analysis.pointer_size,
+        image_of(language), analysis.contexts, WINDOW, ram, spaces, analysis.pointer_size
     )
-    calls = questions_of(analysis, entry)
-    facts = Facts(analysis)
-    answer = twin.lift(decoding, told, facts, calls, entry, blocks, upto, hold)
-    # A reason in words says the twin left the function to the Python.
-    return None if isinstance(answer, str) else answer
+    facts, calls = Facts(analysis), questions_of(analysis, entry)
+    return _ouro.lift(decoding, told, facts, calls, entry, blocks, upto, hold)
+
+
+def lift_function(analysis: Analysis, entry: int) -> ModuleOp:
+    """The p-code of the function at `entry`, as decoded."""
+    region = Region()
+    spaces = [space.name for space in analysis.language.spaces]
+    rebuild.build(region, lifted(analysis, entry, upto=0)["function"], spaces)
+    return module_of(analysis.program, entry, region)
 
 
 @register_pass
 class Heritage:
     name = "heritage"
-    # A function `begin` left with the compiled twins is not laid out for `apply`.
+    # A function that `begin` left on the compiled side is not laid out for `apply`.
     takes_held = True
 
     def begin(self, context: FunctionContext) -> ModuleOp | None:
-        """The function as this pass leaves it, where the compiled twin lifts it and does so.
+        """The function as this pass leaves it, where the stock front end would lift it.
 
         The pipeline asks this in place of lifting, of the pass it runs first. No object
         is then made for the function as decoded, nor for anything this pass only makes
-        to take away again, and `apply` has nothing left to do. The function stays with
-        the twin (`context.held`), for the passes after to go on from, and the module's
+        to take away again, and `apply` has nothing left to do. The function stays on the
+        compiled side (`context.held`), for the passes after to go on from, and the module's
         body is empty until somebody lays it out.
         """
         analysis = context.analysis
-        made = lift_by_twin(analysis, context.entry, hold=True)
-        if made is None:
+        if analysis.frontend != "machine":
             return None
+        made = lifted(analysis, context.entry, hold=True)
         context.held = made["function"]
         _noted(context, made)
         context.begun = True

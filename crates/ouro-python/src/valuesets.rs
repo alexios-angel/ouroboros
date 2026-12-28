@@ -4,6 +4,7 @@
 //! first half of its `jump_targets`. What it computes is `ouro_analysis`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ouro_analysis::{
     Graph, Key, Point, Program, STACK, Solved, State, Stop, Test, Tested, Told, ValueSet, ValueSets,
@@ -14,9 +15,61 @@ use pyo3::prelude::*;
 use pyo3::{IntoPyObjectExt, intern};
 
 use crate::host::ask;
-use crate::lift::Counts;
 
 static COUNTS: Counts = Counts::new();
+
+/// How often a twin answered for a function.
+struct Counts {
+    /// How many functions the twin described.
+    described: AtomicU64,
+    /// How many it left to the Python.
+    left: AtomicU64,
+    /// How many of those because of a fault of its own.
+    faults: AtomicU64,
+}
+
+impl Counts {
+    const fn new() -> Self {
+        Self {
+            described: AtomicU64::new(0),
+            left: AtomicU64::new(0),
+            faults: AtomicU64::new(0),
+        }
+    }
+
+    /// Count one run of a twin: what it made, or why the function is left
+    /// to the Python, in words. `run` is what `catch_unwind` gave: a panic
+    /// in the twin leaves the function to the Python like any stop, and
+    /// `failed` says so.
+    fn tally<T, S: ToString>(
+        &self,
+        run: std::thread::Result<Result<T, S>>,
+        failed: &str,
+    ) -> Result<T, String> {
+        let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
+        match run {
+            Ok(Ok(made)) => {
+                count(&self.described);
+                Ok(made)
+            }
+            Ok(Err(stop)) => {
+                count(&self.left);
+                Err(stop.to_string())
+            }
+            Err(_) => {
+                count(&self.left);
+                count(&self.faults);
+                Err(failed.to_owned())
+            }
+        }
+    }
+
+    /// The three counts, in the order they stand in.
+    fn read(&self) -> (u64, u64, u64) {
+        let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        (read(&self.described), read(&self.left), read(&self.faults))
+    }
+}
 
 const UNREAD: Stop = Stop("a graph or a language the twin does not read");
 const RAISED: Stop = Stop("the Python raised when it was asked");

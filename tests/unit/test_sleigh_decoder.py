@@ -3,8 +3,8 @@ from collections.abc import Iterator
 import pytest
 from tests.support import written_language
 
+from ouroboros._ouro import ContextDatabase
 from ouroboros.core.registry import registry
-from ouroboros.sleigh.context import ContextDatabase
 from ouroboros.sleigh.decoder import DecodeError, Decoder, Language, image_of
 from ouroboros.sleigh.inject import InjectContext, PcodeInjectLibrary
 from ouroboros.sleigh.types import CALLOTHER, COPY, OPCODES, RawPcodeOp, Varnode
@@ -138,9 +138,7 @@ def test_a_change_past_the_end_of_memory_goes_on_from_the_other_end(
 
 def test_context_database_holds_from_an_address_on() -> None:
     contexts = ContextDatabase(0b1000)
-    assert contexts.everywhere() == 0b1000
     contexts.set(0x20, 0b0011, 0b0001)
-    assert contexts.everywhere() is None, "an address has a value of its own"
     contexts.set(0x40, 0b1000, 0)
     assert [contexts.get(a) for a in (0, 0x1F, 0x20, 0x3F, 0x40, 0x99)] == [8, 8, 9, 9, 1, 1]
 

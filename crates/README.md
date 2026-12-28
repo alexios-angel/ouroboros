@@ -8,8 +8,8 @@ gives both the same questions and requires the same answers.
 | Crate | Does alone, and repeats | Reaches Python as |
 | --- | --- | --- |
 | `crates/ouro-core` | the operations of p-code, by number and by name (`sleigh/types.py`): one enum that the other crates share. What a computation makes of known numbers is worked out here alone, for the Python too | `evaluate` |
-| `crates/ouro-sleigh` | alone: instruction bytes to p-code and text, to what each operand shows and stands for, and to where control can go | `Image`, `Decoder`, `Decoded`, `Operand`, `Handle` |
-| `crates/ouro-ir` | alone: `heritage`, which puts a decoded function into SSA form, cuts each call down to the arguments it passes, finds what the function itself takes and gives, takes out the check of the stack guard and recovers the stack frame; `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`); `settle`, which runs that and folds what is settled (loads of memory that cannot change, jumps through a table, branches on what is known, and values that are one number on every way that can run); `structure`, which raises a function's blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`; and a function read from its text and written as text. It repeats `simplify_regions.py` and `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it | `heritage`, `simplify`, `settle`, `promote`, `structure`, `Held` |
+| `crates/ouro-sleigh` | alone: instruction bytes to p-code and text, to what each operand shows and stands for, and to where control can go; and the context that each address is decoded in | `Image`, `Decoder`, `Decoded`, `Operand`, `Handle`, `ContextDatabase` |
+| `crates/ouro-ir` | alone: `lift`, which makes a function from the p-code of its instructions; `heritage`, which puts a decoded function into SSA form, cuts each call down to the arguments it passes, finds what the function itself takes and gives, takes out the check of the stack guard and recovers the stack frame; `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`); `settle`, which runs that and folds what is settled (loads of memory that cannot change, jumps through a table, branches on what is known, and values that are one number on every way that can run); `structure`, which raises a function's blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`; and a function read from its text and written as text. It repeats `simplify_regions.py` | `lift`, `heritage`, `simplify`, `settle`, `promote`, `structure`, `Held` |
 | `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py` and the order `analysis/dataflow/graph.py` gives a function's nodes | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | alone: bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn). `solver/expr.py` is made from it | `Expr`, `Exprs` |
@@ -72,7 +72,13 @@ name some 150 crates that are never built.
   written the same way, and with the signature and the stack frame it found.
   `rebuild.build` makes that anew in place of the decoded one: most of what was decoded
   is gone by then.
-- Some passes ask the Python while they work. `heritage` asks `Calls` of
+- Lifting is given the bytes of each of the function's blocks and decodes them itself.
+  It goes straight on into `heritage`, so no Python object is made for the function as
+  decoded. Where one read does not give a block's bytes, it asks for those of each
+  instruction. What cannot be decoded is a `DecodeError`.
+- Some passes ask the Python while they work. Lifting asks `Facts` of
+  `passes/pcode/lift.py` where a call really goes, whether it comes back, where a
+  computed jump leads and which service a system call asks for. `heritage` asks `Calls` of
   `passes/pcode/prototype.py` what is known of a callee: its name, how its arguments
   are counted, how many values a format's text asks for. `settle` asks what the program
   has stored at an address, and only where the program cannot change it. What the
@@ -89,16 +95,6 @@ are meant to change.
 - Where the Python would do something a crate does not repeat, the crate
   stops (`Stop::NotRepeated`) and the Python does that one function. A panic is
   caught and treated the same way, and counted.
-- Lifting is given the bytes of each of the function's blocks and decodes
-  them itself. What else it has to know of the program (where a call really
-  goes, whether it comes back, where a computed jump leads, which service a
-  system call asks for) it asks the Python: `Facts` of `passes/pcode/lift.py`,
-  which answers the Python's own lifter too. It goes straight on into
-  `heritage`, so no Python object is made for the function as decoded. A
-  stop (an instruction that changes how code elsewhere is read, an answer
-  there is no room for) leaves the function to the Python's lifter, which meets
-  there whatever the twin stopped at. What the Python raises when it is
-  asked is raised again as it is, here and by the value sets.
 - The value sets are given a function's graph node by node, and what
   `Known` of `analysis/vsa.py` tells of the language and the calling
   convention. What the file fixes at an address, and whether a callee
