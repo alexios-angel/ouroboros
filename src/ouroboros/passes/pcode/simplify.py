@@ -38,7 +38,7 @@ def run_step(region: Region, step: int, groups: tuple[str, ...], variables: int 
     written = flat.write(region)
     answer = _ouro.simplify(written.numbers, step, groups, variables)
     rebuild.put(region, written, answer)
-    return answer[1]
+    return answer[0]
 
 
 @register_pass

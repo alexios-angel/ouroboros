@@ -10,7 +10,7 @@ Both are lists of whole numbers.
 
 What is written:
 
-    7 (the version of this layout)
+    8 (the version of this layout)
     how many types, then for each its width in bits, or -1 when it is no plain integer
     how many other classes, then for each: whether it ends a block, whether it is dead
         once nothing reads it
@@ -61,15 +61,18 @@ constant's number, how many values a branch hands each way, and where a computed
 What comes back, when the twin did the work (when it did not, it gives its reason in
 words and no numbers):
 
-    1
     what the step answered: for `simplify` and `settle`, 1 when the function came to rest
-    how many new types, then the width of each
+    how many new types, then the width of each, or -2 for the type `index`
     how many new operations, then for each: its class and what it carries, as they are
         written, then how many results it has and the type of each
     how many new values, then for each: 0, the new operation that makes it and which
         of its results it is; or 1 and its type when it is a new argument of a block
-    how many blocks are left, then for each: which block, how many arguments and the
-        value each is, how many operations and which each is
+    how many new blocks
+    how many regions are left, the function's own first and then those its operations
+        hold, in the order a walk meets them. For each region: the operation that
+        holds it, or -1 for the function's own; how many blocks it has; and for each
+        block: which block, how many arguments and the value each is, how many
+        operations and which each is
     for each operation left, in that order: how many operands and the value of each,
         how many successors and the block of each
     for each value left, in that order (a block's arguments, then its operations'
@@ -77,27 +80,7 @@ words and no numbers):
     for each block left: how many branches lead to it, then for each the operation
         and which successor
 
-New types, operations and values are numbered on from the ones written.
-
-A twin that raises a function to structured control flow answers region by region, and
-`put_nested` gives the function that shape:
-
-    2
-    what the step answered
-    how many new types, then the width of each, or -2 for the type `index`
-    how many new operations and each, then how many new values and each, as above
-    how many new blocks
-    how many regions are left, the function's own first and then those its operations
-        hold, in the order a walk meets them. For each region: the operation that
-        holds it, or -1 for the function's own; how many blocks it has; and for each
-        block: which block, how many arguments and the value each is, how many
-        operations and which each is
-    for each operation left, in that order: how many operands and the value of each
-    for each value left, in that order (a block's arguments, then its operations'
-        results): how many readers, then for each the operation and which operand
-
-New blocks are numbered on from the ones written, as new types, operations and values
-are. No operation that is left leads to a block.
+New types, operations, values and blocks are numbered on from the ones written.
 """
 
 from __future__ import annotations
@@ -137,7 +120,7 @@ from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.graph.simplify_regions import _FACTS, _learn
 from ouroboros.passes.pcode.ssa import STACK
 
-VERSION = 7
+VERSION = 8
 # The classes the compiled side has in its tables are numbered from here, and those it
 # knows nothing more of from there.
 NAMED = 200

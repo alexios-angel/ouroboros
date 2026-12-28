@@ -102,7 +102,7 @@ def structure_by_twin(function: func.FuncOp, until: int = TIDIED) -> bool:
     if asked is None:
         return False
     written, answer = asked
-    rebuild.put_nested(function.body, written, answer)
+    rebuild.put(function.body, written, answer)
     # The twin makes no return of this kind, so those written are all there are.
     drop_origins(written.ops)
     return True

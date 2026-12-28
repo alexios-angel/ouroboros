@@ -52,7 +52,8 @@ pub(crate) fn apply(function: &mut Function, until: Until) -> Result<Vec<i64>, S
     }
     cfg_to_scf::lift(function)?;
     if until == Until::Lifted {
-        return wire::write_nested(function, 0);
+        nested::check_lifted(function)?;
+        return wire::write(function, 0);
     }
     // The steps from here on take the function to be as the lifting leaves
     // one, and keep it so.
@@ -61,7 +62,7 @@ pub(crate) fn apply(function: &mut Function, until: Until) -> Result<Vec<i64>, S
     if until == Until::Tidied {
         tidy_scf::tidy(function)?;
     }
-    wire::write_nested(function, 0)
+    wire::write(function, 0)
 }
 
 #[cfg(test)]
@@ -70,7 +71,6 @@ mod tests {
     use crate::function::testing::Build;
     use crate::kinds::Described;
     use crate::nested::testing::structured;
-    use crate::wire::{FLAT, NESTED};
     use ouro_core::number::ZERO;
 
     fn taken(mut function: Function, until: Until) -> Result<Vec<i64>, Stop> {
@@ -103,8 +103,9 @@ mod tests {
         let mut function = with_a_block_nothing_reaches();
         assert!(cfg_to_scf::lift(&mut function).is_err());
 
+        // Cleaned, it has the two blocks that can run.
         let cleaned = taken(with_a_block_nothing_reaches(), Until::Cleaned).unwrap();
-        assert_eq!(cleaned[0], FLAT);
+        assert_eq!(cleaned[4..8], [0, 1, -1, 2]);
         // Lifted, the two blocks that are left are one. No type is new. One
         // operation is: the constant the way out was first led to by, of the
         // type that was written, which makes the one new value. The one
@@ -116,13 +117,14 @@ mod tests {
         let constant = 200 + place as i64;
         #[rustfmt::skip]
         let expected = [
-            NESTED, 0,
+            0,
             0,
             1, constant, 0, 1, 1, 8, 0, 1, 0,
             1, 0, 3, 0,
             0, 1,
             -1, 1, 0, 0, 2, 3, 1,
-            0, 0,
+            0, 0, 0, 0,
+            0,
             0,
         ];
         assert_eq!(lifted, expected);
@@ -139,10 +141,7 @@ mod tests {
             build.done()
         };
         // The clean-ups have nothing against it.
-        assert_eq!(
-            taken(jumping(), Until::Cleaned).map(|said| said[0]),
-            Ok(FLAT)
-        );
+        assert!(taken(jumping(), Until::Cleaned).is_ok());
         assert_eq!(
             taken(jumping(), Until::Lifted),
             Err(Stop::NotRepeated("a computed jump is not resolved"))

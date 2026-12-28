@@ -222,7 +222,7 @@ impl Group {
 /// Run one step on a written function and describe what is left of it. Where
 /// the step asks rules, they are those of `groups`, a group after the other.
 ///
-/// The second number of the answer is what the step itself answered. For
+/// The first number of the answer is what the step itself answered. For
 /// [`Step::Simplify`] it is 1 when the function came to rest. For the others
 /// it is 1 when the step changed something; [`Step::CleanRegions`] adds 2
 /// when an argument went that did not count as a change.
@@ -413,10 +413,10 @@ mod tests {
         let (rested, left) = settle_whole(&numbers, &groups, &mut |_, _| None).unwrap();
         assert!(rested);
         assert_eq!(shown(&left), five);
-        // The other door gives a list of what changed, with the answer second.
+        // The other door gives a list of what changed, with the answer first.
         let answer = run(&numbers, Step::Simplify, &groups).unwrap();
-        assert_eq!(answer[..2], [1, 1]);
-        assert!(answer.len() > 2);
-        assert_eq!(structure(&numbers, Until::Lifted).unwrap()[0], 2);
+        assert_eq!(answer[0], 1);
+        assert!(answer.len() > 1);
+        assert_eq!(structure(&numbers, Until::Lifted).unwrap()[0], 0);
     }
 }

@@ -784,7 +784,7 @@ def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
             ops += 1
             wiring.append((operands, listed(take)))
         blocks.append((arguments, own))
-    answer = [1, int(rested), 0, 0, 0, len(blocks)]
+    answer = [int(rested), 0, 0, 0, 0, 1, -1, len(blocks)]
     for number, (arguments, own) in enumerate(blocks):
         answer += [number, len(arguments), *arguments, len(own), *own]
     for operands, successors in wiring:

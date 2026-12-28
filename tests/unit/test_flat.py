@@ -165,7 +165,7 @@ def test_a_function_is_written_as_the_layout_says() -> None:
     Rewriter.replace_op(returned, test.TestTermOp(operands=returned.operands))
     written = flat.write(region)
     assert written.numbers == [
-        *(7,),  # the version
+        *(8,),  # the version
         *(1, 32),  # one type, 32 bits wide
         *(1, 1, 0),  # one other class: it ends a block and is not dead unread
         *(3,),  # three blocks
@@ -257,11 +257,12 @@ def test_a_wide_constant_an_answer_makes_is_put_with_every_word() -> None:
     region = a_block(func.ReturnOp())
     written = flat.write(region)
     answer = [
-        *(1, 0),
+        *(0,),
         *(1, 256),  # one new type, 256 bits wide
         *(1, flat.CONST, 0, *carries(*WIDER_WORDS), 1, 0),  # operation 1, a constant of it
         *(1, 0, 1, 0),  # value 0 is its result
-        *(1, 0, 0, 2, 1, 0),  # the block: no arguments, the constant and then the return
+        *(0, 1, -1, 1),  # no new block, and one region of one block, held by no operation
+        *(0, 0, 2, 1, 0),  # the block: no arguments, the constant and then the return
         *(0, 0),
         *(0, 0),
         *(0,),  # nobody reads the constant
@@ -298,14 +299,14 @@ def test_a_changed_answer_leaves_what_the_same_change_made_through_xdsl_leaves()
     assert left is not None
     written = flat.write(region)
     answer = [
-        *(1, 0),
+        *(0,),
         *(2, 8, 128),  # new types 1 and 2: eight bits and 128
         # Operations 6 to 9: a 7, a narrow 9, a wide number, and a sum.
         *(4, flat.CONST, 0, *carries(7), 1, 0, flat.CONST, 0, *carries(9), 1, 1),
         *(flat.CONST, 0, *carries(*WIDE_HALVES), 1, 2, ADD, 0, 0, 1, 0),
         *(5, 0, 6, 0, 0, 7, 0, 0, 8, 0, 0, 9, 0),  # values 6 to 9 are theirs,
         *(1, 0),  # and value 10 is a new argument of type 0
-        *(2,),
+        *(0, 1, -1, 2),  # no new block, and one region of two blocks
         *(0, 1, 0, 6, 6, 7, 8, 1, 9, 3),  # the first block: the constants, two sums, the branch
         *(1, 2, 10, 4, 1, 4),  # the second has the new argument before its own
         *(0, 0),
@@ -532,11 +533,12 @@ def test_an_operation_made_like_another_carries_what_that_one_does() -> None:
     region = a_block(five, func.ReturnOp())
     written = flat.write(region)
     answer = [
-        *(1, 0, 0),
+        *(0, 0),
         # Operation 2 is a constant like the first, but for its number and where it is from.
         *(1, flat.CONST, 1, 2, *CAME_FROM, 0x20, *carries(7)[1:], 1, 0),
         *(1, 0, 2, 0),
-        *(1, 0, 0, 3, 0, 2, 1),  # the block: the two constants and the return
+        *(0, 1, -1, 1),
+        *(0, 0, 3, 0, 2, 1),  # the block: the two constants and the return
         *(0, 0, 0, 0, 0, 0),
         *(0, 0, 0),
     ]
@@ -591,10 +593,10 @@ def describe(written: flat.Written, region: Region, rested: bool) -> list[int]:
         found = [number for use in read.uses for number in (op_id[use.operation], use.index)]
         return [len(found) // 2, *found]
 
-    answer = [1, int(rested), len(new_types), *new_types]
+    answer = [int(rested), len(new_types), *new_types]
     for new in (new_ops, new_values):
         answer += [len(new), *(number for one in new for number in one)]
-    answer.append(len(blocks))
+    answer += [0, 1, -1, len(blocks)]
     for block in blocks:
         ops = list(block.ops)
         answer += [block_id[block], len(block.args), *(value_id[a] for a in block.args)]
@@ -689,7 +691,7 @@ def test_a_decoded_function_is_written_whole_as_the_layout_says() -> None:
     module = ModuleOp([func.FuncOp("f", ((), ()), region)])
     kinds = [flat._NAMED[type(op)] for op in ops]
     numbers = [
-        *(7,),  # the version
+        *(8,),  # the version
         *(1, 64),  # one type, 64 bits wide
         *(0,),  # no class known only by its facts
         *(1,),  # one block
@@ -764,7 +766,7 @@ EVERY_FORM = [
 
 def test_every_form_of_what_is_carried_is_written() -> None:
     numbers = anew(*every_form())
-    assert numbers[:6] == [7, 3, 64, 128, 1, 0]
+    assert numbers[:6] == [8, 3, 64, 128, 1, 0]
     assert carried_in(numbers) == EVERY_FORM
 
 

@@ -64,7 +64,7 @@ def settle(
     written = flat.write(region)
     answer = _ouro.settle(written.numbers, groups, _stored(context), variables)
     rebuild.put(region, written, answer)
-    return bool(answer[1])
+    return bool(answer[0])
 
 
 def settle_held(

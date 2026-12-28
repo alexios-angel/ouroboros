@@ -1,8 +1,8 @@
 """The objects of a function, made or set right from numbers in the layout of `flat.py`.
 
-`put` and `put_nested` give a function the shape an answer of a compiled twin describes,
-and `build` makes a function anew from the numbers of one. All three set the fields of
-xDSL's objects themselves, and leave them as xDSL's own methods would have.
+`put` gives a function the shape an answer of the compiled code describes, and `build`
+makes a function anew from the numbers of one. Both set the fields of xDSL's objects
+themselves, and leave them as xDSL's own methods would have.
 """
 
 from __future__ import annotations
@@ -269,10 +269,7 @@ def _link_branches(
 
 class _Shape(_Numbers):
     """A function being given the shape an answer describes: how far the answer is read, and
-    the objects its numbers stand for, the ones written first and the new ones after them.
-
-    An answer region by region (`nested`) says of no operation where it leads.
-    """
+    the objects its numbers stand for, the ones written first and the new ones after them."""
 
     __slots__ = (
         "alike",
@@ -281,16 +278,14 @@ class _Shape(_Numbers):
         "kept_blocks",
         "kept_ops",
         "kept_values",
-        "nested",
         "ops",
         "types",
         "values",
     )
 
-    def __init__(self, written: Written, answer: Sequence[int], *, nested: bool) -> None:
-        # The first two numbers say what the answer is and what the step answered.
-        super().__init__(answer, 2, ())
-        self.nested = nested
+    def __init__(self, written: Written, answer: Sequence[int]) -> None:
+        # The first number is what the step answered.
+        super().__init__(answer, 1, ())
         self.alike = written.alike
         self.types = list(written.types)
         self.ops = list(written.ops)
@@ -307,6 +302,7 @@ class _Shape(_Numbers):
         self.ops += [self.new_op() for _ in range(self.next())]
         for _ in range(self.next()):
             self.new_value()
+        self.blocks += [Block() for _ in range(self.next())]
 
     def new_op(self) -> Operation:
         number, rest = self.next(), self.next()
@@ -363,20 +359,18 @@ class _Shape(_Numbers):
             self.kept_values += op.results
 
     def put_reads(self) -> None:
-        """Give each operation left what it reads, and where branches are left where it leads."""
+        """Give each operation left what it reads and where it leads, and link who reads what."""
         answer, at, values = self.numbers, self.at, self.values
         for op in self.kept_ops:
             stop = at + 1 + answer[at]
             _read(op, tuple([values[number] for number in answer[at + 1 : stop]]))
             at = stop
-            if self.nested:
-                assert not op._successors, op.name
-                continue
             stop = at + 1 + answer[at]
             if op._successors or stop > at + 1:
                 _lead(op, tuple([self.blocks[number] for number in answer[at + 1 : stop]]))
             at = stop
-        self.at = _link_readers(answer, at, self.kept_values, self.ops)
+        at = _link_readers(answer, at, self.kept_values, self.ops)
+        self.at = _link_branches(answer, at, self.kept_blocks, self.ops)
 
     def finish(self, written: Written) -> None:
         """Let go of what was written and is gone, once all of the answer is read."""
@@ -387,29 +381,10 @@ class _Shape(_Numbers):
 def put(region: Region, written: Written, answer: list[int]) -> bool:
     """Give `region` the shape `answer` describes. True when the function came to rest.
 
-    Only an answer that describes the function may be put: the caller reads its first
-    number. What xDSL would have left of an operation, an argument or a block that is
-    gone is left of it here: no place in a block, and nobody reading or read.
+    What xDSL would have left of an operation, an argument or a block that is gone is
+    left of it here: no place in a block, and nobody reading or read.
     """
-    assert answer[0] == 1
-    shape = _Shape(written, answer, nested=False)
-    shape.put_region(region)
-    shape.put_reads()
-    shape.at = _link_branches(answer, shape.at, shape.kept_blocks, shape.ops)
-    shape.finish(written)
-    # The lowest bit: a step that looked at more says so in the bits above it.
-    return bool(answer[1] & 1)
-
-
-def put_nested(region: Region, written: Written, answer: list[int]) -> None:
-    """Give `region` the shape `answer` describes, region by region.
-
-    Only an answer of that layout may be put: the caller reads its first number. What
-    is gone is left as `put` leaves it.
-    """
-    assert answer[0] == 2
-    shape = _Shape(written, answer, nested=True)
-    shape.blocks += [Block() for _ in range(shape.next())]
+    shape = _Shape(written, answer)
     for index in range(shape.next()):
         holder = shape.next()
         # The function's own region comes first, and no operation holds it.
@@ -419,11 +394,10 @@ def put_nested(region: Region, written: Written, answer: list[int]) -> None:
             inner = Region()
             shape.ops[holder].add_region(inner)
         shape.put_region(inner)
-    # Nothing that is left leads to a block.
-    for block in shape.kept_blocks:
-        block.first_use = None
     shape.put_reads()
     shape.finish(written)
+    # The lowest bit: a step that looked at more says so in the bits above it.
+    return bool(answer[0] & 1)
 
 
 def _let_go(

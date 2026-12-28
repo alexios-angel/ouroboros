@@ -110,7 +110,7 @@ are meant to change.
   would hold a wider one, or would fail, the twin stops and says why in
   words, and the Python solves that function.
 - Structuring is given a function as `simplify` is, and answers region by
-  region, for `rebuild.put_nested` to give the function that shape. It stops
+  region, for `rebuild.put` to give the function that shape. It stops
   where the Python's lifting would refuse the function or leave a branch in
   it, and the Python then does the whole pass.
 - `OURO_PURE=1` in the environment turns every twin off, so that a test can

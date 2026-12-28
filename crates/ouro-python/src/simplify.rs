@@ -29,7 +29,7 @@ pub fn groups_of(names: &[String], variables: usize) -> PyResult<Vec<Group>> {
 /// The rules asked are those of `groups`, in their order. An expression may
 /// have as many as `variables` variables for the group `mba` to look at it.
 ///
-/// Gives the list that `rebuild.put` takes, whose second number is what the
+/// Gives the list that `rebuild.put` takes, whose first number is what the
 /// step answers. Raises `IrError` when it cannot go on.
 #[pyfunction]
 #[pyo3(signature = (written, step, groups, variables = 0))]
@@ -53,7 +53,7 @@ pub fn simplify(
 /// in bytes. It gives the number stored there where the program cannot change
 /// it, and `None` anywhere else.
 ///
-/// Gives the list that `rebuild.put` takes, whose second number is 1 when the
+/// Gives the list that `rebuild.put` takes, whose first number is 1 when the
 /// function came to rest. Raises what `stored` raised, or `IrError` when it
 /// cannot go on.
 #[pyfunction]
