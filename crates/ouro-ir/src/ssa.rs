@@ -660,7 +660,8 @@ struct Promotion<'a> {
     inputs: FxHashMap<Place, ValueId>,
     /// The variables each block takes an argument for, by the block's number.
     joins: Vec<Vec<Place>>,
-    conventions: &'a Conventions,
+    /// The variables known to hold a number on entry, each with the number.
+    entered: &'a [(Place, u64)],
 }
 
 impl Promotion<'_> {
@@ -676,7 +677,7 @@ impl Promotion<'_> {
         if let Some(found) = self.inputs.get(&key) {
             return Ok(*found);
         }
-        let known = self.conventions.entered.iter().find(|it| it.0 == key);
+        let known = self.entered.iter().find(|it| it.0 == key);
         let made = if let Some((_, held)) = known {
             constant_of(function, Number::from(*held), key.size)?
         } else {
@@ -707,8 +708,8 @@ impl Promotion<'_> {
 
     /// Where values of one variable meet, the block takes an argument for it:
     /// the blocks on the dominance frontier of a block that writes it, and on
-    /// theirs in turn.
-    fn place_joins(&mut self, function: &Function, frontier: &[Vec<BlockId>]) -> Result<(), Stop> {
+    /// theirs in turn. A block takes them in the order of `variables`.
+    fn place_joins(&mut self, function: &Function, frontier: &[Vec<BlockId>], variables: &[Place]) {
         let mut writers: FxHashMap<Place, Vec<BlockId>> = FxHashMap::default();
         // Variables some block reads before writing: only these can need an argument.
         let mut exposed: FxHashSet<Place> = FxHashSet::default();
@@ -727,23 +728,79 @@ impl Promotion<'_> {
                 }
             }
         }
-        let mut keys = exposed
-            .into_iter()
-            .filter(|key| writers.contains_key(key))
-            .map(|key| self.conventions.sort_key(key).map(|by| (by, key)))
-            .collect::<Result<Vec<_>, _>>()?;
-        keys.sort_unstable_by_key(|(by, _)| *by);
-        for (_, key) in keys {
-            let mut work = writers.remove(&key).unwrap_or_default();
+        for key in variables.iter().filter(|key| exposed.contains(key)) {
+            let mut work = writers.remove(key).unwrap_or_default();
             let mut placed = vec![false; function.blocks.len()];
             while let Some(block) = work.pop() {
                 for far in &frontier[block.index()] {
                     if !std::mem::replace(&mut placed[far.index()], true) {
-                        self.joins[far.index()].push(key);
+                        self.joins[far.index()].push(*key);
                         work.push(*far);
                     }
                 }
             }
+        }
+    }
+
+    /// Give each block the arguments it takes. Gives them by the block's
+    /// number, each with its variable.
+    fn take_arguments(&self, function: &mut Function) -> Result<Vec<Vec<(Place, ValueId)>>, Stop> {
+        let mut arguments = vec![Vec::new(); function.blocks.len()];
+        for block in function.blocks_in_order().collect::<Vec<_>>() {
+            for key in &self.joins[block.index()] {
+                let ty = int_type(function, u64::from(key.size))?;
+                let argument = function.add_arg(block, ty);
+                arguments[block.index()].push((*key, argument));
+            }
+        }
+        Ok(arguments)
+    }
+
+    /// Take the reads and writes of variables out of a block. `current` has
+    /// the value of each variable where the block begins, and in the end the
+    /// value each has where it ends.
+    fn run_through(
+        &mut self,
+        function: &mut Function,
+        block: BlockId,
+        current: &mut Reaching,
+    ) -> Result<(), Stop> {
+        for op in ops_now(function, block) {
+            let Some(key) = self.variable(&function[op].kind) else {
+                continue;
+            };
+            if matches!(function[op].kind, Kind::Pcode(Pcode::Read { .. })) {
+                let value = self.value(function, current, key)?;
+                function.replace_all_uses_with(function.result(op), value);
+            } else {
+                current.insert(key, function[op].operands[0]);
+            }
+            function.erase_op(op, true)?;
+        }
+        Ok(())
+    }
+
+    /// Hand each block that `block` leads to the values it takes arguments for.
+    fn hand_on(
+        &mut self,
+        function: &mut Function,
+        block: BlockId,
+        current: &Reaching,
+    ) -> Result<(), Stop> {
+        for index in 0..function.successors(block).len() {
+            let edge = Edge {
+                source: block,
+                index,
+            };
+            let keys = self.joins[function.successor(edge)?.index()].clone();
+            if keys.is_empty() {
+                continue;
+            }
+            let mut handed = function.edge_operands(edge)?;
+            for key in keys {
+                handed.push(self.value(function, current, key)?);
+            }
+            function.assign(edge, &handed)?;
         }
         Ok(())
     }
@@ -759,64 +816,56 @@ pub(crate) fn promote(
     conventions: &Conventions,
     variables: &[Place],
 ) -> Result<(), Stop> {
+    let by_name = |place: &Place| conventions.sort_key(*place).map(|by| (by, *place));
+    let mut ordered = variables
+        .iter()
+        .map(by_name)
+        .collect::<Result<Vec<_>, _>>()?;
+    ordered.sort_unstable_by_key(|(by, _)| *by);
+    let ordered: Vec<Place> = ordered.into_iter().map(|(_, place)| place).collect();
+    make_values(function, &ordered, &conventions.entered)
+}
+
+/// Make values of every variable the function reads or writes by its place.
+/// One that is read before anything wrote it is 0.
+pub(crate) fn promote_all(function: &mut Function) -> Result<(), Stop> {
+    let ops = function.ops_in_order().into_iter();
+    let mut variables: Vec<Place> = ops.filter_map(|op| place_of(&function[op].kind)).collect();
+    variables.sort_unstable_by_key(|place| (place.space, place.offset, place.size));
+    variables.dedup();
+    let entered: Vec<_> = variables.iter().map(|place| (*place, 0)).collect();
+    make_values(function, &variables, &entered)
+}
+
+/// Make values of `variables`, whose order is the one a block takes its
+/// arguments in. `entered` has those known to hold a number on entry.
+fn make_values(
+    function: &mut Function,
+    variables: &[Place],
+    entered: &[(Place, u64)],
+) -> Result<(), Stop> {
     erase_unreachable_blocks(function)?;
     let entry = function
         .entry()
         .ok_or(Stop::NotRepeated("a function of no blocks"))?;
     let tree = DominatorTree::of(function, entry)?;
-    let frontier = frontiers(function, &tree, entry);
     let mut promotion = Promotion {
         wanted: variables.iter().copied().collect(),
         entry,
         inputs: FxHashMap::default(),
         joins: vec![Vec::new(); function.blocks.len()],
-        conventions,
+        entered,
     };
-    promotion.place_joins(function, &frontier)?;
-
-    // The argument each block takes for each of its variables.
-    let mut arguments: Vec<Vec<(Place, ValueId)>> = vec![Vec::new(); function.blocks.len()];
-    for block in function.blocks_in_order().collect::<Vec<_>>() {
-        for key in promotion.joins[block.index()].clone() {
-            let ty = int_type(function, u64::from(key.size))?;
-            let index = function[block].args.len();
-            let argument = function.insert_arg(block, ty, index);
-            arguments[block.index()].push((key, argument));
-        }
-    }
+    promotion.place_joins(function, &frontiers(function, &tree, entry), variables);
+    let arguments = promotion.take_arguments(function)?;
 
     // Walk the dominator tree, carrying the value each variable has.
     let mut walk: Vec<(BlockId, Rc<Reaching>)> = vec![(entry, Rc::default())];
     while let Some((block, reaching)) = walk.pop() {
         let mut current = Reaching::clone(&reaching);
         current.extend(arguments[block.index()].iter().copied());
-        for op in ops_now(function, block) {
-            let Some(key) = promotion.variable(&function[op].kind) else {
-                continue;
-            };
-            if matches!(function[op].kind, Kind::Pcode(Pcode::Read { .. })) {
-                let value = promotion.value(function, &current, key)?;
-                function.replace_all_uses_with(function.result(op), value);
-            } else {
-                current.insert(key, function[op].operands[0]);
-            }
-            function.erase_op(op, true)?;
-        }
-        for index in 0..function.successors(block).len() {
-            let edge = Edge {
-                source: block,
-                index,
-            };
-            let keys = promotion.joins[function.successor(edge)?.index()].clone();
-            if keys.is_empty() {
-                continue;
-            }
-            let mut handed = function.edge_operands(edge)?;
-            for key in keys {
-                handed.push(promotion.value(function, &current, key)?);
-            }
-            function.assign(edge, &handed)?;
-        }
+        promotion.run_through(function, block, &mut current)?;
+        promotion.hand_on(function, block, &current)?;
         let current = Rc::new(current);
         for child in tree.children(block) {
             walk.push((*child, Rc::clone(&current)));
@@ -1367,6 +1416,35 @@ mod tests {
         };
         promote(&mut function, &known, &[KEPT]).unwrap();
         assert_eq!(text(&function), ["^0(): v2 = const 1; return(v2, v2)"]);
+    }
+
+    #[test]
+    fn every_variable_is_what_was_last_written_to_it_and_0_before_that() {
+        let mut build = Build::new(WIDTHS);
+        let (entry, side, after) = (build.block(&[]), build.block(&[]), build.block(&[]));
+        let bit = build.constant(entry, 1, BIT);
+        build.split(entry, bit, (side, &[]), (after, &[]));
+        for (offset, number) in [(-8, 1), (-16, 2)] {
+            let value = build.constant(side, number, QUAD);
+            write(&mut build, side, Place::stack(offset, 8), value);
+        }
+        build.branch(side, after, &[]);
+        let values = [-8, -16, -32, -32]
+            .map(|offset| read(&mut build, after, Place::stack(offset, 8), QUAD));
+        leave(&mut build, after, &values);
+        let mut function = build.done();
+        promote_all(&mut function).unwrap();
+        assert_eq!(
+            text(&function),
+            [
+                concat!(
+                    "^0(): v11 = const 0; v10 = const 0; v9 = const 0; ",
+                    "v0 = const 1; cond_br(v0, v9, v10) -> ^1 ^2",
+                ),
+                "^1(): v1 = const 1; v2 = const 2; br(v2, v1) -> ^2",
+                "^2(v7, v8): return(v8, v7, v11, v11)",
+            ]
+        );
     }
 
     #[test]

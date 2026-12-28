@@ -1,5 +1,5 @@
-//! `simplify`, `settle` and `structure` of the decompiler, for a function made
-//! of Python's objects.
+//! `simplify`, `settle`, `promote` and `structure` of the decompiler, for a
+//! function made of Python's objects.
 //!
 //! It is written out as numbers by `ouroboros.passes.pcode.flat.write`, and
 //! `rebuild.put` puts what became of it onto the same objects.
@@ -70,6 +70,21 @@ pub fn settle(
 ) -> PyResult<Vec<i64>> {
     let groups = groups_of(&groups, variables)?;
     with_memory(stored, |memory| ouro_ir::settle(&written, &groups, memory))
+}
+
+/// Make values of the variables a function reads and writes by their places,
+/// and `simplify` it. One read before anything wrote it is 0. The function is
+/// written whole, by `flat.write` with the names of its spaces.
+///
+/// Gives the list that `rebuild.put` takes, whose first number is 1 when the
+/// function came to rest. Raises `IrError` when it cannot go on.
+#[pyfunction]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a Python list is read into a vector of its own"
+)]
+pub fn promote(written: Vec<i64>) -> PyResult<Vec<i64>> {
+    errors::run(|| ouro_ir::promote(&written))
 }
 
 /// Raise the blocks and branches of a function as `flat.write` wrote it to

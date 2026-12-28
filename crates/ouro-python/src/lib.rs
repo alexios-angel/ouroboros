@@ -54,7 +54,7 @@ mod module {
     #[pymodule_export]
     use crate::numbers::evaluate;
     #[pymodule_export]
-    use crate::simplify::{settle, simplify, structure};
+    use crate::simplify::{promote, settle, simplify, structure};
     #[pymodule_export]
     use crate::valuesets::{value_sets, value_sets_counts};
 

@@ -307,6 +307,22 @@ pub fn fits(written: &[i64], groups: &[Group]) -> Result<bool, Stop> {
     rewrite::any_fits(&mut function, groups)
 }
 
+/// Make values of the variables a written function reads and writes by their
+/// places, and `simplify` what that gives. A variable read before anything
+/// wrote it is 0. The first number of the answer is 1 when the function came
+/// to rest.
+///
+/// # Errors
+///
+/// A [`Stop`], when the numbers are no function or a step cannot go on.
+pub fn promote(written: &[i64]) -> Result<Vec<i64>, Stop> {
+    let mut function = wire::read(written)?;
+    ssa::promote_all(&mut function)?;
+    let mut apply = rewrite::Apply::new(&[Group::Simplify]);
+    let rested = simplify::simplify(&mut function, &mut apply)?;
+    wire::write(&function, i64::from(rested))
+}
+
 /// Take a function as decoded through `Heritage.apply` of
 /// `passes/pcode/heritage.py`, as far as `upto` says: into SSA form, each call cut
 /// down to the arguments it passes, the check of the stack guard taken out

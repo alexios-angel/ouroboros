@@ -354,6 +354,11 @@ def _carried(op: Operation, number: int, space_of: Mapping[str, int]) -> list[in
         if name != AT or type(held) is not IntAttr:
             raise NotWritten(f"{op.name} has attributes the twin has no number for")
         out += (0, ADDRESS, _address(held.data))
+    if isinstance(op, cf.SwitchOp):
+        # It says twice how many values it hands on, which is written once.
+        said = _held_anyway(op)
+        out[1] = len(op.attributes) + len(said)
+        return [*out, *chain.from_iterable(said)]
     known = _NEEDS.get(number, set()) <= op.properties.keys()
     # One walk of the table for all the properties, so that each is after the one before.
     table = enumerate(CARRIES.get(number, ()), start=1)

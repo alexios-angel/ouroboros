@@ -222,7 +222,8 @@ def test_a_switch_is_written_with_its_cases_and_what_it_hands_each() -> None:
     written = flat.write(region)
     # The numbers of its cases are read with their sign.
     carried = (1, flat.COUNTS, 3, 1, 0, 1, 2, flat.INTS, 2, -1, 5)
-    assert ops_in(written.numbers)[0] == (flat._NAMED[cf.SwitchOp], 0, carried)
+    for numbers in (written.numbers, flat.write(region, SPACES).numbers):
+        assert ops_in(numbers)[0] == (flat._NAMED[cf.SwitchOp], 0, carried)
     assert not written.alike
     before, said = every_link(region), dict(switch.properties)
     rebuild.put(region, written, unchanged(written.numbers))
@@ -246,7 +247,7 @@ def test_a_switch_made_from_numbers_is_the_one_xdsl_makes(cases: tuple[int, ...]
     takes, alone = Block([leave()], arg_types=[int_type(4)]), Block([leave()])
     region, switch = chosen(dict(zip(cases, (alone, takes), strict=False)), takes)
     made = Region()
-    rebuild.build(made, flat.write(region).numbers, SPACES)
+    rebuild.build(made, flat.write(region, SPACES).numbers, SPACES)
     ours = made.blocks[0].first_op
     assert isinstance(ours, cf.SwitchOp) and ours is not switch
     assert list(ours.properties.items()) == list(switch.properties.items())

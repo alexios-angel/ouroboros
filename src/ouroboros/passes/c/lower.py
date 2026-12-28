@@ -28,6 +28,7 @@ from xdsl.dialects.builtin import (
 from xdsl.dialects.builtin import i1 as TRUTH
 from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
 
+from ouroboros import _ouro
 from ouroboros.abi.libraries import library_function
 from ouroboros.analysis.flow import comes_back
 from ouroboros.core.registry import register_pass
@@ -60,9 +61,8 @@ from ouroboros.loaders.c_types import (
 )
 from ouroboros.passes.c.source import Unsupported, described, types_of
 from ouroboros.passes.context import FunctionContext
+from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.passes.pcode.lift import module_of
-from ouroboros.passes.pcode.simplify import simplify
-from ouroboros.passes.pcode.ssa import promote
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 Key = tuple[str, int, int]
@@ -204,7 +204,6 @@ class Values(Blocks):
     def __init__(self, types: Types) -> None:
         super().__init__()
         self.types = types
-        self.slots: list[Key] = []
         # Each object kept in memory: where it is from where the function began, and its end.
         self.frame: list[tuple[int, int]] = []
         self.below = 0
@@ -254,8 +253,7 @@ class Values(Blocks):
     def slot(self, size: int) -> Place:
         """A variable that is a value and no memory."""
         self.below += ROOM
-        self.slots.append(("stack", -self.below, size))
-        return Place(slot=self.slots[-1])
+        return Place(slot=("stack", -self.below, size))
 
     def room(self, kind: Type) -> SSAValue:
         """The address of memory of the function's own for something of a type."""
@@ -329,13 +327,15 @@ class Values(Blocks):
     ) -> SSAValue | None:
         """A call of a function by its name, or of an address. It gives `size` bytes."""
         told: dict[str, Attribute] = {}
+        # In the order `flat.write` takes them in.
+        if isinstance(callee, str):
+            told["callee"] = StringAttr(callee)
         if reals[0]:
             told["reals"] = ArrayAttr([IntAttr(index) for index in reals[0]])
         if reals[1]:
             told["returns_real"] = UnitAttr()
         results = [[int_type(size)] if size else []]
         if isinstance(callee, str):
-            told["callee"] = StringAttr(callee)
             made: Operation = high.CallOp.build(
                 operands=[given], properties=told, result_types=results
             )
@@ -374,8 +374,9 @@ class Lowering(Values):
         self.statements(self.source.body)
         self.leave(None)
         self.entry.add_op(self.entry_ends)
-        promote(self.region, self.slots, dict.fromkeys(self.slots, 0))
-        simplify(self.region)
+        # The parameters are the only places that are in a space of a language.
+        written = flat.write(self.region, ("register",))
+        rebuild.put(self.region, written, _ouro.promote(written.numbers))
         return self.region
 
     # Variables
