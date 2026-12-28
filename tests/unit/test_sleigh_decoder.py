@@ -199,6 +199,8 @@ def flows(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Decoder]:
         ("0e", "call r0", [0x02], []),
         ("0f1020", "call 0x1013, @r0", [0x08, 0x30], [0x1013]),
         ("10", "return", [0x21], []),
+        # What comes before a part with no semantics is noted, and nothing after it.
+        ("1110", "start 0x10", [0x100, 0], []),
     ],
 )
 def test_an_instruction_says_where_control_can_go(
@@ -206,6 +208,15 @@ def test_an_instruction_says_where_control_can_go(
 ) -> None:
     decoded = flows.decode(bytes.fromhex(code) + bytes(4), 0x1000, 0)
     assert (decoded.text(), decoded.flows()) == (text, (kinds, targets))
+
+
+def test_a_number_that_places_a_temporary_is_shown_as_a_number(flows: Decoder) -> None:
+    ((shown,),) = [
+        piece.shown
+        for piece in flows.decode(bytes.fromhex("1210") + bytes(4), 0x1000, 0).printed()
+        if not isinstance(piece, str)
+    ]
+    assert (shown.space, shown.offset) == (0, 0x10)
 
 
 def test_a_flow_before_the_start_of_memory_goes_to_its_end(flows: Decoder) -> None:

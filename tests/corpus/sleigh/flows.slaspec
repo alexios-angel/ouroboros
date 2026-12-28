@@ -13,6 +13,8 @@ define token distance(8) by=(0,7) signed;
 near: at is by [ at = inst_next + by; ] { export *[ram]:4 at; }
 away: at is by [ at = inst_next + by; ] { export *[other]:4 at; }
 held: "@"r0 is by & r0 { at:4 = r0 + by; export *[ram]:4 at; }
+unsaid: by is by unimpl
+spare: by is by { export *[unique]:4 by; }
 
 :nop is op=0 { }
 :jump near is op=1; near { goto near; }
@@ -31,3 +33,5 @@ held: "@"r0 is by & r0 { at:4 = r0 + by; export *[ram]:4 at; }
 :call r0 is op=14 & r0 { call [r0]; }
 :call near, held is op=15; near; held { call near; goto held; }
 :return is op=16 { return [r1]; }
+:start unsaid is op=17; unsaid { <again> if (r0 == 0) goto <again>; build unsaid; goto inst_next; }
+:put spare is op=18; spare { spare = r0; }
