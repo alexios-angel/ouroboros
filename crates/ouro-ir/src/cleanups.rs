@@ -1,5 +1,5 @@
-//! The three clean-ups `simplify` runs after the rules: `narrow_arguments`,
-//! `merge_repeats` and `drop_unused_loads` of `passes/pcode/simplify.py`.
+//! The clean-ups that run after the rules: [`narrow_arguments`],
+//! [`merge_repeats`] and [`drop_unused_loads`].
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -11,8 +11,8 @@ use crate::kinds::{Kind, Pcode, is_commutative};
 use ouro_core::Opcode::SubPiece;
 use ouro_core::number::ZERO;
 
-/// `narrow_arguments`: make a block's argument as narrow as the widest part
-/// of it anyone reads. True if one was narrowed.
+/// Make a block's argument as narrow as the widest part of it anyone reads.
+/// True if one was narrowed.
 ///
 /// A 32 bit variable kept in a 64 bit register arrives widened and is read
 /// through its low half; this gives it its own width back.
@@ -41,28 +41,19 @@ pub(crate) fn narrow_arguments(function: &mut Function) -> Result<bool, Stop> {
 /// takes only its low bytes and there is one at all.
 fn widest_part_read(function: &Function, argument: ValueId) -> Result<Option<u32>, Stop> {
     let mut widest = None;
-    let mut all_take_low_bytes = true;
-    // Every reader is asked, as the Python asks every one before it decides.
     for reader in function.readers(argument) {
         let user = &function[reader.op];
-        if user.results == 0 {
-            all_take_low_bytes = false;
-            continue;
+        let skip = user.operands.get(1);
+        let is_low_part = user.kind == SubPiece
+            && reader.index == 0
+            && skip.is_some_and(|skip| function.constant(*skip) == Some(ZERO));
+        if !is_low_part {
+            return Ok(None);
         }
-        let is_low_part = user.kind == SubPiece && reader.index == 0 && {
-            let skip = user.operands.get(1).ok_or(Stop::NotRepeated(
-                "a part is taken without saying from where",
-            ))?;
-            function.constant(*skip) == Some(ZERO)
-        };
-        if is_low_part {
-            let width = function.size_of(function.result(reader.op))?;
-            widest = widest.max(Some(width));
-        } else {
-            all_take_low_bytes = false;
-        }
+        let width = function.size_of(function.result(reader.op))?;
+        widest = widest.max(Some(width));
     }
-    Ok(if all_take_low_bytes { widest } else { None })
+    Ok(widest)
 }
 
 /// Give `block` an argument `width` bytes wide in the place of `argument`.
@@ -97,19 +88,9 @@ fn narrow(
     let readers: SmallVec<[Use; 8]> = function.readers(argument).collect();
     for reader in readers {
         let user = reader.op;
-        if function[user].results == 0 {
-            return Err(Stop::NotRepeated(
-                "an argument being narrowed is read by a branch",
-            ));
-        }
         let part = function.result(user);
         if function.size_of(part)? == width {
             // The reader took just what the new argument is.
-            if !function.is_in_a_block(user) {
-                return Err(Stop::NotRepeated(
-                    "an operation in no block reads an argument",
-                ));
-            }
             function.replace_all_uses_with(part, narrow);
             function.erase_op(user, true)?;
         } else {
@@ -119,7 +100,7 @@ fn narrow(
     function.erase_arg(argument, true)
 }
 
-/// What two operations share when the second is a repeat of the first: `_key`.
+/// What two operations share when the second is a repeat of the first.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
     /// What it is. That of a constant holds its number.
@@ -161,8 +142,8 @@ enum Visit {
     Leave(usize),
 }
 
-/// `merge_repeats`: where one computation is made twice, the second where the
-/// first is in reach, keep the first. True if one went.
+/// Where one computation is made twice, the second where the first is in
+/// reach, keep the first. True if one went.
 pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
     let Some(entry) = function.entry() else {
         return Ok(false);
@@ -170,8 +151,7 @@ pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
     let tree = DominatorTree::of(function, entry)?;
     let mut changed = false;
     // What has been made on the way to the block at hand, and the value it
-    // made. The Python copies this for every block; here a block's own are
-    // taken out again when the walk leaves it, which comes to the same.
+    // made. A block's own are taken out again when the walk leaves it.
     let mut seen: FxHashMap<Key, ValueId> = FxHashMap::default();
     let mut made: Vec<Key> = Vec::new();
     let mut walk = vec![Visit::Enter(entry)];
@@ -211,8 +191,7 @@ pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
     Ok(changed)
 }
 
-/// `drop_unused_loads`: a read of memory nobody reads the result of goes.
-/// True if one went.
+/// A read of memory nobody reads the result of goes. True if one went.
 pub(crate) fn drop_unused_loads(function: &mut Function) -> Result<bool, Stop> {
     let mut loads = Vec::new();
     for block in function.blocks_in_order() {

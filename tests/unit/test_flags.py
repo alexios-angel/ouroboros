@@ -1,8 +1,8 @@
 """What the rules of `simplify` make of the flags a processor leaves when it compares two
 numbers: one comparison, whatever was compared.
 
-Each is held to what the flags say on numbers near the edges. Where the compiled twin is
-built, it has to leave what the Python leaves.
+Each is held to what the flags say on numbers near the edges, and to what is recorded of
+the function.
 """
 
 from __future__ import annotations
@@ -12,15 +12,13 @@ from functools import partial
 from itertools import permutations, product
 
 import pytest
-from tests.unit.test_simplify_twin import Made, both_ways, returned, written_out
+from tests.unit.test_simplify import Made, as_recorded, returned, written_out
 from xdsl.ir import BlockArgument, SSAValue
 
 from ouroboros._ouro import evaluate
-from ouroboros.core import native
 from ouroboros.dialects.pcode import Compute, ConstOp, opcode_of, size_of
 from ouroboros.passes.context import body_of
 from ouroboros.passes.pcode import flat
-from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD, SUB, XOR, PART, WIDEN, EQUAL, NOTEQUAL, LESS, SLESS, BORROWS = (
@@ -31,6 +29,9 @@ ADD, SUB, XOR, PART, WIDEN, EQUAL, NOTEQUAL, LESS, SLESS, BORROWS = (
     )
 )  # fmt: skip
 IS_NOT, BOTH, EITHER = (OPCODE_NUMBERS[f"BOOL_{name}"] for name in ("NEGATE", "AND", "OR"))
+COMPARISONS = (
+    "INT_EQUAL", "INT_NOTEQUAL", "INT_LESS", "INT_LESSEQUAL", "INT_SLESS", "INT_SLESSEQUAL",
+)  # fmt: skip
 # What is compared with another such, or with a constant.
 COMPARED: dict[str, Callable[[Made], SSAValue]] = {
     "x": lambda m: m.entry.args[0],
@@ -97,11 +98,7 @@ def folded(m: Made, truth: SSAValue) -> str:
     module = m.returning(m.op(WIDEN, truth))
     given = list(product(NEAR, repeat=2))
     before = [worth(returned(module), pair) for pair in given]
-    if native.twin("simplify") is None:
-        simplify_module.simplify(body_of(module))
-    else:
-        written = flat.write(body_of(module)).numbers
-        _, module = both_ways(module, written, only=(0,))[0]
+    _, module = as_recorded(module, flat.write(body_of(module)).numbers, only=(0,))[0]
     text = written_out(returned(module))
     assert [worth(returned(module), pair) for pair in given] == before, text
     return text
@@ -115,7 +112,7 @@ def test_a_condition_of_a_compare_is_one_comparison(asked: str) -> None:
     for (first, second), exchanged in product(pairs, (False, True)):
         m = Made(4, 4)
         text = folded(m, conditions(m, *flags(m, first, second, exchanged))[asked])
-        found = sum(text.count(f"{name}(") for name in simplify_module.COMPARISONS)
+        found = sum(text.count(f"{name}(") for name in COMPARISONS)
         assert found <= 1 and "BORROW" not in text, (first, second, exchanged, text)
 
 

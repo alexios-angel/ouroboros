@@ -1,22 +1,27 @@
-//! The `_ouro` extension module: `ouro`'s compiled twins, as Python sees them.
+//! The `_ouro` extension module: the compiled part of `ouro`, as Python sees
+//! it.
 //!
-//! This crate only translates. What a twin computes is in a crate of its own
-//! that knows nothing of Python (`ouro-sleigh` for the instruction decoder,
+//! This crate only translates. What is computed is in a crate of its own that
+//! knows nothing of Python (`ouro-sleigh` for the instruction decoder,
 //! `ouro-ir` for the decompiler's passes, `ouro-analysis` for the value
 //! sets), and this one turns Python's arguments into that crate's, and its
 //! results and errors back into Python's.
 //!
-//! # When a twin stops short
+//! # When something cannot go on
 //!
-//! A twin never guesses. Where the Python would do something a twin does not
-//! repeat, the twin stops, and the Python does the work instead: for that one
-//! instruction, or that one function, with the same arguments. A panic inside
-//! a twin is caught and treated the same way, and is counted, so that a test
-//! can require that there were none.
+//! Nothing here guesses. What is compiled alone, as `simplify` is, raises an
+//! `IrError` and leaves the function as it was.
+//!
+//! What is still a *twin* of some Python never raises. Where the Python would
+//! do something a twin does not repeat, the twin stops, and the Python does
+//! the work instead: for that one instruction, or that one function, with the
+//! same arguments. A panic inside a twin is caught and treated the same way,
+//! and is counted, so that a test can require that there were none.
 
 mod calls;
 mod constants;
 mod decoder;
+mod errors;
 mod exprs;
 mod held;
 mod heritage;
@@ -41,9 +46,11 @@ mod module {
     #[pymodule_export]
     use crate::decoder::{Decoded, Decoder, Image};
     #[pymodule_export]
+    use crate::errors::IrError;
+    #[pymodule_export]
     use crate::exprs::{Expr, Exprs};
     #[pymodule_export]
-    use crate::held::{Held, held_counts};
+    use crate::held::Held;
     #[pymodule_export]
     use crate::heritage::{heritage, heritage_counts};
     #[pymodule_export]
@@ -51,7 +58,7 @@ mod module {
     #[pymodule_export]
     use crate::numbers::evaluate;
     #[pymodule_export]
-    use crate::simplify::{simplify, simplify_counts, simplify_knows};
+    use crate::simplify::simplify;
     #[pymodule_export]
     use crate::structure::{structure, structure_counts};
     #[pymodule_export]

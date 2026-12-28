@@ -1,4 +1,4 @@
-//! The rounds of `simplify`: `simplify` of `passes/pcode/simplify.py`.
+//! The rules and the clean-ups, round after round.
 
 use crate::Stop;
 use crate::cleanups::{drop_unused_loads, merge_repeats, narrow_arguments};

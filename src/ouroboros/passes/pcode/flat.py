@@ -548,8 +548,6 @@ def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
                         raise NotWritten("a constant of another type than its result")
                 op = op._next_op
         for value in values:
-            if value._name:
-                raise NotWritten("a value has a name of its own")
             at = len(body)
             add(0)
             use = value.first_use

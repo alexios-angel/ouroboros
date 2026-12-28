@@ -48,7 +48,7 @@ from ouroboros.passes.pcode.prototype import Calls, recover_prototypes, stacked_
 from ouroboros.passes.pcode.reals import reals_of
 from ouroboros.passes.pcode.rebuild import laid_out
 from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY
-from ouroboros.passes.pcode.simplify import simplify, twin_repeats
+from ouroboros.passes.pcode.simplify import simplify
 from ouroboros.passes.pcode.ssa import (
     REGISTER,
     STACK,
@@ -320,7 +320,7 @@ def _by_twin(region: Region, context: FunctionContext) -> bool:
     until the answer is made in its place.
     """
     twin = native.twin("heritage")
-    if twin is None or not twin_repeats((SIMPLIFY,)):
+    if twin is None:
         return False
     analysis = context.analysis
     told = told_of(analysis)
@@ -364,7 +364,7 @@ def lift_by_twin(
     the numbers `rebuild.build` takes: the twin holds it, for the pass after to go on from.
     """
     twin = native.twin("lift")
-    if twin is None or not twin_repeats((SIMPLIFY,)):
+    if twin is None:
         return None
     # Only what the stock front end lifts is the twin's to lift.
     if type(registry.get("frontends", analysis.frontend)) is not Machine:

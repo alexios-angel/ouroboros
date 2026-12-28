@@ -1,5 +1,5 @@
-//! The rules of the group `double_prec`: `passes/pcode/double_prec.py`, a function
-//! here for each function there, under the same name.
+//! The rules of the group `double_prec`, which put two halves of a wide number
+//! together again.
 //!
 //! A machine adds two numbers twice its word size in halves: the low halves
 //! first, then the high halves and the carry out of the low ones. These rules
@@ -10,30 +10,26 @@
 use crate::Stop;
 use crate::function::{Function, OpId, Operands, ValueId};
 use crate::rewrite::Builder;
-use crate::rules::{Answer, Rule, at, inputs_of, rule, two};
+use crate::rules::{Answer, Rule, at, inputs_of, two};
 use ouro_core::Opcode::{
     self, IntAdd, IntCarry, IntLess, IntMult, IntSExt, IntSub, IntZExt, Piece, SubPiece,
 };
 use ouro_core::number::{Number, mask};
 
-/// The widest value put back together, in bytes: `WIDEST`.
+/// The widest value put back together, in bytes.
 const WIDEST: u32 = 16;
 
-/// The rules of a kind of operation, in the order they are asked: what
-/// `rules._GROUPS["double_prec"]` holds once `passes/pcode/double_prec.py` is
-/// loaded. A test on the Python side holds the two against each other by
-/// name.
+/// The rules for a kind of operation, in the order they are asked.
 pub(crate) fn of(opcode: Opcode) -> &'static [Rule] {
     match opcode {
-        IntAdd => &[rule!(high_half_of_a_sum)],
-        IntSub => &[rule!(high_half_of_a_difference)],
-        Piece => &[rule!(halves_of_one_value)],
+        IntAdd => &[high_half_of_a_sum],
+        IntSub => &[high_half_of_a_difference],
+        Piece => &[halves_of_one_value],
         _ => &[],
     }
 }
 
-/// `_flag`: the two numbers whose carry or borrow `value` is, seen through a
-/// widening.
+/// The two numbers whose carry or borrow `value` is, seen through a widening.
 fn flag(function: &Function, value: ValueId, overflow: Opcode) -> Result<Option<Operands>, Stop> {
     let seen = match inputs_of(function, value, IntZExt) {
         Some(widened) => at(&widened, 0)?,
@@ -65,7 +61,7 @@ fn halves_of(
     Ok(Some((high, low)))
 }
 
-/// `_wide`: the top half of `kind` done on the two numbers whose halves are
+/// The top half of what `opcode` makes of the two numbers whose halves are
 /// given.
 fn wide(b: &mut Builder<'_>, opcode: Opcode, high: &[ValueId], low: &[ValueId]) -> Answer {
     let half = b.size;
@@ -103,9 +99,8 @@ fn high_half_of_a_difference(b: &mut Builder<'_>, op: OpId) -> Answer {
     }
 }
 
-/// `has_low_half`: whether the low half of a wide number is `half`. The
-/// number is joined of halves, or is a narrow one widened, or both are
-/// constants.
+/// Whether the low half of a wide number is `half`. The number is joined of
+/// halves, or is a narrow one widened, or both are constants.
 fn has_low_half(function: &Function, wide: ValueId, half: ValueId) -> Result<bool, Stop> {
     if let Some(known) = function.constant(wide) {
         let low = mask(function.size_of(half)?).map_or(known, |ones| known & ones);
@@ -147,10 +142,6 @@ fn halves_of_one_value(b: &mut Builder<'_>, op: OpId) -> Answer {
 
 /// Whether each side of a wide computation has for its low half the side of
 /// the low one that stands at its place.
-///
-/// The Python pairs the sides with `zip(..., strict=True)`, which fails when
-/// one computation has more sides than the other, once every pair before
-/// agreed.
 pub(crate) fn each_side_has_its_low_half(
     function: &Function,
     whole: &[ValueId],
@@ -175,8 +166,7 @@ mod tests {
     use crate::Group;
     use crate::function::testing::{Build, readers, text};
     use crate::rewrite::{Apply, any_fits, run_rules};
-    use ouro_core::Opcode::IntSCarry;
-    use ouro_core::Opcode::{Copy, IntXor};
+    use ouro_core::Opcode::{IntSCarry, IntXor};
 
     /// The types a test's values have, by their place: a word, a flag, half
     /// a word, two words, and what counts bytes.
@@ -186,10 +176,6 @@ mod tests {
     const HALF: usize = 2;
     const TWO_WORDS: usize = 3;
     const COUNT: usize = 4;
-
-    fn names(opcode: Opcode) -> Vec<&'static str> {
-        of(opcode).iter().map(|rule| rule.name).collect()
-    }
 
     /// Run the rules of this group alone over a function.
     fn settle(function: &mut Function) -> Result<bool, Stop> {
@@ -272,11 +258,9 @@ mod tests {
 
     #[test]
     fn the_rules_are_asked_of_sums_differences_and_joins_alone() {
-        assert_eq!(names(IntAdd), ["high_half_of_a_sum"]);
-        assert_eq!(names(IntSub), ["high_half_of_a_difference"]);
-        assert_eq!(names(Piece), ["halves_of_one_value"]);
-        for opcode in [IntXor, SubPiece, Copy] {
-            assert!(of(opcode).is_empty());
+        for opcode in Opcode::ALL {
+            let asked = matches!(opcode, IntAdd | IntSub | Piece);
+            assert_eq!(of(*opcode).len(), usize::from(asked), "{opcode:?}");
         }
     }
 
@@ -587,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn sides_that_do_not_pair_up_are_left_to_the_python() {
+    fn sides_that_do_not_pair_up_are_an_error() {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[WORD, WORD, WORD, WORD]);
         let [a, b, c, d] = [0, 1, 2, 3].map(|index| build.argument(entry, index));
@@ -601,7 +585,7 @@ mod tests {
         assert_eq!(pairs(&[first, second], &[a, b]), Ok(true));
         // A pair that does not agree says no before anybody counts.
         assert_eq!(pairs(&[first, second], &[b]), Ok(false));
-        // Once every pair agreed, one side too many is the Python's to fail on.
+        // Once every pair agreed, one side too many is an error.
         assert!(pairs(&[first, second], &[a]).is_err());
         assert!(pairs(&[first], &[a, b]).is_err());
     }

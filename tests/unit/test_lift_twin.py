@@ -636,7 +636,7 @@ def test_a_function_the_twin_cannot_be_shown_is_left_to_the_python(
             patch.setattr(native, "twin", lambda name: None)
             assert heritage.lift_by_twin(analysis, BASE) is None
         assert twin().lift_counts() == counts
-        for name in ("twin_repeats", "told_of", "image_of"):
+        for name in ("told_of", "image_of"):
             with monkeypatch.context() as patch:
                 patch.setattr(heritage, name, lambda *_: None)
                 assert left(analysis), name

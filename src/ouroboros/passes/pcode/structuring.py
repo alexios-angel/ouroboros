@@ -29,7 +29,6 @@ from ouroboros.passes.graph.dominance import Dominance
 from ouroboros.passes.graph.loop_guards import recover_loop_guards
 from ouroboros.passes.graph.simplify_regions import simplify_regions
 from ouroboros.passes.pcode import flat, rebuild
-from ouroboros.passes.pcode.simplify import twin_repeats
 from ouroboros.passes.pcode.tidy_scf import tidy
 
 # How far the compiled twin takes a function: through the clean-ups the pass begins
@@ -75,7 +74,7 @@ def _asked(function: func.FuncOp, until: int) -> tuple[flat.Written, list[int]] 
     The twin works on the function written out as numbers, so the function is untouched.
     """
     twin = native.twin("structure")
-    if twin is None or not twin_repeats(()):
+    if twin is None:
         return None
     # The twin makes what the lifting makes for a function that gives nothing back and
     # has no place in a source.

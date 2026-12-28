@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import json
-import random
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -15,12 +14,12 @@ from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr, i1
 from xdsl.ir import Attribute, Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.traits import IsTerminator, SymbolOpInterface, is_side_effect_free
 
+from ouroboros import _ouro
 from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
-    COMPUTE,
     NO_PCODE,
     BoolOp,
     BranchIndOp,
@@ -48,8 +47,7 @@ from ouroboros.passes.graph.simplify_regions import (
     post_order,
     successor_operands,
 )
-from ouroboros.passes.pcode import double_prec, known_bits, mba
-from ouroboros.passes.pcode.known_bits import known_bits as bits
+from ouroboros.passes.pcode import double_prec, flat, known_bits, mba
 from ouroboros.passes.pcode.prototype import (
     EXACTLY,
     FORMATTED,
@@ -61,14 +59,14 @@ from ouroboros.passes.pcode.prototype import (
     stacked_of,
 )
 from ouroboros.passes.pcode.reals import Reals
-from ouroboros.passes.pcode.rules import Builder, any_fits, match, name_of, rules_in
+from ouroboros.passes.pcode.rules import COMPILED, match, name_of
 from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY
-from ouroboros.passes.pcode.simplify import simplify
+from ouroboros.passes.pcode.simplify import run_step, simplify
 from ouroboros.passes.pcode.ssa import call_effects, clobber, overwritten, register_key
 from ouroboros.passes.pcode.types import narrow_calls, narrow_returns
 from ouroboros.passes.pipeline import PassPipeline, callee_first
 from ouroboros.passes.roads import DEFAULT_PASSES
-from ouroboros.sleigh.types import OPCODE_NUMBERS, OPCODES
+from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 
 def unknown(size: int = 4) -> SSAValue:
@@ -84,69 +82,88 @@ def op(name: str, *inputs: SSAValue, size: int = 4) -> SSAValue:
     return compute(OPCODE_NUMBERS[name], inputs, size).result
 
 
-def test_rule_groups_are_registered() -> None:
-    assert "linear_combination" in rules_in(mba.GROUP)
-    assert "every_bit_is_known" in rules_in(known_bits.GROUP)
-    assert "high_half_of_a_sum" in rules_in(double_prec.GROUP)
+def rewritten(*values: SSAValue, group: str, variables: int = 0) -> list[SSAValue]:
+    """What a function that gives `values` gives once the rules of a group went over it."""
+    region = body_of(function_of(*values))
+    run_step(region, 1, (group,), variables)
+    last = region.blocks[0].last_op
+    assert last is not None
+    return list(last.operands)
+
+
+def fits(module: ModuleOp, group: str) -> bool:
+    """Whether a rule of a group has an answer for something the function computes."""
+    held = _ouro.Held(flat.write(body_of(module)).numbers)
+    return held.fits((group,), mba.VARIABLES)
+
+
+def known(value: SSAValue) -> tuple[int, int]:
+    """The bits of a value known to be zero and those known to be one.
+
+    The function made for it gives each bit on its own, and the rules put a constant in
+    the place of one that is known.
+    """
+    size = size_of(value)
+    bits = [op("INT_AND", value, const(1 << bit, size), size=size) for bit in range(8 * size)]
+    told = [constant(bit) for bit in rewritten(*bits, group=known_bits.GROUP)]
+    return sum(1 << bit for bit, number in enumerate(told) if number == 0), sum(filter(None, told))
+
+
+def is_even() -> SSAValue:
+    """The lowest bit of a product of neighbours, which is always zero."""
+    x = unknown()
+    return op("INT_AND", op("INT_MULT", x, op("INT_ADD", x, const(1))), const(1))
+
+
+def hidden_difference() -> SSAValue:
+    """`(x | y) - (x & y)`, which is `x ^ y`."""
+    x, y = unknown(), unknown()
+    return op("INT_SUB", op("INT_OR", x, y), op("INT_AND", x, y))
+
+
+def high_half(a: SSAValue, b: SSAValue, c: SSAValue, d: SSAValue) -> SSAValue:
+    """The high half of a sum of two numbers of sixteen bytes, `c:a` and `d:b`."""
+    carry = op("INT_ZEXT", op("INT_CARRY", a, b, size=1), size=8)
+    return op("INT_ADD", op("INT_ADD", c, d, size=8), carry, size=8)
+
+
+def test_each_group_has_an_answer_that_no_other_has() -> None:
+    joined = op("PIECE", unknown(), unknown(), size=8)
+    asked = {
+        SIMPLIFY: op("SUBPIECE", joined, const(0)),
+        known_bits.GROUP: is_even(),
+        mba.GROUP: hidden_difference(),
+        double_prec.GROUP: high_half(*(unknown(8) for _ in range(4))),
+    }
+    assert asked.keys() == COMPILED
+    for group, value in asked.items():
+        module = function_of(value)
+        assert {one for one in COMPILED if fits(module, one)} == {group}
 
 
 def test_known_bits_of_masks_and_shifts() -> None:
-    x = unknown()
-    assert bits(op("INT_AND", x, const(0xF0))) == (0xFFFFFF0F, 0)
-    assert bits(op("INT_OR", x, const(0x3))) == (0, 0x3)
-    assert bits(op("INT_LEFT", x, const(4))) == (0xF, 0)
-    assert bits(op("INT_ZEXT", unknown(1), size=4)) == (0xFFFFFF00, 0)
+    assert known(op("INT_AND", unknown(), const(0xF0))) == (0xFFFFFF0F, 0)
+    assert known(op("INT_OR", unknown(), const(0x3))) == (0, 0x3)
+    assert known(op("INT_LEFT", unknown(), const(4))) == (0xF, 0)
+    assert known(op("INT_ZEXT", unknown(1), size=4)) == (0xFFFFFF00, 0)
     # Low bits survive addition: (x << 2 | 1) + 2 ends in binary 11.
-    low = op("INT_OR", op("INT_LEFT", x, const(2)), const(1))
-    assert bits(op("INT_ADD", low, const(2)))[1] == 0b11
+    low = op("INT_OR", op("INT_LEFT", unknown(), const(2)), const(1))
+    assert known(op("INT_ADD", low, const(2)))[1] == 0b11
 
 
 def test_known_bits_of_products() -> None:
-    x = unknown()
-    neighbours = op("INT_MULT", x, op("INT_ADD", x, const(1)))
-    assert bits(neighbours)[0] & 1, "a product of neighbours is even"
-    assert bits(op("INT_MULT", x, x))[0] & 2, "a square is 0 or 1 modulo 4"
-    assert bits(op("INT_MULT", x, op("INT_ADD", x, const(2)))) == (0, 0)
+    def times(other: Callable[[SSAValue], SSAValue]) -> tuple[int, int]:
+        x = unknown()
+        return known(op("INT_MULT", x, other(x)))
 
-
-def test_known_bits_kept_are_those_followed_back() -> None:
-    chooser = random.Random(7)
-    values = [unknown(), unknown(), const(0), const(1), const(3), const(0xF0), const(0x80000000)]
-    names = [OPCODES[number] for number in COMPUTE]
-    for _ in range(400):
-        # The first input is a recent value, so that chains grow longer than is followed.
-        inputs = (chooser.choice(values[-6:]), chooser.choice(values))
-        values.append(op(chooser.choice(names), *inputs))
-    kept: dict[SSAValue, known_bits.Depths] = {}
-    for value in values:
-        assert bits(value, kept=kept) == bits(value)
-    for depth in (0, 1, 3, known_bits.DEPTH, known_bits.DEPTH + 3):
-        kept = {}
-        for value in reversed(values):
-            assert bits(value, depth, kept) == bits(value, depth)
-    kept = {}
-    for value in values:
-        depth = chooser.randrange(known_bits.DEPTH + 1)
-        assert bits(value, depth, kept) == bits(value, depth)
-    assert any(set(row) != {known_bits.NOTHING} for row in kept.values())
+    assert times(lambda x: op("INT_ADD", x, const(1)))[0] & 1, "a product of neighbours is even"
+    assert times(lambda x: x)[0] & 2, "a square is 0 or 1 modulo 4"
+    assert times(lambda x: op("INT_ADD", x, const(2))) == (0, 0)
 
 
 def test_opaque_test_folds() -> None:
-    x = unknown()
-    parity = op("INT_AND", op("INT_MULT", x, op("INT_ADD", x, const(1))), const(1))
-    owner = parity.owner
-    answer = known_bits.every_bit_is_known(owner, Builder(4))  # ty: ignore[invalid-argument-type]
-    assert answer is not None and constant(answer) == 0
-
-
-def test_coefficients() -> None:
-    mask = 0xFF
-    # x + y on (0,0), (-1,0), (0,-1), (-1,-1).
-    assert mba.coefficients([0, mask, mask, (2 * mask) & mask], mask) == [0, 1, 1, 0]
-    # x ^ y is x + y - 2 (x & y).
-    assert mba.coefficients([0, mask, mask, 0], mask) == [0, 1, 1, mask - 1]
-    # not x is -x - 1.
-    assert mba.coefficients([mask, 0], mask) == [mask, mask]
+    (answer,) = rewritten(is_even(), group=known_bits.GROUP)
+    assert constant(answer) == 0
 
 
 @pytest.mark.parametrize(
@@ -161,8 +178,7 @@ def test_coefficients() -> None:
 )  # fmt: skip
 def test_linear_mba_is_one_operation(build, want: str) -> None:
     x, y = unknown(), unknown()
-    answer = mba.linear_combination(build(x, y).owner, Builder(4))
-    assert answer is not None
+    (answer,) = rewritten(build(x, y), group=mba.GROUP, variables=mba.VARIABLES)
     sides = match(answer, want)
     assert sides is not None and set(sides) == {x, y}
 
@@ -176,61 +192,48 @@ def test_mba_leaves_plain_code_alone() -> None:
         # Two parts, both taken away: the negation of the first is counted too.
         op("INT_SUB", op("INT_2COMP", x), y),
     )
-    for plain in plain_ones:
-        assert mba.linear_combination(plain.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
+    assert rewritten(*plain_ones, group=mba.GROUP, variables=mba.VARIABLES) == list(plain_ones)
 
 
-def test_mba_answers_one_operation_as_the_long_way_does(monkeypatch: pytest.MonkeyPatch) -> None:
-    x, y, ones = unknown(), unknown(), 0xFFFFFFFF
-    pairs = ((x, y), (x, x), (x, const(0)), (x, const(1)), (x, const(ones)), (const(8), x))
-    two = ("INT_ADD", "INT_SUB", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR")
-    shapes = [op(name, a, b) for name in two for a, b in pairs]
-    shapes += [op("INT_NEGATE", x), op("INT_2COMP", x)]
-    shapes += [op("INT_LEFT", x, const(0)), op("INT_LEFT", x, const(3)), op("INT_OR", x, x)]
-
-    def answers() -> list[object]:
-        found: list[object] = []
-        for shape in shapes:
-            answer = mba.linear_combination(shape.owner, Builder(4))  # ty: ignore[invalid-argument-type]
-            # A constant is made anew each time, so it is told by its number.
-            number = None if answer is None else constant(answer)
-            found.append(answer if number is None else number)
-        return found
-
-    mba._alone.cache_clear()
-    quick = answers()
-    assert mba._alone.cache_info().misses, "no single operation was asked about"
-    # Asked outright: `x ^ y` and `x + 8` take an operation to write, and `x ^ x` none.
-    assert not mba._alone("INT_XOR", ones, ((True, 0), (True, 1)))
-    assert not mba._alone("INT_ADD", ones, ((True, 0), (False, 8)))
-    assert mba._alone("INT_XOR", ones, ((True, 0), (True, 0)))
-    monkeypatch.setattr(mba, "_alone", lambda *_: True)
-    assert quick == answers()
-    # Both kinds of answer are among them: `x + y` stays, and `x | x` is `x`.
-    assert quick[0] is None and quick[-1] is x
-
-
-def test_mba_respects_the_variable_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("name", "wanted"),
+    [
+        ("INT_ADD", [None, None, "x", None, None, None]),
+        ("INT_SUB", [0, None, "x", None, None, None]),
+        ("INT_MULT", [None, None, 0, "x", None, None]),
+        ("INT_AND", ["x", None, 0, None, None, "x"]),
+        ("INT_OR", ["x", None, "x", None, None, 0xFFFFFFFF]),
+        ("INT_XOR", [0, None, "x", None, None, None]),
+    ],
+)
+def test_mba_rewrites_one_operation_only_where_it_does_nothing(name: str, wanted: Any) -> None:
+    """`x` with itself, with `y`, and with 0, 1, 8 and all ones. None is left as it is."""
     x, y = unknown(), unknown()
-    hidden = op("INT_SUB", op("INT_OR", x, y), op("INT_AND", x, y))
-    monkeypatch.setattr(mba, "variables", 1)
-    assert mba.linear_combination(hidden.owner, Builder(4)) is None  # ty: ignore[invalid-argument-type]
+    values = [op(name, x, second) for second in (x, y, *map(const, (0, 1, 8, 0xFFFFFFFF)))]
+    given = rewritten(*values, group=mba.GROUP, variables=mba.VARIABLES)
+    told = [
+        "x" if answer is x else None if answer is value else constant(answer)
+        for value, answer in zip(values, given, strict=True)
+    ]
+    assert told == wanted
+
+
+def test_mba_respects_the_variable_limit() -> None:
+    hidden = hidden_difference()
+    assert rewritten(hidden, group=mba.GROUP, variables=1) == [hidden]
 
 
 def test_high_half_of_a_wide_sum() -> None:
     a, b, c, d = (unknown(8) for _ in range(4))
-    carry = op("INT_ZEXT", op("INT_CARRY", a, b, size=1), size=8)
-    high = op("INT_ADD", op("INT_ADD", c, d, size=8), carry, size=8)
-    answer = double_prec.high_half_of_a_sum(high.owner, Builder(8))  # ty: ignore[invalid-argument-type]
-    assert answer is not None
-    top = match(answer, "SUBPIECE")
-    assert top is not None and constant(top[1]) == 8
-    whole = match(top[0], "INT_ADD")
-    assert whole is not None
-    assert [tuple(match(side, "PIECE") or ()) for side in whole] == [(c, a), (d, b)]
+    high = high_half(a, b, c, d)
     # The low half joined to that top half is the wide sum itself.
-    joined = op("PIECE", answer, op("INT_ADD", a, b, size=8), size=16)
-    assert double_prec.halves_of_one_value(joined.owner, Builder(16)) is top[0]  # ty: ignore[invalid-argument-type]
+    joined = op("PIECE", high, op("INT_ADD", a, b, size=8), size=16)
+    answer, whole = rewritten(high, joined, group=double_prec.GROUP)
+    top = match(answer, "SUBPIECE")
+    assert top is not None and constant(top[1]) == 8 and top[0] is whole
+    sides = match(whole, "INT_ADD")
+    assert sides is not None
+    assert [tuple(match(side, "PIECE") or ()) for side in sides] == [(c, a), (d, b)]
 
 
 def test_pipeline_settings_come_from_a_file(tmp_path: Path) -> None:
@@ -373,6 +376,16 @@ def swept(regions: Sequence[Region]) -> tuple[set[Operation], set[BlockArgument]
     return ops, arguments
 
 
+BASIC = ("gcd", "classify", "sum_to", "collatz", "fib", "main")
+FLATTENED = ("flat_gcd", "flat_steps", "plain_gcd", "plain_steps", "main")
+MARKED = (
+    ("elf-x86_64/basic.O0", *BASIC),
+    ("elf-x86_64/basic.O2", *BASIC),
+    ("obf-x86_64/flatten.O0", *FLATTENED),
+    ("obf-x86_64/flatten.O1", *FLATTENED),
+)
+
+
 def test_dead_code_marks_what_going_over_it_again_marks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -395,8 +408,8 @@ def test_dead_code_marks_what_going_over_it_again_marks(
     monkeypatch.setattr(simplify_regions, "_Liveness", Checked)
     # It is the Python's marking that is checked, so the Python does all of it here.
     monkeypatch.setenv("OURO_PURE", "1")
-    decompiled(tmp_path, "elf-x86_64/basic.O0", "gcd", "classify", "sum_to", "main")
-    decompiled(tmp_path, "obf-x86_64/flatten.O1", "flat_gcd", "flat_steps")
+    for sample in MARKED:
+        decompiled(tmp_path, *sample)
     monkeypatch.undo()
     # Both sides of the rule for what a branch hands on were met.
     assert runs["all"] > 50 and runs["an argument dropped"] and runs["an argument kept"], runs
@@ -636,8 +649,7 @@ def test_a_pass_leaves_out_only_what_it_was_told_is_at_rest(
     assert runs(settling, plain, frozenset())
 
     a, b, c, d = (unknown(8) for _ in range(4))
-    carry = op("INT_ZEXT", op("INT_CARRY", a, b, size=1), size=8)
-    wide = function_of(op("INT_ADD", op("INT_ADD", c, d, size=8), carry, size=8))
+    wide = function_of(high_half(a, b, c, d))
     doubling = double_prec.DoublePrecision()
     assert not runs(doubling, plain, frozenset((SIMPLIFY,)))
     # Not told that the simplifying rules are done, or with a rule of its own that fits.
@@ -698,10 +710,10 @@ def test_what_is_left_out_would_have_changed_nothing(tmp_path: Path) -> None:
                 module, context = after("heritage")
                 if SIMPLIFY in context.left_at_rest:
                     before = as_it_stands(module)
-                    fits = any_fits(body_of(module), (double_prec.GROUP,))
+                    fitting = fits(module, double_prec.GROUP)
                     assert as_it_stands(module) == before, (binary, name, "asking changed it")
-                    met["something fits" if fits else "nothing fits"] += 1
-                    if not fits:
+                    met["something fits" if fitting else "nothing fits"] += 1
+                    if not fitting:
                         simplify(body_of(module), (SIMPLIFY, double_prec.GROUP))
                         assert as_it_stands(module) == before, (binary, name)
 

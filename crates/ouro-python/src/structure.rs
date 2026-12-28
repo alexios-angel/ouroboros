@@ -7,20 +7,23 @@
 //! `ouro_ir`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use ouro_ir::Until;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::simplify::Answer;
+use crate::heritage::Counts;
 
-/// How many functions the twin described.
-static DESCRIBED: AtomicU64 = AtomicU64::new(0);
-/// How many it left to the Python.
-static LEFT: AtomicU64 = AtomicU64::new(0);
-/// How many of those because of a fault of its own.
-static FAULTS: AtomicU64 = AtomicU64::new(0);
+static COUNTS: Counts = Counts::new();
+
+/// What [`structure`] gives back.
+#[derive(IntoPyObject)]
+pub enum Answer {
+    /// The function as it now is.
+    Described(Vec<i64>),
+    /// Why the function is left to the Python, in words. Nothing was changed.
+    Left(String),
+}
 
 /// Take a function as `flat.write` wrote it through the structuring pass.
 ///
@@ -39,21 +42,9 @@ pub fn structure(written: Vec<i64>, until: u32) -> PyResult<Answer> {
     let until = Until::from_number(until).ok_or_else(|| PyValueError::new_err("no such stop"))?;
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| ouro_ir::structure(&written, until)));
-    let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
-    Ok(match run {
-        Ok(Ok(described)) => {
-            count(&DESCRIBED);
-            Answer::Described(described)
-        }
-        Ok(Err(stop)) => {
-            count(&LEFT);
-            Answer::Left(stop.to_string())
-        }
-        Err(_) => {
-            count(&LEFT);
-            count(&FAULTS);
-            Answer::Left("the compiled structuring failed".to_owned())
-        }
+    Ok(match COUNTS.tally(run, "the compiled structuring failed") {
+        Ok(described) => Answer::Described(described),
+        Err(why) => Answer::Left(why),
     })
 }
 
@@ -61,6 +52,5 @@ pub fn structure(written: Vec<i64>, until: u32) -> PyResult<Answer> {
 /// and how many of those because of a fault of its own.
 #[pyfunction]
 pub fn structure_counts() -> (u64, u64, u64) {
-    let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-    (read(&DESCRIBED), read(&LEFT), read(&FAULTS))
+    COUNTS.read()
 }

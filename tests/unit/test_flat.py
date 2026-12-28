@@ -371,13 +371,20 @@ def test_a_constant_is_written_when_512_bits_hold_its_number() -> None:
     assert "512 bits do not hold" in refusal(a_block(ConstOp.of(-1, 65), func.ReturnOp()))
 
 
+def test_a_value_with_a_name_is_written_as_any_other_and_keeps_it() -> None:
+    plain, named = (a_block(ConstOp.of(5, 4), func.ReturnOp()) for _ in range(2))
+    first = named.blocks[0].first_op
+    assert first is not None
+    first.results[0].name_hint = "five"
+    written = flat.write(named)
+    assert written.numbers == flat.write(plain).numbers
+    rebuild.put(named, written, unchanged(written.numbers))
+    assert first.results[0].name_hint == "five" and named.blocks[0].first_op is first
+
+
 def test_what_the_twin_cannot_hold_is_not_written(monkeypatch: pytest.MonkeyPatch) -> None:
     inner = func.FuncOp("g", ((), ()), a_block(func.ReturnOp()))
     assert "a region of its own" in refusal(a_block(inner, func.ReturnOp()))
-
-    named = ConstOp.of(5, 4)
-    named.result.name_hint = "five"
-    assert "a name of its own" in refusal(a_block(named, func.ReturnOp()))
 
     outside = "something outside the region"
     assert outside in refusal(a_block(func.ReturnOp(ConstOp.of(5, 4).result)))

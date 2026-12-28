@@ -98,9 +98,9 @@ def test_settle_by_what_the_twin_says_is_settle_by_the_folds_themselves(
     # last `simplify` left it, and whether a fold has changed it since.
     plain, said, changed = False, 0, False
 
-    def looked(region: Region, groups: tuple[str, ...]) -> int:
+    def looked(region: Region, groups: tuple[str, ...], variables: int = 0) -> int:
         nonlocal said, changed
-        said, changed = look(region, groups), False
+        said, changed = look(region, groups, variables), False
         return said & simplify_module.RESTED if plain else said
 
     def held_to_the_solver(region: Region) -> None:
@@ -133,12 +133,10 @@ def test_settle_by_what_the_twin_says_is_settle_by_the_folds_themselves(
 
         return run
 
-    def both(
-        region: Region, context: FunctionContext, groups: tuple[str, ...], seen: int | None = None
-    ) -> bool:
+    def both(region: Region, context: FunctionContext, *asked: Any) -> bool:
         nonlocal plain
         # A function somebody lifted is held by no twin, so nothing was seen of it yet.
-        assert seen is None
+        assert asked[2:] in ((), (None,))
         function = region.parent
         assert function is not None
         module = cast("ModuleOp", function.parent_op())
@@ -147,13 +145,13 @@ def test_settle_by_what_the_twin_says_is_settle_by_the_folds_themselves(
         except flat.NotWritten:
             # The Python does all of it then, the plain way.
             met["settled by the Python alone"] += 1
-            return settle(region, context, groups)
+            return settle(region, context, *asked)
         plain = True
         try:
-            wanted = settle(body_of(copy), context, groups)
+            wanted = settle(body_of(copy), context, *asked)
         finally:
             plain = False
-        answered = settle(region, context, groups)
+        answered = settle(region, context, *asked)
         assert answered == wanted and shape_of(module) == shape_of(copy), hex(context.entry)
         met["settled both ways"] += 1
         return answered
@@ -284,7 +282,7 @@ def test_the_step_that_looks_says_whether_the_function_came_to_rest() -> None:
 
     The rules have not seen it as it now is, so `settle` does not say it rested either.
     """
-    assert not simplify_module._rounds(body_of(an_argument_nobody_reads()), GROUPS)
+    assert not simplify_module.simplify(body_of(an_argument_nobody_reads()), GROUPS)
     seen = known_bits.simplify_and_look(body_of(an_argument_nobody_reads()), GROUPS)
     assert seen == sum(BITS.values())
     analysis = SimpleNamespace(program=None, language=SimpleNamespace(bigendian=False))
@@ -424,12 +422,12 @@ def test_once_a_fold_changed_the_function_every_fold_after_it_is_asked(
     assert called == [*names[names.index(first) :], first]
 
 
-def test_where_the_python_simplifies_every_fold_is_asked(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Nothing is ruled out then: only the twin says what is left for the folds."""
+def test_where_nothing_is_ruled_out_every_fold_is_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """All that is said of the function then is that it came to rest."""
     called: list[str] = []
     for name in BITS:
         monkeypatch.setattr(known_bits, name, lambda *_, name=name: bool(called.append(name)))
-    monkeypatch.setattr(simplify_module, "_by_twin", lambda *_: None)
+    monkeypatch.setattr(known_bits, "simplify_and_look", lambda *_: simplify_module.RESTED)
     analysis = SimpleNamespace(program=None, language=SimpleNamespace(bigendian=False))
     context = FunctionContext(cast("Any", analysis), 0)
     assert known_bits.settle(body_of(nothing_to_fold()), context, GROUPS)

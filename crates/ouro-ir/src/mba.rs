@@ -1,5 +1,4 @@
-//! The rule of the group `mba`: `passes/pcode/mba.py`, a function here for each
-//! function there, under the same name.
+//! The rule of the group `mba`.
 //!
 //! An obfuscator hides `x + y` as `(x ^ y) + 2 * (x & y)`: arithmetic over
 //! bitwise operations, true for every input and hard to read. The one rule of
@@ -10,17 +9,10 @@
 //! a short expression with the same coefficients is built, and it stands in
 //! for the original when it is shorter.
 //!
-//! The Python's whole numbers have no widest, and nothing here may come to
-//! another answer than they do:
-//!
-//! - What an expression comes to is only ever kept under a mask as wide as
-//!   the expression, and sums, differences and products that wrap at 512
-//!   bits say the same under any such mask.
-//! - The multipliers of the answer are found with numbers that have a sign.
-//!   Those are `BigInt`s here, which have no widest either.
-//! - The Python follows an expression by calling itself, and fails when the
-//!   expression is nested too deep for it. This stops well before that
-//!   ([`DEEPEST`]), so the twin never answers where the Python fails.
+//! What an expression comes to is only ever kept under a mask as wide as the
+//! expression, and sums, differences and products that wrap at 512 bits say
+//! the same under any such mask. The multipliers of the answer are found with
+//! numbers that have a sign, which are `BigInt`s and have no widest.
 
 use std::sync::LazyLock;
 
@@ -31,39 +23,46 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::function::{Function, OpId, ValueId};
-use crate::kinds::{Kind, Pcode};
 use crate::rewrite::Builder;
-use crate::rules::{Answer, Rule, at, rule};
+use crate::rules::{Answer, Rule, at};
 use ouro_core::Opcode::{
     self, IntAdd, IntAnd, IntLeft, IntMult, IntNegative, IntNot, IntOr, IntSub, IntXor,
 };
 use ouro_core::number::{Number, ONE, WIDEST, ZERO, below, low_ones, mask};
 
-/// The most variables the parts are worked out for: the 4 of
-/// `min(variables, 4)`.
+/// The most variables an expression may have, whatever is asked for: the work
+/// doubles with each.
 const MOST: usize = 4;
 
-/// How deep an expression is followed before it is left to the Python, which
-/// itself gives up some 900 calls deep.
+/// How deep an expression is followed. What lies deeper is taken for a
+/// variable, which is true of any value, so that no expression is nested too
+/// deep for the functions here that call themselves.
 const DEEPEST: usize = 500;
 
-/// The rules of a kind of operation: what `rules._GROUPS["mba"]` holds once
-/// `passes/pcode/mba.py` is loaded. The kinds are `BITWISE` and `ARITHMETIC` there.
+/// The rules for a kind of operation, in the order they are asked.
 pub(crate) fn of(kind: Opcode) -> &'static [Rule] {
-    match kind {
-        IntAnd | IntOr | IntXor | IntNot | IntAdd | IntSub | IntMult | IntNegative | IntLeft => {
-            &[rule!(linear_combination)]
-        }
-        _ => &[],
+    if inputs_of(kind).is_some() {
+        &[linear_combination]
+    } else {
+        &[]
     }
 }
 
-/// `BITWISE`.
+/// How many inputs a kind of operation has that expressions are made of.
+const fn inputs_of(kind: Opcode) -> Option<usize> {
+    match kind {
+        IntNot | IntNegative => Some(1),
+        IntAnd | IntOr | IntXor | IntAdd | IntSub | IntMult | IntLeft => Some(2),
+        _ => None,
+    }
+}
+
+/// Whether an operation treats each bit by itself.
 const fn is_bitwise(kind: Opcode) -> bool {
     matches!(kind, IntAnd | IntOr | IntXor | IntNot)
 }
 
-/// What a value is in an expression of one width: what `_Shape.kind` answers.
+/// What a value is in an expression of one width.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum What {
     /// A number.
@@ -80,27 +79,24 @@ enum What {
 type Kinds = FxHashMap<(u32, ValueId), What>;
 
 /// An input of a single operation: a variable by its place among the
-/// variables, or a number. `_Input`.
+/// variables, or a number.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Input {
     Variable(usize),
     Number(Number),
 }
 
-/// What `_alone` is asked: an operation, its width in bytes, and its inputs.
+/// What [`alone`] is asked: an operation, its width in bytes, and its inputs.
 type Single = (Opcode, u32, SmallVec<[Input; 2]>);
 
 /// What the rule keeps from one computation to the next.
 #[derive(Default)]
 pub(crate) struct Kept {
-    /// `b.kept[("mba", size)]`, for every size. It is of the function as it
-    /// stands.
+    /// What each value was found to be, in the function as it stands.
     kinds: Kinds,
-    /// The answers of `_alone`, which the Python keeps as well. They are of
-    /// no function, so nothing forgets them.
-    // ponytail: kept for one run of `simplify`. The Python keeps 1024 of them
-    // for as long as it runs; one table for all runs, if a profile shows the
-    // first asks.
+    /// What [`alone`] answered. It is of no function, so nothing forgets it.
+    // ponytail: kept for one run of `simplify`. One table for all runs, if a
+    // profile shows the first asks.
     alone: FxHashMap<Single, bool>,
 }
 
@@ -111,36 +107,17 @@ impl Kept {
     }
 }
 
-/// One level further into an expression, unless that is deeper than
-/// expressions are followed here.
-fn deeper(nesting: usize) -> Result<usize, Stop> {
-    if nesting < DEEPEST {
-        Ok(nesting + 1)
-    } else {
-        Err(Stop::NotRepeated(
-            "an expression nested deeper than it is followed",
-        ))
-    }
-}
-
-/// The computation or the constant that made a value. The Python fails for a
-/// value that anything else made, and for one nothing made.
-fn made_by(function: &Function, value: ValueId) -> Result<OpId, Stop> {
+/// The computation that made a value of an expression.
+fn made_by(function: &Function, value: ValueId) -> Result<(OpId, Opcode), Stop> {
     function
         .maker(value)
-        .filter(|maker| {
-            matches!(
-                function[*maker].kind,
-                Kind::Compute(_) | Kind::Pcode(Pcode::Const { .. })
-            )
-        })
+        .and_then(|maker| Some((maker, function[maker].kind.opcode()?)))
         .ok_or(Stop::NotRepeated(
             "part of an expression that no computation made",
         ))
 }
 
-/// Reads an expression as a linear combination of bitwise expressions:
-/// `_Shape`.
+/// An expression read as a linear combination of bitwise expressions.
 struct Shape<'a> {
     function: &'a Function,
     kinds: &'a mut Kinds,
@@ -149,7 +126,7 @@ struct Shape<'a> {
     mask: Number,
     /// More variables than this and the expression is given up, so the count
     /// stops there.
-    most: i64,
+    most: usize,
     /// The variables, in the order they are met.
     leaves: SmallVec<[ValueId; MOST + 1]>,
     /// How many operations the expression is made of.
@@ -157,14 +134,14 @@ struct Shape<'a> {
 }
 
 impl<'a> Shape<'a> {
-    /// `_Shape(root, kinds, most)`: read the expression that `root` is, which
-    /// is `size` bytes wide. `mask` is all ones of that width.
+    /// Read the expression that `root` is, which is `size` bytes wide. `mask` is
+    /// all ones of that width.
     fn read(
         function: &'a Function,
         kinds: &'a mut Kinds,
         root: ValueId,
         (size, mask): (u32, Number),
-        most: i64,
+        most: usize,
     ) -> Result<Self, Stop> {
         let mut shape = Self {
             function,
@@ -181,39 +158,34 @@ impl<'a> Shape<'a> {
         Ok(shape)
     }
 
-    /// `_Shape.kind`: what a value is in this expression.
+    /// What a value is in this expression, `nesting` operations into it.
     fn kind(&mut self, value: ValueId, nesting: usize) -> Result<What, Stop> {
         if let Some(found) = self.kinds.get(&(self.size, value)) {
             return Ok(*found);
         }
         let function = self.function;
         let mut found = What::Leaf;
-        if let Some(maker) = function.maker(value) {
-            let made = &function[maker];
-            match made.kind {
-                Kind::Pcode(Pcode::Const { .. }) => found = What::Const,
-                Kind::Compute(opcode) if function.size_of(value)? == self.size => {
-                    let mut kinds: SmallVec<[What; 2]> = SmallVec::new();
-                    for input in &made.operands {
-                        kinds.push(self.kind(*input, deeper(nesting)?)?);
-                    }
-                    found = self.of_computation(opcode, &made.operands, &kinds)?;
-                }
-                _ => {}
-            }
+        if function.constant(value).is_some() {
+            found = What::Const;
+        } else if let Ok((maker, opcode)) = made_by(function, value)
+            && inputs_of(opcode) == Some(function[maker].operands.len())
+            && function.size_of(value)? == self.size
+            && nesting < DEEPEST
+        {
+            let inputs = &function[maker].operands;
+            let kinds: Result<SmallVec<[What; 2]>, Stop> = inputs
+                .iter()
+                .map(|input| self.kind(*input, nesting + 1))
+                .collect();
+            found = self.of_computation(opcode, inputs, &kinds?);
         }
         self.kinds.insert((self.size, value), found);
         Ok(found)
     }
 
     /// What a computation as wide as the expression is, from what its inputs
-    /// are: the middle of `_Shape.kind`.
-    fn of_computation(
-        &self,
-        kind: Opcode,
-        inputs: &[ValueId],
-        kinds: &[What],
-    ) -> Result<What, Stop> {
+    /// are.
+    fn of_computation(&self, kind: Opcode, inputs: &[ValueId], kinds: &[What]) -> What {
         if is_bitwise(kind) {
             let plain = kinds.iter().zip(inputs).all(|(what, input)| match what {
                 What::Leaf | What::Bits => true,
@@ -224,66 +196,58 @@ impl<'a> Shape<'a> {
                     .is_some_and(|number| number.is_zero() || number == self.mask),
                 What::Linear => false,
             });
-            return Ok(if plain {
+            return if plain {
                 What::Bits
             } else if kind == IntNot {
                 // Not e is minus e minus one.
                 What::Linear
             } else {
                 What::Leaf
-            });
+            };
         }
         let linear = match kind {
-            IntAdd | IntSub | IntNegative => true,
             IntMult => kinds.contains(&What::Const),
-            IntLeft => {
-                let by = kinds
-                    .get(1)
-                    .ok_or(Stop::NotRepeated("a shift that has one input"))?;
-                *by == What::Const
-            }
-            _ => false,
+            IntLeft => kinds[1] == What::Const,
+            _ => true,
         };
-        Ok(if linear { What::Linear } else { What::Leaf })
+        if linear { What::Linear } else { What::Leaf }
     }
 
-    /// `_Shape.collect`: count the operations of the expression and list its
-    /// variables.
+    /// Count the operations of the expression and list its variables, from
+    /// `value` down, which is `nesting` operations into it.
     fn collect(
         &mut self,
         value: ValueId,
         seen: &mut FxHashSet<ValueId>,
         nesting: usize,
     ) -> Result<(), Stop> {
-        if seen.contains(&value) || self.leaves.len() as i64 > self.most {
+        if self.leaves.len() > self.most || !seen.insert(value) {
             return Ok(());
         }
-        seen.insert(value);
-        let kind = self
-            .kinds
-            .get(&(self.size, value))
-            .copied()
-            .ok_or(Stop::NotRepeated("a value the expression was not read to"))?;
-        match kind {
-            What::Leaf => self.leaves.push(value),
+        let kind = self.kinds.get(&(self.size, value));
+        match kind.ok_or(Stop::NotRepeated("a value the expression was not read to"))? {
             What::Const => {}
-            What::Bits | What::Linear => {
+            // What a value is may be known from another expression, where it
+            // was nested less deep.
+            What::Bits | What::Linear if nesting < DEEPEST => {
                 self.cost += 1;
                 let function = self.function;
-                for input in &function[made_by(function, value)?].operands {
-                    self.collect(*input, seen, deeper(nesting)?)?;
+                let (maker, _) = made_by(function, value)?;
+                for input in &function[maker].operands {
+                    self.collect(*input, seen, nesting + 1)?;
                 }
             }
+            What::Leaf | What::Bits | What::Linear => self.leaves.push(value),
         }
         Ok(())
     }
 
-    /// `_Shape.at`: what `value` comes to where the variables are as `given`.
+    /// What `value` comes to where the variables are as `given`. It is followed
+    /// as [`Self::collect`] followed it, and so no deeper.
     fn value_at(
         &self,
         value: ValueId,
         given: &mut FxHashMap<ValueId, Number>,
-        nesting: usize,
     ) -> Result<Number, Stop> {
         if let Some(found) = given.get(&value) {
             return Ok(*found);
@@ -291,15 +255,13 @@ impl<'a> Shape<'a> {
         if let Some(number) = self.function.constant(value) {
             return Ok(number);
         }
-        let made = &self.function[made_by(self.function, value)?];
-        let first = self.value_at(at(&made.operands, 0)?, given, deeper(nesting)?)?;
-        let second = match made.operands.get(1) {
-            Some(second) => self.value_at(*second, given, deeper(nesting)?)?,
+        let (maker, opcode) = made_by(self.function, value)?;
+        let operands = &self.function[maker].operands;
+        let first = self.value_at(at(operands, 0)?, given)?;
+        let second = match operands.get(1) {
+            Some(second) => self.value_at(*second, given)?,
             None => ZERO,
         };
-        let opcode = made.kind.opcode().ok_or(Stop::NotRepeated(
-            "part of an expression that no computation made",
-        ))?;
         let found = operate(opcode, first, second)? & self.mask;
         given.insert(value, found);
         Ok(found)
@@ -317,7 +279,7 @@ impl<'a> Shape<'a> {
                 .collect()
         };
         (0..1_usize << self.leaves.len())
-            .map(|point| self.value_at(root, &mut given(point), 0))
+            .map(|point| self.value_at(root, &mut given(point)))
             .collect()
     }
 
@@ -336,10 +298,8 @@ impl<'a> Shape<'a> {
     }
 }
 
-/// `_OPERATIONS`: what an operation makes of two numbers.
-///
-/// The Python's answer may be longer than a number here, or below zero.
-/// Under a mask as wide as an expression it is this one.
+/// What an operation makes of two numbers, to be taken under a mask as wide as
+/// the expression.
 fn operate(kind: Opcode, first: Number, second: Number) -> Result<Number, Stop> {
     Ok(match kind {
         IntAnd => first & second,
@@ -350,8 +310,7 @@ fn operate(kind: Opcode, first: Number, second: Number) -> Result<Number, Stop> 
         IntSub => first.wrapping_sub(second),
         IntMult => first.wrapping_mul(second),
         IntNegative => first.wrapping_neg(),
-        // `a << b if b < 1024 else 0`. A shift by 512 or more leaves nothing
-        // in 512 bits either way.
+        // A shift by 512 or more leaves nothing.
         IntLeft => below(second, WIDEST).map_or(ZERO, |shift| first << shift as usize),
         _ => {
             return Err(Stop::NotRepeated(
@@ -361,8 +320,8 @@ fn operate(kind: Opcode, first: Number, second: Number) -> Result<Number, Stop> 
     })
 }
 
-/// `coefficients`: from an expression's values on all-zeros and all-ones
-/// inputs, its coefficients.
+/// From an expression's values on all-zeros and all-ones inputs, its
+/// coefficients.
 ///
 /// `table[p]` is the value where the variables whose bits are set in `p` are
 /// all ones. Entry `s` of the answer is the coefficient of the product of the
@@ -387,7 +346,7 @@ fn coefficients(table: &[Number], mask: Number) -> Vec<Number> {
 }
 
 /// A way of combining some variables, and its coefficients over their
-/// products: `_Part`.
+/// products.
 #[derive(Debug)]
 struct Part {
     /// How the variables are joined: `IntAnd`, `IntOr` or `IntXor`.
@@ -410,12 +369,12 @@ const JOINS: [(Opcode, Join); 3] = [
     (IntXor, |joined, value| joined ^ value),
 ];
 
-/// `_parts`: what the answer may be built from: variables, and bitwise joins
-/// of two or more.
+/// What the answer may be built from: variables, and bitwise joins of two or
+/// more.
 fn parts(count: usize) -> Vec<Part> {
     let mask = low_ones(64);
-    // The variables chosen, as `combinations` lists them: the fewest first,
-    // and those of one size in the order of their places.
+    // The variables chosen: the fewest first, and those of one size in the
+    // order of their places.
     let mut choices: Vec<Vec<usize>> = (1..1_usize << count)
         .map(|subset| {
             (0..count)
@@ -459,7 +418,7 @@ fn parts(count: usize) -> Vec<Part> {
     found
 }
 
-/// `_PARTS`: the parts for one variable, for two, three and four.
+/// The parts for one variable, for two, three and four.
 static PARTS: LazyLock<[Vec<Part>; MOST]> =
     LazyLock::new(|| std::array::from_fn(|fewer| parts(fewer + 1)));
 
@@ -468,7 +427,7 @@ fn big(number: Number) -> BigInt {
     BigInt::from_bytes_le(Sign::Plus, &number.to_le_bytes::<{ Number::BYTES }>())
 }
 
-/// `_signed`: a number under a mask, read as one with a sign.
+/// A number under a mask, read as one with a sign.
 fn signed(value: BigInt, mask: &BigInt) -> BigInt {
     if value > (mask >> 1_u32) {
         value - mask - 1_u32
@@ -484,8 +443,7 @@ fn number_of(size: &BigUint) -> Result<Number, Stop> {
         .ok_or(Stop::NotRepeated("a multiplier that 512 bits do not hold"))
 }
 
-/// A part of the answer and how many times it is taken: an entry of what
-/// `shortest` gives.
+/// A part of the answer and how many times it is taken.
 struct Term {
     /// Whether the part is taken away.
     negative: bool,
@@ -494,8 +452,8 @@ struct Term {
     part: &'static Part,
 }
 
-/// `shortest`: parts and multipliers that add up to the coefficients in
-/// `vector`.
+/// Parts and multipliers that add up to the coefficients in `vector`, but for
+/// the constant.
 fn shortest(vector: &[Number], count: usize, mask: Number) -> Result<Vec<Term>, Stop> {
     let parts = count
         .checked_sub(1)
@@ -545,7 +503,7 @@ fn shortest(vector: &[Number], count: usize, mask: Number) -> Result<Vec<Term>, 
     Ok(terms)
 }
 
-/// What `_form` gives: the shortest sum that has an expression's values.
+/// The shortest sum that has an expression's values.
 struct Form {
     /// Its terms, the added ones first.
     terms: Vec<Term>,
@@ -557,7 +515,7 @@ struct Form {
     cost: usize,
 }
 
-/// `_form`.
+/// The shortest sum of `count` variables that has the values in `table`.
 fn form(table: &[Number], count: usize, mask: Number) -> Result<Form, Stop> {
     let vector = coefficients(table, mask);
     let mut terms = shortest(&vector, count, mask)?;
@@ -579,8 +537,8 @@ fn form(table: &[Number], count: usize, mask: Number) -> Result<Form, Stop> {
     })
 }
 
-/// `_cost`: how many operations the sum of `terms` and the constant takes,
-/// constants aside.
+/// How many operations the sum of `terms` and the constant takes, constants
+/// aside.
 fn cost_of(terms: &[Term], constant: Number) -> usize {
     let Some(first) = terms.first() else {
         return 0;
@@ -597,8 +555,7 @@ fn cost_of(terms: &[Term], constant: Number) -> usize {
     joins + terms.len() - 1 + usize::from(first.negative) + usize::from(!constant.is_zero())
 }
 
-/// `_alone`: whether one operation over variables and numbers can be written
-/// with none.
+/// Whether one operation over variables and numbers can be written with none.
 ///
 /// Nearly every expression the rule is asked about is a single operation,
 /// `x + 8` or `x & y`, and next to none of those is a variable or a number in
@@ -635,7 +592,7 @@ fn alone(kept: &mut FxHashMap<Single, bool>, single: Single, mask: Number) -> Re
 }
 
 fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
-    let most = b.variables.min(MOST as i64);
+    let most = b.variables.min(MOST);
     let root = b.function.result(op);
     // Nothing is worked out of an expression wider than a number.
     let Some(mask) = mask(b.size) else {
@@ -644,7 +601,7 @@ fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
     let kept = &mut b.kept.shapes;
     let shape = Shape::read(b.function, &mut kept.kinds, root, (b.size, mask), most)?;
     let count = shape.leaves.len();
-    if count == 0 || count as i64 > most {
+    if count == 0 || count > most {
         return Ok(None);
     }
     if shape.cost == 1 {
@@ -675,7 +632,6 @@ fn write_out(b: &mut Builder<'_>, leaves: &[ValueId], form: &Form) -> ValueId {
     for term in &form.terms {
         let mut joined = join(b, leaves, term.part);
         if term.times != ONE {
-            // The multiplier is made before the product, as the Python makes it.
             let times = b.constant(term.times);
             joined = b.op(IntMult, &[joined, times]);
         }
@@ -696,7 +652,7 @@ fn write_out(b: &mut Builder<'_>, leaves: &[ValueId], form: &Form) -> ValueId {
     }
 }
 
-/// `_join`: the variables of a part, joined its way.
+/// The variables of a part, joined its way.
 fn join(b: &mut Builder<'_>, leaves: &[ValueId], part: &Part) -> ValueId {
     let mut joined = leaves[part.chosen[0]];
     for place in &part.chosen[1..] {
@@ -705,8 +661,9 @@ fn join(b: &mut Builder<'_>, leaves: &[ValueId], part: &Part) -> ValueId {
     joined
 }
 
-/// `_fewer`: the answer, which was found beforehand to take fewer operations
-/// than the `cost` of what it replaces. The Python fails when it does not.
+/// The answer, which was found beforehand to take fewer operations than the
+/// `cost` of what it replaces. One that does not would be replaced again for
+/// ever.
 fn fewer(b: &Builder<'_>, cost: usize, answer: ValueId) -> Answer {
     let operations = b
         .made
@@ -732,7 +689,7 @@ mod tests {
 
     /// Run the rule alone over a function, for expressions of up to so many
     /// variables.
-    fn settle(function: &mut Function, variables: i64) -> Result<bool, Stop> {
+    fn settle(function: &mut Function, variables: usize) -> Result<bool, Stop> {
         let mut apply = Apply::new(&[Group::Mba { variables }]);
         run_rules(function, &mut apply)
     }
@@ -754,8 +711,7 @@ mod tests {
             IntNegative,
             IntLeft,
         ] {
-            let names: Vec<_> = of(kind).iter().map(|rule| rule.name).collect();
-            assert_eq!(names, ["linear_combination"]);
+            assert_eq!(of(kind).len(), 1);
         }
         for kind in [IntEqual, IntRight, Copy] {
             assert!(of(kind).is_empty());
@@ -763,7 +719,7 @@ mod tests {
     }
 
     #[test]
-    fn the_parts_are_the_variables_and_their_joins_in_the_order_of_the_python() {
+    fn the_parts_are_the_variables_and_their_joins_the_fewest_first() {
         let counts: Vec<usize> = PARTS.iter().map(Vec::len).collect();
         assert_eq!(counts, [1, 5, 15, 37]);
         let two: Vec<_> = PARTS[1]
@@ -811,6 +767,15 @@ mod tests {
             coefficients(&table, number(0xff)),
             [number(0), number(1), number(1), number(0)]
         );
+        // x ^ y is x + y - 2 * (x & y).
+        let table = [number(0), number(0xff), number(0xff), number(0)];
+        assert_eq!(
+            coefficients(&table, number(0xff)),
+            [number(0), number(1), number(1), number(0xfe)]
+        );
+        // The bits of x turned over are -x - 1.
+        let table = [number(0xff), number(0)];
+        assert_eq!(coefficients(&table, number(0xff)), [number(0xff); 2]);
         // x | y is x + y - (x & y), and 7 more is a constant of 7.
         let table = [number(7), number(6), number(6), number(6)];
         assert_eq!(
@@ -880,7 +845,7 @@ mod tests {
     }
 
     #[test]
-    fn an_operation_is_what_the_python_makes_of_it_under_a_mask() {
+    fn an_operation_goes_round_at_the_width_of_a_number() {
         let (three, five) = (number(3), number(5));
         assert_eq!(operate(IntSub, three, five), Ok(Number::MAX - ONE));
         assert_eq!(operate(IntNegative, ONE, five), Ok(Number::MAX));
@@ -891,7 +856,7 @@ mod tests {
         );
         assert_eq!(operate(IntLeft, three, number(4)), Ok(number(48)));
         assert_eq!(operate(IntLeft, three, number(511)), Ok(ONE << 511));
-        // Shifted out of every bit there is, and by more than the Python shifts by.
+        // Shifted out of every bit there is.
         assert_eq!(operate(IntLeft, three, number(512)), Ok(ZERO));
         assert_eq!(operate(IntLeft, three, number(1024)), Ok(ZERO));
         assert_eq!(operate(IntLeft, three, ONE << 64), Ok(ZERO));
@@ -925,18 +890,18 @@ mod tests {
     }
 
     #[test]
-    fn multipliers_and_the_constant_are_made_in_the_order_of_the_python() {
+    fn multipliers_and_the_constant_are_made_before_what_reads_them() {
         // ((x + y) + y + 2) + 3 is x + 2 * y + 5, one operation shorter.
         let mut build = Build::new(&[32]);
         let entry = build.block(&[0, 0]);
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
-        let sum = build.op(entry, IntAdd, &[x, y], 0);
-        let more = build.op(entry, IntAdd, &[sum, y], 0);
-        let two = build.constant(entry, 2, 0);
-        let above = build.op(entry, IntAdd, &[more, two], 0);
-        let three = build.constant(entry, 3, 0);
-        let last = build.op(entry, IntAdd, &[above, three], 0);
-        build.other(entry, &[last], &[]);
+        let mut sum = build.op(entry, IntAdd, &[x, y], 0);
+        sum = build.op(entry, IntAdd, &[sum, y], 0);
+        for more in [2, 3] {
+            let more = build.constant(entry, more, 0);
+            sum = build.op(entry, IntAdd, &[sum, more], 0);
+        }
+        build.other(entry, &[sum], &[]);
         let mut function = build.done();
 
         assert_eq!(settle(&mut function, 3), Ok(true));
@@ -994,6 +959,62 @@ mod tests {
         );
     }
 
+    /// Single operations of a variable, with itself, with another and with some
+    /// numbers.
+    fn singles() -> (Function, Vec<ValueId>) {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0, 0]);
+        let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
+        let mut seconds = vec![x, y];
+        seconds.extend([0, 1, 8, 0xffff_ffff].map(|number| build.constant(entry, number, 0)));
+        let mut singles = vec![
+            build.op(entry, IntNot, &[x], 0),
+            build.op(entry, IntNegative, &[x], 0),
+        ];
+        for opcode in [IntAdd, IntSub, IntMult, IntAnd, IntOr, IntXor, IntLeft] {
+            singles.extend(
+                seconds
+                    .iter()
+                    .map(|second| build.op(entry, opcode, &[x, *second], 0)),
+            );
+        }
+        build.other(entry, &singles, &[]);
+        (build.done(), singles)
+    }
+
+    /// Whether a single operation is worth another form, told from its kind and
+    /// its inputs and told from its table. None of what is a variable itself: a
+    /// product of two variables, or a shift by one.
+    fn told_both_ways(function: &Function, single: ValueId) -> Option<[bool; 2]> {
+        let (mut kinds, mask) = (Kinds::default(), low_ones(32));
+        let shape = Shape::read(function, &mut kinds, single, (4, mask), 3).unwrap();
+        if shape.cost == 0 {
+            return None;
+        }
+        let table = shape.table(single).unwrap();
+        let by_table = form(&table, shape.leaves.len(), mask).unwrap().cost < shape.cost;
+        let (op, opcode) = made_by(function, single).unwrap();
+        let asked = (opcode, 4, shape.inputs_of(op).unwrap());
+        let by_kind = alone(&mut FxHashMap::default(), asked, mask).unwrap();
+        Some([by_kind, by_table])
+    }
+
+    /// A single operation is told from its kind and its inputs, and an
+    /// expression from its table. Both say the same of one operation.
+    #[test]
+    fn a_single_operation_is_told_as_an_expression_is() {
+        let (function, singles) = singles();
+        let mut nothing_at_all = 0;
+        for single in singles {
+            if let Some([by_kind, by_table]) = told_both_ways(&function, single) {
+                assert_eq!(by_kind, by_table, "{:?}", made_by(&function, single));
+                nothing_at_all += usize::from(by_kind);
+            }
+        }
+        // `x & x`, `x | 0` and more like them are `x`, and `x ^ x` is nothing.
+        assert!(nothing_at_all > 8, "{nothing_at_all}");
+    }
+
     #[test]
     fn an_expression_of_more_variables_than_asked_for_is_left_alone() {
         let hidden_sum = || {
@@ -1008,7 +1029,7 @@ mod tests {
             build.other(entry, &[sum], &[]);
             build.done()
         };
-        for variables in [-7, -1, 0, 1] {
+        for variables in [0, 1] {
             assert_eq!(
                 settle(&mut hidden_sum(), variables),
                 Ok(false),
@@ -1070,13 +1091,14 @@ mod tests {
     }
 
     #[test]
-    fn a_shift_that_has_one_input_is_left_to_the_python() {
+    fn a_computation_without_its_inputs_is_a_variable() {
         let mut build = Build::new(&[32]);
         let entry = build.block(&[0]);
         let x = build.argument(entry, 0);
         let shifted = build.op(entry, IntLeft, &[x], 0);
-        build.other(entry, &[shifted], &[]);
-        assert!(settle(&mut build.done(), 3).is_err());
+        let added = build.op(entry, IntAdd, &[x, x, x], 0);
+        build.other(entry, &[shifted, added], &[]);
+        assert_eq!(settle(&mut build.done(), 3), Ok(false));
     }
 
     /// So many values added up, each to the sum of those before it.
@@ -1093,13 +1115,47 @@ mod tests {
     }
 
     #[test]
-    fn an_expression_nested_too_deep_is_left_to_the_python() {
-        // A sum of values that are all different is as short as it gets, and
-        // of more than three it is given up, but not before it was followed
-        // to its first value.
-        assert_eq!(settle(&mut chain(3), 3), Ok(false));
-        assert_eq!(settle(&mut chain(DEEPEST + 1), 3), Ok(false));
-        assert!(settle(&mut chain(DEEPEST + 2), 3).is_err());
+    fn a_long_sum_of_different_values_is_given_up() {
+        for values in [3, DEEPEST + 1, DEEPEST + 2, 20 * DEEPEST] {
+            assert_eq!(settle(&mut chain(values), 3), Ok(false), "{values}");
+        }
+    }
+
+    /// One added to x a few times more often than an expression is followed: x
+    /// and every sum.
+    fn ones_added() -> (Function, Vec<ValueId>) {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0]);
+        let one = build.constant(entry, 1, 0);
+        let mut sums = vec![build.argument(entry, 0)];
+        for place in 0..DEEPEST + 5 {
+            sums.push(build.op(entry, IntAdd, &[sums[place], one], 0));
+        }
+        build.other(entry, &[], &[]);
+        (build.done(), sums)
+    }
+
+    #[test]
+    fn what_is_nested_too_deep_is_taken_for_a_variable() {
+        let (function, sums) = ones_added();
+        let mut kinds = Kinds::default();
+        // Read from the last, and then again when what each sum is was found
+        // from the first on, as the rules ask it.
+        for _ in 0..2 {
+            let width = (4, low_ones(32));
+            let last = sums[DEEPEST + 5];
+            let shape = Shape::read(&function, &mut kinds, last, width, 3).unwrap();
+            assert_eq!(
+                (shape.leaves.as_slice(), shape.cost),
+                (&sums[5..6], DEEPEST)
+            );
+            let table = [DEEPEST, DEEPEST - 1].map(|found| number(found as u64));
+            assert_eq!(shape.table(last).unwrap(), table);
+            kinds.clear();
+            for sum in &sums {
+                Shape::read(&function, &mut kinds, *sum, width, 3).unwrap();
+            }
+        }
     }
 
     #[test]

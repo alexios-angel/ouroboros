@@ -1,4 +1,4 @@
-//! The operations still to be looked at: `xdsl/utils/worklist.py`.
+//! The operations still to be looked at.
 //!
 //! The last put on is the first taken off, and an operation is on the list
 //! once at most.

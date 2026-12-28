@@ -1,12 +1,12 @@
-//! The rules of the group `known_bits`, and how the bits of a value are
-//! worked out: `passes/pcode/known_bits.py` down to its three rules, a function
-//! here for each function there, under the same name.
+//! The rules of the group `known_bits`, and how the bits of a value are worked
+//! out.
 //!
-//! What that module does besides (a load folded, a switch recovered, a
-//! branch on a settled test made a jump) is no rule, and stays the Python's.
+//! A bit of a value is known when it is the same whatever the function is
+//! given: those above a widened byte are zero, and so is the lowest of
+//! `x * (x + 1)`. A value all of whose bits are known is a constant, however
+//! much is computed to hide it.
 //!
-//! Nothing is known here of the bits of a value wider than a [`Number`]. The
-//! Python's whole numbers have no widest, so it knows more of one.
+//! Nothing is known here of the bits of a value wider than a [`Number`].
 
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
@@ -15,7 +15,7 @@ use crate::Stop;
 use crate::function::{Function, OpId, ValueId};
 use crate::kinds::{Kind, Pcode, is_truth};
 use crate::rewrite::Builder;
-use crate::rules::{Answer, Rule, at, inputs_of, rule};
+use crate::rules::{Answer, Rule, at, inputs_of};
 use ouro_core::Opcode::{
     self, Copy, IntAdd, IntAnd, IntEqual, IntLeft, IntMult, IntNot, IntNotEqual, IntOr, IntRight,
     IntSExt, IntSub, IntXor, IntZExt, Piece, SubPiece,
@@ -23,27 +23,26 @@ use ouro_core::Opcode::{
 use ouro_core::evaluate;
 use ouro_core::number::{Number, ONE, WIDEST, ZERO, below, low_ones, mask};
 
-/// How far back through the computations of a value its bits are followed:
-/// `DEPTH`.
+/// How far back through the computations of a value its bits are followed.
 const DEPTH: usize = 8;
 
 /// The bits of a value known to be zero and those known to be one, as two
-/// masks: `Bits`.
+/// masks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Bits {
     zeros: Number,
     ones: Number,
 }
 
-/// Nothing is known: `NOTHING`.
+/// Nothing is known.
 const NOTHING: Bits = Bits {
     zeros: ZERO,
     ones: ZERO,
 };
 
 /// What is known of one value when it is followed back through no
-/// computation, through one, through two and so on: `Depths`. Entry `d` is
-/// the answer at depth `d`.
+/// computation, through one, through two and so on. Entry `d` is the answer at
+/// depth `d`.
 type Row = SmallVec<[Bits; DEPTH + 1]>;
 
 /// A row that says the same at every depth.
@@ -51,7 +50,7 @@ fn flat(bits: Bits) -> Row {
     smallvec![bits; DEPTH + 1]
 }
 
-/// What was found of the function as it stands: `Builder.kept["known_bits"]`.
+/// What was found of the function as it stands.
 #[derive(Default)]
 pub(crate) struct Kept {
     rows: FxHashMap<ValueId, Row>,
@@ -64,20 +63,16 @@ impl Kept {
     }
 }
 
-const EVERY: Rule = rule!(every_bit_is_known);
-
-/// The rules of a kind of operation, in the order they are asked: what
-/// `rules._GROUPS["known_bits"]` holds once `passes/pcode/known_bits.py` is loaded.
+/// The rules for a kind of operation, in the order they are asked.
 pub(crate) fn of(opcode: Opcode) -> &'static [Rule] {
     match opcode {
-        IntAnd => &[EVERY, rule!(mask_that_clears_nothing)],
-        IntEqual | IntNotEqual => &[EVERY, rule!(equal_to_what_it_cannot_be)],
-        _ => &[EVERY],
+        IntAnd => &[every_bit_is_known, mask_that_clears_nothing],
+        IntEqual | IntNotEqual => &[every_bit_is_known, equal_to_what_it_cannot_be],
+        _ => &[every_bit_is_known],
     }
 }
 
-/// `FOLLOWED`: the computations whose bits are followed back through their
-/// inputs.
+/// The computations whose bits are followed back through their inputs.
 const fn is_followed(opcode: Opcode) -> bool {
     matches!(
         opcode,
@@ -97,29 +92,24 @@ const fn is_followed(opcode: Opcode) -> bool {
     )
 }
 
-/// `8 * size_of(value)`: how many bits wide a value is, in whole bytes. None
-/// for a value wider than a number, of which nothing is worked out here.
+/// How many bits wide a value is, in whole bytes. None for a value wider than
+/// a number.
 fn width_of(function: &Function, value: ValueId) -> Result<Option<u32>, Stop> {
     let bits = function.size_of(value)?.checked_mul(8);
     Ok(bits.filter(|bits| *bits <= WIDEST))
 }
 
-/// `_trailing`: how many bits, counted from the lowest, are set without a gap.
+/// How many bits, counted from the lowest, are set without a gap.
 fn trailing(known: Number) -> u32 {
     known.trailing_ones() as u32
 }
 
-/// `_apart_by_odd`: whether one of two values is the other with an odd
-/// number added to it or taken from it.
+/// Whether one of two values is the other with an odd number added to it or
+/// taken from it.
 fn apart_by_odd(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
     for (one, other) in [(a, b), (b, a)] {
-        // `match(one, "IntAdd") or match(one, "IntSub")`: a sum of no
-        // inputs counts as no sum there, and a difference is looked for.
-        let sides = match inputs_of(function, one, IntAdd) {
-            Some(sides) if !sides.is_empty() => Some(sides),
-            _ => inputs_of(function, one, IntSub),
-        };
-        let Some(sides) = sides else {
+        let sum = inputs_of(function, one, IntAdd);
+        let Some(sides) = sum.or_else(|| inputs_of(function, one, IntSub)) else {
             continue;
         };
         if at(&sides, 0)? == other
@@ -133,16 +123,15 @@ fn apart_by_odd(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Sto
     Ok(false)
 }
 
-/// `known_bits(value, kept=...)`: the bits of `value` known to be zero and
-/// those known to be one.
+/// The bits of `value` known to be zero and those known to be one.
 fn known_bits(b: &mut Builder<'_>, value: ValueId) -> Result<Bits, Stop> {
     let kept = &mut b.kept.bits;
     by_depth(b.function, kept, value, DEPTH)?;
     Ok(kept.rows[&value][DEPTH])
 }
 
-/// `_by_depth`: see to it that the row kept for `value` says what
-/// `_followed_back` gives at each depth from none to `depth`.
+/// See to it that the row kept for `value` says what is known of it at each
+/// depth from none to `depth`.
 ///
 /// The answer at one depth comes from the inputs' answers at the depth
 /// before, so a row is made from the inputs' rows, and a value is looked at
@@ -183,8 +172,8 @@ fn by_depth(
     Ok(())
 }
 
-/// `_row`: what is known of a followed computation's result at each depth
-/// from none to `depth`.
+/// What is known of a followed computation's result at each depth from none to
+/// `depth`.
 fn row(
     function: &Function,
     kept: &mut Kept,
@@ -224,8 +213,8 @@ fn row(
 /// What `through` is asked of an operation that works out no value.
 const NO_COMPUTATION: Stop = Stop::NotRepeated("the bits of what no computation makes");
 
-/// `_through`: what a computation makes known of its result, from what is
-/// known of its inputs. `mask` is all ones as wide as the result.
+/// What a computation makes known of its result, from what is known of its
+/// inputs. `mask` is all ones as wide as the result.
 fn through(
     function: &Function,
     maker: OpId,
@@ -319,9 +308,8 @@ fn through(
     })
 }
 
-/// The last case of `_through`: the low bits of a sum, a difference or a
-/// product depend only on the low bits of the inputs. `width` is that of the
-/// first input, in bits.
+/// The low bits of a sum, a difference or a product, which depend only on the
+/// low bits of the inputs. `width` is that of the first input, in bits.
 fn low_bits(
     function: &Function,
     maker: OpId,
@@ -394,10 +382,7 @@ mod tests {
     use crate::function::testing::{Build, text};
     use crate::rewrite::{Apply, run_rules};
     use ouro_core::Opcode::{IntLess, IntSLess};
-
-    fn names(opcode: Opcode) -> Vec<&'static str> {
-        of(opcode).iter().map(|rule| rule.name).collect()
-    }
+    use proptest::prelude::*;
 
     fn number(value: u64) -> Number {
         Number::from(value)
@@ -424,22 +409,42 @@ mod tests {
 
     #[test]
     fn every_computation_is_asked_whether_all_its_bits_are_known() {
-        assert_eq!(names(IntAdd), ["every_bit_is_known"]);
-        assert_eq!(
-            names(IntAnd),
-            ["every_bit_is_known", "mask_that_clears_nothing"]
-        );
-        for opcode in [IntEqual, IntNotEqual] {
-            assert_eq!(
-                names(opcode),
-                ["every_bit_is_known", "equal_to_what_it_cannot_be"]
-            );
+        let [plain, more] = [1, 2];
+        for opcode in Opcode::ALL {
+            let asked = match opcode {
+                IntAnd | IntEqual | IntNotEqual => more,
+                _ => plain,
+            };
+            assert_eq!(of(*opcode).len(), asked, "{opcode:?}");
         }
-        assert!(
-            Opcode::ALL
-                .iter()
-                .all(|opcode| names(*opcode)[0] == "every_bit_is_known")
-        );
+    }
+
+    /// What a computation makes of two known numbers, and what is known of that
+    /// when it is worked out bit by bit. None where it makes no number.
+    fn settled(opcode: Opcode, inputs: [u64; 2]) -> Option<(Number, Bits)> {
+        // A join is as wide as both of what it joins.
+        let (ty, size) = if opcode == Piece { (1, 8) } else { (0, 4) };
+        let number = evaluate(opcode, &inputs.map(number), &[4, 4], size)?;
+        let mut build = Build::new(&[32, 64]);
+        let entry = build.block(&[]);
+        let inputs = inputs.map(|input| build.constant(entry, input, 0));
+        let made = build.op(entry, opcode, &inputs, ty);
+        build.other(entry, &[made], &[]);
+        Some((number, known(&build.done(), made).unwrap()))
+    }
+
+    #[test]
+    fn the_bits_of_known_numbers_make_the_number() {
+        let inputs = [[0x8765_4321, 3], [12, 7], [1, 31], [0xffff_ffff, 2]];
+        let followed = Opcode::ALL.iter().filter(|opcode| is_followed(**opcode));
+        let mut tried = 0;
+        for (opcode, inputs) in followed.flat_map(|opcode| inputs.map(|inputs| (opcode, inputs))) {
+            if let Some((number, known)) = settled(*opcode, inputs) {
+                assert_eq!(known.ones, number, "{opcode:?} {inputs:?}");
+                tried += 1;
+            }
+        }
+        assert!(tried > 30, "{tried}");
     }
 
     #[test]
@@ -497,6 +502,47 @@ mod tests {
             kept.rows[&masked].as_slice(),
             [NOTHING, bits(0xffff_ff00, 0)]
         );
+    }
+
+    /// A computation: of what kind, and which of the values before it it reads.
+    /// The first is one of the last few, by how far back it is.
+    type Made = (Opcode, usize, usize);
+
+    /// A function that computes `made` of two numbers and some constants, and
+    /// every value of it.
+    fn computed(made: &[Made]) -> (Function, Vec<ValueId>) {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0, 0]);
+        let mut values = vec![build.argument(entry, 0), build.argument(entry, 1)];
+        for settled in [0, 1, 3, 0xf0, 0x8000_0000] {
+            values.push(build.constant(entry, settled, 0));
+        }
+        for (opcode, back, any) in made {
+            let inputs = [values[values.len() - 1 - back], values[any % values.len()]];
+            values.push(build.op(entry, *opcode, &inputs, 0));
+        }
+        build.other(entry, &[], &[]);
+        (build.done(), values)
+    }
+
+    proptest! {
+        /// Chains grow longer here than a value is followed back.
+        #[test]
+        fn what_is_known_of_a_value_is_the_same_whatever_was_asked_before(
+            made in prop::collection::vec(
+                (prop::sample::select(Opcode::ALL), 0..6_usize, any::<usize>()), 1..80),
+            asked in prop::collection::vec((any::<usize>(), 0..=DEPTH), 1..80),
+        ) {
+            let (function, values) = computed(&made);
+            let mut kept = Kept::default();
+            for (any, depth) in asked {
+                let value = values[any % values.len()];
+                by_depth(&function, &mut kept, value, depth).unwrap();
+                let mut alone = Kept::default();
+                by_depth(&function, &mut alone, value, depth).unwrap();
+                prop_assert_eq!(kept.rows[&value][depth], alone.rows[&value][depth]);
+            }
+        }
     }
 
     /// What one computation of two inputs makes known, the first input being

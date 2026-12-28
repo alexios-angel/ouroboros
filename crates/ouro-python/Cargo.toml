@@ -12,7 +12,7 @@ publish.workspace = true
 name = "_ouro"
 crate-type = ["cdylib"]
 # The module is tested from Python (`tests/unit/test_decoder_twin.py`,
-# `test_simplify_twin.py`): a test program of an extension module does not link
+# `test_simplify.py`): a test program of an extension module does not link
 # without the interpreter.
 test = false
 doctest = false

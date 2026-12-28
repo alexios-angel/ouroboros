@@ -78,7 +78,7 @@ from ouroboros.dialects.pcode import (
     constant,
 )
 from ouroboros.passes.context import FunctionContext, body_of
-from ouroboros.passes.pcode import flat, heritage, pairs, prototype, rebuild, rules
+from ouroboros.passes.pcode import flat, heritage, pairs, prototype, rebuild
 from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pcode.frame import FAR, depth
 from ouroboros.passes.pcode.prototype import Called, Calls, integer_registers, stacked_of
@@ -93,8 +93,8 @@ STEPS = range(1, heritage.EVERY_STEP + 1)
 # answers say what was found of the function.
 IN_SSA, TRIM, SIGNATURE, FRAME = 6, 7, 9, 12
 # What the twin says of a function it leaves to the Python.
-RAISED = "left to the Python: the Python raised when it was asked"
-NOT_HELD = "left to the Python: the Python answered what the twin does not hold"
+RAISED = "stopped: the Python raised when it was asked"
+NOT_HELD = "stopped: the Python answered what the twin does not hold"
 
 
 def twin() -> Any:
@@ -1295,15 +1295,6 @@ def test_the_python_runs_where_the_twin_does_not(monkeypatch: pytest.MonkeyPatch
         assert begun(module) == (False, (0, 0, 0))
     assert shape_of(module) == decoded
 
-    # A rule the twin knows nothing of joined the group its `simplify` asks.
-    with monkeypatch.context() as patched:
-        group = simplify_module.GROUP
-        own = {number: list(found) for number, found in rules._GROUPS[group].items()}
-        patched.setitem(rules._GROUPS, group, own)
-        rules.rule(group, "INT_ADD")(lambda op, b: None)
-        assert begun(module) == (False, (0, 0, 0))
-    assert shape_of(module) == decoded
-
     # The twin knows a space by its place, and the Python by its name.
     twice = Registers()
     twice.spaces.append(Space(RAM))
@@ -1319,7 +1310,7 @@ def test_the_python_runs_where_the_twin_does_not(monkeypatch: pytest.MonkeyPatch
     assert begun(nothing) == (False, (0, 1, 0))
     told = told_for(analysis)
     written = flat.write(body_of(nothing), told.spaces).numbers
-    left = "left to the Python: a function of no blocks"
+    left = "stopped: a function of no blocks"
     asked = asked_of(analysis.program)
     assert compiled.heritage(written, told, asked, 0, heritage.EVERY_STEP) == left
     assert shape_of(module) == decoded
@@ -1498,7 +1489,7 @@ def test_a_function_that_is_not_written_whole_is_left() -> None:
     assert first is not None
     first.attributes["note"] = StringAttr("a")
     answer = compiled.heritage(flat.write(region).numbers, told, asked, 0, 0)
-    assert answer == "left to the Python: an operation carries what was not written"
+    assert answer == "stopped: an operation carries what was not written"
     answer = compiled.heritage([flat.VERSION, 0], told, asked, 0, 0)
     assert type(answer) is str and answer.startswith("not a written function"), answer
     assert compiled.heritage_counts()[1] == left + 2

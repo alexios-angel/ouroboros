@@ -979,8 +979,8 @@ def ssa_steps(
 
 
 def rounds_of(region: Region) -> Callable[[], bool]:
-    """A `simplify` of a function by the Python alone. It gives whether that came to rest."""
-    return lambda: simplify_module._rounds(region, (simplify_module.GROUP,))
+    """A `simplify` of a function. It gives whether that came to rest."""
+    return lambda: simplify_module.simplify(region)
 
 
 def signature_steps(
@@ -1018,10 +1018,10 @@ def heritage_steps(
 ) -> list[Callable[[], Any]]:
     """What `Heritage.apply` does to a lifted function, a step at a time.
 
-    Each is run after the one before it. A `simplify`, by the Python alone, gives whether
-    the function came to rest; the step that recovers the signature gives what the pass has
-    noted by then, and the one that recovers the stack frame gives the frame. `calls`
-    answers where each call goes, in place of the program.
+    Each is run after the one before it. A `simplify` gives whether the function came to
+    rest; the step that recovers the signature gives what the pass has noted by then, and
+    the one that recovers the stack frame gives the frame. `calls` answers where each call
+    goes, in place of the program.
     """
     calls = Calls(analysis.program) if calls is None else calls
     changes: dict[int, Any] = {}
@@ -1068,11 +1068,11 @@ def through_the_pipeline(
     def watched(region: Region, groups: tuple[str, ...] = (simplify_module.GROUP,)) -> bool:
         return around(now[-1], region, groups, lambda: whole(region, groups))
 
-    def watched_look(region: Region, groups: tuple[str, ...]) -> int:
+    def watched_look(region: Region, groups: tuple[str, ...], variables: int = 0) -> int:
         said: list[int] = []
 
         def run() -> bool:
-            said.append(and_look(region, groups))
+            said.append(and_look(region, groups, variables))
             return bool(said[-1] & simplify_module.RESTED)
 
         around(now[-1], region, groups, run)

@@ -46,7 +46,7 @@ from ouroboros.passes.roads import DEFAULT_PASSES
 I4 = int_type(4)
 
 # Why the twin leaves a function to the Python, where the Python does not lift it whole.
-LEFT = "left to the Python: "
+LEFT = "stopped: "
 COMPUTED_JUMP = LEFT + "a computed jump is not resolved"
 BRANCH_LEFT = LEFT + "a branch is left among structured control flow"
 REFUSED = LEFT + "not structurable: "
@@ -528,20 +528,14 @@ def test_what_no_corpus_function_need_have_is_lifted_alike(name: str) -> None:
 
 
 def test_the_python_does_the_work_where_the_twin_may_not(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Where the twin was written for another xDSL, and where none is built."""
     compiled = twin()
-    refusals: list[tuple[Any, str, Any]] = [
-        (structuring, "twin_repeats", lambda _: False),
-        (native, "twin", lambda _: None),
-    ]
-    for owner, name, refusing in refusals:
-        module = laid_out(ways=LOOP)
-        counted = compiled.structure_counts()
-        with monkeypatch.context() as patch:
-            patch.setattr(owner, name, refusing)
-            assert not structuring.structure_by_twin(function_of(module))
-        assert compiled.structure_counts() == counted
-        assert structuring.structure_by_twin(function_of(module))
+    module = laid_out(ways=LOOP)
+    counted = compiled.structure_counts()
+    with monkeypatch.context() as patch:
+        patch.setattr(native, "twin", lambda _: None)
+        assert not structuring.structure_by_twin(function_of(module))
+    assert compiled.structure_counts() == counted
+    assert structuring.structure_by_twin(function_of(module))
 
 
 def kept_from_the_twin(module: ModuleOp, theirs: ModuleOp | None = None) -> None:
@@ -585,6 +579,19 @@ def test_a_function_with_a_place_in_a_source_is_left_to_the_python() -> None:
 
 
 def test_a_function_that_cannot_be_written_is_left_to_the_python() -> None:
+    def placed() -> ModuleOp:
+        module = laid_out(ways=LOOP)
+        first = body_of(module).first_block
+        assert first is not None
+        first.args[0].location = FileLineColLoc(StringAttr("f.c"), IntAttr(1), IntAttr(1))
+        return module
+
+    with pytest.raises(flat.NotWritten):
+        flat.write(body_of(placed()))
+    kept_from_the_twin(placed(), placed())
+
+
+def test_a_function_whose_values_have_names_is_lifted_as_any_other() -> None:
     def named() -> ModuleOp:
         module = laid_out(ways=LOOP)
         first = body_of(module).first_block
@@ -592,9 +599,11 @@ def test_a_function_that_cannot_be_written_is_left_to_the_python() -> None:
         first.args[0].name_hint = "number"
         return module
 
-    with pytest.raises(flat.NotWritten):
-        flat.write(body_of(named()))
-    kept_from_the_twin(named(), named())
+    module = named()
+    described = twin().structure_counts()[0]
+    the_pass_both_ways(structuring.Structuring().apply, module, nowhere(), named())
+    assert twin().structure_counts()[0] == described + 1
+    assert "%number" in str(module)
 
 
 def test_a_function_is_taken_as_far_as_a_stop_there_is() -> None:

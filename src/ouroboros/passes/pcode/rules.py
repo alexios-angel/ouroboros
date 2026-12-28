@@ -5,12 +5,14 @@ the value that should stand in for the computation's result, or None when it
 has nothing to say. Rules are kept in named groups, and a pass runs the groups
 it wants until nothing changes:
 
-    @rule("mba", "INT_ADD")
-    def add_of_xor_and_and(op, b):
+    @rule("idioms", "INT_ADD")
+    def add_of_quotient_and_sign(op, b):
         ...
 
-Registering a rule is all that is needed to bring it into play, which is how
-a plugin adds its own: import the module that defines them.
+Registering a rule is all that is needed to bring it into play: import the
+module that defines it. The groups in `COMPILED` are the exception. Their
+rules are in the crate `ouro-ir`, in a file of the group's name (`rules.rs`
+for `simplify`), and `simplify.simplify` runs them.
 """
 
 from __future__ import annotations
@@ -42,27 +44,14 @@ Rule = Callable[[Compute, "Builder"], SSAValue | None]
 # Per group, per p-code operation name, the rules in the order they were registered.
 _GROUPS: dict[str, dict[int, list[Rule]]] = {}
 
-COMMUTATIVE = frozenset(
-    OPCODE_NUMBERS[name]
-    for name in (
-        "INT_ADD", "INT_MULT", "INT_AND", "INT_OR", "INT_XOR", "INT_EQUAL", "INT_NOTEQUAL",
-        "BOOL_AND", "BOOL_OR", "BOOL_XOR", "INT_CARRY", "INT_SCARRY",
-    )
-)  # fmt: skip
-# Operations whose result is a truth value, zero or one.
-TRUTH = frozenset(
-    OPCODE_NUMBERS[name]
-    for name in (
-        "INT_EQUAL", "INT_NOTEQUAL", "INT_LESS", "INT_LESSEQUAL", "INT_SLESS",
-        "INT_SLESSEQUAL", "INT_CARRY", "INT_SCARRY", "INT_SBORROW", "BOOL_NEGATE",
-        "BOOL_AND", "BOOL_OR", "BOOL_XOR", "FLOAT_EQUAL", "FLOAT_NOTEQUAL", "FLOAT_LESS",
-        "FLOAT_LESSEQUAL", "FLOAT_NAN",
-    )
-)  # fmt: skip
+# The groups that take no rule from here.
+COMPILED = frozenset(("simplify", "known_bits", "mba", "double_prec"))
 
 
 def rule(group: str, *names: str) -> Callable[[Rule], Rule]:
     """Register a rule in `group` for the p-code operations named."""
+    if group in COMPILED:
+        raise ValueError(f"the rules of the group {group} are compiled")
 
     def register(function: Rule) -> Rule:
         for name in names:
@@ -70,11 +59,6 @@ def rule(group: str, *names: str) -> Callable[[Rule], Rule]:
         return function
 
     return register
-
-
-def registered(group: str) -> dict[int, tuple[Rule, ...]]:
-    """The rules of a group as they now stand, by p-code number, in the order asked."""
-    return {number: tuple(rules) for number, rules in _GROUPS.get(group, {}).items()}
 
 
 def _name(function: Rule) -> str:
@@ -90,16 +74,12 @@ def rules_in(group: str) -> list[str]:
 class Builder:
     """Makes the operations a rule's answer is built from."""
 
-    __slots__ = ("kept", "made", "size")
+    __slots__ = ("made", "size")
 
-    def __init__(self, size: int, kept: dict[Any, Any] | None = None) -> None:
+    def __init__(self, size: int) -> None:
         self.made: list[Operation] = []
         # The width in bytes of the computation being rewritten.
         self.size = size
-        # What rules have worked out about the function as it stands, for the next rule
-        # that asks: each keeps its own under a name of its own. It is emptied when a
-        # rule changes the function, so nothing in it is ever about a function that was.
-        self.kept: dict[Any, Any] = {} if kept is None else kept
 
     def const(self, value: int, size: int | None = None) -> SSAValue:
         made = ConstOp.of(value, self.size if size is None else size)
@@ -131,14 +111,6 @@ def name_of(value: SSAValue) -> str | None:
     return None if number is None else OPCODES[number]
 
 
-def is_truth(value: SSAValue) -> bool:
-    """Whether a value can only be zero or one."""
-    owner = value.owner
-    if isinstance(owner, ConstOp):
-        return owner.number in (0, 1)
-    return _number(type(owner)) in TRUTH
-
-
 def same(a: SSAValue, b: SSAValue) -> bool:
     """Whether two values are surely equal: one value, or one constant."""
     if a is b:
@@ -147,9 +119,15 @@ def same(a: SSAValue, b: SSAValue) -> bool:
     return x is not None and x == y and size_of(a) == size_of(b)
 
 
+def apart(value: SSAValue) -> tuple[SSAValue, int]:
+    """A value as another one and the constant added to it."""
+    added = match(value, "INT_ADD")
+    number = None if added is None else constant(added[1])
+    return (value, 0) if added is None or number is None else (added[0], number)
+
+
 class _Apply(RewritePattern):
     def __init__(self, groups: Sequence[str]) -> None:
-        self.kept: dict[Any, Any] = {}
         # The rules for each class of computation. A name that is no computation's has
         # no class, and its rules are never asked.
         self.table: dict[type[Operation], list[Rule]] = {}
@@ -165,7 +143,7 @@ class _Apply(RewritePattern):
             return
         op = cast("Compute", op)
         # One builder serves every rule that builds nothing, which is nearly all of them.
-        builder = Builder(size_of(op.result), self.kept)
+        builder = Builder(size_of(op.result))
         for function in functions:
             answer = function(op, builder)
             if answer is None:
@@ -178,7 +156,6 @@ class _Apply(RewritePattern):
                 continue
             assert answer.type == op.result.type, (_name(function), answer.type, op.result.type)
             rewriter.replace(op, builder.made, [answer])
-            self.kept.clear()
             return
 
 
@@ -212,29 +189,6 @@ class _Walker(PatternRewriteWalker):
                 op = worklist.pop()
             except IndexError:
                 return changed
-
-
-def any_fits(region: Region, groups: Sequence[str]) -> bool:
-    """Whether a rule of `groups` has an answer for some computation in `region`.
-
-    Nothing is changed: what a rule builds on the way to its answer is taken out
-    again, as it is when a rule gives up.
-    """
-    apply = _Apply(groups)
-    for op in region.walk():
-        functions = apply.table.get(type(op))
-        if functions is None:
-            continue
-        op = cast("Compute", op)
-        builder = Builder(size_of(op.result), apply.kept)
-        for function in functions:
-            answer = function(op, builder)
-            for made in reversed(builder.made):
-                made.erase(safe_erase=False)
-            builder.made = []
-            if answer is not None:
-                return True
-    return False
 
 
 def run_rules(region: Region, groups: Sequence[str]) -> bool:

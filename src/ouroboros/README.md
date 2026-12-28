@@ -111,6 +111,7 @@ the steps above.
 | a file format | a class with `sniff` and `load` | `loaders/raw.py` |
 | a processor | nothing: its SLEIGH files go into `src/ouroboros/_specs/`, and its number into the loaders | `loaders/elf.py` |
 | a pass | a class with `apply`, and its name in a list of `passes/roads.py` | `passes/clike/labelled.py` |
+| a rule that every pass on p-code goes by | a function in Rust, and its place in a table | `crates/ouro-ir/src/rules.rs` |
 | an analysis | a class with `seed` and `run` | `analysis/packing.py` |
 | an answer of the emulated system | a function under `@library`, `@windows` or `@both` | `emulation/os/libc.py`, `emulation/os/windows/declare.py` |
 | an abstraction | a row in `dialects/cs.py`, and where it is found | `passes/clike/abstractions.py` |
@@ -127,11 +128,13 @@ The tree gives better code and takes about twice as long. A fix to how C is writ
 therefore have to be made twice; one to what a function does belongs before the two part,
 in `passes/pcode/`.
 
-## Compiled twins
+## Compiled code
 
-Some modules have a twin in Rust that does the same, faster (`crates/`), and it is the twin
-that runs. The tests named `*_twin.py` ask both the same questions, so change both sides
-together. `OURO_PURE=1` in the environment runs the Python instead.
+`crates/` has the Rust. Some of it does its work alone: `simplify` and its rules, the solver,
+and what a computation makes of known numbers. The rest are twins of Python modules that do
+the same, faster, and it is the twin that runs. The tests named `*_twin.py` ask both the same
+questions, so change both sides together. `OURO_PURE=1` in the environment runs the Python of
+those instead.
 
 ## Before a commit
 

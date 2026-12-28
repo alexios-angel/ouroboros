@@ -1,12 +1,10 @@
-//! The rules of the group `simplify`: `passes/pcode/simplify.py`, a function here
-//! for each function there, under the same name and asked in the same order.
+//! The rules of the group `simplify`: constants folded, what does nothing
+//! dropped, and the flag arithmetic of a processor read as the comparisons it
+//! stands for. Every later pass relies on them having been applied.
 //!
 //! A rule is given one computation and a builder. It answers with the value
-//! that should stand in for the computation's result, or with nothing.
-//!
-//! The Python reads `x, y = op.inputs` and `inner[1]` and fails when an
-//! operation has too few inputs. Here [`two`] and [`at`] stop instead, and
-//! the Python is left to fail in its own words.
+//! that should stand in for the computation's result, or with nothing. The
+//! other groups of rules are in `known_bits`, `mba` and `double_prec`.
 
 use smallvec::SmallVec;
 
@@ -26,64 +24,58 @@ use ouro_core::number::{Number, ONE, ZERO, mask};
 /// What a rule answers: a value to stand in for the computation, or nothing.
 pub(crate) type Answer = Result<Option<ValueId>, Stop>;
 
-/// One rule, with the name its Python function has.
-pub struct Rule {
-    /// The name of the function in `passes/pcode/simplify.py`.
-    pub name: &'static str,
-    pub(crate) apply: fn(&mut Builder<'_>, OpId) -> Answer,
-}
+/// One rule.
+pub(crate) type Rule = fn(&mut Builder<'_>, OpId) -> Answer;
 
-/// Makes the table entry of the rule that is the function of that name.
-macro_rules! rule {
-    ($function:ident) => {
-        Rule {
-            name: stringify!($function),
-            apply: $function,
-        }
-    };
-}
-// The other groups make their entries the same way.
-pub(crate) use rule;
-
-const FOLD: Rule = rule!(fold_constants);
-const IDENTITIES: Rule = rule!(identities);
-const GOES_RIGHT: Rule = rule!(constant_goes_right);
-const OVERFLOW: Rule = rule!(nothing_overflows_from_zero);
-
-/// The rules of a kind of operation, in the order they are asked: what
-/// `rules._GROUPS["simplify"]` holds once `passes/pcode/simplify.py` is loaded. A
-/// test on the Python side holds the two against each other by name.
+/// The rules for a kind of operation, in the order they are asked. The first
+/// that has an answer is the last that is asked.
 pub(crate) fn of(opcode: Opcode) -> &'static [Rule] {
     match opcode {
-        Copy => &[FOLD, rule!(copy_is_its_input)],
-        IntEqual | IntNotEqual => &[FOLD, GOES_RIGHT, rule!(equality)],
-        IntLess => &[FOLD, rule!(unsigned_less)],
-        IntZExt | IntSExt => &[FOLD, rule!(widening_twice_widens_once)],
+        Copy => &[fold_constants, copy_is_its_input],
+        IntEqual | IntNotEqual => &[fold_constants, constant_goes_right, equality],
+        IntLess => &[fold_constants, unsigned_less],
+        IntZExt | IntSExt => &[fold_constants, widening_twice_widens_once],
         IntAdd => &[
-            FOLD,
-            IDENTITIES,
-            GOES_RIGHT,
-            rule!(constants_added_twice_add_once),
+            fold_constants,
+            identities,
+            constant_goes_right,
+            constants_added_twice_add_once,
         ],
         IntSub => &[
-            FOLD,
-            IDENTITIES,
-            rule!(subtracting_a_constant_adds_its_negative),
+            fold_constants,
+            identities,
+            subtracting_a_constant_adds_its_negative,
         ],
-        IntCarry | IntSCarry => &[FOLD, GOES_RIGHT, OVERFLOW],
-        IntSBorrow => &[FOLD, OVERFLOW],
-        IntXor | IntAnd | IntOr | IntMult | BoolXor => &[FOLD, IDENTITIES, GOES_RIGHT],
-        IntLeft | IntRight | IntSRight => &[FOLD, IDENTITIES],
-        BoolNot => &[FOLD, rule!(negation)],
-        BoolAnd => &[FOLD, IDENTITIES, GOES_RIGHT, rule!(less_and_not_equal)],
-        BoolOr => &[FOLD, IDENTITIES, GOES_RIGHT, rule!(less_or_equal)],
-        Piece => &[FOLD, rule!(whole_of_its_parts)],
-        SubPiece => &[FOLD, rule!(part_of_a_whole)],
-        _ => &[FOLD],
+        IntCarry | IntSCarry => &[
+            fold_constants,
+            constant_goes_right,
+            nothing_overflows_from_zero,
+        ],
+        IntSBorrow => &[fold_constants, nothing_overflows_from_zero],
+        IntXor | IntAnd | IntOr | IntMult | BoolXor => {
+            &[fold_constants, identities, constant_goes_right]
+        }
+        IntLeft | IntRight | IntSRight => &[fold_constants, identities],
+        BoolNot => &[fold_constants, negation],
+        BoolAnd => &[
+            fold_constants,
+            identities,
+            constant_goes_right,
+            less_and_not_equal,
+        ],
+        BoolOr => &[
+            fold_constants,
+            identities,
+            constant_goes_right,
+            less_or_equal,
+        ],
+        Piece => &[fold_constants, whole_of_its_parts],
+        SubPiece => &[fold_constants, part_of_a_whole],
+        _ => &[fold_constants],
     }
 }
 
-/// `x, y = values`: both of exactly two.
+/// Both of exactly two inputs.
 pub(crate) fn two(values: &[ValueId]) -> Result<(ValueId, ValueId), Stop> {
     match values {
         [x, y] => Ok((*x, *y)),
@@ -93,7 +85,7 @@ pub(crate) fn two(values: &[ValueId]) -> Result<(ValueId, ValueId), Stop> {
     }
 }
 
-/// `values[index]`.
+/// The input at one place.
 pub(crate) fn at(values: &[ValueId], index: usize) -> Result<ValueId, Stop> {
     values
         .get(index)
@@ -101,15 +93,13 @@ pub(crate) fn at(values: &[ValueId], index: usize) -> Result<ValueId, Stop> {
         .ok_or(Stop::NotRepeated("a computation with too few inputs"))
 }
 
-/// `match(value, name)` of `passes/pcode/rules.py`: the inputs of the computation
-/// that made `value`, if it is of this kind.
+/// The inputs of the computation that made `value`, if it is of this kind.
 pub(crate) fn inputs_of(function: &Function, value: ValueId, opcode: Opcode) -> Option<Operands> {
     let maker = function.maker(value)?;
     (function[maker].kind == opcode).then(|| function[maker].operands.clone())
 }
 
-/// `_sides`: the two inputs of the computation that made `value`, if it is of
-/// this kind.
+/// The two inputs of the computation that made `value`, if it is of this kind.
 fn sides(
     function: &Function,
     value: ValueId,
@@ -121,7 +111,7 @@ fn sides(
     Ok(Some((at(&found, 0)?, at(&found, 1)?)))
 }
 
-/// `is_truth` of `passes/pcode/rules.py`: whether a value can only be zero or one.
+/// Whether a value can only be zero or one.
 fn is_truth(function: &Function, value: ValueId) -> bool {
     let made = function.maker(value).map(|maker| &function[maker].kind);
     match made {
@@ -131,8 +121,7 @@ fn is_truth(function: &Function, value: ValueId) -> bool {
     }
 }
 
-/// `same` of `passes/pcode/rules.py`: whether two values are surely equal, being
-/// one value or one constant.
+/// Whether two values are surely equal, being one value or one constant.
 fn same(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
     if a == b {
         return Ok(true);
@@ -141,8 +130,8 @@ fn same(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
     Ok(x.is_some() && x == y && function.size_of(a)? == function.size_of(b)?)
 }
 
-/// `a - b & _mask(size)`, when a number holds it. Wider than that it is the
-/// plain difference, or more than any constant there is where `b` is more.
+/// `a - b` in a value of `size` bytes, when a number holds it. In a value wider
+/// than a number a difference below zero is longer than one.
 fn less(a: Number, b: Number, size: u32) -> Option<Number> {
     match mask(size) {
         Some(mask) => Some(a.wrapping_sub(b) & mask),
@@ -150,7 +139,7 @@ fn less(a: Number, b: Number, size: u32) -> Option<Number> {
     }
 }
 
-/// `a + b & _mask(size)`, when a number holds it.
+/// `a + b` in a value of `size` bytes, when a number holds it.
 fn sum(a: Number, b: Number, size: u32) -> Option<Number> {
     match mask(size) {
         Some(mask) => Some(a.wrapping_add(b) & mask),
@@ -158,7 +147,7 @@ fn sum(a: Number, b: Number, size: u32) -> Option<Number> {
     }
 }
 
-/// `_apart`: a value as another one and the constant added to it.
+/// A value as another one and the constant added to it.
 fn apart(function: &Function, value: ValueId) -> Result<(ValueId, Number), Stop> {
     if let Some((base, added)) = sides(function, value, IntAdd)?
         && let Some(number) = function.constant(added)
@@ -168,8 +157,8 @@ fn apart(function: &Function, value: ValueId) -> Result<(ValueId, Number), Stop>
     Ok((value, ZERO))
 }
 
-/// `_is_difference`: whether `value` is `x - y`, which is written as a sum
-/// where `y` is a constant.
+/// Whether `value` is `x - y`, which is written as a sum where `y` is a
+/// constant.
 fn is_difference(
     function: &Function,
     value: ValueId,
@@ -187,9 +176,9 @@ fn is_difference(
     Ok(over == base && Some(added) == less(number, k, function.size_of(x)?))
 }
 
-/// `_is_equality`: whether the two of `pair` are equal just where `x` and `y`
-/// are. They are the same two, or what [`equality`] makes of them where one
-/// is a sum or a difference and the other a constant.
+/// Whether the two of `pair` are equal just where `x` and `y` are. They are
+/// the same two, or what [`equality`] makes of them where one is a sum or a
+/// difference and the other a constant.
 fn is_equality(
     function: &Function,
     pair: (ValueId, ValueId),
@@ -478,8 +467,8 @@ fn widening_twice_widens_once(b: &mut Builder<'_>, op: OpId) -> Answer {
     Ok(None)
 }
 
-/// `NEGATED`: what a comparison turns into when its answer is negated, and
-/// whether its two sides change places.
+/// What a comparison turns into when its answer is negated, and whether its
+/// two sides change places.
 const fn negated(opcode: Opcode) -> Option<(Opcode, bool)> {
     Some(match opcode {
         IntEqual => (IntNotEqual, false),
@@ -648,30 +637,37 @@ fn less_and_not_equal(b: &mut Builder<'_>, op: OpId) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // A computation no rule but the folding one is written for.
-    use ouro_core::Opcode::IntNegative;
+    use crate::Group;
+    use crate::function::testing::Build;
+    use crate::rewrite::{Apply, run_rules};
 
-    fn names(opcode: Opcode) -> Vec<&'static str> {
-        of(opcode).iter().map(|rule| rule.name).collect()
+    /// What the rules make of a computation of two constants, 4 bytes wide
+    /// like its result, or nothing when they leave it.
+    fn folded(opcode: Opcode, inputs: [u64; 2]) -> Option<Number> {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[]);
+        let inputs = inputs.map(|number| build.constant(entry, number, 0));
+        let made = build.op(entry, opcode, &inputs, 0);
+        let last = build.other(entry, &[made], &[]);
+        let mut function = build.done();
+        run_rules(&mut function, &mut Apply::new(&[Group::Simplify])).unwrap();
+        function.constant(function[last].operands[0])
     }
 
     #[test]
-    fn every_computation_is_folded_first() {
-        assert_eq!(names(IntNegative), ["fold_constants"]);
-        assert_eq!(
-            names(IntAdd),
-            [
-                "fold_constants",
-                "identities",
-                "constant_goes_right",
-                "constants_added_twice_add_once"
-            ]
-        );
-        assert!(
-            Opcode::ALL
-                .iter()
-                .all(|opcode| names(*opcode)[0] == "fold_constants")
-        );
+    fn every_computation_of_constants_is_folded_first() {
+        let inputs = [[12, 5], [5, 12], [7, 7], [0, 1], [1, 0]];
+        let asked = Opcode::ALL.iter().filter(|opcode| opcode.is_computation());
+        let mut tried = 0;
+        for (opcode, inputs) in asked.flat_map(|opcode| inputs.map(|inputs| (opcode, inputs))) {
+            assert!(!of(*opcode).is_empty(), "{opcode:?}");
+            let known = evaluate(*opcode, &inputs.map(Number::from), &[4, 4], 4);
+            if known.is_some() {
+                assert_eq!(folded(*opcode, inputs), known, "{opcode:?} {inputs:?}");
+                tried += 1;
+            }
+        }
+        assert!(tried > 100, "{tried}");
     }
 
     #[test]

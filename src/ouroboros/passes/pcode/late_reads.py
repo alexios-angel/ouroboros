@@ -23,8 +23,7 @@ from ouroboros.db.program import ProgramDB
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import ConstOp, LoadOp, StoreOp, constant
 from ouroboros.passes.graph.edges import bits_of, predecessors
-from ouroboros.passes.pcode.rules import name_of
-from ouroboros.passes.pcode.simplify import apart
+from ouroboros.passes.pcode.rules import apart, name_of
 from ouroboros.passes.pcode.statements import CALLS, LEAVES, STATEMENTS
 
 # What a call is marked with that writes to nothing the program has, and one that reads

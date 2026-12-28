@@ -1,13 +1,15 @@
-//! `simplify` of `ouro`'s decompiler, the lifting of a function, all of its
-//! `heritage` and its raising to structured control flow, compiled.
+//! A function in `ouro`'s decompiler, and the passes that work on one: the
+//! lifting of a function, its `heritage`, its simplification and its raising
+//! to structured control flow.
 //!
-//! This crate is a *twin* of the Python in `src/ouroboros/passes/`. It repeats
-//! what that code does to one function, in the order it does it, and must
-//! leave the same function: the same operations in the same blocks, and every
-//! value's readers in the same order. The Python stays the reference. When
-//! the two disagree the Rust is wrong.
+//! Where the table below names a Python file, that part is a *twin* of the
+//! file, which is in `src/ouroboros/passes/`. It does to a function what the
+//! Python does, in the order it does it, and must leave the same function: the
+//! same operations in the same blocks, and every value's readers in the same
+//! order. When the two disagree the Rust is wrong. The other parts are here
+//! alone.
 //!
-//! | Module         | Repeats                                             |
+//! | Module         | What it is                                          |
 //! |----------------|-----------------------------------------------------|
 //! | `wire`         | the layout of `flat.py`                             |
 //! | `function`     | the lists xDSL keeps (`xdsl/ir/core.py`)            |
@@ -22,18 +24,18 @@
 //! | `reals`        | when `reals.py` and `lanes.py` have something to do |
 //! | `frame`        | `frame.py`: the stack frame                         |
 //! | `heritage`     | `Heritage.apply` of `heritage.py`: those, in order  |
-//! | `worklist`     | `xdsl/utils/worklist.py`                            |
-//! | `rewrite`      | how a rule is applied (`rules.py`, xDSL's rewriter) |
-//! | `rules`        | the rules of the group `simplify` (`simplify.py`)   |
-//! | `known_bits`   | those of the group `known_bits` (`known_bits.py`)   |
-//! | `mba`          | the one of the group `mba` (`mba.py`)               |
-//! | `double_prec`  | those of the group `double_prec` (`double_prec.py`) |
-//! | `cleanups`     | the three clean-ups of `simplify.py`                |
+//! | `simplify`     | the rules and the clean-ups, round after round      |
+//! | `rewrite`      | how the rules are applied all over a function       |
+//! | `worklist`     | the operations still to be looked at                |
+//! | `rules`        | the rules of the group `simplify`                   |
+//! | `known_bits`   | those of the group `known_bits`                     |
+//! | `mba`          | the one of the group `mba`                          |
+//! | `double_prec`  | those of the group `double_prec`                    |
+//! | `cleanups`     | the clean-ups beside the rules                      |
 //! | `dominance`    | `dominance.py`                                      |
 //! | `regions`      | `clean_regions` of `simplify_regions.py`            |
 //! | `liveness`     | what is live there, and the deleting of the rest    |
 //! | `merge_blocks` | the merging of blocks that do the same, there       |
-//! | `simplify`     | the rounds of `simplify.py`                         |
 //! | `constants`    | `dataflow.py`: what can run, and what is one number |
 //! | `folds`        | what `settle` of `known_bits.py` would still find   |
 //! | `cfg_to_scf`   | `cfg_to_scf.py`: branches made `scf` operations     |
@@ -57,11 +59,10 @@
 //!
 //! # What is left to the Python
 //!
-//! The twin never guesses. Where the Python would do something this crate
-//! does not repeat (a constant wider than 512 bits, an edge out of a branch it
-//! does not know, anything that would raise an error there), it stops with a
-//! [`Stop`], and the Python runs on the function it still has. So the crate
-//! is free to be simple, and is still exact.
+//! Nothing here guesses. A pass that cannot go on stops with a [`Stop`], and
+//! the function is what it was before. Where the pass is a twin, the Python
+//! then runs on the function it still has. Where it is not, the function is
+//! not decompiled, and the reason is told.
 //!
 //! Lifting asks a [`Program`] what the program holds, and `heritage` asks
 //! [`Calls`] where each call goes. Nothing else is asked of the Python while
@@ -70,6 +71,7 @@
 #![forbid(unsafe_code)]
 
 use ouro_core::Opcode;
+use rules::Rule;
 
 mod attribute;
 mod calls;
@@ -122,36 +124,36 @@ pub use ouro_core::Number;
 pub use pairs::{Gives, Second};
 pub use place::Place;
 pub use prototype::Signature;
-pub use rules::Rule;
 pub use ssa::{Conventions, Runs, StackArguments};
 pub use structuring::Until;
 
-/// Why the twin gave a function back untouched.
+/// Why a function was given back untouched.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Stop {
     /// The numbers are not a function as `passes/pcode/flat.py` writes one.
     #[error("not a written function: {0}")]
     Malformed(&'static str),
-    /// The Python would do something here that this crate does not repeat.
-    #[error("left to the Python: {0}")]
+    /// This crate cannot go on from here. The Python does where the pass is a
+    /// twin.
+    #[error("stopped: {0}")]
     NotRepeated(&'static str),
 }
 
-/// Which part of `simplify` to run. The parts exist so that a test can hold
-/// each against the Python's alone; `ouro` itself only asks for the whole.
+/// Which part of `simplify` to run. The parts exist so that a test can look at
+/// each alone; `ouro` itself only asks for the whole.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Step {
     /// `simplify`: every part below, round after round, until nothing changes.
     Simplify,
-    /// `run_rules`, for the groups asked.
+    /// The rules of the groups asked, until none has an answer.
     Rules,
-    /// `narrow_arguments`.
+    /// Arguments of blocks made as narrow as they are read.
     NarrowArguments,
-    /// `merge_repeats`.
+    /// A computation made twice kept once.
     MergeRepeats,
-    /// `drop_unused_loads`.
+    /// Reads of memory that nobody reads taken out.
     DropUnusedLoads,
-    /// `clean_regions`.
+    /// What is dead taken out, and blocks merged.
     CleanRegions,
     /// `simplify`, and then a look at what is left in the function for the
     /// folds that `settle` of `passes/pcode/known_bits.py` runs after it.
@@ -175,43 +177,37 @@ impl Step {
     }
 }
 
-/// A group of rules, as `passes/pcode/rules.py` keeps them under a name.
+/// A group of rules, which a pass asks for by its name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Group {
-    /// `simplify`: the rules of `passes/pcode/simplify.py`.
+    /// Constants folded, what does nothing dropped, comparisons found again.
     Simplify,
-    /// `known_bits`: the rules of `passes/pcode/known_bits.py`.
+    /// What follows from the bits of a value that are known.
     KnownBits,
-    /// `mba`: the rule of `passes/pcode/mba.py`.
+    /// Arithmetic that was hidden in bitwise operations.
     Mba {
-        /// `mba.variables` as it stands for this run: the most variables an
-        /// expression may have.
-        variables: i64,
+        /// The most variables an expression may have.
+        variables: usize,
     },
-    /// `double_prec`: the rules of `passes/pcode/double_prec.py`.
+    /// The halves of a wide number put together again.
     DoublePrec,
 }
 
 impl Group {
-    /// The group the Python names by this number, with the setting it tells
-    /// with it. Only `mba` has one.
+    /// The group of a name. Only `mba` goes by `variables`.
     #[must_use]
-    pub const fn from_number(number: u32, setting: i64) -> Option<Self> {
-        Some(match number {
-            0 => Self::Simplify,
-            1 => Self::KnownBits,
-            2 => Self::Mba { variables: setting },
-            3 => Self::DoublePrec,
+    pub fn named(name: &str, variables: usize) -> Option<Self> {
+        Some(match name {
+            "simplify" => Self::Simplify,
+            "known_bits" => Self::KnownBits,
+            "mba" => Self::Mba { variables },
+            "double_prec" => Self::DoublePrec,
             _ => return None,
         })
     }
 
-    /// The rules the group has for a computation, in the order they are
-    /// asked: what `rules._GROUPS` holds for the group once its module is
-    /// loaded. A test on the Python side holds the two against each other by
-    /// name.
-    #[must_use]
-    pub fn rules(self, opcode: Opcode) -> &'static [Rule] {
+    /// The rules the group has for a computation, in the order they are asked.
+    fn rules(self, opcode: Opcode) -> &'static [Rule] {
         match self {
             Self::Simplify => rules::of(opcode),
             Self::KnownBits => known_bits::of(opcode),
@@ -234,8 +230,7 @@ impl Group {
 ///
 /// # Errors
 ///
-/// A [`Stop`], when this crate cannot do what the Python would. Nothing has
-/// happened then that the caller could see.
+/// A [`Stop`], when the numbers are no function or a step cannot go on.
 pub fn run(written: &[i64], step: Step, groups: &[Group]) -> Result<Vec<i64>, Stop> {
     let mut function = wire::read(written)?;
     let mut apply = rewrite::Apply::new(groups);
@@ -277,8 +272,7 @@ fn simplified(
 ///
 /// # Errors
 ///
-/// A [`Stop`], when this crate cannot do what the Python would. Nothing has
-/// happened then that the caller could see.
+/// A [`Stop`], when the numbers are no function or a step cannot go on.
 pub fn simplify_whole(
     written: &[i64],
     groups: &[Group],
@@ -291,11 +285,11 @@ pub fn simplify_whole(
 }
 
 /// Whether a rule of `groups` has an answer for some computation of a
-/// written function: `any_fits` of `passes/pcode/rules.py`. Nothing is changed.
+/// written function. Nothing is changed.
 ///
 /// # Errors
 ///
-/// A [`Stop`], when this crate cannot say what the Python would find.
+/// A [`Stop`], when the numbers are no function or a rule cannot go on.
 pub fn fits(written: &[i64], groups: &[Group]) -> Result<bool, Stop> {
     let mut function = wire::read(written)?;
     rewrite::any_fits(&mut function, groups)

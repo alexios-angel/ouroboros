@@ -1,10 +1,8 @@
-//! How the rules are applied all over a function: `run_rules` of
-//! `passes/pcode/rules.py`, which runs on xDSL's pattern rewriter
-//! (`xdsl/pattern_rewriter.py`).
+//! How the rules are applied all over a function.
 //!
 //! The order of work is part of the answer, because every change moves
-//! readers about in their lists. So this repeats xDSL to the operation: which
-//! is looked at next, what a replacement puts on the list, and in what order.
+//! readers about in their lists: which operation is looked at next, what a
+//! replacement puts on the list, and in what order.
 
 use smallvec::SmallVec;
 
@@ -15,8 +13,7 @@ use ouro_core::Opcode;
 use ouro_core::number::{Number, mask};
 
 /// What rules have worked out about the function as it stands, for the next
-/// rule that asks: `Builder.kept` of `passes/pcode/rules.py`. Each group keeps its
-/// own.
+/// rule that asks. Each group keeps its own.
 #[derive(Default)]
 pub(crate) struct Kept {
     /// What the rules of `known_bits` keep.
@@ -33,8 +30,7 @@ impl Kept {
     }
 }
 
-/// Makes the operations a rule's answer is built from: `Builder` of
-/// `passes/pcode/rules.py`.
+/// Makes the operations a rule's answer is built from.
 pub(crate) struct Builder<'a> {
     pub function: &'a mut Function,
     /// The computation being rewritten.
@@ -45,18 +41,17 @@ pub(crate) struct Builder<'a> {
     pub made: SmallVec<[OpId; 4]>,
     /// What the rules keep for as long as the function stays as it is.
     pub kept: &'a mut Kept,
-    /// `mba.variables` as it stands for this run. Only the rule of that group
-    /// reads it.
-    pub variables: i64,
+    /// The most variables an expression may have. Only the rule of the group
+    /// `mba` reads it.
+    pub variables: usize,
 }
 
 impl<'a> Builder<'a> {
-    /// The one builder that serves every rule asked of an operation, with
-    /// what the rules keep and `mba.variables` as it stands.
+    /// The one builder that serves every rule asked of an operation.
     fn of(
         function: &'a mut Function,
         kept: &'a mut Kept,
-        variables: i64,
+        variables: usize,
         (op, opcode): (OpId, Opcode),
     ) -> Result<Self, Stop> {
         let size = function.size_of(function.result(op))?;
@@ -70,14 +65,14 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// `b.const(value)`: a constant as wide as the computation.
+    /// A constant as wide as the computation.
     pub(crate) fn constant(&mut self, value: Number) -> ValueId {
         self.constant_of(value, self.size)
     }
 
-    /// `b.const(value, size)`: `ConstOp.of`, which keeps the low `size` bytes.
-    /// A constant wider than a number is the number as it is, so whoever asks
-    /// for one sees to it that nothing went round at 512 bits.
+    /// A constant of the low `size` bytes of a number. One wider than a number
+    /// is the number as it is, so whoever asks for one sees to it that nothing
+    /// went round at 512 bits.
     pub(crate) fn constant_of(&mut self, value: Number, size: u32) -> ValueId {
         let value = mask(size).map_or(value, |mask| value & mask);
         let ty = self.function.int_type(size);
@@ -86,12 +81,12 @@ impl<'a> Builder<'a> {
         self.function.result(made)
     }
 
-    /// `b.op(name, *inputs)`: a computation as wide as the one being rewritten.
+    /// A computation as wide as the one being rewritten.
     pub(crate) fn op(&mut self, opcode: Opcode, inputs: &[ValueId]) -> ValueId {
         self.op_of(opcode, inputs, self.size)
     }
 
-    /// `b.op(name, *inputs, size=size)`: a computation `size` bytes wide.
+    /// A computation `size` bytes wide.
     pub(crate) fn op_of(&mut self, opcode: Opcode, inputs: &[ValueId], size: u32) -> ValueId {
         let ty = self.function.int_type(size);
         let made = self.function.make(opcode, inputs, ty);
@@ -110,13 +105,12 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// The groups whose rules are asked, and what those rules keep: `_Apply` of
-/// `passes/pcode/rules.py`.
+/// The groups whose rules are asked, and what those rules keep.
 pub(crate) struct Apply {
     /// The groups, in the order their rules are asked.
     groups: SmallVec<[Group; 4]>,
-    /// `mba.variables`, as it was told with that group.
-    variables: i64,
+    /// What the group `mba` was told, if it is one of them.
+    variables: usize,
     kept: Kept,
 }
 
@@ -145,8 +139,7 @@ impl Apply {
         })
     }
 
-    /// What `any_fits` asks of one operation: whether a rule of its class
-    /// has an answer for it. The operation stays as it is.
+    /// Whether a rule has an answer for an operation, which stays as it is.
     fn has_an_answer_for(&mut self, function: &mut Function, op: OpId) -> Result<bool, Stop> {
         let Some(opcode) = self.asks_of(function, op) else {
             return Ok(false);
@@ -154,7 +147,7 @@ impl Apply {
         let asked = (op, opcode);
         let mut builder = Builder::of(function, &mut self.kept, self.variables, asked)?;
         for rule in self.groups.iter().flat_map(|group| group.rules(opcode)) {
-            let answer = (rule.apply)(&mut builder, op)?;
+            let answer = rule(&mut builder, op)?;
             builder.take_back()?;
             if answer.is_some() {
                 return Ok(true);
@@ -163,9 +156,9 @@ impl Apply {
         Ok(false)
     }
 
-    /// `_Apply.match_and_rewrite`: ask the rules of an operation's class,
-    /// group after group and each group's in their order, and put the first
-    /// answer in the operation's place. True if one answered.
+    /// Ask the rules for an operation, group after group and each group's in
+    /// their order, and put the first answer in the operation's place. True if
+    /// one answered.
     fn match_and_rewrite(
         &mut self,
         function: &mut Function,
@@ -179,7 +172,7 @@ impl Apply {
         let asked = (op, opcode);
         let mut builder = Builder::of(function, &mut self.kept, self.variables, asked)?;
         for rule in self.groups.iter().flat_map(|group| group.rules(opcode)) {
-            let Some(answer) = (rule.apply)(&mut builder, op)? else {
+            let Some(answer) = rule(&mut builder, op)? else {
                 builder.take_back()?;
                 continue;
             };
@@ -202,9 +195,9 @@ impl Apply {
     }
 }
 
-/// `any_fits` of `passes/pcode/rules.py`: whether a rule of `groups` has an answer
-/// for some computation in the function. Nothing is changed: what a rule
-/// builds on the way to its answer is taken out again.
+/// Whether a rule of `groups` has an answer for some computation in the
+/// function. Nothing is changed: what a rule builds on the way to its answer
+/// is taken out again.
 pub(crate) fn any_fits(function: &mut Function, groups: &[Group]) -> Result<bool, Stop> {
     // What the rules keep serves every operation asked, since none is changed.
     let mut apply = Apply::new(groups);
@@ -217,10 +210,9 @@ pub(crate) fn any_fits(function: &mut Function, groups: &[Group]) -> Result<bool
 }
 
 /// Apply the rules of the groups asked all over the function until none
-/// fits. True if any did. `PatternRewriteWalker.rewrite_region`, with
-/// `apply_recursively`.
+/// fits. True if any did.
 pub(crate) fn run_rules(function: &mut Function, apply: &mut Apply) -> Result<bool, Stop> {
-    // `run_rules` there makes an `_Apply` each time, which has kept nothing.
+    // The function may have changed since something was kept of it.
     apply.kept.clear();
     let mut worklist = Worklist::default();
     let any_fitted = one_pass(function, apply, &mut worklist)?;
@@ -245,7 +237,7 @@ fn one_pass(
     Ok(fitted)
 }
 
-/// `_populate_worklist`: from the last operation of the last block back to
+/// Put every operation on the list, from the last of the last block back to
 /// the first of the first, so that the first is taken off first.
 fn put_every_operation_on(function: &Function, worklist: &mut Worklist) {
     let mut block = function[RegionId::TOP].last_block;
@@ -259,8 +251,8 @@ fn put_every_operation_on(function: &Function, worklist: &mut Worklist) {
     }
 }
 
-/// `PatternRewriter.replace(op, made, [answer])`, with what the walker's
-/// handlers put on the list along the way.
+/// Put `answer`, and what was made for it, in the place of an operation, and on
+/// the list whatever a rule may now have an answer for.
 fn replace(
     function: &mut Function,
     worklist: &mut Worklist,
@@ -281,8 +273,8 @@ fn replace(
         worklist.push(reader.op);
     }
     function.replace_all_uses_with(old, answer);
-    // `_add_operands_to_worklist`: what only this operation read may now be
-    // dead or simpler, and is asked while the operation still reads it.
+    // What only this operation read may now be dead or simpler. That is asked
+    // while the operation still reads it.
     for index in 0..function[op].operands.len() {
         let operand = function[op].operands[index];
         if operand != ValueId::ERASED

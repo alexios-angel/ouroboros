@@ -312,7 +312,7 @@ def _found_by_twin(region: Region) -> Found | None:
 
     The twin works on the function written out as numbers, and changes nothing.
     """
-    twin = native.twin("simplify")
+    twin = native.twin("constants")
     if twin is None:
         return None
     try:

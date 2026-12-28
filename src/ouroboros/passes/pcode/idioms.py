@@ -6,8 +6,7 @@ a power of two over the divisor, and keeps the top of the product:
     x / 5   is   (uint32_t)(((uint64_t)x * 0xcccccccd) >> 34)
 
 The rules of the `idioms` group read such a value back as the division or
-the remainder it is. A new rule is a function with the `rule` decorator, as
-for the `mba` group.
+the remainder it is. A new rule is a function with the `rule` decorator.
 
 The rules here cover one family, division and remainder by a constant, and
 rest on one fact. Write the value as `floor(x * m / 2**s)`, take
@@ -40,7 +39,7 @@ from typing import cast
 
 from xdsl.dialects import cf
 from xdsl.dialects.builtin import ModuleOp, i1
-from xdsl.ir import Block, BlockArgument, Operation, SSAValue
+from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.core.bits import as_signed
@@ -50,8 +49,7 @@ from ouroboros.dialects.pcode import BoolOp, Compute, constant, size_of
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.graph.edges import Edge, predecessors, successor_edges
 from ouroboros.passes.pcode.loop_tests import harmless
-from ouroboros.passes.pcode.rules import Builder, match, name_of, rule, same
-from ouroboros.passes.pcode.simplify import GROUP as SIMPLIFY
+from ouroboros.passes.pcode.rules import Builder, match, name_of, rule, run_rules, same
 from ouroboros.passes.pcode.simplify import simplify
 
 GROUP = "idioms"
@@ -854,12 +852,19 @@ def join_test(block: Block) -> bool:
     return False
 
 
+def _read_back(region: Region) -> None:
+    """Run the rules here and the simplifying ones in turns, until none has an answer."""
+    simplify(region)
+    while run_rules(region, (GROUP,)):
+        simplify(region)
+
+
 @register_pass
 class Idioms:
     name = "idioms"
 
     def apply(self, module: ModuleOp, context: FunctionContext) -> None:
         region = body_of(module)
-        simplify(region, (SIMPLIFY, GROUP))
+        _read_back(region)
         while any([join_test(block) for block in tuple(region.blocks)[1:]]):
-            simplify(region, (SIMPLIFY, GROUP))
+            _read_back(region)

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 import pytest
-from xdsl.dialects import cf
+from xdsl.dialects import cf, func
 from xdsl.dialects.builtin import IntAttr, StringAttr
 from xdsl.ir import Block, Operation, Region, SSAValue
 
@@ -33,8 +33,8 @@ from ouroboros.dialects.pcode import (
 )
 from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import ops_of
-from ouroboros.passes.pcode.rules import Builder, match, name_of
-from ouroboros.passes.pcode.simplify import part_of_a_whole
+from ouroboros.passes.pcode.rules import match, name_of
+from ouroboros.passes.pcode.simplify import simplify
 from ouroboros.passes.pcode.statements import Statements
 from ouroboros.passes.pcode.types import (
     Addresses,
@@ -251,9 +251,10 @@ def test_what_may_be_an_address_is_not_cut_before_it_has_a_name(
     by, first = ConstOp.of(number, 8), ConstOp.of(0, 4)
     total = compute(OPCODE_NUMBERS[name], [block.args[0], by.result], 8)
     low = compute(OPCODE_NUMBERS["SUBPIECE"], [total.result, first.result], 1)
-    block.add_ops([by, first, total, low])
-    made = part_of_a_whole(low, Builder(1))
-    assert (made is not None and name_of(made) == name) == cut
+    end = func.ReturnOp(low.result)
+    block.add_ops([by, first, total, low, end])
+    simplify(Region(block))
+    assert name_of(end.operands[0]) == (name if cut else "SUBPIECE")
 
 
 def filled(start: int, before: int, width: int, first: str) -> Region:

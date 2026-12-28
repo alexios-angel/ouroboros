@@ -25,10 +25,10 @@ from ouroboros.dialects.pcode import (
     ReturnOp,
     UndefOp,
     compute,
+    constant,
     int_type,
     size_of,
 )
-from ouroboros.passes.pcode.double_prec import has_low_half
 from ouroboros.passes.pcode.reals import ANY_CALL, untouched
 from ouroboros.passes.pcode.rules import match
 from ouroboros.passes.pcode.ssa import Key
@@ -168,6 +168,16 @@ def find_pairs(region: Region, targets: dict[Operation, int]) -> list[int]:
             found.add(targets[op])
         with_pair(op)
     return sorted(found)
+
+
+def has_low_half(wide: SSAValue, half: SSAValue) -> bool:
+    """Whether the low half of a wide number is `half`: the number is joined of halves, or
+    is a narrow one widened, or both are constants."""
+    known = constant(wide)
+    if known is not None:
+        return constant(half) == known & ((1 << 8 * size_of(half)) - 1)
+    parts = match(wide, "PIECE") or match(wide, "INT_ZEXT") or match(wide, "INT_SEXT")
+    return parts is not None and parts[-1] is half
 
 
 def is_upper_half(high: SSAValue, low: SSAValue) -> bool:

@@ -1,18 +1,18 @@
 # The Rust in ouro
 
 These crates make one Python module, `ouroboros._ouro`, which is built with the
-package. Most of what is in it so far are *twins*: they repeat some of `ouro`'s
-Python modules step for step, for speed. A test gives both the same questions
-and requires the same answers.
+package. Some of what is in it is there alone, and the Python calls it. The rest are
+*twins*: they repeat some of `ouro`'s Python modules step for step, for speed. A test
+gives both the same questions and requires the same answers.
 
-| Crate | Repeats | Reaches Python as |
+| Crate | Does alone, and repeats | Reaches Python as |
 | --- | --- | --- |
 | `crates/ouro-core` | the operations of p-code, by number and by name (`sleigh/types.py`): one enum that the other crates share. What a computation makes of known numbers is worked out here alone, for the Python too | `evaluate` |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
-| `crates/ouro-ir` | `passes/pcode/simplify.py` and what it runs: the clean-ups, `simplify_regions.py`, and the rules of three groups (`simplify`, and those of `known_bits.py` and `mba.py`); and `passes/pcode/heritage.py` with what it runs: the steps of `passes/pcode/ssa.py` that put a decoded function into SSA form, `passes/pcode/prototype.py`, the taking out of the stack guard's check and `passes/pcode/frame.py`, with the `simplify` after each; and `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; and for `settle` of `known_bits.py`, which of its folds would find nothing in a function, and what the constant propagation of `passes/pcode/dataflow.py` finds in one; and `passes/pcode/structuring.py`: its clean-ups, `lift` of `passes/graph/cfg_to_scf.py`, which raises blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`, `recover_loop_guards` of `passes/graph/loop_guards.py` and `tidy` of `passes/pcode/tidy_scf.py` | (nothing; it knows no Python) |
+| `crates/ouro-ir` | alone: `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`), and a function read from its text and written as text. It repeats `simplify_regions.py`; `passes/pcode/heritage.py` with what it runs: the steps of `passes/pcode/ssa.py` that put a decoded function into SSA form, `passes/pcode/prototype.py`, the taking out of the stack guard's check and `passes/pcode/frame.py`, with the `simplify` after each; `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; what the constant propagation of `passes/pcode/dataflow.py` finds in a function; and `passes/pcode/structuring.py`: its clean-ups, `lift` of `passes/graph/cfg_to_scf.py`, which raises blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`, `recover_loop_guards` of `passes/graph/loop_guards.py` and `tidy` of `passes/pcode/tidy_scf.py` | `simplify`, `Held` |
 | `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py` and the order `analysis/dataflow/graph.py` gives a function's nodes | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
-| `crates/ouro-solver` | nothing: `solver/expr.py` is made from it. Bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn) | (nothing; it knows no Python) |
+| `crates/ouro-solver` | alone: bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn). `solver/expr.py` is made from it | `Expr`, `Exprs` |
 
 ## Commands
 
@@ -58,19 +58,30 @@ or plainer to read than writing the same thing here would.
 `ruint` is taken without its default features. With them `Cargo.lock` would
 name some 150 crates that are never built.
 
+## How a function gets here and back
+
+- A pass works on a copy of the function that `passes/pcode/flat.py` writes out as
+  numbers, and its answer is put onto the Python's objects only when it is
+  whole. A pass that cannot go on raises `IrError`, a fault of its own included, and
+  the function is still what it was.
+- A function may stay here from one pass to the next, as `Held`: the numbers it is
+  written whole in. No Python object is made for it until a pass needs one.
+- After a `simplify` that `settle` of `passes/pcode/known_bits.py` asks for, the answer
+  says which of the four folds `settle` runs next would find nothing in the function
+  as it was left, and `settle` leaves those out. It says so only where that is sure;
+  where it is not, the fold looks for itself.
+
+What took the place of Python is held to what that Python answered:
+`tests/recorded/` has its answers, for every function of the corpus and for those the
+tests build. `tests/answers.py` says how they are kept, and written anew where they
+are meant to change.
+
 ## How a twin is kept honest
 
 - Where the Python would do something a crate does not repeat, the crate
-  stops (`Stop::Unsupported` in the decoder, `Stop::NotRepeated` in
-  `simplify`) and the Python does that one piece of work: one instruction,
-  or one function. A panic is caught and treated the same way, and counted.
-- `simplify` works on a copy of the function that `passes/pcode/flat.py` writes
-  out as numbers, and its answer is put onto the Python's objects only when
-  it is whole, so a stop leaves the function untouched.
-- After a `simplify` that `settle` of `passes/pcode/known_bits.py` asks for, the
-  twin says which of the four folds `settle` runs next would find nothing
-  in the function as it left it, and `settle` leaves those out. It says so
-  only where that is sure; where it is not, the fold looks for itself.
+  stops (`Stop::Unsupported` in the decoder, `Stop::NotRepeated` in the others)
+  and the Python does that one piece of work: one instruction, or one function. A
+  panic is caught and treated the same way, and counted.
 - The constant propagation of `passes/pcode/dataflow.py` asks the twin which
   blocks can run and which values are one number, in place of xDSL's
   solver, and writes what was found itself. Every rule of that analysis
@@ -117,6 +128,11 @@ name some 150 crates that are never built.
 A crate that computes knows nothing of Python; `ouro-python` only
 translates. Keep modules small, say in each what it repeats, and leave a
 unit test beside any rule that is easy to get wrong.
+
+A rule is a function that is given a computation and answers with the value that
+should stand in for it, or with nothing. It stands in the file of its group
+(`rules.rs`, `known_bits.rs`, `mba.rs` or `double_prec.rs` of `ouro-ir`), and the table
+at the top of that file says which computations it is asked of.
 
 An operation is declared once, in the table of its dialect in
 `crates/ouro-ir/src/dialects.rs`: its name, what it carries, reads and makes,
