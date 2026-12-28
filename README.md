@@ -505,23 +505,25 @@ main|tail-eater
 
 ### 🦀 Rust inside, Python around it
 
-`ouro` began as Python and is moving to Rust piece by piece. The output stays the
-same on the way, byte for byte: every step is compared with the Python it replaces
-over the whole test corpus.
+`ouro` began as Python and is moving to Rust piece by piece. What it prints stays
+the same on the way, byte for byte, unless a bug is fixed: every step is compared
+with the Python it replaces over the whole test corpus.
 
 | Crate | Does |
 | --- | --- |
 | [`ouro-core`](crates/ouro-core) | knows the operations of p-code, and what each makes of known numbers |
 | [`ouro-sleigh`](crates/ouro-sleigh) | turns instruction bytes into p-code |
-| [`ouro-ir`](crates/ouro-ir) | holds a function, and has the passes from p-code to SSA form: arguments and results, the stack frame, known bits, mixed boolean-arithmetic, loops and branches |
+| [`ouro-ir`](crates/ouro-ir) | holds a function, and has the passes that work on p-code: SSA form, arguments and results, the stack frame, known bits, mixed boolean-arithmetic, loops and branches |
 | [`ouro-analysis`](crates/ouro-analysis) | works out which values a register can hold, which is how a jump table is read |
 | [`ouro-solver`](crates/ouro-solver) | asks [Zorn](https://github.com/alexios-angel/zorn), an SMT solver in pure Rust, whether conditions can hold together |
 | [`ouro-python`](crates/ouro-python) | makes one Python module of the others |
 
-- **Done so far:** reading instructions, SSA form and the solver. Types, the C
-  printer, the loaders and the emulator are still Python.
-- **For now** some passes are there twice. Where the Rust meets something it does
-  not know yet, it says so and the Python does that function.
+- **Done so far:** reading instructions, SSA form, tidying up, loops and branches,
+  and the solver. Types, the C printer, the loaders and the emulator are still
+  Python.
+- **For now** the first steps, up to SSA form, are there twice. Where the Rust
+  meets something it does not know yet, it says so and the Python does that
+  function.
 - **Staying in Python:** the command line, everything that speaks Ghidra, the
   readers for C, Java and JavaScript source, and the place to try out a new pass.
   It stands on [xDSL](https://xdsl.dev), [lark](https://github.com/lark-parser/lark),
