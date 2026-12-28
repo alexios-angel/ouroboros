@@ -245,7 +245,7 @@ impl<'a> Constants<'a> {
         }
         let mut changed = false;
         for way in self.ways_from(last)? {
-            changed |= !std::mem::replace(&mut self.runs[way.index()], true);
+            self.runs[way.index()] = true;
             changed |= self.taken.insert((block, *way));
         }
         Ok(changed)
@@ -444,6 +444,20 @@ mod tests {
         // A case is read with its sign, and the number as the bits it has.
         assert_eq!(reached(Some(0xffff_ffff)), [None, eight, None]);
         assert_eq!(reached(Some(6)), [seven, None, None]);
+        // Every bit of the number counts.
+        assert_eq!(reached(Some(0x1_0005)), [seven, None, None]);
+    }
+
+    #[test]
+    fn a_way_is_followed_in_whatever_order_its_blocks_stand() {
+        // Every round comes one block further, and no value says that it did.
+        let mut build = Build::new(WIDTHS);
+        let [entry, last, middle, first] = [(); 4].map(|()| build.block(&[]));
+        build.branch(entry, first, &[]);
+        build.branch(first, middle, &[]);
+        build.branch(middle, last, &[]);
+        build.other(last, &[], &[]);
+        assert_eq!(found(&build.done()).runs, [true; 4]);
     }
 
     #[test]

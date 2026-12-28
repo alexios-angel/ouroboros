@@ -394,3 +394,41 @@ pub fn lift(
     let written = wire::write_whole(&function)?;
     heritage(&written, conventions, layout.entry, upto, calls)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::function::NewOp;
+    use crate::function::testing::{Build, text};
+    use crate::kinds::Pcode;
+    use ouro_core::Opcode::IntAdd;
+
+    /// What is left of a function that was written as these numbers.
+    fn shown(numbers: &[i64]) -> Vec<String> {
+        text(&wire::read(numbers).unwrap())
+    }
+
+    #[test]
+    fn a_function_comes_out_as_numbers_like_it_went_in() {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[]);
+        let [two, three] = [2, 3].map(|number| build.constant(entry, number, 0));
+        let five = build.op(entry, IntAdd, &[two, three], 0);
+        build.append(entry, NewOp::reading(Pcode::Store, &[five, five]));
+        build.append(entry, NewOp::reading(Pcode::RETURN, &[]));
+        let numbers = wire::write_whole(&build.done()).unwrap();
+        let groups = [Group::Simplify];
+
+        let (rested, left) = simplify_whole(&numbers, &groups, false).unwrap();
+        assert_eq!(rested, 1);
+        assert_eq!(
+            shown(&left),
+            ["^0(): v0 = const 5; store(v0, v0); return()"]
+        );
+        // The other door gives a list of what changed, with the answer second.
+        let answer = run(&numbers, Step::Simplify, &groups).unwrap();
+        assert_eq!(answer[..2], [1, 1]);
+        assert!(answer.len() > 2);
+        assert_eq!(structure(&numbers, Until::Lifted).unwrap()[0], 2);
+    }
+}

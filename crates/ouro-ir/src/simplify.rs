@@ -40,7 +40,7 @@ mod tests {
     use crate::function::testing::{Build, text};
     use crate::function::{BlockId, ValueId};
     use ouro_core::Opcode::{
-        Copy, IntAdd, IntAnd, IntEqual, IntMult, IntSub, IntXor, Piece, SubPiece,
+        Copy, IntAdd, IntAnd, IntEqual, IntMult, IntSub, IntXor, IntZExt, Piece, SubPiece,
     };
 
     #[test]
@@ -65,6 +65,39 @@ mod tests {
             ["^0(v0): v6 = const 5; v7 = INT_ADD(v0, v6); other0(v7)"]
         );
         assert_eq!(simplify(&mut function, &mut apply), Ok(true));
+    }
+
+    #[test]
+    fn what_a_clean_up_does_is_for_the_rules_to_look_at() {
+        // Two ways hand on a number they widened, of which only the low word is
+        // read. So each hands on that word of it, and no rule had a say in that.
+        let mut build = Build::new(&[32, 64, 8]);
+        let entry = build.block(&[0, 0]);
+        let ways = [(); 2].map(|()| build.block(&[]));
+        let meet = build.block(&[1]);
+        build.split(
+            entry,
+            build.argument(entry, 0),
+            (ways[0], &[]),
+            (ways[1], &[]),
+        );
+        for (index, way) in ways.into_iter().enumerate() {
+            let wide = build.op(way, IntZExt, &[build.argument(entry, index)], 1);
+            build.branch(way, meet, &[wide]);
+        }
+        let none = build.constant(meet, 0, 2);
+        let low = build.op(meet, SubPiece, &[build.argument(meet, 0), none], 0);
+        build.other(meet, &[low, none], &[]);
+        let mut function = build.done();
+        assert_eq!(simplify(&mut function, &mut Apply::new(&EVERY)), Ok(true));
+        assert_eq!(
+            text(&function),
+            [
+                "^0(v0, v1): cond_br(v0, v0, v1) -> ^1 ^1",
+                "^1(v12): br() -> ^3",
+                "^3(): v5 = const 0; other0(v12, v5)"
+            ]
+        );
     }
 
     /// Every rule there is.

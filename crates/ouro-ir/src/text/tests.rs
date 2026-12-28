@@ -189,6 +189,10 @@ fn an_operation_carries_what_its_table_says() {
             r#""a.b"() {at = "x"} : () -> ()"#,
             "line 2: `at` is no address",
         ),
+        (
+            r#""a.b"() {at = -1} : () -> ()"#,
+            "line 2: `at` is no address",
+        ),
     ];
     all_refused(refused, &texts);
 }
