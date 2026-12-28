@@ -12,6 +12,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ouro_ir::{Callee, Conventions, Done, Layout, Machine, Program, Stop, Upto, Userop};
+use ouro_sleigh::context::Context;
 use ouro_sleigh::decoder::decode;
 use ouro_sleigh::image;
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
@@ -22,7 +23,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 
 use crate::calls::Callees;
-use crate::decoder::Image;
+use crate::decoder::{Image, context_from};
 use crate::heritage::{Described, Facts};
 use crate::host::{NOT_HELD, ask, stopped};
 
@@ -112,12 +113,17 @@ pub struct Decoding<'py> {
     /// The language, as `ouroboros.sleigh.image` laid it out.
     image: Bound<'py, Image>,
     /// The context every instruction of the program is decoded in.
-    context: u64,
+    #[pyo3(from_py_with = context_of)]
+    context: Context,
     /// How many bytes a decoder is shown: `WINDOW` of `analysis/session.py`.
     window: usize,
     ram: u32,
     spaces: u32,
     pointer_size: u32,
+}
+
+fn context_of(value: &Bound<'_, PyAny>) -> PyResult<Context> {
+    context_from(value).ok_or_else(|| PyValueError::new_err("not a context"))
 }
 
 /// One of the function's blocks: where it starts, where it ends, and the
@@ -138,7 +144,7 @@ fn varnode((space, offset, size): Told) -> Varnode {
 /// The program as lifting asks it.
 struct Shown<'a, 'py> {
     image: &'a image::Image,
-    context: u64,
+    context: Context,
     window: usize,
     blocks: &'a [Block<'py>],
     /// `ouroboros.passes.pcode.lift.Facts`.
@@ -179,6 +185,10 @@ impl Program for Shown<'_, '_> {
             ))?;
         let shown = &rest[..rest.len().min(self.window)];
         let instruction = decode(self.image, shown, address, self.context).map_err(|_| PYTHONS)?;
+        if !instruction.commits().is_empty() {
+            // Code elsewhere is read in another context, and there is only one here.
+            return Err(PYTHONS);
+        }
         ops.clear();
         instruction
             .pcode(self.image, shown, address, ops)

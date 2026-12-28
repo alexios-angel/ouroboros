@@ -16,7 +16,8 @@
 //! Every word is a little-endian `i64`. A *reference* is the place of a record,
 //! counted in words from the start of the image; zero means "none". A *text
 //! reference* packs a start and a length in bytes into one word:
-//! `start << 32 | length`. Each record is described at the type that reads it.
+//! `start << 32 | length`. Bits of the context register take two words, the low
+//! half first. Each record is described at the type that reads it.
 //!
 //! When the layout changes, [`FORMAT`] goes up here and in `image.py` together.
 //!
@@ -35,7 +36,8 @@ mod tree;
 
 use bytemuck::{Pod, Zeroable};
 
-pub use constructor::{Constructor, ContextChange, Operand, Piece, Pieces};
+use crate::context::{self, Context};
+pub use constructor::{Constructor, ContextChange, Operand, Piece, Pieces, Place};
 pub use expression::{BinaryOperator, ContextField, Expression, TokenField, wrap_signed_64};
 pub use symbol::{MISSING_VALUE, Symbol, SymbolKind};
 pub use template::{
@@ -45,7 +47,7 @@ pub use template::{
 pub use tree::Subtable;
 
 /// The layout this crate reads. `sleigh/image.py` writes the same number.
-pub const FORMAT: i64 = 1;
+pub const FORMAT: i64 = 2;
 
 /// `OUROIMG1` in ASCII, read as one number.
 const MAGIC: i64 = 0x4F55_524F_494D_4731;
@@ -88,7 +90,7 @@ struct Header {
     word_count: i64,
     /// How many bytes of text follow the words.
     text_bytes: i64,
-    /// Width of the context register: a multiple of eight, at most 64.
+    /// Width of the context register: a multiple of eight, at most [`context::WIDEST`].
     context_bits: i64,
     default_space: i64,
     default_space_size: i64,
@@ -179,9 +181,10 @@ impl Image {
                     .checked_add(count)
                     .is_some_and(|end| end <= header.word_count)
         };
-        if !(0..=64).contains(&header.context_bits) || header.context_bits % 8 != 0 {
+        let width = header.context_bits;
+        if !(0..=context::WIDEST).contains(&width) || width % 8 != 0 {
             return Err(ImageError::Header(
-                "the context register is not 0 to 64 bits wide",
+                "the context register is not 0 to 128 bits wide",
             ));
         }
         if !inside(header.space_masks, header.space_count) {
@@ -268,6 +271,20 @@ impl Image {
             (reference & 0xFFFF_FFFF) as usize,
         );
         &self.text[start..start + length]
+    }
+}
+
+/// Bits of the context register, as the image holds them.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct ContextWords {
+    low: i64,
+    high: i64,
+}
+
+impl ContextWords {
+    fn get(self) -> Context {
+        Context(u128::from(self.high as u64) << 64 | u128::from(self.low as u64))
     }
 }
 

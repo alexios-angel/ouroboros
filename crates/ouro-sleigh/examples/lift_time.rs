@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::Parser;
+use ouro_sleigh::context::Context;
 use ouro_sleigh::decoder::decode;
 use ouro_sleigh::image::Image;
 
@@ -32,9 +33,10 @@ struct Row {
     data: Vec<u8>,
 }
 
-fn rows_of(file: &[u8]) -> (u64, Vec<Row>) {
+fn rows_of(file: &[u8]) -> (Context, Vec<Row>) {
     let number = |at: usize| u64::from_le_bytes(file[at..at + 8].try_into().expect("eight bytes"));
-    let (context, mut at, mut rows) = (number(0), 8, Vec::new());
+    let context = Context(number(0).into());
+    let (mut at, mut rows) = (8, Vec::new());
     while at < file.len() {
         let length = usize::from(file[at + 8]);
         let mut data = file[at + 9..at + 9 + length].to_vec();

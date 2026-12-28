@@ -30,6 +30,7 @@
 #![forbid(unsafe_code)]
 
 mod bytes;
+pub mod context;
 pub mod decoder;
 pub mod image;
 pub mod pcode;

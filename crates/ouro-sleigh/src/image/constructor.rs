@@ -4,13 +4,24 @@
 //! constructor      min_length, separator, flow_through, operand_count, operands,
 //!                  context_change_count, context_changes, piece_count, pieces, template
 //! operand          offset, base, min_length, subtable, symbol, expression
-//! context change   position, shift, mask, expression
+//! context change   kind, mask (2 words), shift, source
 //! piece            kind (0 text, 1 operand), text or operand index
+//! ```
+//!
+//! What a context change does depends on its kind:
+//!
+//! ```text
+//! 0   the bits of the mask become the value of the expression `source`, moved left by `shift`
+//! 1   the bits of the mask, as they are then, reach the code at operand number `source`
+//! 2   the same for the code at the symbol `source`
 //! ```
 
 use bytemuck::{Pod, Zeroable};
 
-use super::{ConstructorId, ExpressionId, Image, Subtable, Symbol, Template, reference};
+use super::{
+    ConstructorId, ContextWords, ExpressionId, Image, Subtable, Symbol, Template, reference,
+};
+use crate::context::Context;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -48,18 +59,43 @@ pub struct OperandRecord {
     expression: i64,
 }
 
-/// A change a constructor makes to the context while it is being matched.
-///
-/// The context becomes
-/// `(context & !(mask << position)) | (((value << shift) & mask) << position)`,
-/// where `value` is what the expression gives.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
-pub struct ContextChange {
-    position: i64,
+struct ContextChangeRecord {
+    kind: i64,
+    mask: ContextWords,
     shift: i64,
-    mask: i64,
-    expression: i64,
+    source: i64,
+}
+
+/// What a constructor does to the context while it is being matched.
+#[derive(Clone, Copy)]
+pub enum ContextChange<'a> {
+    /// The bits of `mask` become the expression's value, moved left by `shift`.
+    Set {
+        /// The bits that change.
+        mask: Context,
+        /// How far left the value goes to reach them.
+        shift: u32,
+        /// What the value is.
+        expression: ExpressionId,
+    },
+    /// The bits of `mask`, as they are at this point, reach the code at `place`.
+    Commit {
+        /// The bits that reach other code.
+        mask: Context,
+        /// What stands for the address of that code.
+        place: Place<'a>,
+    },
+}
+
+/// What a constructor names an address by.
+#[derive(Clone, Copy)]
+pub enum Place<'a> {
+    /// One of its operands, by its index.
+    Operand(usize),
+    /// A symbol, such as the address after the instruction.
+    Symbol(Symbol<'a>),
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -138,12 +174,32 @@ impl<'a> Constructor<'a> {
     }
 
     /// The changes to the context, in the order they are made.
-    #[must_use]
-    pub fn context_changes(self) -> &'a [ContextChange] {
-        self.image.records(
+    ///
+    /// # Panics
+    ///
+    /// When the image is damaged and a change has a kind this crate does not know.
+    pub fn context_changes(self) -> impl Iterator<Item = ContextChange<'a>> {
+        let image = self.image;
+        let records: &[ContextChangeRecord] = image.records(
             self.record.context_changes as usize,
             self.record.context_change_count as usize,
-        )
+        );
+        records.iter().map(|record| {
+            let (mask, source) = (record.mask.get(), record.source as usize);
+            let place = match record.kind {
+                0 => {
+                    return ContextChange::Set {
+                        mask,
+                        shift: record.shift as u32,
+                        expression: ExpressionId(source as u32),
+                    };
+                }
+                1 => Place::Operand(source),
+                2 => Place::Symbol(Symbol::new(image, source)),
+                kind => panic!("the image holds a context change of unknown kind {kind}"),
+            };
+            ContextChange::Commit { mask, place }
+        })
     }
 
     /// The child that is printed in this constructor's place, when it has one.
@@ -268,42 +324,5 @@ impl<'a> Operand<'a> {
     #[must_use]
     pub fn expression(self) -> Option<ExpressionId> {
         reference(self.record.expression).map(|at| ExpressionId(at as u32))
-    }
-}
-
-impl ContextChange {
-    /// The expression whose value goes into the context.
-    #[must_use]
-    pub fn expression(&self) -> ExpressionId {
-        ExpressionId(self.expression as u32)
-    }
-
-    /// The context after this change, given what the expression came to.
-    #[must_use]
-    pub fn apply(&self, context: u64, value: crate::Number) -> u64 {
-        let mask = self.mask as u64;
-        // Only the bits under the mask are kept, so bits a wide value loses to the shift do not matter.
-        let field = ((value << self.shift) as u64) & mask;
-        (context & !(mask << self.position)) | (field << self.position)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_context_change_replaces_only_its_field() {
-        let change = ContextChange {
-            position: 32,
-            shift: 4,
-            mask: 0xF0,
-            expression: 0,
-        };
-        assert_eq!(
-            change.apply(0xFFFF_FFFF_FFFF_FFFF, 0x3),
-            0xFFFF_FF3F_FFFF_FFFF
-        );
-        assert_eq!(change.apply(0, -1), 0x0000_00F0_0000_0000);
     }
 }

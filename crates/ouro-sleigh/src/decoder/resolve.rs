@@ -4,7 +4,8 @@ use super::eval::{Point, add_offset};
 use super::node::{NodeId, Tree};
 use super::{MAX_DEPTH, Stop, View};
 use crate::Number;
-use crate::image::{Constructor, Image, Operand, Symbol};
+use crate::context::Context;
+use crate::image::{Constructor, ContextChange, Image, Operand, Place, Symbol};
 
 /// An instruction while its tree is being made.
 pub(super) struct Resolver<'a> {
@@ -12,12 +13,23 @@ pub(super) struct Resolver<'a> {
     data: &'a [u8],
     address: u64,
     pub next_address: Number,
-    pub context: u64,
+    pub context: Context,
     pub tree: Tree,
+    pub pending: Vec<Pending<'a>>,
+}
+
+/// A change for code elsewhere. Where that code is shows when the handles are made.
+pub(super) struct Pending<'a> {
+    /// The constructor that makes the change.
+    pub node: NodeId,
+    pub place: Place<'a>,
+    pub mask: Context,
+    /// What the bits of the mask were when the change was met.
+    pub value: Context,
 }
 
 impl<'a> Resolver<'a> {
-    pub fn new(image: &'a Image, data: &'a [u8], address: u64, context: u64) -> Self {
+    pub fn new(image: &'a Image, data: &'a [u8], address: u64, context: Context) -> Self {
         Self {
             image,
             data,
@@ -25,6 +37,7 @@ impl<'a> Resolver<'a> {
             next_address: Number::from(address),
             context,
             tree: Tree::new(),
+            pending: Vec::new(),
         }
     }
 
@@ -71,8 +84,7 @@ impl<'a> Resolver<'a> {
         }
         let constructor = self.constructor(node);
         for change in constructor.context_changes() {
-            let value = self.view().eval(change.expression(), Point::Node(node))?;
-            self.context = change.apply(self.context, value);
+            self.change_context(change, node)?;
         }
 
         let start = self.tree[node].offset;
@@ -97,6 +109,27 @@ impl<'a> Resolver<'a> {
         self.tree[node].length = end.checked_sub(start).ok_or(Stop::Unsupported(
             "a constructor that ends before it starts",
         ))?;
+        Ok(())
+    }
+
+    fn change_context(&mut self, change: ContextChange<'a>, node: NodeId) -> Result<(), Stop> {
+        match change {
+            ContextChange::Set {
+                mask,
+                shift,
+                expression,
+            } => {
+                let value = self.view().eval(expression, Point::Node(node))?;
+                // Only bits under the mask are kept, so those a shift loses do not matter.
+                self.context = self.context.with(mask, Context((value << shift) as u128));
+            }
+            ContextChange::Commit { mask, place } => self.pending.push(Pending {
+                node,
+                place,
+                mask,
+                value: self.context.under(mask),
+            }),
+        }
         Ok(())
     }
 

@@ -9,14 +9,15 @@
 //! inner node   kind (0 instruction bits, 1 context bits), byte_offset,
 //!              byte_count, shift, mask, then mask + 1 child references
 //! leaf         kind (2), count, then count candidates
-//! candidate    constructor, pattern, context_mask, context_value
+//! candidate    constructor, pattern, context_mask (2 words), context_value (2 words)
 //! pattern      byte_offset, word_count, then word_count pairs of mask, value
 //! ```
 
 use bytemuck::{Pod, Zeroable};
 
-use super::{ConstructorId, Image, reference, words_of};
+use super::{ConstructorId, ContextWords, Image, reference, words_of};
 use crate::bytes;
+use crate::context::Context;
 
 const CONTEXT_BITS: i64 = 1;
 const LEAF: i64 = 2;
@@ -50,8 +51,8 @@ struct Candidate {
     /// Reference to the instruction bits it needs, or zero when it needs none.
     pattern: i64,
     /// It needs `context & context_mask == context_value`.
-    context_mask: i64,
-    context_value: i64,
+    context_mask: ContextWords,
+    context_value: ContextWords,
 }
 
 /// Bits of the instruction a candidate needs, as 32-bit words read big end first.
@@ -86,21 +87,18 @@ impl<'a> Subtable<'a> {
     /// Bytes past the end of `data` read as zero. `None` means that no
     /// constructor of the table matches. Repeats `_match` in `decoder.py`.
     #[must_use]
-    pub fn pick(self, data: &[u8], base: usize, context: u64) -> Option<ConstructorId> {
+    pub fn pick(self, data: &[u8], base: usize, context: Context) -> Option<ConstructorId> {
         let image = self.image;
         let mut at = self.tree;
         while image.words[at] != LEAF {
             let branch: &BranchRecord = image.record(at);
             let bits = if branch.kind == CONTEXT_BITS {
-                context
+                context.bits_from(branch.shift)
             } else {
-                bytes::big_endian(
-                    data,
-                    base + branch.byte_offset as usize,
-                    branch.byte_count as usize,
-                )
+                let start = base + branch.byte_offset as usize;
+                bytes::big_endian(data, start, branch.byte_count as usize) >> branch.shift
             };
-            let child = (bits >> branch.shift) & branch.mask as u64;
+            let child = bits & branch.mask as u64;
             at = image.words[at + words_of::<BranchRecord>() + child as usize] as usize;
         }
         let leaf: &LeafRecord = image.record(at);
@@ -114,8 +112,8 @@ impl<'a> Subtable<'a> {
 }
 
 impl Candidate {
-    fn matches(&self, image: &Image, data: &[u8], base: usize, context: u64) -> bool {
-        if context & self.context_mask as u64 != self.context_value as u64 {
+    fn matches(&self, image: &Image, data: &[u8], base: usize, context: Context) -> bool {
+        if context.under(self.context_mask.get()) != self.context_value.get() {
             return false;
         }
         let Some(at) = reference(self.pattern) else {
@@ -135,6 +133,7 @@ impl Candidate {
 
 #[cfg(test)]
 mod tests {
+    use crate::context::Context;
     use crate::image::testing::{header, image};
 
     /// A table that looks at the top two bits of the first byte, then at one more byte.
@@ -144,9 +143,10 @@ mod tests {
         words.extend([0, 0, 1, 6, 0b11, 26, 26, 26, 28]);
         // Word 26: a leaf with nothing in it.
         words.extend([2, 0]);
-        // Word 28: a leaf with two candidates, the first needing a second byte of 0x90.
-        words.extend([2, 2, 100, 38, 0, 0, 200, 0, 0b1, 0b1]);
-        // Word 38: the pattern of the first candidate: byte 1 is 0x90.
+        // Word 28: a leaf with two candidates, the first needing a second byte of 0x90, the
+        // second the lowest bit of the context and not its highest.
+        words.extend([2, 2, 100, 42, 0, 0, 0, 0, 200, 0, 0b1, i64::MIN, 0b1, 0]);
+        // Word 42: the pattern of the first candidate: byte 1 is 0x90.
         words.extend([1, 1, 0xFF00_0000, 0x9000_0000]);
         words
     }
@@ -155,23 +155,27 @@ mod tests {
     fn follows_the_bits_to_a_leaf() {
         let image = image(words(), "");
         let table = image.root();
-        assert_eq!(table.pick(&[0x00, 0x90], 0, 1), None);
-        assert_eq!(table.pick(&[0xC0, 0x90], 0, 0).map(|id| id.0), Some(100));
+        let pick = |data: &[u8]| table.pick(data, 0, Context(0)).map(|id| id.0);
+        assert_eq!(pick(&[0x00, 0x90]), None);
+        assert_eq!(pick(&[0xC0, 0x90]), Some(100));
     }
 
     #[test]
     fn a_candidate_needs_its_bytes_and_its_context() {
         let image = image(words(), "");
         let table = image.root();
-        // The second byte is wrong for the first candidate; the second one needs context bit 0.
-        assert_eq!(table.pick(&[0xC0, 0x91], 0, 1).map(|id| id.0), Some(200));
-        assert_eq!(table.pick(&[0xC0, 0x91], 0, 0), None);
+        let pick = |data: &[u8], base, context| {
+            let picked = table.pick(data, base, Context(context));
+            picked.map(|id| id.0)
+        };
+        // The second byte is wrong for the first candidate, so the context decides.
+        assert_eq!(pick(&[0xC0, 0x91], 0, 1), Some(200));
+        assert_eq!(pick(&[0xC0, 0x91], 0, 0), None);
+        assert_eq!(pick(&[0xC0, 0x91], 0, 1 << 127 | 1), None);
+        assert_eq!(pick(&[0xC0, 0x91], 0, 1 << 126 | 1), Some(200));
         // A byte past the end reads as zero, which is not 0x90.
-        assert_eq!(table.pick(&[0xC0], 0, 1).map(|id| id.0), Some(200));
+        assert_eq!(pick(&[0xC0], 0, 1), Some(200));
         // The same bytes, found one byte into the data.
-        assert_eq!(
-            table.pick(&[0xFF, 0xC0, 0x90], 1, 0).map(|id| id.0),
-            Some(100)
-        );
+        assert_eq!(pick(&[0xFF, 0xC0, 0x90], 1, 0), Some(100));
     }
 }

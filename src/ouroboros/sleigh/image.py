@@ -30,10 +30,12 @@ from ouroboros.sleigh.language import unpack_text
 if TYPE_CHECKING:
     from ouroboros.sleigh.language import Language
 
-FORMAT = 1
+FORMAT = 2
 _MAGIC = 0x4F55_524F_494D_4731  # "OUROIMG1"
 _HEADER_WORDS = 16
 _M64 = (1 << 64) - 1
+# The widest context register the compiled decoder has room for, in bits.
+_WIDEST_CONTEXT = 128
 
 _SYMBOL_KINDS = {
     "varnode": 0, "varlist": 1, "valuemap": 2, "start": 3, "end": 4, "next2": 5, "epsilon": 6,
@@ -78,6 +80,11 @@ def _bits(value: Any, what: str) -> int:
     """`value` as 64 bits with no sign, stored in a signed word."""
     _need(isinstance(value, int) and 0 <= value <= _M64, f"{what} does not fit 64 bits")
     return as_signed(int(value), 64)
+
+
+def _halves(value: int) -> tuple[int, int]:
+    """Bits of the context register as two words, the low half first."""
+    return as_signed(value & _M64, 64), as_signed(value >> 64, 64)
 
 
 class _Writer:
@@ -125,7 +132,10 @@ class _Writer:
 
     def image(self) -> bytes:
         language = self.language
-        _need(language.context_bits in (0, 32, 64), "a context register wider than 64 bits")
+        _need(
+            language.context_bits <= _WIDEST_CONTEXT,
+            f"a context register wider than {_WIDEST_CONTEXT} bits",
+        )
         _need(all(space.size <= 8 for space in language.spaces), "an address wider than 8 bytes")
         _need(0 <= language.unique_base <= _M64 - 0x100, "temporaries outside 64 bits")
         masks = self.put(*(_bits(space.mask, "a space's mask") for space in language.spaces))
@@ -172,7 +182,7 @@ class _Writer:
         mask = (1 << bit_count) - 1
         if on_context:
             down = self.language.context_bits - start_bit - bit_count
-            _need(0 <= down < 64 and start_bit >= 0, "a decision on bits outside the context")
+            _need(down >= 0 and start_bit >= 0, "a decision on bits outside the context")
             return self.put(1, 0, 0, down, mask, *children)
         _need(start_bit >= 0, "a decision on bits before the instruction")
         byte, bit = divmod(start_bit, 8)
@@ -180,7 +190,7 @@ class _Writer:
         _need(byte_count <= 8, "a decision on more than 8 bytes")
         return self.put(0, byte, byte_count, byte_count * 8 - bit - bit_count, mask, *children)
 
-    def _candidate(self, subtable: int, pair: list[Any]) -> tuple[int, int, int, int] | None:
+    def _candidate(self, subtable: int, pair: list[Any]) -> tuple[int, ...] | None:
         """One constructor a leaf offers, or None when its patterns can never match."""
         index, instruction, context = pair
         constructor = self._constructors.get(subtable << 20 | index)
@@ -211,10 +221,10 @@ class _Writer:
             pairs += ((mask >> down) & 0xFFFFFFFF, (value >> down) & 0xFFFFFFFF)
         return self.put(_count(offset, "a pattern's offset"), word_count, *pairs)
 
-    def _context_block(self, block: list[Any] | None) -> tuple[int, int] | None:
+    def _context_block(self, block: list[Any] | None) -> tuple[int, int, int, int] | None:
         """The mask and value the context must have, or None when it never can."""
         if block is None or block[1] == 0:
-            return 0, 0
+            return 0, 0, 0, 0
         offset, nonzero, word_count, mask, value = block
         if nonzero < 0:
             return None
@@ -231,9 +241,11 @@ class _Writer:
             if value & ((1 << -down) - 1):
                 return None
             mask, value = mask >> -down, value >> -down
-        if value > _M64:
+        # Above the register's top there is nothing but zeros.
+        whole = (1 << self.language.context_bits) - 1
+        if value & ~whole:
             return None
-        return _bits(mask & _M64, "a context mask"), _bits(value, "a context value")
+        return *_halves(mask & whole), *_halves(value)
 
     # Expressions (image/expression.rs)
 
@@ -264,7 +276,7 @@ class _Writer:
                 size >= 1 and 0 <= top < 64 and shift >= 0 and down >= 0,
                 "a context field of a strange shape",
             )
-            _need(down + shift < 64, "a context field outside the context")
+            _need(down + shift < self.language.context_bits, "a context field outside the context")
             mask = (1 << (top + 1)) - 1
             # The Python cuts the field out of its bytes first. That must not
             # cut any of the field's own bits away.
@@ -349,16 +361,7 @@ class _Writer:
         operand_words: list[int] = []
         for position, entry in enumerate(operands):
             operand_words += self._operand(position, entry)
-        changes: list[int] = []
-        for change in data["ctx"]:
-            # ponytail: a context commit reaches other instructions, and neither
-            # x86 nor AArch64 has one. ARM does; add it with ARM.
-            _need(change[0] == "op", "a context change that reaches other instructions")
-            _, word, shift, mask, expression = change
-            down = self.language.context_bits - 32 * (word + 1)
-            _need(0 <= down < 64 and 0 <= shift < 64, "a context change outside the context")
-            _need(mask >= 0 and mask << down <= _M64, "a context change outside the context")
-            changes += (down, shift, _bits(mask, "a context mask"), self.expression(expression))
+        changes = [word for change in data["ctx"] for word in self._change(change, len(operands))]
         pieces: list[int] = []
         for piece in data["print"]:
             if isinstance(piece, str):
@@ -375,9 +378,27 @@ class _Writer:
             _count(data["len"], "a constructor's length"),
             max(-1, _signed(data["first"], "a separator")),
             flow_through, len(operands), self.put(*operand_words) if operand_words else 0,
-            len(changes) // 4, self.put(*changes) if changes else 0,
+            len(data["ctx"]), self.put(*changes) if changes else 0,
             len(pieces) // 2, self.put(*pieces) if pieces else 0, template,
         ])  # fmt: skip
+
+    def _change(self, change: list[Any], operand_count: int) -> tuple[int, int, int, int, int]:
+        """A change of the context: of the instruction's own, or of code elsewhere."""
+        kind, *_, mask = change[:4]
+        word = change[1] if kind == "op" else change[2]
+        down = self.language.context_bits - 32 * (word + 1)
+        _need(
+            word >= 0 and down >= 0 and 0 <= mask < 1 << 32, "a context change outside the context"
+        )
+        low, high = _halves(mask << down)
+        if kind == "op":
+            _, _, shift, _, expression = change
+            _need(0 <= shift < 32, "a context change outside the context")
+            return 0, low, high, down + shift, self.expression(expression)
+        if kind == "commit_operand":
+            return 1, low, high, 0, _count(change[1], "an operand's index", operand_count)
+        _need(change[1] not in self._subtables, "a context change at a table of constructors")
+        return 2, low, high, 0, self.symbol(change[1])
 
     def _operand(self, position: int, entry: dict[str, Any]) -> tuple[int, int, int, int, int, int]:
         # The Python finds an operand's place in the tree by `index` in some

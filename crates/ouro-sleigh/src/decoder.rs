@@ -13,6 +13,7 @@ mod print;
 mod resolve;
 
 use crate::Number;
+use crate::context::{Commit, Context};
 use crate::image::Image;
 use crate::pcode::PcodeOp;
 use node::{NodeId, Tree};
@@ -47,7 +48,8 @@ impl Stop {
 pub struct Instruction {
     tree: Tree,
     length: u32,
-    context: u64,
+    context: Context,
+    commits: Vec<Commit>,
 }
 
 /// What an expression or a template can look at: the bytes, the place, the tree.
@@ -60,7 +62,7 @@ struct View<'a> {
     /// resolved the length is not known, and this is the instruction's own
     /// address, as it is in the Python.
     next_address: Number,
-    context: u64,
+    context: Context,
     tree: &'a Tree,
 }
 
@@ -74,7 +76,12 @@ struct View<'a> {
 ///
 /// [`Stop::Invalid`] when the bytes are not an instruction, and
 /// [`Stop::Unsupported`] when the Python must be asked instead.
-pub fn decode(image: &Image, data: &[u8], address: u64, context: u64) -> Result<Instruction, Stop> {
+pub fn decode(
+    image: &Image,
+    data: &[u8],
+    address: u64,
+    context: Context,
+) -> Result<Instruction, Stop> {
     let mut resolver = resolve::Resolver::new(image, data, address, context);
     let root = resolver.resolve_root()?;
     let length = resolver.tree[root].length;
@@ -85,10 +92,12 @@ pub fn decode(image: &Image, data: &[u8], address: u64, context: u64) -> Result<
     }
     resolver.next_address = Number::from(address) + Number::from(length);
     resolver.fill_handles(root)?;
+    let commits = resolver.commits()?;
     Ok(Instruction {
         tree: resolver.tree,
         length,
         context: resolver.context,
+        commits,
     })
 }
 
@@ -101,8 +110,14 @@ impl Instruction {
 
     /// The context after the instruction's own changes to it.
     #[must_use]
-    pub fn context(&self) -> u64 {
+    pub fn context(&self) -> Context {
         self.context
+    }
+
+    /// What the instruction changes in the context of code elsewhere.
+    #[must_use]
+    pub fn commits(&self) -> &[Commit] {
+        &self.commits
     }
 
     /// Write the instruction's p-code into `ops`, replacing what is there.
@@ -187,5 +202,58 @@ impl<'a> View<'a> {
         self.image
             .space_mask(i64::from(space))
             .ok_or(Stop::Unsupported("a space the language does not have"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::testing::{header, image};
+
+    /// An instruction of one byte, which sets the four highest bits of the context
+    /// twice. After the first time they go to the address its byte says, and after the
+    /// second time to the next instruction, with the lowest bit.
+    fn two_changes() -> Image {
+        const TOP: i64 = 0xF << 60;
+        let mut words = header();
+        words[16] = 0xFFFF; // the bits an address has
+        let mut put = |record: &[i64]| {
+            words.extend(record);
+            (words.len() - record.len()) as i64
+        };
+        let wide = put(&[3, 0x15]);
+        let ones = put(&[3, -1]);
+        let signed_byte = put(&[1, 0, 1, 0, 1, 0, 0xFF, 7]);
+        let end = put(&[5]);
+        let next = put(&[4, 1, end, 0, 0, 0, 0]);
+        let operand = put(&[0, -1, 1, 0, 0, signed_byte]);
+        let changes = put(&[
+            [0, 0, TOP, 124, wide],
+            [1, 0, TOP, 0, 0],
+            [0, 0, TOP, 124, ones],
+            [2, 1, TOP, 0, next],
+        ]
+        .concat());
+        let constructor = put(&[1, -1, -1, 1, operand, 4, changes, 0, 0, 0]);
+        words[12] = put(&[2, 1, constructor, 0, 0, 0, 0, 0]);
+        image(words, "")
+    }
+
+    #[test]
+    fn an_instruction_changes_its_own_context_and_that_of_code_elsewhere() {
+        let decoded = decode(&two_changes(), &[0xF0], 8, Context(0xAB)).expect("an instruction");
+        // Of 0x15 only what fits in the four bits is kept.
+        let (five, all) = (Context(5 << 124), Context(0xF << 124));
+        assert_eq!(decoded.context(), Context(all.0 | 0xAB));
+        let reached = |address, mask, value| Commit {
+            address,
+            mask,
+            value,
+        };
+        let both = Context(all.0 | 1);
+        assert_eq!(
+            decoded.commits(),
+            [reached(0xFFF0, all, five), reached(9, both, both)]
+        );
     }
 }

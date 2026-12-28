@@ -5,12 +5,35 @@ use super::node::{Handle, NodeId, Pointer, Tree};
 use super::resolve::Resolver;
 use super::{Stop, View};
 use crate::Number;
+use crate::context::Commit;
 use crate::image::{
-    Constant, ConstantKind, HandleField, HandleTemplate, Operand, Symbol, SymbolKind, Template,
+    Constant, ConstantKind, HandleField, HandleTemplate, Operand, Place, Symbol, SymbolKind,
+    Template,
 };
 use crate::pcode::CONST_SPACE;
 
 impl Resolver<'_> {
+    /// The changes for code elsewhere, once every node has its handle. Repeats `_commit`.
+    pub fn commits(&self) -> Result<Vec<Commit>, Stop> {
+        let view = self.view();
+        let memory = view.space_mask(view.image.default_space().index as u32)?;
+        let mut commits = Vec::new();
+        for pending in &self.pending {
+            let handle = match pending.place {
+                Place::Operand(index) => *view.operand_handle_at(pending.node, index)?,
+                Place::Symbol(symbol) => view.symbol_handle(symbol, Point::Node(Tree::ROOT))?,
+            };
+            commits.push(Commit {
+                // A computed address may lie past either end of memory, and goes on from the
+                // other end.
+                address: handle.value as u64 & memory,
+                mask: pending.mask,
+                value: pending.value,
+            });
+        }
+        Ok(commits)
+    }
+
     /// Fill in the handle of `node` and of every node below it.
     ///
     /// Repeats `Decoder._handles`: operands first, in order, then the handle

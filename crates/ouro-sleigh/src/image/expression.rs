@@ -18,6 +18,7 @@
 use bytemuck::{Pod, Zeroable};
 
 use super::{ConstructorId, ExpressionId, Image};
+use crate::context::Context;
 use crate::{Number, bytes};
 
 const FIRST_BINARY: i64 = 10;
@@ -176,9 +177,9 @@ impl TokenField {
 impl ContextField {
     /// The field's value in this context. Repeats `_context` in `language.py`.
     #[must_use]
-    pub fn read(&self, context: u64) -> Number {
+    pub fn read(&self, context: Context) -> Number {
         extend_sign(
-            (context >> self.shift) & self.mask as u64,
+            context.bits_from(self.shift) & self.mask as u64,
             self.signed != 0,
             self.top_bit,
             self.mask,
@@ -257,15 +258,16 @@ mod tests {
             mask: 0b111,
             top_bit: 2,
         };
-        assert_eq!(field.read(0xA000_0000_0000_0000), 0b010);
+        assert_eq!(field.read(Context(0xA000_0000_0000_0000)), 0b010);
+        // Two bits on each side of the register's middle, read as a signed number.
         let field = ContextField {
             kind: 2,
             signed: 1,
-            shift: 60,
+            shift: 62,
             mask: 0b1111,
             top_bit: 3,
         };
-        assert_eq!(field.read(0xA000_0000_0000_0000), -6);
+        assert_eq!(field.read(Context(0b1010 << 62)), -6);
     }
 
     #[test]

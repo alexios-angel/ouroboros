@@ -9,13 +9,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use ouro_sleigh::context::Context;
 use ouro_sleigh::decoder::{Instruction, Stop};
 use ouro_sleigh::image;
 use ouro_sleigh::pcode::PcodeOp;
 use pyo3::exceptions::PyValueError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyInt, PyList, PyString, PyType};
+use pyo3::types::{PyBytes, PyInt, PyString, PyType};
 
 use crate::objects::Objects;
 
@@ -117,7 +118,6 @@ impl Decoder {
                     data: bytes.clone().unbind(),
                     address: address_number,
                     length: instruction.length(),
-                    context: instruction.context(),
                     given_context: context_number,
                     instruction,
                 };
@@ -168,24 +168,46 @@ impl Decoder {
     }
 }
 
+/// What a whole number stands for as a context, when the register can hold it.
+///
+/// Reading 128 bits takes Python several steps, so 64 are tried first.
+pub(crate) fn context_from(value: &Bound<'_, PyAny>) -> Option<Context> {
+    let number = value.cast_exact::<PyInt>().ok()?;
+    let bits = match number.extract::<u64>() {
+        Ok(bits) => bits.into(),
+        Err(_) => number.extract::<u128>().ok()?,
+    };
+    Some(Context(bits))
+}
+
+/// A context as the Python has it: a whole number.
+fn context_number(py: Python<'_>, context: Context) -> PyResult<Bound<'_, PyInt>> {
+    Ok(match u64::try_from(context.0) {
+        Ok(bits) => bits.into_pyobject(py)?,
+        Err(_) => context.0.into_pyobject(py)?,
+    })
+}
+
+/// A change of the context elsewhere, as the Python has it: where, which bits,
+/// and what they become.
+type Committed<'py> = (u64, Bound<'py, PyInt>, Bound<'py, PyInt>);
+
 /// The arguments of `decode` as this decoder takes them, when they are of the
-/// plain kinds it takes: `bytes`, two whole numbers that fit 64 bits, and no
-/// `next2`. Anything else is the Python's.
+/// plain kinds it takes: `bytes`, an address of 64 bits, a context of 128, and
+/// no `next2`. Anything else is the Python's.
 fn plain_arguments<'a, 'py>(
     data: &'a Bound<'py, PyAny>,
     address: &Bound<'py, PyAny>,
     context: &Bound<'py, PyAny>,
     next2: Option<&Bound<'py, PyAny>>,
-) -> Option<(&'a Bound<'py, PyBytes>, u64, u64)> {
+) -> Option<(&'a Bound<'py, PyBytes>, u64, Context)> {
     if next2.is_some() {
         return None;
     }
-    let number =
-        |value: &Bound<'py, PyAny>| value.cast_exact::<PyInt>().ok()?.extract::<u64>().ok();
     Some((
         data.cast_exact::<PyBytes>().ok()?,
-        number(address)?,
-        number(context)?,
+        address.cast_exact::<PyInt>().ok()?.extract().ok()?,
+        context_from(context)?,
     ))
 }
 
@@ -200,25 +222,30 @@ pub struct Decoded {
     /// How many bytes it takes.
     #[pyo3(get)]
     length: u32,
-    /// The context after the instruction's own changes to it.
-    #[pyo3(get)]
-    context: u64,
     /// The context it was decoded in, which the Python needs when it is asked.
-    given_context: u64,
+    given_context: Context,
     instruction: Instruction,
 }
 
 #[pymethods]
 impl Decoded {
-    /// What the instruction commits to the context of other addresses. A
-    /// language that commits anything is decoded by the Python, so: nothing.
+    /// The context after the instruction's own changes to it.
     #[getter]
-    #[expect(
-        clippy::unused_self,
-        reason = "a Python property is read from its object"
-    )]
-    fn commits<'py>(&self, py: Python<'py>) -> Bound<'py, PyList> {
-        PyList::empty(py)
+    fn context<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyInt>> {
+        context_number(py, self.instruction.context())
+    }
+
+    /// What the instruction changes in the context of code elsewhere: for each
+    /// change the address of that code, the bits that change and their values.
+    #[getter]
+    fn commits<'py>(&self, py: Python<'py>) -> PyResult<Vec<Committed<'py>>> {
+        let commits = self.instruction.commits().iter();
+        commits
+            .map(|commit| {
+                let mask = context_number(py, commit.mask)?;
+                Ok((commit.address, mask, context_number(py, commit.value)?))
+            })
+            .collect()
     }
 
     /// The instruction's p-code: a new list of `RawPcodeOp`.
@@ -283,9 +310,12 @@ impl Decoded {
         let decoder = self.decoder.get();
         match stop {
             Stop::Invalid(text) => Err(decoder.invalid(py, text)),
-            Stop::Unsupported(_) => decoder
-                .ask_python(py, (self.data.bind(py), self.address, self.given_context))?
-                .call_method0(method),
+            Stop::Unsupported(_) => {
+                let context = context_number(py, self.given_context)?;
+                decoder
+                    .ask_python(py, (self.data.bind(py), self.address, context))?
+                    .call_method0(method)
+            }
         }
     }
 }

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.support import written_language
 
 from ouroboros.sleigh import decoder as reference
 from ouroboros.sleigh import image
@@ -106,6 +107,23 @@ def test_bytes_and_contexts_nobody_chose_are_answered_alike(
         refused += isinstance(want[0], str)
     # Both kinds of answer were compared, and none of them by asking the Python.
     assert 400 < refused < 3600
+    assert counts(decoder)[1:] == (0, 0)
+
+
+def test_changes_of_the_context_elsewhere_are_answered_alike(tmp_path: Path) -> None:
+    language = written_language("modes", tmp_path)
+    decoder, python = Decoder(language), partial(reference.decode, language)
+    chosen, reached = random.Random(20261228), 0
+    for _ in range(3000):
+        data = chosen.randbytes(chosen.choice((1, 2, 8)))
+        address = chosen.choice((0, 5, 0x1000, 0xFFFFFFFF, chosen.getrandbits(32)))
+        # With no more than the lowest bits set, the highest field is 0, as some code needs it.
+        context = chosen.getrandbits(128) >> chosen.choice((0, 2, 124))
+        want = everything(python, data, address, context)
+        assert everything(decoder.decode, data, address, context) == want, f"{data.hex()}"
+        reached += want[0] != "DecodeError" and len(want[0][3])
+    language.close()
+    assert reached > 1000
     assert counts(decoder)[1:] == (0, 0)
 
 
