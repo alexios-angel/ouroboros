@@ -390,19 +390,19 @@ impl Lifter<'_> {
     }
 
     /// A conditional jump out of the function: a call in a block of its own,
-    /// which is given.
+    /// which is given. An instruction that two blocks of the function share is
+    /// lifted for each, and what leaves the function there is the same.
     fn out_of_the_function(
         &mut self,
         here: Instruction,
         index: i128,
         target: u64,
     ) -> Result<BlockId, Stop> {
-        let taken = self.function.new_block();
         let label = (here.address, here.count + 1 + index);
-        if self.blocks.insert(label, taken).is_some() {
-            // The Python would lose the block it made the first time.
-            return Err(Stop::NotRepeated("an instruction is lifted twice"));
+        if let Some(made) = self.blocks.get(&label) {
+            return Ok(*made);
         }
+        let taken = self.block(label);
         let before = self.current.replace(taken);
         let made = self.leave_to(target)?;
         self.end(made)?;
@@ -1407,16 +1407,22 @@ mod tests {
         let top = u64::MAX - 1;
         let mut last = program(&[(top, leave.clone())]);
         assert_eq!(refused(&mut last, top, &[(top, u64::MAX)]), ends_nowhere);
+    }
 
-        // Two blocks that overlap have an instruction lifted twice, and the
-        // block of its call out of the function would be made twice.
+    #[test]
+    fn blocks_that_overlap_share_the_jump_out_of_the_function() {
         let out = vec![op(Opcode::CBranch, None, &[memory(0x5000, 8), FLAG])];
         let step = vec![copy(register(0, 8), register(8, 8))];
         let mut overlap = program(&[(0x1000, step.clone()), (0x1002, step), (0x1004, out)]);
         overlap.lengths.insert(0x1002, 2);
-        assert_eq!(
-            refused(&mut overlap, 0x1000, &[(0x1000, 0x1008), (0x1002, 0x1008)]),
-            Stop::NotRepeated("an instruction is lifted twice")
-        );
+        let spans = [(0x1000, 0x1008), (0x1002, 0x1008)];
+        let lifted = lift(&mut overlap, &machine(), 0x1000, &spans).unwrap();
+        let ops = lifted.ops_in_order();
+        let calls = ops.iter().filter(|op| lifted[**op].kind.is_call());
+        assert_eq!(calls.count(), 1);
+        let split = ops.iter().filter(|op| lifted[**op].successors.len() == 2);
+        let taken: Vec<BlockId> = split.map(|op| lifted[*op].successors[0]).collect();
+        assert_eq!(taken.len(), 2);
+        assert_eq!(taken[0], taken[1]);
     }
 }

@@ -323,6 +323,15 @@ def test_a_block_that_is_filled_is_not_lifted_again(
         printed_the_same(analysis, BASE, monkeypatch)
 
 
+def test_blocks_that_overlap_share_a_jump_out_of_the_function(tmp_path: Path) -> None:
+    # `mov eax, 0x90909090`, a second block that starts inside it, then `jz` to an address
+    # the function has no block at, and `ret`.
+    code, blocks = "b8909090907410" + RET, [(0, 7), (1, 7), (7, 8)]
+    with by_hand(tmp_path / "p", code, blocks) as analysis:
+        text = printed(analysis, BASE)
+        assert text.count("0x1017)()") == 1 and "return" in text, text
+
+
 def test_control_that_runs_off_a_block_goes_into_the_next_or_leaves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
