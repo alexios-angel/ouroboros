@@ -10,14 +10,13 @@ tree with those handles.
 from __future__ import annotations
 
 from collections.abc import Callable
-from functools import partial
 from typing import Any
 
-from ouroboros.core import native
+from ouroboros import _ouro
+from ouroboros._ouro import DecodeError
 from ouroboros.sleigh import image
 from ouroboros.sleigh.language import (
     Constructor,
-    DecodeError,
     Expression,
     Language,
     Operand,
@@ -189,47 +188,26 @@ class Decoded:
 
 
 class Decoder:
-    """Decodes instructions of one language.
-
-    `decode(data, address, context, next2=None)` is this module's `decode` for
-    the language, or its compiled twin (`crates/ouro-sleigh`) where one
-    is built and takes the language. The two answer alike, and the twin asks
-    the Python for whatever it does not repeat.
-    """
+    """Decodes instructions of one language, with `decode(data, address, context)`."""
 
     __slots__ = ("decode", "language")
 
     def __init__(self, language: Language) -> None:
         self.language = language
-        self.decode: Callable[..., Decoded] = _twin(language) or partial(decode, language)
+        self.decode = _ouro.Decoder(image_of(language), Varnode, RawPcodeOp).decode
 
 
-# The image of each language the compiled decoder was handed, by the path of
-# the language's database, so that a language is read once; None for one the
-# compiled decoder does not take.
-_IMAGES: dict[str, Any] = {}
+# The image of each language, by the path of the language's database, so that a
+# language is read once.
+_IMAGES: dict[str, _ouro.Image] = {}
 
 
-def image_of(language: Language) -> Any:
-    """`language` as the compiled decoder reads it. None where none is built or takes it."""
-    module = native.twin("decoder")
-    if module is None or module.IMAGE_FORMAT != image.FORMAT:
-        return None
+def image_of(language: Language) -> _ouro.Image:
+    """`language` as the decoder reads it."""
     key = str(language.path)
     if key not in _IMAGES:
-        flat = image.flat(language)
-        _IMAGES[key] = None if flat is None else module.Image(flat)
+        _IMAGES[key] = _ouro.Image(image.flat(language))
     return _IMAGES[key]
-
-
-def _twin(language: Language) -> Callable[..., Decoded] | None:
-    """The compiled decoder for `language`, where one is built and takes the language."""
-    module = native.twin("decoder")
-    found = image_of(language)
-    if module is None or found is None:
-        return None
-    reference = partial(decode, language)
-    return module.Decoder(found, reference, DecodeError, Varnode, RawPcodeOp).decode
 
 
 def decode(
@@ -240,6 +218,9 @@ def decode(
     next2: Callable[[], int] | None = None,
 ) -> Decoded:
     """Decode the instruction at the start of `data`, which sits at `address`.
+
+    This is not how `ouro` reads code. `Decoder` is, and gives the same answers, but it
+    keeps the tree to itself, which `operands.py` and `flows.py` walk.
 
     `data` should hold as many bytes as the longest instruction; bytes past
     its end read as zero. `next2` gives the address after the following

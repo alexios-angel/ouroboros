@@ -1,6 +1,7 @@
 //! Step one: pick the constructors of an instruction.
 
 use super::eval::{Point, add_offset};
+use super::handles::table_index;
 use super::node::{NodeId, Tree};
 use super::{MAX_DEPTH, Stop, View};
 use crate::Number;
@@ -106,9 +107,9 @@ impl<'a> Resolver<'a> {
             let child = &self.tree[child];
             end = end.max(add_offset(child.offset, i64::from(child.length))?);
         }
-        self.tree[node].length = end.checked_sub(start).ok_or(Stop::Unsupported(
-            "a constructor that ends before it starts",
-        ))?;
+        self.tree[node].length = end
+            .checked_sub(start)
+            .ok_or(Stop::Damaged("a constructor that ends before it starts"))?;
         Ok(())
     }
 
@@ -154,7 +155,7 @@ impl<'a> Resolver<'a> {
             self.check_entry(symbol, child)?;
         }
         self.tree[child].length = u32::try_from(operand.min_length())
-            .map_err(|_| Stop::Unsupported("an operand of a length no instruction has"))?;
+            .map_err(|_| Stop::Damaged("an operand of a length no instruction has"))?;
         Ok(())
     }
 
@@ -162,18 +163,12 @@ impl<'a> Resolver<'a> {
     fn check_entry(&self, symbol: Symbol<'a>, child: NodeId) -> Result<(), Stop> {
         let expression = symbol
             .expression()
-            .ok_or(Stop::Unsupported("a table symbol with no expression"))?;
-        let index = self.view().eval(expression, Point::Node(child))?;
-        let in_table = usize::try_from(index)
-            .ok()
-            .filter(|&index| index < symbol.table_len());
-        if in_table.is_some_and(|index| symbol.has_entry(index)) {
+            .ok_or(Stop::Damaged("a table symbol with no expression"))?;
+        let value = self.view().eval(expression, Point::Node(child))?;
+        if symbol.has_entry(table_index(symbol, value)?) {
             return Ok(());
         }
-        Err(Stop::Invalid(format!(
-            "{} has no entry {index}",
-            symbol.name()
-        )))
+        Err(Stop::no_entry(symbol, value))
     }
 
     fn no_match(&self) -> Stop {

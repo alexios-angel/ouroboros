@@ -14,8 +14,7 @@ use super::{Stop, View};
 use crate::Number;
 use crate::image::{BinaryOperator, ConstructorId, Expression, ExpressionId, wrap_signed_64};
 
-/// How deep an expression may nest. The Python would fail in its own way far
-/// beyond this, and is left to.
+/// How deep an expression may nest, which is far deeper than any does.
 const MAX_NESTING: u32 = 64;
 
 /// Where an expression is evaluated.
@@ -44,7 +43,7 @@ impl View<'_> {
         nesting: u32,
     ) -> Result<Number, Stop> {
         if nesting > MAX_NESTING {
-            return Err(Stop::Unsupported("an expression nests very deeply"));
+            return Err(Stop::Damaged("an expression nests very deeply"));
         }
         let below = |inner: ExpressionId| self.eval_nested(inner, point, nesting + 1);
         Ok(match self.image.expression(expression) {
@@ -83,13 +82,13 @@ impl View<'_> {
         point: Point,
         nesting: u32,
     ) -> Result<Number, Stop> {
-        let operand =
-            self.image
-                .constructor(constructor)
-                .operand(index)
-                .ok_or(Stop::Unsupported(
-                    "an expression names an operand its constructor does not have",
-                ))?;
+        let operand = self
+            .image
+            .constructor(constructor)
+            .operand(index)
+            .ok_or(Stop::Damaged(
+                "an expression names an operand its constructor does not have",
+            ))?;
         let Some(expression) = operand
             .expression()
             .or_else(|| operand.symbol()?.expression())
@@ -116,9 +115,7 @@ impl View<'_> {
                     return Err(outside());
                 }
                 if operand.base().is_some() {
-                    return Err(Stop::Unsupported(
-                        "an operand is looked at before it is made",
-                    ));
+                    return Err(Stop::Damaged("an operand is looked at before it is made"));
                 }
                 add_offset(offset, operand.offset())?
             }
@@ -137,7 +134,7 @@ impl View<'_> {
 /// `offset + more`, where both count bytes of one instruction.
 pub(super) fn add_offset(offset: u32, more: i64) -> Result<u32, Stop> {
     u32::try_from(i64::from(offset) + more)
-        .map_err(|_| Stop::Unsupported("an offset far outside the instruction"))
+        .map_err(|_| Stop::Damaged("an offset far outside the instruction"))
 }
 
 /// What an operator gives. Repeats `_BINARY` in `language.py`.
@@ -155,8 +152,7 @@ fn binary(operator: BinaryOperator, left: Number, right: Number) -> Result<Numbe
         BinaryOperator::Xor => left ^ right,
         BinaryOperator::Divide => {
             if right == 0 {
-                // The Python raises `ZeroDivisionError`, which is its to raise.
-                return Err(Stop::Unsupported("a division by zero"));
+                return Err(Stop::invalid("a pattern divides by zero"));
             }
             let quotient = (left.unsigned_abs() / right.unsigned_abs()) as Number;
             if (left < 0) == (right < 0) {
@@ -215,7 +211,7 @@ mod tests {
         assert_eq!(binary(BinaryOperator::Divide, -7, -2), Ok(3));
         assert!(matches!(
             binary(BinaryOperator::Divide, 1, 0),
-            Err(Stop::Unsupported(_))
+            Err(Stop::Invalid(_))
         ));
     }
 }

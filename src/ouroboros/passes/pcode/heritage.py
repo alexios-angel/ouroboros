@@ -283,9 +283,8 @@ def lift_by_twin(
         return None
     language, program = analysis.language, analysis.program
     told = told_of(analysis)
-    image = image_of(language)
     context = analysis.contexts.everywhere()
-    if image is None or context is None:
+    if context is None:
         return None
     blocks = [
         (start, stop, program.read_run(start, stop, WINDOW)) for start, stop in program.spans(entry)
@@ -299,7 +298,7 @@ def lift_by_twin(
     if not held:
         return None
     decoding = Decoding(
-        image,
+        image_of(language),
         context,
         WINDOW,
         language.default_space.index,

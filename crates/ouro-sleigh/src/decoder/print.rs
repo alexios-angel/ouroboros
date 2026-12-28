@@ -44,12 +44,9 @@ impl View<'_> {
             }
             Piece::Operand(index) => index,
         };
-        let operand = self
-            .constructor(node)
-            .operand(index)
-            .ok_or(Stop::Unsupported(
-                "a constructor prints an operand it does not have",
-            ))?;
+        let operand = self.constructor(node).operand(index).ok_or(Stop::Damaged(
+            "a constructor prints an operand it does not have",
+        ))?;
         let child = self.child(node, index)?;
         if operand.subtable().is_some() {
             // An operand that is itself a constructor is printed whole.
@@ -64,7 +61,7 @@ impl View<'_> {
         }
         let expression = operand
             .expression()
-            .ok_or(Stop::Unsupported("an operand that is defined by nothing"))?;
+            .ok_or(Stop::Damaged("an operand that is defined by nothing"))?;
         push_number(text, self.eval(expression, point)?);
         Ok(())
     }
@@ -83,21 +80,18 @@ impl View<'_> {
             _ => {
                 let expression = symbol
                     .expression()
-                    .ok_or(Stop::Unsupported("a symbol with no expression"))?;
+                    .ok_or(Stop::Damaged("a symbol with no expression"))?;
                 let value = self.eval(expression, point)?;
+                let no_entry = || Stop::no_entry(symbol, value);
                 match kind {
                     SymbolKind::VarnodeList => {
-                        let member = symbol
-                            .varnode_at(table_index(symbol, value)?)
-                            .ok_or(Stop::Unsupported("a list entry that is left out"))?;
-                        text.push_str(member.name());
+                        let member = symbol.varnode_at(table_index(symbol, value)?);
+                        text.push_str(member.ok_or_else(no_entry)?.name());
                     }
-                    // The Python prints the `None` that marks an entry left out.
-                    SymbolKind::NameList => text.push_str(
-                        symbol
-                            .name_at(table_index(symbol, value)?)
-                            .unwrap_or("None"),
-                    ),
+                    SymbolKind::NameList => {
+                        let name = symbol.name_at(table_index(symbol, value)?);
+                        text.push_str(name.ok_or_else(no_entry)?);
+                    }
                     SymbolKind::ValueMap => push_number(
                         text,
                         Number::from(symbol.value_at(table_index(symbol, value)?)),

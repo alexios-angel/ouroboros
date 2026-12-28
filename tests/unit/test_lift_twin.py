@@ -634,9 +634,6 @@ def test_a_function_the_twin_cannot_be_shown_is_left_to_the_python(
             patch.setattr(native, "twin", lambda name: None)
             assert heritage.lift_by_twin(analysis, BASE) is None
         assert twin().lift_counts() == counts
-        with monkeypatch.context() as patch:
-            patch.setattr(heritage, "image_of", lambda _: None)
-            assert left(analysis)
         # A front end of somebody else's lifts its functions itself.
         other = type("Other", (Machine,), {"name": "other"})()
         with monkeypatch.context() as patch:

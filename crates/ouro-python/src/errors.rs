@@ -14,6 +14,13 @@ create_exception!(
     "A compiled pass could not go on with a function, which is still as it was."
 );
 
+create_exception!(
+    _ouro,
+    DecodeError,
+    PyException,
+    "The bytes are not an instruction of this language."
+);
+
 /// Run a compiled pass on a function. What stops it is raised as an
 /// [`IrError`].
 ///

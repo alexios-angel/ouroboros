@@ -6,9 +6,8 @@ record is described where the Rust reads it, in `src/image.rs` and the files
 beside it; a function here that writes one names it. `FORMAT` is the same
 number in both and goes up in both together.
 
-The compiled decoder repeats the Python one only where the two can be shown
-equal. Whatever a language has beyond that makes `build` raise `Unsupported`,
-and the language is then decoded by the Python alone.
+Every language that comes with Ghidra can be laid out. `build` raises `Unsupported` for
+one that has something the decoder does not take.
 """
 
 from __future__ import annotations
@@ -56,12 +55,12 @@ _MISSING_VALUE = 0xBADBEEF
 
 
 class Unsupported(Exception):
-    """The language has something the compiled decoder does not repeat."""
+    """The language has something the decoder does not take."""
 
 
 def _need(condition: object, what: str) -> None:
     if not condition:
-        raise Unsupported(what)
+        raise ValueError(what)
 
 
 def _signed(value: Any, what: str) -> int:
@@ -472,8 +471,7 @@ def build(language: Language) -> bytes:
     try:
         return writer.image()
     except (KeyError, IndexError, TypeError, ValueError, OverflowError) as error:
-        # The database holds something of a shape this module does not know.
-        raise Unsupported(f"{type(error).__name__}: {error}") from error
+        raise Unsupported(f"the decoder does not take {language.id}: {error}") from error
     finally:
         writer.close()
 
@@ -484,14 +482,12 @@ def _builder() -> str:
     return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
 
 
-def flat(language: Language) -> bytes | None:
-    """The image of `language`, or None when the compiled decoder cannot take the language.
-
-    It is read from beside the language's database, or built and kept there.
-    """
+def flat(language: Language) -> bytes:
+    """The image of `language`, read from beside the language's database, or built and
+    kept there."""
     # A `.psla` file is named by the digest of what it was compiled from, and
     # the image beside it also by the digest of this file, so an image is as
-    # fresh as both. What is kept for a language that is not taken is empty.
+    # fresh as both.
     path = language.path.with_suffix(f".{_builder()}.image")
     try:
         kept = path.read_bytes()
@@ -499,11 +495,8 @@ def flat(language: Language) -> bytes | None:
         kept = b""
     # The last four bytes are a checksum, so a damaged file is built again.
     if len(kept) >= 4 and zlib.crc32(kept[:-4]) == int.from_bytes(kept[-4:], "little"):
-        return kept[:-4] or None
-    try:
-        image = build(language)
-    except Unsupported:
-        image = b""
+        return kept[:-4]
+    image = build(language)
     scratch = path.with_suffix(f".{os.getpid()}.tmp")
     try:
         for old in path.parent.glob(f"{language.path.stem}.*.image"):
@@ -515,7 +508,7 @@ def flat(language: Language) -> bytes | None:
         pass
     finally:
         scratch.unlink(missing_ok=True)
-    return image or None
+    return image
 
 
 __all__ = ["FORMAT", "Unsupported", "build", "flat"]

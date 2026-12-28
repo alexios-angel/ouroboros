@@ -113,17 +113,13 @@ pub struct Decoding<'py> {
     /// The language, as `ouroboros.sleigh.image` laid it out.
     image: Bound<'py, Image>,
     /// The context every instruction of the program is decoded in.
-    #[pyo3(from_py_with = context_of)]
+    #[pyo3(from_py_with = context_from)]
     context: Context,
     /// How many bytes a decoder is shown: `WINDOW` of `analysis/session.py`.
     window: usize,
     ram: u32,
     spaces: u32,
     pointer_size: u32,
-}
-
-fn context_of(value: &Bound<'_, PyAny>) -> PyResult<Context> {
-    context_from(value).ok_or_else(|| PyValueError::new_err("not a context"))
 }
 
 /// One of the function's blocks: where it starts, where it ends, and the

@@ -14,7 +14,7 @@ mod resolve;
 
 use crate::Number;
 use crate::context::{Commit, Context};
-use crate::image::Image;
+use crate::image::{Image, Symbol};
 use crate::pcode::PcodeOp;
 use node::{NodeId, Tree};
 
@@ -24,13 +24,12 @@ const MAX_DEPTH: usize = 64;
 /// Why decoding stopped.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Stop {
-    /// The bytes are not an instruction. The Python raises `DecodeError` with this text.
+    /// The bytes are not an instruction.
     #[error("{0}")]
     Invalid(String),
-    /// The reference does something here that this crate does not repeat, so
-    /// the Python must be asked for this instruction. The text says what.
-    #[error("left to the Python decoder: {0}")]
-    Unsupported(&'static str),
+    /// The language cannot be right, whatever the bytes are.
+    #[error("the language is damaged: {0}")]
+    Damaged(&'static str),
 }
 
 impl Stop {
@@ -40,6 +39,11 @@ impl Stop {
 
     fn next2_is_not_available() -> Self {
         Self::invalid("the instruction after the next is not available")
+    }
+
+    /// The bytes pick an entry that the table of `symbol` does not have.
+    fn no_entry(symbol: Symbol<'_>, value: Number) -> Self {
+        Self::Invalid(format!("{} has no entry {value}", symbol.name()))
     }
 }
 
@@ -69,13 +73,12 @@ struct View<'a> {
 /// Decode the instruction at the start of `data`, which sits at `address`.
 ///
 /// `data` should hold as many bytes as the longest instruction; bytes past its
-/// end read as zero. Repeats `Decoder.decode`, for a caller that gives no
-/// `next2`.
+/// end read as zero.
 ///
 /// # Errors
 ///
 /// [`Stop::Invalid`] when the bytes are not an instruction, and
-/// [`Stop::Unsupported`] when the Python must be asked instead.
+/// [`Stop::Damaged`] when the language has something no language can have.
 pub fn decode(
     image: &Image,
     data: &[u8],
@@ -192,16 +195,16 @@ impl<'a> View<'a> {
 
     /// Child `index` of `node`, as far as the tree has been made.
     fn child(&self, node: NodeId, index: usize) -> Result<NodeId, Stop> {
-        self.tree.child(node, index).ok_or(Stop::Unsupported(
-            "an operand is looked at before it is made",
-        ))
+        self.tree
+            .child(node, index)
+            .ok_or(Stop::Damaged("an operand is looked at before it is made"))
     }
 
     /// The mask that keeps an offset inside `space`.
     fn space_mask(&self, space: u32) -> Result<u64, Stop> {
         self.image
             .space_mask(i64::from(space))
-            .ok_or(Stop::Unsupported("a space the language does not have"))
+            .ok_or(Stop::Damaged("a space the language does not have"))
     }
 }
 

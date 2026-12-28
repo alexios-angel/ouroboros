@@ -26,10 +26,6 @@ CACHE_SIZE = 512
 _TREES: dict[tuple[str, int, int, int], Subtable] = {}
 
 
-class DecodeError(Exception):
-    """The bytes are not an instruction of this language."""
-
-
 def _s64(value: int) -> int:
     """Wrap to a signed 64 bit number, as the specification's arithmetic does."""
     return as_signed(value & _M64, 64)

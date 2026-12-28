@@ -1,9 +1,8 @@
-//! The instruction decoder of `ouro`, compiled.
+//! The instruction decoder of `ouro`.
 //!
-//! This crate is a *twin* of the Python in `src/ouroboros/sleigh/decoder.py`
-//! and `language.py`: it repeats what they do, step for step, and must give
-//! the same p-code, the same text and the same errors for every instruction.
-//! The Python stays the reference. When the two disagree the Rust is wrong.
+//! `src/ouroboros/sleigh/decoder.py` does the same in Python, for the modules
+//! beside it that walk the tree of an instruction. A test holds the two to the
+//! same p-code, the same text and the same errors.
 //!
 //! Decoding has three steps, each a module of [`decoder`]:
 //!
@@ -15,14 +14,6 @@
 //!
 //! A language is read from an [`image`]: one flat run of 64-bit words that the
 //! Python lays out once from a `.psla` file (`sleigh/image.py`).
-//!
-//! # What is left to the Python
-//!
-//! Python's integers have no width, and its lists answer negative indexes.
-//! Wherever the reference would lean on either, or would fail with anything
-//! but a `DecodeError`, this crate does not guess: it stops with
-//! [`decoder::Stop::Unsupported`], and the caller asks the Python that one
-//! instruction instead. So the crate is free to be simple, and is still exact.
 //!
 //! Nothing here knows about Python objects. The `ouro-python` crate wraps this
 //! one for the interpreter.

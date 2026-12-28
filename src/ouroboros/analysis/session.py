@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from ouroboros._ouro import Decoded
 from ouroboros.abi.profiles import conventions, profile_for
 from ouroboros.db.program import ProgramDB
 from ouroboros.sleigh.context import ContextDatabase
-from ouroboros.sleigh.decoder import Decoded, Decoder, Language
+from ouroboros.sleigh.decoder import Decoder, Language
 from ouroboros.sleigh.types import RawPcodeOp
 
 # The longest instruction of any supported processor is 15 bytes, on x86.

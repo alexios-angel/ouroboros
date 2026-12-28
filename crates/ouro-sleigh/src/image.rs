@@ -26,7 +26,7 @@
 //! [`Image::parse`] checks the header and no more. A reference that points
 //! outside the image makes the accessor that follows it panic; it cannot read
 //! foreign memory. The Python checks an image's checksum before handing it
-//! over, and `ouro-python` turns a panic into a question for the Python.
+//! over, and `ouro-python` turns a panic into an error.
 
 mod constructor;
 mod expression;

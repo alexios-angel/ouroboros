@@ -45,7 +45,7 @@ mod module {
     #[pymodule_export]
     use crate::decoder::{Decoded, Decoder, Image};
     #[pymodule_export]
-    use crate::errors::IrError;
+    use crate::errors::{DecodeError, IrError};
     #[pymodule_export]
     use crate::exprs::{Expr, Exprs};
     #[pymodule_export]
@@ -61,8 +61,7 @@ mod module {
     #[pymodule_export]
     use crate::valuesets::{value_sets, value_sets_counts};
 
-    /// Tell the Python which layout of a language image this build reads, and
-    /// the operations of p-code, each with its number.
+    /// Tell the Python the operations of p-code, each with its number.
     ///
     /// And the operations of every dialect, in the order of their tables: the
     /// name of each, what it reads and makes, what it carries (the name of
@@ -70,7 +69,6 @@ mod module {
     /// it does besides making its results.
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
-        module.add("IMAGE_FORMAT", ouro_sleigh::image::FORMAT)?;
         let opcodes = Opcode::ALL.iter();
         let opcodes = opcodes.map(|opcode| (opcode.name(), opcode.number()));
         module.add("OPCODES", opcodes.collect::<Vec<_>>())?;

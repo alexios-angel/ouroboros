@@ -21,7 +21,7 @@ from ouroboros.db.program import Function, ProgramDB
 from ouroboros.dialects import clike
 from ouroboros.passes.clike.expressions import variable
 from ouroboros.passes.clike.signatures import callee_named
-from ouroboros.sleigh.language import DecodeError
+from ouroboros.sleigh.decoder import DecodeError
 from ouroboros.sleigh.types import OPCODES, Varnode
 
 # The largest function that is looked for, in bytes of machine code.

@@ -64,7 +64,7 @@ impl<'a> View<'a> {
         }
         let expression = operand
             .expression()
-            .ok_or(Stop::Unsupported("an operand that is defined by nothing"))?;
+            .ok_or(Stop::Damaged("an operand that is defined by nothing"))?;
         Ok(Handle::constant(self.eval(expression, point)?))
     }
 
@@ -72,15 +72,14 @@ impl<'a> View<'a> {
     fn symbol_handle(&self, symbol: Symbol<'_>, point: Point) -> Result<Handle, Stop> {
         let value = || match symbol.expression() {
             Some(expression) => self.eval(expression, point),
-            None => Err(Stop::Unsupported("a symbol with no expression")),
+            None => Err(Stop::Damaged("a symbol with no expression")),
         };
         Ok(match symbol.kind() {
             SymbolKind::Varnode => fixed_varnode(symbol),
             SymbolKind::VarnodeList => {
-                let member = symbol
-                    .varnode_at(table_index(symbol, value()?)?)
-                    .ok_or(Stop::Unsupported("a list entry that is left out"))?;
-                fixed_varnode(member)
+                let value = value()?;
+                let member = symbol.varnode_at(table_index(symbol, value)?);
+                fixed_varnode(member.ok_or_else(|| Stop::no_entry(symbol, value))?)
             }
             SymbolKind::ValueMap => Handle::constant(Number::from(
                 symbol.value_at(table_index(symbol, value()?)?),
@@ -164,7 +163,7 @@ impl<'a> View<'a> {
                     HandleField::Space => Number::from(space),
                     HandleField::Offset => offset,
                     HandleField::Size => handle.size,
-                    HandleField::OffsetPlus => offset_plus(handle, offset, constant.value())?,
+                    HandleField::OffsetPlus => offset_plus(handle, offset, constant.value()),
                 }
             }
             ConstantKind::Start => Number::from(self.address),
@@ -215,29 +214,22 @@ fn fixed_varnode(symbol: Symbol<'_>) -> Handle {
 }
 
 /// The place in a symbol's table that an expression's value picks.
-///
-/// Python would count a negative index from the table's end, and fail in its
-/// own way past the end; both are left to it.
 pub(super) fn table_index(symbol: Symbol<'_>, value: Number) -> Result<usize, Stop> {
     usize::try_from(value)
         .ok()
         .filter(|&index| index < symbol.table_len())
-        .ok_or(Stop::Unsupported("a table index outside its table"))
+        .ok_or_else(|| Stop::no_entry(symbol, value))
 }
 
 /// A handle's offset moved by a template's "plus": the low 16 bits are bytes
 /// to add to an address, the bits above them are bytes to drop from a constant.
-fn offset_plus(handle: &Handle, offset: Number, plus: i64) -> Result<Number, Stop> {
+fn offset_plus(handle: &Handle, offset: Number, plus: i64) -> Number {
     if handle.space != CONST_SPACE {
-        return Ok(offset + Number::from(plus & 0xFFFF));
+        return offset + Number::from(plus & 0xFFFF);
     }
-    let dropped_bits = 8 * (plus >> 16);
-    if !(0..i64::from(Number::BITS)).contains(&dropped_bits) {
-        return Err(Stop::Unsupported(
-            "a constant shifted further than a number is wide",
-        ));
-    }
-    Ok(offset >> dropped_bits)
+    // Past its last byte a number goes on as its sign does.
+    let dropped_bytes = (plus >> 16).clamp(0, 15);
+    offset >> (8 * dropped_bytes)
 }
 
 #[cfg(test)]
@@ -247,12 +239,14 @@ mod tests {
     #[test]
     fn plus_adds_to_an_address_and_drops_bytes_of_a_constant() {
         let register = Handle::varnode(4, 0x10, 8);
-        assert_eq!(offset_plus(&register, 0x10, 3), Ok(0x13));
+        assert_eq!(offset_plus(&register, 0x10, 3), 0x13);
         // Only the low 16 bits are added to an address.
-        assert_eq!(offset_plus(&register, 0x10, 0x2_0003), Ok(0x13));
+        assert_eq!(offset_plus(&register, 0x10, 0x2_0003), 0x13);
         let constant = Handle::constant(0x1234_5678);
-        assert_eq!(offset_plus(&constant, 0x1234_5678, 0x2_0000), Ok(0x1234));
-        assert_eq!(offset_plus(&constant, -1, 0x1_0000), Ok(-1));
-        assert!(offset_plus(&constant, 1, 0x40_0000).is_err());
+        assert_eq!(offset_plus(&constant, 0x1234_5678, 0x2_0000), 0x1234);
+        assert_eq!(offset_plus(&constant, -1, 0x1_0000), -1);
+        let all = i64::MAX;
+        assert_eq!(offset_plus(&constant, Number::from(u64::MAX), all), 0);
+        assert_eq!(offset_plus(&constant, -5, all), -1);
     }
 }

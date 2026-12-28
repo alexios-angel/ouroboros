@@ -91,7 +91,7 @@ impl<'a> Emitter<'a, '_> {
         for op in template.ops() {
             match op {
                 TemplateOp::Build(index) => {
-                    let operand = constructor.operand(index).ok_or(Stop::Unsupported(
+                    let operand = constructor.operand(index).ok_or(Stop::Damaged(
                         "a template builds an operand its constructor does not have",
                     ))?;
                     if operand.subtable().is_some() {
@@ -110,9 +110,7 @@ impl<'a> Emitter<'a, '_> {
                     );
                 }
                 TemplateOp::Unnamed => {
-                    return Err(
-                        Stop::Unsupported("an operation of a number that names none").into(),
-                    );
+                    return Err(Stop::Damaged("an operation of a number that names none").into());
                 }
                 TemplateOp::Op(op) => self.dump(&op, node)?,
             }
@@ -243,22 +241,10 @@ impl<'a> Emitter<'a, '_> {
         pointer: &Pointer,
     ) -> Result<(Varnode, Varnode), Stop> {
         let size = small(pointer.size)?;
-        let value = handle.value as u64;
-        let offset = if pointer.space == CONST_SPACE {
-            if size > 8 {
-                // The Python looks the mask up in a table of nine, and fails past it.
-                return Err(Stop::Unsupported(
-                    "a constant address wider than eight bytes",
-                ));
-            }
-            value & size_mask(size)
-        } else {
-            self.address_in(pointer.space, value)?
-        };
         let mut address = Varnode {
             space: pointer.space,
             size,
-            offset,
+            offset: self.address_in(pointer.space, handle.value as u64)?,
         };
         let plus = (template.offset.value() & 0xFFFF) as u64;
         if template.offset.field() == HandleField::OffsetPlus && plus != 0 {
@@ -295,11 +281,9 @@ impl<'a> Emitter<'a, '_> {
     }
 }
 
-/// A size as a varnode holds it. The Python would carry any number; one that
-/// is not small is left to it.
+/// A size as a varnode holds it.
 fn small(size: Number) -> Result<u32, Stop> {
-    u32::try_from(size)
-        .map_err(|_| Stop::Unsupported("a varnode of a size that is not a small number"))
+    u32::try_from(size).map_err(|_| Stop::Damaged("a varnode of a size that is not a small number"))
 }
 
 /// The mask of a value `size` bytes wide, for sizes up to eight.

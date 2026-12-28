@@ -1,4 +1,4 @@
-"""The compiled decoder answers as the Python one does, and steps aside when it should."""
+"""The decoder answers as the Python one does, whose tree of an instruction is still read."""
 
 from __future__ import annotations
 
@@ -14,10 +14,12 @@ from typing import Any
 import pytest
 from tests.support import written_language
 
+from ouroboros import _ouro
 from ouroboros.sleigh import decoder as reference
 from ouroboros.sleigh import image
-from ouroboros.sleigh.decoder import Decoder, Language
+from ouroboros.sleigh.decoder import DecodeError, Decoder, Language
 from ouroboros.sleigh.specs import psla_path
+from ouroboros.sleigh.types import RawPcodeOp, Varnode
 
 GOLDEN = Path(__file__).resolve().parents[1] / "corpus" / "golden" / "pcode"
 LANGUAGES = {"x86_64": "x86:LE:64:default", "aarch64": "AARCH64:LE:64:v8A"}
@@ -25,18 +27,11 @@ LANGUAGES = {"x86_64": "x86:LE:64:default", "aarch64": "AARCH64:LE:64:v8A"}
 
 @pytest.fixture(params=sorted(LANGUAGES))
 def pair(request: pytest.FixtureRequest) -> Iterator[tuple[str, Language, Decoder]]:
-    """A processor, its language and a decoder that must be the compiled one."""
+    """A processor, its language and its decoder."""
     language_id = LANGUAGES[request.param]
     language = Language(language_id, psla_path(language_id, False))
-    decoder = Decoder(language)
-    assert counts(decoder) == (0, 0, 0), "the decoder is not the compiled one"
-    yield request.param, language, decoder
+    yield request.param, language, Decoder(language)
     language.close()
-
-
-def counts(decoder: Decoder) -> tuple[int, int, int]:
-    """How often the compiled decoder answered, asked the Python, and failed."""
-    return decoder.decode.__self__.counts()  # ty: ignore[unresolved-attribute]
 
 
 def rows(arch: str) -> list[tuple[bytes, int]]:
@@ -78,8 +73,6 @@ def test_every_golden_instruction_is_answered_alike(pair: tuple[str, Language, D
         assert everything(decoder.decode, data, address, context) == everything(
             python, data, address, context
         ), f"{address:#x} {data.hex()}"
-    # Each instruction is four questions, and the compiled decoder answered every one itself.
-    assert counts(decoder) == (4 * len(found), 0, 0)
 
 
 def test_bytes_and_contexts_nobody_chose_are_answered_alike(
@@ -105,9 +98,8 @@ def test_bytes_and_contexts_nobody_chose_are_answered_alike(
         want = everything(python, data, address, used)
         assert everything(decoder.decode, data, address, used) == want, f"{address:#x} {data.hex()}"
         refused += isinstance(want[0], str)
-    # Both kinds of answer were compared, and none of them by asking the Python.
+    # Both kinds of answer were compared.
     assert 400 < refused < 3600
-    assert counts(decoder)[1:] == (0, 0)
 
 
 def test_changes_of_the_context_elsewhere_are_answered_alike(tmp_path: Path) -> None:
@@ -124,48 +116,30 @@ def test_changes_of_the_context_elsewhere_are_answered_alike(tmp_path: Path) -> 
         reached += want[0] != "DecodeError" and len(want[0][3])
     language.close()
     assert reached > 1000
-    assert counts(decoder)[1:] == (0, 0)
 
 
-def test_what_the_compiled_decoder_does_not_take_goes_to_the_python(
+def test_an_address_that_64_bits_do_not_hold_has_no_instruction(
     pair: tuple[str, Language, Decoder],
 ) -> None:
     arch, language, decoder = pair
-    data, address = rows(arch)[0]
-    context = language.default_context()
-    want = everything(partial(reference.decode, language), data + bytes(16), address, context)
-    # A caller that gives the address after the next instruction, bytes that
-    # are not `bytes`, and a number that is not a plain one.
-    asked = [
-        lambda: decoder.decode(data + bytes(16), address, context, lambda: address + 8),
-        lambda: decoder.decode(bytearray(data + bytes(16)), address, context),
-        lambda: decoder.decode(data + bytes(16), address, context, next2=None),
-        lambda: decoder.decode(data + bytes(16), True + address - 1, context),
-    ]
-    for at, ask in enumerate(asked, start=1):
-        decoded = ask()
-        answers = (
-            (decoded.address, decoded.length, decoded.context, list(decoded.commits)),
-            answer(decoded.pcode),
-            answer(decoded.text),
-            answer(decoded.mnemonic),
-        )
-        assert answers == want
-        is_python = isinstance(decoded, reference.Decoded)
-        assert is_python == (at in (1, 2)), at
-    assert counts(decoder)[1:] == (2, 0)
+    data, _ = rows(arch)[0]
+    for address in (1 << 64, -1):
+        with pytest.raises(DecodeError, match=f"have the address {address}"):
+            decoder.decode(data + bytes(16), address, language.default_context())
 
 
-def test_a_language_is_decoded_by_the_python_when_told_to(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_damaged_language_is_no_fault_of_the_bytes() -> None:
     language = Language("x86:LE:64:default", psla_path("x86:LE:64:default", False))
-    try:
-        assert not isinstance(Decoder(language).decode, partial)
-        monkeypatch.setenv("OURO_PURE", "1")
-        assert isinstance(Decoder(language).decode, partial)
-    finally:
-        language.close()
+    words = bytearray(image.flat(language))
+    language.close()
+    # Every reference of the image, by the word it is in, now leads to the image's start.
+    for at in range(8 * 16, len(words) - 8, 8 * 97):
+        words[at : at + 8] = bytes(8)
+    damaged = _ouro.Decoder(_ouro.Image(bytes(words)), Varnode, RawPcodeOp)
+    chosen, met = random.Random(20261228), set()
+    for _ in range(3000):
+        met.add(answer(lambda: damaged.decode(chosen.randbytes(16), 0x1000, 0).pcode())[0])
+    assert met == {"ok", "DecodeError", "ValueError"}
 
 
 def test_the_image_is_kept_beside_the_database_and_built_again_when_damaged(
@@ -186,14 +160,11 @@ def test_the_image_is_kept_beside_the_database_and_built_again_when_damaged(
         assert image.flat(language) == built
         assert image.flat(language) == cache.read_bytes()[:-4]
 
-        # A language the compiled decoder does not take is remembered as such.
-        def refuse(language: Language) -> bytes:
-            raise image.Unsupported("for the test")
-
+        # A language the decoder does not take is refused, and nothing is kept for it.
         cache.unlink()
-        monkeypatch.setattr(image, "build", refuse)
-        assert image.flat(language) is None
-        monkeypatch.setattr(image, "build", lambda language: pytest.fail("built again"))
-        assert image.flat(language) is None
+        language.context_bits = 160
+        with pytest.raises(image.Unsupported, match="x86:LE:64:default: a context register wider"):
+            image.flat(language)
+        assert not list(tmp_path.glob("x86.*.image"))
     finally:
         language.close()

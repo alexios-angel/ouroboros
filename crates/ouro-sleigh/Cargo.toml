@@ -1,7 +1,7 @@
 [package]
 name = "ouro-sleigh"
 version = "0.1.0"
-description = "The instruction decoder of ouroboros.sleigh, as a compiled twin of the Python."
+description = "The instruction decoder of ouro: bytes to p-code and text, for any language of Ghidra's."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
