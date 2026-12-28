@@ -17,9 +17,11 @@
 //! A type is an integer or `index`. The text has the names of the address
 //! spaces, and a function their numbers, so both ways need the names.
 
+mod grammar;
 mod read;
 #[cfg(test)]
 mod tests;
+mod tokens;
 
 use std::fmt::Write as _;
 

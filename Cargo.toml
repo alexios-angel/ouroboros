@@ -23,9 +23,15 @@ ouro-ir = { path = "crates/ouro-ir" }
 ouro-sleigh = { path = "crates/ouro-sleigh" }
 ouro-solver = { path = "crates/ouro-solver" }
 bytemuck = { version = "1.25", features = ["derive"] }
+# A grammar written as Rust: it reads the text form of a function. Its feature
+# `stacker` lets a text that is nested deeply take more stack than its thread
+# has; that builds a few lines of assembly.
+chumsky = "0.14"
 # A map that keeps its keys in the order they were put in, as a Python
 # dictionary does: the value sets are found in that order.
 indexmap = "2.15"
+# The words and signs of a text, found by a machine made when this is built.
+logos = { version = "0.16", features = ["forbid_unsafe"] }
 # A number wider than Rust's own passes to and from a Python integer as a
 # `BigUint`, which `pyo3` knows. The rule of the group `mba` works with numbers
 # that have a sign and no widest, as the Python does: `BigInt`, and the

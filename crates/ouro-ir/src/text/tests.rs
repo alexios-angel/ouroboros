@@ -155,10 +155,10 @@ fn an_operation_has_the_shape_of_its_class() {
             r#""pcode.bool"(%v, %v) : (i8, i8) -> ()"#,
             "line 3: `pcode.bool` has another shape than its class",
         ),
-        ("cf.br ^on", "line 4: ^on is not defined"),
+        ("cf.br ^on", "line 3: ^on is not defined"),
         (
             "cf.br ^on(%v : i8)\n^on:",
-            "line 5: a branch hands on other than its blocks take",
+            "line 3: a branch hands on other than its blocks take",
         ),
         (
             "func.return",
@@ -189,9 +189,40 @@ fn an_operation_carries_what_its_table_says() {
             r#""a.b"() {at = "x"} : () -> ()"#,
             "line 2: `at` is no address",
         ),
+    ];
+    all_refused(refused, &texts);
+}
+
+#[test]
+fn a_text_or_a_number_that_is_none_is_refused() {
+    let texts = [
         (
             r#""a.b"() <{x = "\G0"}> : () -> ()"#,
             "line 2: an escape that is none",
+        ),
+        (
+            r#""a.b"() <{x = "abc}> : () -> ()"#,
+            "line 2: a text without an end",
+        ),
+        (
+            r#""a.b"() <{x = "\FF"}> : () -> ()"#,
+            "line 2: a text that is no UTF-8",
+        ),
+        (
+            r#""a.b"() <{x = 99999999999999999999}> : () -> ()"#,
+            "line 2: a number of more than 64 bits",
+        ),
+        (
+            r#""a.b"() <{x = -1 : ui64}> : () -> ()"#,
+            "line 2: a number that is no ui64",
+        ),
+        (
+            r#""a.b"() <{x = array<i32: 1, -1>}> : () -> ()"#,
+            "line 2: a number too large for its array",
+        ),
+        (
+            r#""a.b"() <{x = #pcode.varnode<"stack", 0, 4294967296>}> : () -> ()"#,
+            "line 2: a place too large",
         ),
         (
             r#""a.b"() <{x = #pcode.varnode<"disk", 0, 1>}> : () -> ()"#,
@@ -206,16 +237,100 @@ fn what_is_no_text_of_a_function_is_refused() {
     let texts = [
         (
             r#"%u = "pcode.undef"() : () -> !x"#,
-            "line 2: a name expected",
+            "line 2: found '!' expected '(', or a type",
         ),
         (
             r#"%u = "pcode.undef"() : () -> i513"#,
             "line 2: `i513` is no type of a number",
         ),
         ("^a:\n^a:", "line 3: ^a is there twice"),
-        ("}\n{", "line 3: something is left after the function"),
+        ("}\n{", "line 3: found '{' expected end of input"),
+        (
+            "= 5",
+            "line 2: found '=' expected a value, an operation, a block, or '}'",
+        ),
+        (
+            r#""a.b"(%v#x) : (i8) -> ()"#,
+            "line 2: which of several results expected",
+        ),
+        (
+            r#"%v:99999999999 = "a.b"() : () -> ()"#,
+            "line 2: a name stands for too many results",
+        ),
+        (
+            "\"a.b\"() ({",
+            "line 3: found end of input expected ',', or ')'",
+        ),
     ];
     all_refused(refused, &texts);
+}
+
+#[test]
+fn a_text_has_one_function() {
+    let texts = [
+        (
+            "",
+            "line 1: found end of input expected 'func.func', or a function in the generic form",
+        ),
+        (
+            r#""a.b"() ({}) : () -> ()"#,
+            "line 1: a function expected, not `a.b`",
+        ),
+        (
+            r#""func.func"() ({}, {}) : () -> ()"#,
+            "line 1: a function expected, not `func.func`",
+        ),
+    ];
+    for (text, says) in texts {
+        let why = read(text, &spaces()).err().expect("it is no function");
+        assert_eq!(why.to_string(), says);
+    }
+}
+
+#[test]
+fn an_attribute_without_a_form_of_its_own_is_kept_as_its_text() {
+    let texts = [
+        "affine_map<(d0) -> (d0, 1)>",
+        "dense<[1, 2]> : tensor<2xi32>",
+        "!p.t<4, \"a>\">",
+        "0x1F : f32",
+        "-1.5e-3",
+    ];
+    for text in texts {
+        let body = format!("func.func @f() {{ \"a.b\"() <{{x = {text}, y}}> : () -> () }}");
+        let function = read_here(&body);
+        assert!(written(&function).contains(&format!("<{{x = {text}, y}}>")));
+        let Kind::Open(held) = &function[OpId::new(0)].kind else {
+            panic!("`a.b` is in no table");
+        };
+        assert_eq!(held.attributes[0].1, Attr::Other(text.into()));
+    }
+}
+
+/// Only the Python knows what a type that is no plain integer is.
+#[test]
+fn a_type_that_is_no_integer_is_written_by_its_number() {
+    let mut function = Function::new(vec![-1, 0]);
+    let block = function.new_block();
+    function.add_block(RegionId::TOP, block);
+    function.add_arg(block, TypeId::new(0));
+    function.add_arg(block, TypeId::new(1));
+    let text = written(&function);
+    assert!(
+        text.contains("^bb0(%arg0: !python.type_0, %arg1: !python.type_1):"),
+        "{text}"
+    );
+}
+
+#[test]
+fn what_is_nested_as_deeply_as_it_may_be_is_read() {
+    let (open, close) = ("\"a.b\"() ({\n", "}) : () -> ()\n");
+    let text = [open.repeat(199), close.repeat(199)].concat();
+    let function = read_here(&format!("func.func @f() {{ {text} }}"));
+    assert_eq!(kinds(&function, RegionId::TOP).len(), 199);
+    let (open, close) = ("[".repeat(397), "]".repeat(397));
+    let text = format!("\"a.b\"() <{{x = {open}{close}}}> : () -> ()");
+    assert!(written(&read_here(&format!("func.func @f() {{ {text} }}"))).contains(&open));
 }
 
 #[test]

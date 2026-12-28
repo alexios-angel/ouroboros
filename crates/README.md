@@ -45,6 +45,8 @@ or plainer to read than writing the same thing here would.
 | `num-bigint` | `ouro-python`, `ouro-ir` | a number wider than 128 bits, to and from a Python integer; and the numbers with a sign and no widest that the rule of `mba` finds its multipliers with |
 | `num-integer` | `ouro-ir`, `ouro-analysis` | division that rounds down, as Python's does, for those; and the greatest common divisor that is a set's stride |
 | `indexmap` | `ouro-analysis`, `ouro-ir`, `ouro-solver` | a map or a set that keeps its keys in the order they were put in, as a Python dictionary does: what the value sets find depends on that order, and so does what the lifting makes of the blocks of a cycle |
+| `logos` | `ouro-ir` | the words and signs in the text form of a function |
+| `chumsky` | `ouro-ir` | the grammar of that text |
 | `ruint` | `ouro-ir` | a constant's number: 512 bits, as wide as the widest register |
 | `bytemuck` | `ouro-sleigh` | a language image's rows, read as they lie |
 | `smallvec` | several | a short list kept where it stands, without a heap |
