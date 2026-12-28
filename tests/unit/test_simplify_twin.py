@@ -751,6 +751,17 @@ def an_or_before_an_exclusive_or() -> ModuleOp:
     return m.returning(m.op(SUB, less, both))
 
 
+def values_wider_than_a_number() -> ModuleOp:
+    """`x ^ x` is nothing, `x + 3 + 5` is `x + 8` and `x + 3 == 5` is `x == 2`, where
+    `x` has 1024 bits and so more than the longest number there is."""
+    m = Made(4)
+    x = m.op(WIDEN, m.entry.args[0], size=128)
+    more = m.op(ADD, x, 3, size=128)
+    both = m.op(OR, m.op(XOR, x, x, size=128), m.op(ADD, more, 5, size=128), size=128)
+    m.ops.append(StoreOp.of(m.entry.args[0], both))
+    return m.returning(m.op(WIDEN, m.op(EQUAL, more, 5, size=1)))
+
+
 # What no function of the corpus makes `simplify` do, each by a function built for it:
 # the rule groups asked, the step that shows it, how many blocks the Python leaves and
 # whether it changed any.
@@ -771,6 +782,7 @@ BUILT = (
     (a_wide_constant_negated, GROUPS, 1, 1, True),
     (the_widest_constants_added, GROUPS, 1, 1, True),
     (a_wide_constant_moved_across_an_equality, GROUPS, 1, 1, True),
+    (values_wider_than_a_number, GROUPS, 1, 1, True),
     # Each rule of `known_bits`, and each way the bits of a value are found.
     (every_bit_known, BITS, 1, 1, True),
     (a_mask_that_clears_nothing, BITS, 1, 1, True),

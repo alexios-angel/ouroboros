@@ -71,17 +71,19 @@ impl<'a> Builder<'a> {
     }
 
     /// `b.const(value)`: a constant as wide as the computation.
-    pub(crate) fn constant(&mut self, value: Number) -> Result<ValueId, Stop> {
+    pub(crate) fn constant(&mut self, value: Number) -> ValueId {
         self.constant_of(value, self.size)
     }
 
     /// `b.const(value, size)`: `ConstOp.of`, which keeps the low `size` bytes.
-    pub(crate) fn constant_of(&mut self, value: Number, size: u32) -> Result<ValueId, Stop> {
-        let mask = mask(size).ok_or(Stop::NotRepeated("a constant wider than 512 bits is made"))?;
+    /// A constant wider than a number is the number as it is, so whoever asks
+    /// for one sees to it that nothing went round at 512 bits.
+    pub(crate) fn constant_of(&mut self, value: Number, size: u32) -> ValueId {
+        let value = mask(size).map_or(value, |mask| value & mask);
         let ty = self.function.int_type(size);
-        let made = self.function.make_constant(ty, value & mask);
+        let made = self.function.make_constant(ty, value);
         self.made.push(made);
-        Ok(self.function.result(made))
+        self.function.result(made)
     }
 
     /// `b.op(name, *inputs)`: a computation as wide as the one being rewritten.

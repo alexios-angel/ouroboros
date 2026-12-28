@@ -364,12 +364,16 @@ def refusal(region: Region) -> str:
     return str(caught.value)
 
 
+def test_a_constant_is_written_when_512_bits_hold_its_number() -> None:
+    # The widest register there is has 512 bits.
+    longest = [1, 0, 0, 0, 0, 0, 0, -(1 << 63)]
+    assert [words_written(1 << 511 | 1, size) for size in (64, 65, 640)] == [longest] * 3
+    assert "512 bits do not hold" in refusal(a_block(ConstOp.of(-1, 65), func.ReturnOp()))
+
+
 def test_what_the_twin_cannot_hold_is_not_written(monkeypatch: pytest.MonkeyPatch) -> None:
     inner = func.FuncOp("g", ((), ()), a_block(func.ReturnOp()))
     assert "a region of its own" in refusal(a_block(inner, func.ReturnOp()))
-    # The widest register there is has 512 bits, and a constant of that many is written.
-    assert words_written(1 << 511 | 1, 64) == [1, 0, 0, 0, 0, 0, 0, -(1 << 63)]
-    assert "520 bits wide" in refusal(a_block(ConstOp.of(1, 65), func.ReturnOp()))
 
     named = ConstOp.of(5, 4)
     named.result.name_hint = "five"

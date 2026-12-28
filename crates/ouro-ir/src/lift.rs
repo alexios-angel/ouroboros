@@ -1302,6 +1302,27 @@ mod tests {
     }
 
     #[test]
+    fn a_constant_may_be_wider_than_the_longest_number() {
+        let mut program = program(&[(
+            0x1000,
+            vec![
+                copy(register(0, 65), number(u64::MAX, 65)),
+                op(Opcode::Return, None, &[number(0, 8)]),
+            ],
+        )]);
+        let function = lifted(&mut program, 0x1000, &[(0x1000, 0x1004)]);
+        assert_eq!(
+            text(&function),
+            [
+                "^0(): branch() -> ^1",
+                "^1(): v0 = const 18446744073709551615; v1 = COPY(v0); \
+                 write[2:0:65](v1); return[@1000]()",
+            ]
+        );
+        assert_eq!(widths(&function), [520, 520]);
+    }
+
+    #[test]
     fn what_the_python_would_fail_on_is_left_to_it() {
         let out = Some(register(0, 8));
         let space = number(u64::from(RAM), 4);
@@ -1347,10 +1368,6 @@ mod tests {
             (
                 "a value of no bytes, or of too many",
                 copy(register(0, 8), register(8, 0)),
-            ),
-            (
-                "a constant wider than a number holds",
-                copy(register(0, 8), number(1, 65)),
             ),
         ];
         for (why, one) in cases {

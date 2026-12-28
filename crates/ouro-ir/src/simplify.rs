@@ -38,7 +38,10 @@ mod tests {
     use super::*;
     use crate::Group;
     use crate::function::testing::{Build, text};
-    use ouro_core::Opcode::{Copy, IntAdd, IntAnd, IntMult, IntXor};
+    use crate::function::{BlockId, ValueId};
+    use ouro_core::Opcode::{
+        Copy, IntAdd, IntAnd, IntEqual, IntMult, IntSub, IntXor, Piece, SubPiece,
+    };
 
     #[test]
     fn rules_and_clean_ups_take_turns_until_nothing_changes() {
@@ -64,9 +67,88 @@ mod tests {
         assert_eq!(simplify(&mut function, &mut apply), Ok(true));
     }
 
-    /// (x ^ y) + 2 * (x & y), which is x + y.
-    fn hidden_sum() -> Function {
-        let mut build = Build::new(&[32]);
+    /// Every rule there is.
+    const EVERY: [Group; 4] = [
+        Group::Simplify,
+        Group::KnownBits,
+        Group::Mba { variables: 3 },
+        Group::DoublePrec,
+    ];
+
+    /// What every rule there is makes of a value of so many bits and what is
+    /// computed of it.
+    fn made_of(width: i32, compute: fn(&mut Build, BlockId, ValueId) -> Vec<ValueId>) -> String {
+        let mut build = Build::new(&[width, 8]);
+        let entry = build.block(&[0]);
+        let x = build.argument(entry, 0);
+        let read = compute(&mut build, entry, x);
+        build.other(entry, &read, &[]);
+        let mut function = build.done();
+        assert_eq!(simplify(&mut function, &mut Apply::new(&EVERY)), Ok(true));
+        text(&function).concat()
+    }
+
+    #[test]
+    fn constants_of_values_wider_than_a_number_are_joined() {
+        let made = made_of(1024, |build, entry, x| {
+            let [three, five] = [3, 5].map(|number| build.constant(entry, number, 0));
+            let nothing = build.op(entry, IntXor, &[x, x], 0);
+            let more = build.op(entry, IntAdd, &[x, three], 0);
+            let most = build.op(entry, IntAdd, &[more, five], 0);
+            let is_two = build.op(entry, IntEqual, &[more, five], 1);
+            vec![nothing, most, is_two]
+        });
+        assert_eq!(
+            made,
+            "^0(v0): v7 = const 0; v8 = const 8; v9 = INT_ADD(v0, v8); v10 = const 2; \
+             v11 = INT_EQUAL(v0, v10); other0(v7, v9, v11)"
+        );
+    }
+
+    #[test]
+    fn no_constant_below_zero_is_wider_than_a_number() {
+        let below_zero = |build: &mut Build, entry, x| {
+            let [two, three] = [2, 3].map(|number| build.constant(entry, number, 0));
+            let less = build.op(entry, IntSub, &[x, three], 0);
+            let more = build.op(entry, IntAdd, &[x, three], 0);
+            let is_below = build.op(entry, IntEqual, &[more, two], 1);
+            vec![less, is_below]
+        };
+        assert_eq!(
+            made_of(64, below_zero),
+            "^0(v0): v6 = const 18446744073709551613; v7 = INT_ADD(v0, v6); \
+             v8 = const 18446744073709551615; v9 = INT_EQUAL(v0, v8); other0(v7, v9)"
+        );
+        assert_eq!(
+            made_of(1024, below_zero),
+            "^0(v0): v1 = const 2; v2 = const 3; v3 = INT_SUB(v0, v2); v4 = INT_ADD(v0, v2); \
+             v5 = INT_EQUAL(v4, v1); other0(v3, v5)"
+        );
+    }
+
+    #[test]
+    fn nothing_is_known_of_the_bits_of_a_value_wider_than_a_number() {
+        let mut build = Build::new(&[1024, 512, 32]);
+        let entry = build.block(&[1, 1]);
+        let (high, low) = (build.argument(entry, 0), build.argument(entry, 1));
+        let half = build.constant(entry, 64, 2);
+        let whole = build.op(entry, Piece, &[high, low], 0);
+        let top = build.op(entry, SubPiece, &[whole, half], 1);
+        let masked = build.op(entry, IntAnd, &[whole, whole], 0);
+        build.other(entry, &[top, masked], &[]);
+        let mut function = build.done();
+
+        assert_eq!(simplify(&mut function, &mut Apply::new(&EVERY)), Ok(true));
+        // The parts of it are found all the same.
+        assert_eq!(
+            text(&function),
+            ["^0(v0, v1): v3 = PIECE(v0, v1); other0(v0, v3)"]
+        );
+    }
+
+    /// (x ^ y) + 2 * (x & y), which is x + y, of numbers so many bits wide.
+    fn hidden_sum(width: i32) -> Function {
+        let mut build = Build::new(&[width]);
         let entry = build.block(&[0, 0]);
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
         let two = build.constant(entry, 2, 0);
@@ -81,22 +163,23 @@ mod tests {
     #[test]
     fn only_the_rules_of_the_groups_asked_are_asked() {
         // The groups before `mba` have nothing to say of the sum.
-        let mut function = hidden_sum();
+        let mut function = hidden_sum(32);
         let before = text(&function);
         let mut apply = Apply::new(&[Group::Simplify, Group::KnownBits]);
         assert_eq!(simplify(&mut function, &mut apply), Ok(true));
         assert_eq!(text(&function), before);
 
         // With it the sum is found, and the clean-ups take away what hid it.
-        let groups = [
-            Group::Simplify,
-            Group::KnownBits,
-            Group::Mba { variables: 3 },
-        ];
-        assert_eq!(simplify(&mut function, &mut Apply::new(&groups)), Ok(true));
+        assert_eq!(simplify(&mut function, &mut Apply::new(&EVERY)), Ok(true));
         assert_eq!(
             text(&function),
             ["^0(v0, v1): v7 = INT_ADD(v0, v1); other0(v7)"]
         );
+
+        // One wider than a number is left as it is.
+        let mut function = hidden_sum(520);
+        let before = text(&function);
+        assert_eq!(simplify(&mut function, &mut Apply::new(&EVERY)), Ok(true));
+        assert_eq!(text(&function), before);
     }
 }

@@ -148,7 +148,7 @@ OTHER = 1000
 UNIT, INT, ADDRESS, TEXT, PLACE, LIST, COUNTS, INTS, NUMBER = range(9)
 # What a new type is written with for its width when it is the type `index`.
 _INDEX = -2
-# The widest constant the twin holds, in bits.
+# The longest number the twin holds, in bits.
 WIDEST = 512
 _WORD = (1 << 64) - 1
 # The numbers one signed 64-bit word holds.
@@ -315,6 +315,8 @@ def _number(held: IntegerAttr[Any]) -> list[int]:
     if not isinstance(held.type, IntegerType):
         raise NotWritten("a constant that is no plain integer")
     whole = held.value.data & ((1 << (8 * ((held.type.width.data + 7) // 8))) - 1)
+    if whole >> WIDEST:
+        raise NotWritten(f"a constant that {WIDEST} bits do not hold")
     words = []
     while whole:
         words.append(as_signed(whole & _WORD, 64))
@@ -536,9 +538,8 @@ def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
                 if op.location is not UNKNOWN_LOC:
                     raise NotWritten(f"{op.name} has a place in a source")
                 if number == CONST:
-                    width = widths[by_object[id(results[0]._type)]]
-                    if not 0 < width <= WIDEST:
-                        raise NotWritten(f"a constant {width} bits wide")
+                    if widths[by_object[id(results[0]._type)]] <= 0:
+                        raise NotWritten("a constant that is no plain integer")
                     held: Any = op.properties["value"]
                     kind = results[0]._type
                     if held.type is not kind and held.type != kind:

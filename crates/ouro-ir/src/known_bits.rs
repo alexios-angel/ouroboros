@@ -5,10 +5,8 @@
 //! What that module does besides (a load folded, a switch recovered, a
 //! branch on a settled test made a jump) is no rule, and stays the Python's.
 //!
-//! The Python's whole numbers have no widest, and nothing here may come to
-//! another answer than they do. So a value wider than a [`Number`] is never
-//! asked about ([`width_of`] stops), and the one computation that could make
-//! more bits than a number holds, two parts joined, stops as well.
+//! Nothing is known here of the bits of a value wider than a [`Number`]. The
+//! Python's whole numbers have no widest, so it knows more of one.
 
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
@@ -99,14 +97,11 @@ const fn is_followed(opcode: Opcode) -> bool {
     )
 }
 
-/// `8 * size_of(value)`: how many bits wide a value is, in whole bytes. It
-/// stops for a value wider than a number, of which nothing is worked out here.
-fn width_of(function: &Function, value: ValueId) -> Result<u32, Stop> {
-    function
-        .size_of(value)?
-        .checked_mul(8)
-        .filter(|bits| *bits <= WIDEST)
-        .ok_or(Stop::NotRepeated("the bits of a value wider than 512 bits"))
+/// `8 * size_of(value)`: how many bits wide a value is, in whole bytes. None
+/// for a value wider than a number, of which nothing is worked out here.
+fn width_of(function: &Function, value: ValueId) -> Result<Option<u32>, Stop> {
+    let bits = function.size_of(value)?.checked_mul(8);
+    Ok(bits.filter(|bits| *bits <= WIDEST))
 }
 
 /// `_trailing`: how many bits, counted from the lowest, are set without a gap.
@@ -161,9 +156,9 @@ fn by_depth(
     if kept.rows.get(&value).is_some_and(|row| row.len() > depth) {
         return Ok(());
     }
-    let mask = low_ones(width_of(function, value)?);
+    let mask = mask(function.size_of(value)?);
     let mut found = flat(NOTHING);
-    if let Some(maker) = function.maker(value) {
+    if let (Some(maker), Some(mask)) = (function.maker(value), mask) {
         match function[maker].kind {
             Kind::Pcode(Pcode::Const { value: number }) => {
                 found = flat(Bits {
@@ -242,7 +237,9 @@ fn through(
     let inputs = &function[maker].operands;
     let (za, oa) = (first.zeros, first.ones);
     let (zb, ob) = (second.zeros, second.ones);
-    let width = width_of(function, at(inputs, 0)?)?;
+    let Some(width) = width_of(function, at(inputs, 0)?)? else {
+        return Ok(NOTHING);
+    };
     Ok(match opcode {
         Copy => first,
         IntAnd => Bits {
@@ -292,17 +289,12 @@ fn through(
             }
         }
         Piece => {
-            let low = width_of(function, at(inputs, 1)?)? as usize;
-            let joined = |high: Number, low_part: Number| {
-                high.checked_shl(low)
-                    .map(|high| high | low_part)
-                    .ok_or(Stop::NotRepeated(
-                        "two parts joined into more than 512 bits",
-                    ))
+            let Some(low) = width_of(function, at(inputs, 1)?)? else {
+                return Ok(NOTHING);
             };
             Bits {
-                zeros: joined(za, zb)?,
-                ones: joined(oa, ob)?,
+                zeros: (za << low as usize) | zb,
+                ones: (oa << low as usize) | ob,
             }
         }
         IntLeft | IntRight => {
@@ -361,18 +353,13 @@ fn low_bits(
     Ok(Bits { zeros, ones })
 }
 
-/// `(1 << (8 * b.size)) - 1`: all ones, as wide as the computation.
-fn whole(b: &Builder<'_>) -> Result<Number, Stop> {
-    mask(b.size).ok_or(Stop::NotRepeated("a computation wider than 512 bits"))
-}
-
 fn every_bit_is_known(b: &mut Builder<'_>, op: OpId) -> Answer {
     let result = b.function.result(op);
     let known = known_bits(b, result)?;
-    if known.zeros | known.ones != whole(b)? {
+    if Some(known.zeros | known.ones) != mask(b.size) {
         return Ok(None);
     }
-    b.constant(known.ones).map(Some)
+    Ok(Some(b.constant(known.ones)))
 }
 
 fn mask_that_clears_nothing(b: &mut Builder<'_>, op: OpId) -> Answer {
@@ -382,7 +369,7 @@ fn mask_that_clears_nothing(b: &mut Builder<'_>, op: OpId) -> Answer {
         return Ok(None);
     };
     let known = known_bits(b, x)?;
-    Ok((kept | known.zeros == whole(b)?).then_some(x))
+    Ok((Some(kept | known.zeros) == mask(b.size)).then_some(x))
 }
 
 fn equal_to_what_it_cannot_be(b: &mut Builder<'_>, op: OpId) -> Answer {
@@ -397,7 +384,7 @@ fn equal_to_what_it_cannot_be(b: &mut Builder<'_>, op: OpId) -> Answer {
         return Ok(None);
     }
     let differs = b.opcode == IntNotEqual;
-    b.constant(Number::from(differs)).map(Some)
+    Ok(Some(b.constant(Number::from(differs))))
 }
 
 #[cfg(test)]
@@ -524,7 +511,7 @@ mod tests {
         build.other(entry, &[made], &[]);
         let function = build.done();
         let maker = function.maker(made).unwrap();
-        let mask = low_ones(width_of(&function, made).unwrap());
+        let mask = mask(function.size_of(made).unwrap()).unwrap();
         through(&function, maker, mask, first, second).unwrap()
     }
 
@@ -564,7 +551,7 @@ mod tests {
         build.other(entry, &[made], &[]);
         let function = build.done();
         let maker = function.maker(made).unwrap();
-        let mask = low_ones(width_of(&function, made).unwrap());
+        let mask = mask(function.size_of(made).unwrap()).unwrap();
         through(&function, maker, mask, first, NOTHING).unwrap()
     }
 
@@ -594,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn parts_that_would_not_fit_a_number_are_left_to_the_python() {
+    fn a_part_joined_above_a_number_is_forgotten() {
         let mut build = Build::new(&[512]);
         let entry = build.block(&[0, 0]);
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
@@ -606,8 +593,10 @@ mod tests {
             zeros: ONE,
             ones: ZERO,
         };
-        assert!(through(&function, maker, Number::MAX, top, NOTHING).is_err());
-        // With nothing known of the high part nothing leaves the number.
+        assert_eq!(
+            through(&function, maker, Number::MAX, top, NOTHING),
+            Ok(NOTHING)
+        );
         assert_eq!(
             through(&function, maker, Number::MAX, NOTHING, top),
             Ok(top)

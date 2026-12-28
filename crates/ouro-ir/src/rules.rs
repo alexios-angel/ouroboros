@@ -150,6 +150,14 @@ fn less(a: Number, b: Number, size: u32) -> Option<Number> {
     }
 }
 
+/// `a + b & _mask(size)`, when a number holds it.
+fn sum(a: Number, b: Number, size: u32) -> Option<Number> {
+    match mask(size) {
+        Some(mask) => Some(a.wrapping_add(b) & mask),
+        None => a.checked_add(b),
+    }
+}
+
 /// `_apart`: a value as another one and the constant added to it.
 fn apart(function: &Function, value: ValueId) -> Result<(ValueId, Number), Stop> {
     if let Some((base, added)) = sides(function, value, IntAdd)?
@@ -233,10 +241,8 @@ fn fold_constants(b: &mut Builder<'_>, op: OpId) -> Answer {
         .iter()
         .map(|value| function.size_of(*value))
         .collect::<Result<SmallVec<[u32; 2]>, Stop>>()?;
-    match evaluate(b.opcode, &values, &sizes, b.size) {
-        Some(known) => b.constant(known).map(Some),
-        None => Ok(None),
-    }
+    let known = evaluate(b.opcode, &values, &sizes, b.size);
+    Ok(known.map(|known| b.constant(known)))
 }
 
 fn copy_is_its_input(b: &mut Builder<'_>, op: OpId) -> Answer {
@@ -256,7 +262,7 @@ fn identities(b: &mut Builder<'_>, op: OpId) -> Answer {
             return Ok(Some(x));
         }
         if matches!(opcode, IntAnd | IntMult | BoolAnd) {
-            return b.constant(ZERO).map(Some);
+            return Ok(Some(b.constant(ZERO)));
         }
     }
     if right == Some(ONE) && opcode == IntMult {
@@ -273,7 +279,7 @@ fn identities(b: &mut Builder<'_>, op: OpId) -> Answer {
             return Ok(Some(x));
         }
         if matches!(opcode, IntXor | IntSub | BoolXor) {
-            return b.constant(ZERO).map(Some);
+            return Ok(Some(b.constant(ZERO)));
         }
     }
     Ok(None)
@@ -291,10 +297,11 @@ fn constant_goes_right(b: &mut Builder<'_>, op: OpId) -> Answer {
 
 fn subtracting_a_constant_adds_its_negative(b: &mut Builder<'_>, op: OpId) -> Answer {
     let (x, y) = two(&b.function[op].operands)?;
-    let Some(right) = b.function.constant(y) else {
+    let right = b.function.constant(y);
+    let Some(negative) = right.and_then(|right| less(ZERO, right, b.size)) else {
         return Ok(None);
     };
-    let negative = b.constant(right.wrapping_neg())?;
+    let negative = b.constant(negative);
     Ok(Some(b.op(IntAdd, &[x, negative])))
 }
 
@@ -306,11 +313,12 @@ fn constants_added_twice_add_once(b: &mut Builder<'_>, op: OpId) -> Answer {
     let (Some(right), Some(inner)) = (right, inner) else {
         return Ok(None);
     };
-    let Some(left) = function.constant(at(&inner, 1)?) else {
+    let left = function.constant(at(&inner, 1)?);
+    let Some(both) = left.and_then(|left| sum(left, right, b.size)) else {
         return Ok(None);
     };
-    let sum = b.constant(left.wrapping_add(right))?;
-    Ok(Some(b.op(IntAdd, &[inner[0], sum])))
+    let both = b.constant(both);
+    Ok(Some(b.op(IntAdd, &[inner[0], both])))
 }
 
 /// Whether a constant is another number, signed or not, once cut to `size` bytes.
@@ -318,10 +326,13 @@ fn cut_changes(function: &Function, value: ValueId, size: u32) -> Result<bool, S
     let Some(known) = function.constant(value) else {
         return Ok(false);
     };
-    let all = mask(function.size_of(value)?).ok_or(Stop::NotRepeated("a wide constant"))?;
-    let kept = mask(size).ok_or(Stop::NotRepeated("a wide part"))?;
-    // Below zero, every bit from the part's sign on is set.
-    Ok(known > kept && known <= all - (kept >> 1_usize) - ONE)
+    let Some(kept) = mask(size) else {
+        return Ok(false);
+    };
+    // Below zero, every bit from the part's sign on is set. No constant wider
+    // than a number is below zero.
+    let all = mask(function.size_of(value)?);
+    Ok(known > kept && all.is_none_or(|all| known <= all - (kept >> 1_usize) - ONE))
 }
 
 /// Whether the low part of a value is plain to see: the value is a narrower
@@ -360,11 +371,11 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
             let (high, low) = two(&inner)?;
             let low_size = function.size_of(low)?;
             if ends_within(low_size) {
-                let skip = b.constant_of(skip, 4)?;
+                let skip = b.constant_of(skip, 4);
                 return Ok(Some(b.op(SubPiece, &[low, skip])));
             }
             if skip >= low_size {
-                let skip = b.constant_of(skip - Number::from(low_size), 4)?;
+                let skip = b.constant_of(skip - Number::from(low_size), 4);
                 return Ok(Some(b.op(SubPiece, &[high, skip])));
             }
         }
@@ -387,19 +398,19 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
             let narrow = at(&inner, 0)?;
             let narrow_size = function.size_of(narrow)?;
             if ends_within(narrow_size) {
-                let skip = b.constant_of(skip, 4)?;
+                let skip = b.constant_of(skip, 4);
                 return Ok(Some(b.op(SubPiece, &[narrow, skip])));
             }
             if skip == 0 {
                 return Ok(Some(b.op(opcode, &[narrow])));
             }
             if skip >= narrow_size && opcode == IntZExt {
-                return b.constant(ZERO).map(Some);
+                return Ok(Some(b.constant(ZERO)));
             }
         }
         SubPiece => {
             if let Some(first) = function.constant(at(&inner, 1)?) {
-                let skip = b.constant_of(first.wrapping_add(skip), 4)?;
+                let skip = b.constant_of(first.wrapping_add(skip), 4);
                 return Ok(Some(b.op(SubPiece, &[inner[0], skip])));
             }
         }
@@ -418,7 +429,7 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
                     }
                 }
             }
-            let zero = b.constant_of(ZERO, 4)?;
+            let zero = b.constant_of(ZERO, 4);
             let parts: Operands = inner
                 .iter()
                 .map(|value| b.op(SubPiece, &[*value, zero]))
@@ -513,13 +524,13 @@ fn equality(b: &mut Builder<'_>, op: OpId) -> Answer {
     let (x, y) = two(&function[op].operands)?;
     let right = function.constant(y);
     if x == y {
-        return b.constant(Number::from(asks_equal)).map(Some);
+        return Ok(Some(b.constant(Number::from(asks_equal))));
     }
     if let Some(right) = right {
         if is_truth(function, x) {
             // A truth value compared with zero or one is itself, or its negation.
             if right > 1 {
-                return b.constant(Number::from(!asks_equal)).map(Some);
+                return Ok(Some(b.constant(Number::from(!asks_equal))));
             }
             let is_itself = (right == 1) == asks_equal;
             return Ok(Some(if is_itself { x } else { b.op(BoolNot, &[x]) }));
@@ -527,9 +538,9 @@ fn equality(b: &mut Builder<'_>, op: OpId) -> Answer {
         // x + c == k is x == k - c, and x - y == 0 is x == y.
         if let Some(inner) = inputs_of(function, x, IntAdd)
             && let Some(c) = function.constant(at(&inner, 1)?)
+            && let Some(moved) = less(right, c, function.size_of(x)?)
         {
-            let size = function.size_of(x)?;
-            let moved = b.constant_of(right.wrapping_sub(c), size)?;
+            let moved = b.constant_of(moved, function.size_of(x)?);
             return Ok(Some(b.op(opcode, &[inner[0], moved])));
         }
         if right == 0 {
@@ -574,7 +585,7 @@ fn less_from_sign_and_overflow(b: &mut Builder<'_>, sides: [ValueId; 2]) -> Answ
 fn nothing_overflows_from_zero(b: &mut Builder<'_>, op: OpId) -> Answer {
     let second = at(&b.function[op].operands, 1)?;
     if b.function.constant(second) == Some(ZERO) {
-        return b.constant(ZERO).map(Some);
+        return Ok(Some(b.constant(ZERO)));
     }
     Ok(None)
 }
@@ -583,16 +594,16 @@ fn unsigned_less(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let (x, y) = two(&function[op].operands)?;
     if function.constant(y) == Some(ZERO) || x == y {
-        return b.constant(ZERO).map(Some);
+        return Ok(Some(b.constant(ZERO)));
     }
     if function.constant(y) == Some(ONE) {
         let size = function.size_of(x)?;
-        let zero = b.constant_of(ZERO, size)?;
+        let zero = b.constant_of(ZERO, size);
         return Ok(Some(b.op(IntEqual, &[x, zero])));
     }
     if function.constant(x) == Some(ZERO) {
         let size = function.size_of(y)?;
-        let zero = b.constant_of(ZERO, size)?;
+        let zero = b.constant_of(ZERO, size);
         return Ok(Some(b.op(IntNotEqual, &[y, zero])));
     }
     Ok(None)
@@ -661,6 +672,18 @@ mod tests {
                 .iter()
                 .all(|opcode| names(*opcode)[0] == "fold_constants")
         );
+    }
+
+    #[test]
+    fn a_sum_of_constants_keeps_to_its_width() {
+        assert_eq!(sum(Number::from(0xff_u32), ONE, 1), Some(ZERO));
+        assert_eq!(
+            sum(Number::from(0xff_u32), ONE, 2),
+            Some(Number::from(0x100_u32))
+        );
+        assert_eq!(sum(Number::MAX, ONE, 64), Some(ZERO));
+        assert_eq!(sum(ONE, ONE, 65), Some(Number::from(2_u32)));
+        assert_eq!(sum(Number::MAX, ONE, 65), None);
     }
 
     #[test]

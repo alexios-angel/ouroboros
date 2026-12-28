@@ -18,7 +18,7 @@ use crate::function::{
 use crate::kinds::{Carried, Cf, Described, Does, Foreign, Kind, Pcode, Upstream};
 use crate::nested::BRANCH_LEFT;
 use crate::place::Place;
-use ouro_core::number::{Number, WIDEST};
+use ouro_core::number::Number;
 
 /// The version of the layout this crate reads: `VERSION` of `flat.py`.
 pub const VERSION: i64 = 7;
@@ -339,8 +339,7 @@ pub(crate) fn check_shape(function: &Function, op: &NewOp<'_>) -> Result<(), Sto
     }
     let is_held = match op.kind {
         Kind::Pcode(Pcode::Const { .. }) | Kind::Upstream(Upstream::Constant { .. }) => {
-            let width = function.widths[op.result_types[0].index()];
-            (1..=WIDEST as i32).contains(&width)
+            function.widths[op.result_types[0].index()] >= 1
         }
         _ => true,
     };
@@ -1204,11 +1203,13 @@ mod tests {
     }
 
     #[test]
-    fn a_constant_too_wide_to_hold_is_left_to_the_python() {
+    fn a_constant_is_of_any_width_there_is() {
         let mut wide = small();
-        wide[2] = 512;
-        assert!(read(&wide).is_ok());
-        wide[2] = 520;
+        for width in [8, 512, 520, i64::from(i32::MAX)] {
+            wide[2] = width;
+            assert!(read(&wide).is_ok(), "{width}");
+        }
+        wide[2] = -1;
         assert!(matches!(refusal(&wide), Stop::NotRepeated(_)));
     }
 

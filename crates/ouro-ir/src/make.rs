@@ -1,6 +1,6 @@
 //! Operations that more than one step makes: those of p-code, by the same
-//! rules for what can't be (a value of no bytes, a constant wider than a
-//! number holds), and a switch.
+//! rules for what can't be (a value of no bytes, or of too many), and a
+//! switch.
 
 use ouro_core::Opcode;
 
@@ -30,15 +30,16 @@ pub(crate) fn write_of(function: &mut Function, place: Place, value: ValueId) ->
     function.create(NewOp::reading(Pcode::Write { varnode: place }, &[value]))
 }
 
-/// A number cut to `size` bytes.
+/// A number cut to `size` bytes. A constant wider than a number is the number
+/// as it is.
 pub(crate) fn constant_of(
     function: &mut Function,
     number: Number,
     size: u32,
 ) -> Result<OpId, Stop> {
     let ty = int_type(function, u64::from(size))?;
-    let mask = mask(size).ok_or(Stop::NotRepeated("a constant wider than a number holds"))?;
-    Ok(function.make_constant(ty, number & mask))
+    let number = mask(size).map_or(number, |mask| number & mask);
+    Ok(function.make_constant(ty, number))
 }
 
 /// A computation with a result `size` bytes wide.

@@ -72,7 +72,7 @@ fn wide(b: &mut Builder<'_>, opcode: Opcode, high: &[ValueId], low: &[ValueId]) 
     let left = b.op_of(Piece, &[at(high, 0)?, at(low, 0)?], 2 * half);
     let right = b.op_of(Piece, &[at(high, 1)?, at(low, 1)?], 2 * half);
     let whole = b.op_of(opcode, &[left, right], 2 * half);
-    let skipped = b.constant_of(Number::from(half), 4)?;
+    let skipped = b.constant_of(Number::from(half), 4);
     Ok(Some(b.op(SubPiece, &[whole, skipped])))
 }
 
@@ -108,9 +108,8 @@ fn high_half_of_a_difference(b: &mut Builder<'_>, op: OpId) -> Answer {
 /// constants.
 fn has_low_half(function: &Function, wide: ValueId, half: ValueId) -> Result<bool, Stop> {
     if let Some(known) = function.constant(wide) {
-        let ones = mask(function.size_of(half)?)
-            .ok_or(Stop::NotRepeated("a constant wider than the twin holds"))?;
-        return Ok(function.constant(half) == Some(known & ones));
+        let low = mask(function.size_of(half)?).map_or(known, |ones| known & ones);
+        return Ok(function.constant(half) == Some(low));
     }
     let parts = [Piece, IntZExt, IntSExt]
         .into_iter()

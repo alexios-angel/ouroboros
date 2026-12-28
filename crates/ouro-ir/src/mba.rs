@@ -158,15 +158,14 @@ struct Shape<'a> {
 
 impl<'a> Shape<'a> {
     /// `_Shape(root, kinds, most)`: read the expression that `root` is, which
-    /// is `size` bytes wide.
+    /// is `size` bytes wide. `mask` is all ones of that width.
     fn read(
         function: &'a Function,
         kinds: &'a mut Kinds,
         root: ValueId,
-        size: u32,
+        (size, mask): (u32, Number),
         most: i64,
     ) -> Result<Self, Stop> {
-        let mask = mask(size).ok_or(Stop::NotRepeated("an expression wider than 512 bits"))?;
         let mut shape = Self {
             function,
             kinds,
@@ -304,6 +303,36 @@ impl<'a> Shape<'a> {
         let found = operate(opcode, first, second)? & self.mask;
         given.insert(value, found);
         Ok(found)
+    }
+
+    /// What `root` comes to where every variable is all zeros or all ones.
+    /// Entry `p` is its value where those are all ones whose bits are set in
+    /// `p`.
+    fn table(&self, root: ValueId) -> Result<Vec<Number>, Stop> {
+        let given = |point: usize| {
+            let places = self.leaves.iter().enumerate();
+            let is_set = |place: usize| point >> place & 1 == 1;
+            places
+                .map(|(place, leaf)| (*leaf, if is_set(place) { self.mask } else { ZERO }))
+                .collect()
+        };
+        (0..1_usize << self.leaves.len())
+            .map(|point| self.value_at(root, &mut given(point), 0))
+            .collect()
+    }
+
+    /// The inputs of the one operation `op` that the expression is.
+    fn inputs_of(&self, op: OpId) -> Result<SmallVec<[Input; 2]>, Stop> {
+        let inputs = self.function[op].operands.iter();
+        let input = |value: &ValueId| {
+            if let Some(number) = self.function.constant(*value) {
+                return Ok(Input::Number(number));
+            }
+            let place = self.leaves.iter().position(|leaf| leaf == value);
+            let place = place.map(Input::Variable);
+            place.ok_or(Stop::NotRepeated("an input that is no variable"))
+        };
+        inputs.map(input).collect()
     }
 }
 
@@ -574,13 +603,13 @@ fn cost_of(terms: &[Term], constant: Number) -> usize {
 /// Nearly every expression the rule is asked about is a single operation,
 /// `x + 8` or `x & y`, and next to none of those is a variable or a number in
 /// disguise. The answer hangs only on the operation, the width and which
-/// input is what, so it is worked out from those and kept.
-fn alone(kept: &mut FxHashMap<Single, bool>, single: Single) -> Result<bool, Stop> {
+/// input is what, so it is worked out from those and kept. `mask` is all ones
+/// of the width.
+fn alone(kept: &mut FxHashMap<Single, bool>, single: Single, mask: Number) -> Result<bool, Stop> {
     if let Some(known) = kept.get(&single) {
         return Ok(*known);
     }
-    let (kind, size, inputs) = &single;
-    let mask = mask(*size).ok_or(Stop::NotRepeated("an expression wider than 512 bits"))?;
+    let (kind, _, inputs) = &single;
     let last = inputs
         .iter()
         .filter_map(|input| match input {
@@ -608,41 +637,23 @@ fn alone(kept: &mut FxHashMap<Single, bool>, single: Single) -> Result<bool, Sto
 fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
     let most = b.variables.min(MOST as i64);
     let root = b.function.result(op);
+    // Nothing is worked out of an expression wider than a number.
+    let Some(mask) = mask(b.size) else {
+        return Ok(None);
+    };
     let kept = &mut b.kept.shapes;
-    let shape = Shape::read(b.function, &mut kept.kinds, root, b.size, most)?;
+    let shape = Shape::read(b.function, &mut kept.kinds, root, (b.size, mask), most)?;
     let count = shape.leaves.len();
     if count == 0 || count as i64 > most {
         return Ok(None);
     }
-    let mask = shape.mask;
     if shape.cost == 1 {
-        let mut inputs = SmallVec::new();
-        for value in &b.function[op].operands {
-            inputs.push(match b.function.constant(*value) {
-                Some(number) => Input::Number(number),
-                None => shape
-                    .leaves
-                    .iter()
-                    .position(|leaf| leaf == value)
-                    .map(Input::Variable)
-                    .ok_or(Stop::NotRepeated("an input that is no variable"))?,
-            });
-        }
-        if !alone(&mut kept.alone, (b.opcode, b.size, inputs))? {
+        let single = (b.opcode, b.size, shape.inputs_of(op)?);
+        if !alone(&mut kept.alone, single, mask)? {
             return Ok(None);
         }
     }
-    let mut table = Vec::with_capacity(1 << count);
-    for point in 0..1_usize << count {
-        let mut given: FxHashMap<ValueId, Number> = shape
-            .leaves
-            .iter()
-            .enumerate()
-            .map(|(place, leaf)| (*leaf, if point >> place & 1 == 1 { mask } else { ZERO }))
-            .collect();
-        table.push(shape.value_at(root, &mut given, 0)?);
-    }
-    let form = form(&table, count, mask)?;
+    let form = form(&shape.table(root)?, count, mask)?;
     // Nearly every expression is as short as it can be already. That is told
     // from the terms, before anything is built that would only be taken
     // apart again.
@@ -650,17 +661,22 @@ fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
         return Ok(None);
     }
     let (leaves, cost) = (shape.leaves, shape.cost);
+    let answer = write_out(b, &leaves, &form);
+    fewer(b, cost, answer)
+}
+
+/// Make the sum that `form` says, of the variables in `leaves`.
+fn write_out(b: &mut Builder<'_>, leaves: &[ValueId], form: &Form) -> ValueId {
     if form.negation {
-        let joined = join(b, &leaves, form.terms[0].part);
-        let answer = b.op(IntNot, &[joined]);
-        return fewer(b, cost, answer);
+        let joined = join(b, leaves, form.terms[0].part);
+        return b.op(IntNot, &[joined]);
     }
     let mut total: Option<ValueId> = None;
     for term in &form.terms {
-        let mut joined = join(b, &leaves, term.part);
+        let mut joined = join(b, leaves, term.part);
         if term.times != ONE {
             // The multiplier is made before the product, as the Python makes it.
-            let times = b.constant(term.times)?;
+            let times = b.constant(term.times);
             joined = b.op(IntMult, &[joined, times]);
         }
         total = Some(match total {
@@ -670,15 +686,14 @@ fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
             Some(total) => b.op(IntAdd, &[total, joined]),
         });
     }
-    let answer = match total {
-        None => b.constant(form.constant)?,
+    match total {
+        None => b.constant(form.constant),
         Some(total) if form.constant.is_zero() => total,
         Some(total) => {
-            let constant = b.constant(form.constant)?;
+            let constant = b.constant(form.constant);
             b.op(IntAdd, &[total, constant])
         }
-    };
-    fewer(b, cost, answer)
+    }
 }
 
 /// `_join`: the variables of a part, joined its way.
@@ -1033,7 +1048,7 @@ mod tests {
         let function = build.done();
 
         let mut kinds = Kinds::default();
-        let mut shape = Shape::read(&function, &mut kinds, x, 4, 3).unwrap();
+        let mut shape = Shape::read(&function, &mut kinds, x, (4, low_ones(32)), 3).unwrap();
         let mut what = |value| shape.kind(value, 0).unwrap();
         assert_eq!(what(x), What::Leaf);
         assert_eq!(what(all), What::Const);
