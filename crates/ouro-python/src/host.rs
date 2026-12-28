@@ -1,6 +1,6 @@
 //! The Python, as a twin of the decompiler asks it while it works.
 
-use ouro_ir::{Host, Stop};
+use ouro_ir::Stop;
 use pyo3::call::PyCallArgs;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
@@ -35,38 +35,4 @@ where
     object
         .call_method1(question, arguments)
         .map_err(|error| raised(object.py(), error, interrupt))
-}
-
-/// What a twin asks of the Python: what an operation carries whose record was
-/// not written.
-pub struct Asked<'a, 'py> {
-    /// What `ouroboros.passes.pcode.flat.extras_of` gave for the written function.
-    /// None for a function written whole, which nobody has to be asked of.
-    extras: Option<&'a Bound<'py, PyAny>>,
-    /// What the Python raised that is no error of its own (the user's
-    /// Ctrl+C), to be raised again once the twin has stopped.
-    pub interrupt: Option<PyErr>,
-}
-
-impl<'a, 'py> Asked<'a, 'py> {
-    pub const fn new(extras: Option<&'a Bound<'py, PyAny>>) -> Self {
-        Self {
-            extras,
-            interrupt: None,
-        }
-    }
-}
-
-impl Host for Asked<'_, '_> {
-    fn extras(&mut self, op: u32) -> Result<u32, Stop> {
-        let extras = self.extras.ok_or(Stop::NotRepeated(
-            "there is nobody to ask what an operation carries",
-        ))?;
-        let number = extras
-            .call1((op,))
-            .map_err(|error| raised(extras.py(), error, &mut self.interrupt))?;
-        number
-            .extract()
-            .map_err(|_| Stop::NotRepeated("an operation's attributes have no number"))
-    }
 }

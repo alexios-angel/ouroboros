@@ -12,15 +12,12 @@ use std::collections::BTreeSet;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
+use crate::Stop;
 use crate::function::{BlockId, Def, Function, OpId, Use, ValueId};
-use crate::{Host, Stop};
 
 /// One pass over the function. True if blocks were merged, and then another
 /// pass may find more.
-pub(crate) fn merge_identical_blocks(
-    function: &mut Function,
-    host: &mut dyn Host,
-) -> Result<bool, Stop> {
+pub(crate) fn merge_identical_blocks(function: &mut Function) -> Result<bool, Stop> {
     let Some(entry) = function.entry() else {
         return Ok(false);
     };
@@ -39,7 +36,7 @@ pub(crate) fn merge_identical_blocks(
             }
             let mut joined = false;
             for cluster in &mut clusters {
-                if cluster.add(function, host, block)? {
+                if cluster.add(function, block)? {
                     joined = true;
                     break;
                 }
@@ -119,32 +116,8 @@ fn can_be_handed_to(function: &Function, block: BlockId, operand: ValueId) -> Re
 }
 
 /// `_signature`: whether two operations differ in their operands at most.
-///
-/// The Python compares names, attributes, properties and result types. A
-/// kind holds the first three but for the address an operation came from.
-/// For an operation of the Python's own tree the [`Host`] answers instead.
-fn alike(function: &Function, host: &mut dyn Host, left: OpId, right: OpId) -> Result<bool, Stop> {
-    let (ours, theirs) = (&function[left], &function[right]);
-    let same_shape = ours.kind == theirs.kind
-        && ours.at == theirs.at
-        && ours.successors.len() == theirs.successors.len()
-        && ours.operands.len() == theirs.operands.len();
-    let types = |op: OpId| function.results(op).map(|result| function[result].ty);
-    if !same_shape || !types(left).eq(types(right)) {
-        return Ok(false);
-    }
-    if !function.asks {
-        return Ok(true);
-    }
-    // One made here carries nothing the Python would have to tell.
-    let mut asked = |op: OpId| {
-        if op.index() < function.written.ops {
-            host.extras(op.0)
-        } else {
-            Ok(0)
-        }
-    };
-    Ok(asked(left)? == asked(right)?)
+fn alike(function: &Function, left: OpId, right: OpId) -> bool {
+    function.do_the_same(left, right) && function[left].at == function[right].at
 }
 
 /// A block and the blocks found to do the same thing: `_Cluster`.
@@ -171,12 +144,7 @@ impl Cluster {
 
     /// `_Cluster.add`: take `block` in if it does what the leader does. True
     /// if it was taken.
-    fn add(
-        &mut self,
-        function: &Function,
-        host: &mut dyn Host,
-        block: BlockId,
-    ) -> Result<bool, Stop> {
+    fn add(&mut self, function: &Function, block: BlockId) -> Result<bool, Stop> {
         let leader = self.leader;
         let argument_types = |block: BlockId| {
             function[block]
@@ -195,7 +163,7 @@ impl Cluster {
         }
         let mut differing = Vec::new();
         for (op_index, (left, right)) in ours.iter().zip(&theirs).enumerate() {
-            if !alike(function, host, *left, *right)? {
+            if !alike(function, *left, *right) {
                 return Ok(false);
             }
             let pairs = function[*left]
@@ -375,15 +343,6 @@ mod tests {
     use crate::kinds::{Cf, Pcode};
     use ouro_core::Opcode::IntAdd;
 
-    /// A host that says of every operation that it carries nothing more.
-    struct Plain;
-
-    impl Host for Plain {
-        fn extras(&mut self, _: u32) -> Result<u32, Stop> {
-            Ok(0)
-        }
-    }
-
     /// Two blocks that add something to their argument and go on to a third.
     /// `left` adds `first` and `right` adds `second`.
     fn two_sides(first: usize, second: usize) -> Function {
@@ -409,7 +368,7 @@ mod tests {
     #[test]
     fn blocks_that_do_the_same_become_one() {
         let mut function = two_sides(0, 0);
-        assert_eq!(merge_identical_blocks(&mut function, &mut Plain), Ok(true));
+        assert_eq!(merge_identical_blocks(&mut function), Ok(true));
         assert_eq!(
             text(&function),
             [
@@ -425,13 +384,13 @@ mod tests {
             .map(|branch| branch.index)
             .collect();
         assert_eq!(into, [1, 0]);
-        assert_eq!(merge_identical_blocks(&mut function, &mut Plain), Ok(false));
+        assert_eq!(merge_identical_blocks(&mut function), Ok(false));
     }
 
     #[test]
     fn what_differs_between_them_is_handed_over() {
         let mut function = two_sides(0, 1);
-        assert_eq!(merge_identical_blocks(&mut function, &mut Plain), Ok(true));
+        assert_eq!(merge_identical_blocks(&mut function), Ok(true));
         assert_eq!(
             text(&function),
             [
@@ -458,7 +417,7 @@ mod tests {
         build.other(left, &[x], &[]);
         build.other(right, &[x, x], &[]);
         let mut function = build.done();
-        assert_eq!(merge_identical_blocks(&mut function, &mut Plain), Ok(false));
+        assert_eq!(merge_identical_blocks(&mut function), Ok(false));
     }
 
     /// Two blocks that each store their function's argument and end.
@@ -479,34 +438,23 @@ mod tests {
     #[test]
     fn blocks_whose_operations_carry_other_things_stay_two() {
         let mut same = two_stores(0x1000, 0x1000);
-        assert_eq!(merge_identical_blocks(&mut same, &mut Plain), Ok(true));
+        assert_eq!(merge_identical_blocks(&mut same), Ok(true));
         let mut other = two_stores(0x1000, 0x1004);
-        assert_eq!(merge_identical_blocks(&mut other, &mut Plain), Ok(false));
-    }
-
-    /// A host that says what each operation carries, by the operation's place.
-    struct Telling(Vec<u32>);
-
-    impl Host for Telling {
-        fn extras(&mut self, op: u32) -> Result<u32, Stop> {
-            Ok(self.0[op as usize])
-        }
+        assert_eq!(merge_identical_blocks(&mut other), Ok(false));
     }
 
     #[test]
-    fn what_was_not_written_is_asked_of_the_python() {
-        // The operations are the branch two ways, a sum and a branch on each
-        // side, and the last one. The two sums are asked what they carry.
-        let merged = |carried: [u32; 6]| {
+    fn blocks_whose_operations_carry_what_only_the_python_knows_stay_two() {
+        // Operations 1 and 3 are the sums of the two sides.
+        let merged = |left: u32, right: u32| {
             let mut function = two_sides(0, 0);
-            function.asks = true;
-            function.written.ops = function.ops.len();
-            merge_identical_blocks(&mut function, &mut Telling(carried.to_vec()))
+            function[OpId::new(1)].more = left;
+            function[OpId::new(3)].more = right;
+            merge_identical_blocks(&mut function)
         };
-        assert_eq!(merged([0, 7, 0, 7, 0, 0]), Ok(true));
-        assert_eq!(merged([0, 7, 0, 8, 0, 0]), Ok(false));
+        assert_eq!(merged(7, 7), Ok(true));
+        assert_eq!(merged(7, 8), Ok(false));
         // One that carries nothing is not like one that carries something.
-        assert_eq!(merged([0, 0, 0, 8, 0, 0]), Ok(false));
-        assert_eq!(merged([0, 0, 0, 0, 0, 0]), Ok(true));
+        assert_eq!(merged(0, 8), Ok(false));
     }
 }

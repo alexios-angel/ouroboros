@@ -13,7 +13,6 @@ use pyo3::prelude::*;
 
 use crate::calls::Callees;
 use crate::held::Held;
-use crate::host::Asked;
 
 static COUNTS: Counts = Counts::new();
 
@@ -265,20 +264,12 @@ pub fn heritage(
 ) -> PyResult<Answer> {
     let upto = Upto::from_number(upto).ok_or_else(|| PyValueError::new_err("no such step"))?;
     let conventions = Conventions::from(facts);
-    let mut asked = Asked::new(None);
     let mut callees = Callees::new(calls);
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| {
-        ouro_ir::heritage(
-            &written,
-            &conventions,
-            entry,
-            upto,
-            &mut asked,
-            &mut callees,
-        )
+        ouro_ir::heritage(&written, &conventions, entry, upto, &mut callees)
     }));
-    if let Some(interrupt) = asked.interrupt.or(callees.interrupt) {
+    if let Some(interrupt) = callees.interrupt {
         return Err(interrupt);
     }
     Ok(COUNTS.answer(run, "the compiled heritage failed", false))

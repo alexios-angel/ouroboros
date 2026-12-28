@@ -599,7 +599,7 @@ def _by_twin(region: Region, groups: tuple[str, ...], step: int) -> int | None:
         written = flat.write(region)
     except flat.NotWritten:
         return None
-    answer = twin.simplify(written.numbers, step, flat.extras_of(written), told)
+    answer = twin.simplify(written.numbers, step, told)
     if isinstance(answer, str):
         # A reason in words says the twin left the function to the Python.
         return None

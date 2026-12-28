@@ -63,10 +63,9 @@
 //! [`Stop`], and the Python runs on the function it still has. So the crate
 //! is free to be simple, and is still exact.
 //!
-//! One thing the twin asks of the Python while it works, through a [`Host`]:
-//! whether two operations it knows nothing more of carry the same
-//! attributes. Lifting asks a [`Program`] what the program holds, and
-//! `heritage` asks [`Calls`] where each call goes.
+//! Lifting asks a [`Program`] what the program holds, and `heritage` asks
+//! [`Calls`] where each call goes. Nothing else is asked of the Python while
+//! this crate works.
 
 #![forbid(unsafe_code)]
 
@@ -136,19 +135,6 @@ pub enum Stop {
     /// The Python would do something here that this crate does not repeat.
     #[error("left to the Python: {0}")]
     NotRepeated(&'static str),
-}
-
-/// What the twin asks of the Python while it works.
-pub trait Host {
-    /// A number that two operations of the Python's own tree share exactly
-    /// when what they carry is equal, but for what this crate holds itself:
-    /// a constant's number and what a branch hands on. Zero means an
-    /// operation carries nothing, as one made here never does.
-    ///
-    /// # Errors
-    ///
-    /// When the Python fails.
-    fn extras(&mut self, op: u32) -> Result<u32, Stop>;
 }
 
 /// Which part of `simplify` to run. The parts exist so that a test can hold
@@ -250,23 +236,18 @@ impl Group {
 ///
 /// A [`Stop`], when this crate cannot do what the Python would. Nothing has
 /// happened then that the caller could see.
-pub fn run(
-    written: &[i64],
-    step: Step,
-    groups: &[Group],
-    host: &mut dyn Host,
-) -> Result<Vec<i64>, Stop> {
+pub fn run(written: &[i64], step: Step, groups: &[Group]) -> Result<Vec<i64>, Stop> {
     let mut function = wire::read(written)?;
     let mut apply = rewrite::Apply::new(groups);
     let answered = match step {
-        Step::Simplify => simplified(&mut function, &mut apply, false, host)?,
-        Step::SimplifyAndLook => simplified(&mut function, &mut apply, true, host)?,
+        Step::Simplify => simplified(&mut function, &mut apply, false)?,
+        Step::SimplifyAndLook => simplified(&mut function, &mut apply, true)?,
         Step::Rules => i64::from(rewrite::run_rules(&mut function, &mut apply)?),
         Step::NarrowArguments => i64::from(cleanups::narrow_arguments(&mut function)?),
         Step::MergeRepeats => i64::from(cleanups::merge_repeats(&mut function)?),
         Step::DropUnusedLoads => i64::from(cleanups::drop_unused_loads(&mut function)?),
         Step::CleanRegions => {
-            let cleaned = regions::clean_regions(&mut function, host)?;
+            let cleaned = regions::clean_regions(&mut function)?;
             i64::from(cleaned.changed) | (i64::from(cleaned.uncounted) << 1)
         }
     };
@@ -280,9 +261,8 @@ fn simplified(
     function: &mut function::Function,
     apply: &mut rewrite::Apply,
     look: bool,
-    host: &mut dyn Host,
 ) -> Result<i64, Stop> {
-    let rested = i64::from(simplify::simplify(function, host, apply)?);
+    let rested = i64::from(simplify::simplify(function, apply)?);
     Ok(if look {
         rested | folds::nothing_for(function)
     } else {
@@ -303,11 +283,10 @@ pub fn simplify_whole(
     written: &[i64],
     groups: &[Group],
     look: bool,
-    host: &mut dyn Host,
 ) -> Result<(i64, Vec<i64>), Stop> {
     let mut function = wire::read(written)?;
     let mut apply = rewrite::Apply::new(groups);
-    let answered = simplified(&mut function, &mut apply, look, host)?;
+    let answered = simplified(&mut function, &mut apply, look)?;
     Ok((answered, wire::write_whole(&function)?))
 }
 
@@ -365,37 +344,26 @@ pub fn heritage(
     conventions: &Conventions,
     entry: u64,
     upto: Upto,
-    host: &mut dyn Host,
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
     let mut function = wire::read(written)?;
-    heritage::apply(&mut function, conventions, entry, upto, host, calls)
+    heritage::apply(&mut function, conventions, entry, upto, calls)
 }
 
 /// Take a written function through `Structuring.apply` of
 /// `passes/pcode/structuring.py`, as far as `until` says, and describe what is left
 /// of it: its blocks and branches raised to `scf.if`, `scf.index_switch` and
-/// `scf.while`.
-///
-/// `exits` answers which class of way out a written operation is: a number
-/// that two share exactly when they have one name and carry the same once
-/// where a return came from is left out, and zero for a `func.return` that
-/// carries nothing. The function has to be the body of a `func.func` that
-/// gives no value back.
+/// `scf.while`. The function has to be the body of a `func.func` that gives
+/// no value back.
 ///
 /// # Errors
 ///
 /// A [`Stop`], when this crate cannot do what the Python would, and where
 /// the Python would refuse the function or leave it as it is. Nothing has
 /// happened then that the caller could see.
-pub fn structure(
-    written: &[i64],
-    until: Until,
-    host: &mut dyn Host,
-    exits: &mut dyn FnMut(u32) -> Result<u32, Stop>,
-) -> Result<Vec<i64>, Stop> {
+pub fn structure(written: &[i64], until: Until) -> Result<Vec<i64>, Stop> {
     let mut function = wire::read(written)?;
-    structuring::apply(&mut function, until, host, exits)
+    structuring::apply(&mut function, until)
 }
 
 /// How a function is laid out in the program: where it is entered, and its
@@ -423,7 +391,6 @@ pub fn lift(
     layout: Layout<'_>,
     conventions: &Conventions,
     upto: Upto,
-    host: &mut dyn Host,
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
     let function = lift::lift(program, machine, layout.entry, layout.spans)?;
@@ -431,5 +398,5 @@ pub fn lift(
     // see exactly what they see of a function the Python wrote. Hand it over
     // as it is when a profile shows the round trip.
     let written = wire::write_whole(&function)?;
-    heritage(&written, conventions, layout.entry, upto, host, calls)
+    heritage(&written, conventions, layout.entry, upto, calls)
 }

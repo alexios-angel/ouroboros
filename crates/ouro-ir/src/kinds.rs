@@ -40,8 +40,8 @@ pub struct Open {
     pub does: Does,
 }
 
-/// An operation of the Python's own tree. The [`Host`](crate::Host) is asked
-/// what it carries.
+/// An operation of the Python's own tree, or one of the tables that was not
+/// written with all it needs.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Foreign {
     /// Its class, by the number `passes/pcode/flat.py` gave it.

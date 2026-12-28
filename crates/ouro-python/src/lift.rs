@@ -23,7 +23,7 @@ use pyo3::types::{PyBytes, PyString};
 use crate::calls::Callees;
 use crate::decoder::Image;
 use crate::heritage::{Answer, Counts, Facts};
-use crate::host::{Asked, NOT_HELD, ask, raised};
+use crate::host::{NOT_HELD, ask, raised};
 
 static COUNTS: Counts = Counts::new();
 
@@ -201,7 +201,6 @@ pub fn lift<'py>(
         entry,
         spans: &spans,
     };
-    let mut asked = Asked::new(None);
     let mut callees = Callees::new(calls);
     // A panic in the twin leaves the function to the Python, like any stop.
     let run = catch_unwind(AssertUnwindSafe(|| {
@@ -211,12 +210,10 @@ pub fn lift<'py>(
             layout,
             &conventions,
             upto,
-            &mut asked,
             &mut callees,
         )
     }));
-    let interrupt = shown.interrupt.or(asked.interrupt).or(callees.interrupt);
-    if let Some(interrupt) = interrupt {
+    if let Some(interrupt) = shown.interrupt.or(callees.interrupt) {
         return Err(interrupt);
     }
     Ok(COUNTS.answer(run, "the compiled lifting failed", hold))

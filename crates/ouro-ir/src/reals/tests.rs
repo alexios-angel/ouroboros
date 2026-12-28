@@ -2,9 +2,7 @@ use super::*;
 use crate::heritage::simplify_once;
 use crate::pairs::Second;
 use crate::prototype::{Signature, recover_signature};
-use crate::testing::{
-    Arithmetic, RDI, RSI, RSP, XMM0, XMM1, back, printed, untrimmed, x86, x86_function,
-};
+use crate::testing::{RDI, RSI, RSP, XMM0, XMM1, back, printed, untrimmed, x86, x86_function};
 use ouro_core::number::Number;
 
 const LOW: &str = "%x = \"pcode.subpiece\"(%xmm0, %zero) : (i128, i32) -> i64\n";
@@ -32,9 +30,9 @@ fn wide(value: u32) -> String {
 /// of a result, takes and hands back.
 fn signed(parts: &[&str], values: [&str; 2], conventions: &Conventions) -> (Function, Signature) {
     let mut function = x86_function(&(parts.concat() + &back(&values)));
-    let simplify = &mut |function: &mut Function| simplify_once(function, &mut Arithmetic);
     let second = Second::Unsaid;
-    let signature = recover_signature(&mut function, conventions, second, simplify).unwrap();
+    let signature = recover_signature(&mut function, conventions, second, &mut simplify_once);
+    let signature = signature.unwrap();
     (function, signature)
 }
 
@@ -60,7 +58,7 @@ fn check(parts: &[&str], values: [&str; 2], (reals, params, width): (u32, u32, O
     if reals > 0 || width.is_some() {
         let mut tidied = function;
         let before = printed(&tidied);
-        simplify_once(&mut tidied, &mut Arithmetic).unwrap();
+        simplify_once(&mut tidied).unwrap();
         assert_eq!(printed(&tidied), before);
     }
 }

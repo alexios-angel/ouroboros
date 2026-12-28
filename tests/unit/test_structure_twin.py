@@ -53,7 +53,6 @@ REFUSED = LEFT + "not structurable: "
 # A switch that was written is of a class the twin knows no more of, as any operation
 # is that leads to blocks and is no branch of its own. The Python lifts a switch.
 WRITTEN_SWITCH = REFUSED + "non-branch-terminator"
-RAISED = LEFT + "the Python raised when it was asked"
 
 
 def twin() -> Any:
@@ -69,10 +68,7 @@ def function_of(module: ModuleOp) -> func.FuncOp:
 def asked(module: ModuleOp, until: int) -> tuple[flat.Written, list[int] | str]:
     """What the twin answers for a function taken as far as `until`, and the function written."""
     written = flat.write(body_of(module))
-    answer = twin().structure(
-        written.numbers, until, flat.extras_of(written), flat.exits_of(written)
-    )
-    return written, answer
+    return written, twin().structure(written.numbers, until)
 
 
 def by_the_python(module: ModuleOp, until: int = structuring.LIFTED) -> str | None:
@@ -325,6 +321,17 @@ def from_place(address: int, way_out: Callable[[], Operation]) -> Callable[[], O
     return lambda: noted(address, way_out())[0]
 
 
+def saying(note: str) -> Callable[[], Operation]:
+    """A return that carries what the twin knows nothing of."""
+
+    def way_out() -> Operation:
+        left = leave()
+        left.attributes["note"] = StringAttr(note)
+        return left
+
+    return way_out
+
+
 # What the lifting makes for a branch whose arms meet, for a loop, for blocks that are
 # told apart by a number, and for a loop nothing leaves.
 IF = ("arith.constant", "scf.if", "scf.yield")
@@ -362,6 +369,18 @@ SHAPES: dict[str, tuple[dict[str, Any], tuple[str, ...] | str]] = {
     "arms that leave by another kind of way out": (
         dict(ways=dict(a="bc", b="", c=""), ends=dict(b=func.ReturnOp, c=func.ReturnOp)),
         (*IF, "func.return"),
+    ),
+    "arms that leave with one note": (
+        dict(ways=dict(a="bc", b="", c=""), ends=dict(b=saying("a"), c=saying("a"))),
+        IF,
+    ),
+    "arms that leave with two notes": (
+        dict(ways=dict(a="bc", b="", c=""), ends=dict(b=saying("a"), c=saying("b"))),
+        BRANCH_LEFT,
+    ),
+    "an arm that leaves with a note": (
+        dict(ways=dict(a="bc", b="", c=""), ends=dict(c=saying("a"))),
+        BRANCH_LEFT,
     ),
     "a loop": (dict(ways=LOOP), WHILE),
     "a loop that carries a value": (dict(ways=LOOP, takes="h"), (*WHILE, "ub.poison")),
@@ -414,6 +433,10 @@ SHAPES: dict[str, tuple[dict[str, Any], tuple[str, ...] | str]] = {
     "no way out": (dict(ways=dict(a="h", h="h")), (*ENDLESS, "scf.yield")),
     "no way out of two blocks": (dict(ways=dict(a="h", h="b", b="h")), (*ENDLESS, "scf.yield")),
     "no way out beside a way out": (dict(ways=dict(a="hx", h="h", x="")), BRANCH_LEFT),
+    "no way out beside a return like the one it is given": (
+        dict(ways=dict(a="hx", h="h", x=""), ends=dict(x=func.ReturnOp)),
+        (*ENDLESS, "scf.if", "scf.yield"),
+    ),
     "two kinds of way out": (
         dict(ways=dict(a="bc", b="", c=""), ends=dict(c=func.ReturnOp)),
         BRANCH_LEFT,
@@ -565,33 +588,9 @@ def test_a_function_that_cannot_be_written_is_left_to_the_python() -> None:
     kept_from_the_twin(named(), named())
 
 
-def answered_with(exits: Callable[[int], Any], until: int = structuring.LIFTED) -> Any:
-    """What the twin answers for a branch whose arms each leave, asked of each as `exits` says."""
-    written = flat.write(body_of(laid_out(ways=dict(a="bc", b="", c=""))))
-    return twin().structure(written.numbers, until, flat.extras_of(written), exits)
-
-
-def test_the_python_says_which_ways_out_are_of_one_class() -> None:
-    assert not isinstance(answered_with(lambda _: 1), str)
-    assert answered_with(lambda op: op) == BRANCH_LEFT
-    # Until it lifts, the twin asks of no way out.
-    assert not isinstance(answered_with(lambda _: 1 // 0, structuring.CLEANED), str)
-
-
-def test_an_error_of_the_python_as_it_is_asked_leaves_the_function_to_it() -> None:
-    def failing(error: BaseException) -> Callable[[int], int]:
-        def exits(_: int) -> int:
-            raise error
-
-        return exits
-
-    described, left, faults = twin().structure_counts()
-    assert answered_with(failing(TypeError("unhashable"))) == RAISED
-    assert answered_with(lambda _: "one") == LEFT + "a way out whose class has no number"
-    assert answered_with(lambda _: -1) == LEFT + "a way out whose class has no number"
-    assert twin().structure_counts() == (described, left + 3, faults)
-    # What is no error is the user's to see.
-    with pytest.raises(KeyboardInterrupt):
-        answered_with(failing(KeyboardInterrupt()))
+def test_a_function_is_taken_as_far_as_a_stop_there_is() -> None:
+    written = flat.write(body_of(laid_out(ways=LOOP)))
+    for until in (structuring.CLEANED, structuring.TIDIED):
+        assert not isinstance(twin().structure(written.numbers, until), str)
     with pytest.raises(ValueError, match="no such stop"):
-        answered_with(lambda _: 1, until=4)
+        twin().structure(written.numbers, structuring.TIDIED + 1)

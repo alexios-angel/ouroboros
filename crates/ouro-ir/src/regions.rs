@@ -8,11 +8,11 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::Stop;
 use crate::dominance::walk;
 use crate::function::{BlockId, Edge, Function, ValueId};
 use crate::liveness::{Liveness, delete_dead};
 use crate::merge_blocks::merge_identical_blocks;
-use crate::{Host, Stop};
 
 /// What [`clean_regions`] answers.
 pub(crate) struct Cleaned {
@@ -25,14 +25,14 @@ pub(crate) struct Cleaned {
 
 /// `clean_regions`: drop what cannot run or is never read, and merge blocks
 /// that do the same.
-pub(crate) fn clean_regions(function: &mut Function, host: &mut dyn Host) -> Result<Cleaned, Stop> {
+pub(crate) fn clean_regions(function: &mut Function) -> Result<Cleaned, Stop> {
     let mut changed = erase_unreachable_blocks(function)?;
     let live = Liveness::of(function)?;
     let deleted = delete_dead(function, &live)?;
     changed |= deleted.erased;
     // A merge may leave blocks alike that were not before, so this goes on
     // until a pass merges nothing.
-    while merge_identical_blocks(function, host)? {
+    while merge_identical_blocks(function)? {
         changed = true;
     }
     changed |= drop_redundant_arguments(function)?;
@@ -173,15 +173,6 @@ mod tests {
     use crate::function::testing::{Build, text};
     use ouro_core::Opcode::IntAdd;
 
-    /// A host nobody should have to ask in these tests.
-    struct Unasked;
-
-    impl Host for Unasked {
-        fn extras(&mut self, _: u32) -> Result<u32, Stop> {
-            Ok(0)
-        }
-    }
-
     #[test]
     fn a_block_nothing_reaches_goes_with_what_it_handed_on() {
         let mut build = Build::new(&[32]);
@@ -196,13 +187,13 @@ mod tests {
         build.branch(orphan, join, &[sum]);
         let mut function = build.done();
 
-        let cleaned = clean_regions(&mut function, &mut Unasked).unwrap();
+        let cleaned = clean_regions(&mut function).unwrap();
         assert!(cleaned.changed && !cleaned.uncounted);
         // With the orphan gone one branch is left, and what it hands over is
         // read where the argument was.
         assert_eq!(text(&function), ["^0(v0): br() -> ^1", "^1(): other0(v0)"]);
 
-        let again = clean_regions(&mut function, &mut Unasked).unwrap();
+        let again = clean_regions(&mut function).unwrap();
         assert!(!again.changed && !again.uncounted);
     }
 
@@ -227,7 +218,7 @@ mod tests {
         let before = text(&function);
 
         // One way into the join is no branch, so nobody knows what it hands on.
-        let cleaned = clean_regions(&mut function, &mut Unasked).unwrap();
+        let cleaned = clean_regions(&mut function).unwrap();
         assert!(!cleaned.changed && !cleaned.uncounted);
         assert_eq!(text(&function), before);
     }
@@ -249,7 +240,7 @@ mod tests {
         build.branch(tail, head, &[d, c]);
         build.other(out, &[a, b], &[]);
         let mut function = build.done();
-        clean_regions(&mut function, &mut Unasked).unwrap();
+        clean_regions(&mut function).unwrap();
         text(&function)
     }
 
@@ -273,7 +264,7 @@ mod tests {
         build.other(join, &[], &[]);
         let mut function = build.done();
 
-        let cleaned = clean_regions(&mut function, &mut Unasked).unwrap();
+        let cleaned = clean_regions(&mut function).unwrap();
         assert!(!cleaned.changed && cleaned.uncounted);
         assert_eq!(text(&function), ["^0(v0): br() -> ^1", "^1(): other0()"]);
     }

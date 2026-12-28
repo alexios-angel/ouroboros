@@ -29,7 +29,7 @@ from tests.support import (
     ssa_steps,
     untouched,
 )
-from xdsl.dialects import cf, func
+from xdsl.dialects import cf, func, test
 from xdsl.dialects.builtin import (
     ArrayAttr,
     IntAttr,
@@ -1311,7 +1311,7 @@ def test_the_python_runs_where_the_twin_does_not(monkeypatch: pytest.MonkeyPatch
     assert begun(module, twice) == (False, (0, 0, 0))
 
     # An operation of a class that is not made anew.
-    foreign = function(Block([func.ReturnOp()]))
+    foreign = function(Block([test.TestTermOp()]))
     assert begun(foreign) == (False, (0, 0, 0))
 
     # What the twin would not do as the Python does, it leaves, and says why.
@@ -1492,9 +1492,13 @@ def test_a_function_that_is_not_written_whole_is_left() -> None:
     analysis = machine()
     told, asked = told_for(analysis), asked_of(analysis.program)
     left = compiled.heritage_counts()[1]
-    # Without what its operations carry, a function cannot be made anew.
-    answer = compiled.heritage(flat.write(small()[1]).numbers, told, asked, 0, 0)
-    assert type(answer) is str and answer.startswith("left to the Python"), answer
+    # Where an operation carries what is not written, a function cannot be made anew.
+    region = small()[1]
+    first = region.blocks[0].first_op
+    assert first is not None
+    first.attributes["note"] = StringAttr("a")
+    answer = compiled.heritage(flat.write(region).numbers, told, asked, 0, 0)
+    assert answer == "left to the Python: an operation carries what was not written"
     answer = compiled.heritage([flat.VERSION, 0], told, asked, 0, 0)
     assert type(answer) is str and answer.startswith("not a written function"), answer
     assert compiled.heritage_counts()[1] == left + 2

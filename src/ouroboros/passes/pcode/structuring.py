@@ -87,7 +87,7 @@ def _asked(function: func.FuncOp, until: int) -> tuple[flat.Written, list[int]] 
         return None
     if not all(map(_told_by_its_facts, set(map(type, written.ops)))):
         return None
-    answer = twin.structure(written.numbers, until, flat.extras_of(written), flat.exits_of(written))
+    answer = twin.structure(written.numbers, until)
     # A reason in words says the twin left the function to the Python.
     return None if isinstance(answer, str) else (written, answer)
 

@@ -7,17 +7,16 @@
 
 use smallvec::SmallVec;
 
-use crate::function::ValueId;
-use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, TypeId, Use};
+use crate::Stop;
+use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, TypeId, Use, ValueId};
 use crate::kinds::{Kind, Pcode, Scf, Upstream};
 use crate::nested::{Flag, arith_flag, delete_dead, walk};
-use crate::{Host, Stop};
 
 /// How many times `tidy` goes over a function at the most.
 const ROUNDS: usize = 32;
 
 /// `tidy`: go over the function until a round changes nothing.
-pub(crate) fn tidy(function: &mut Function, host: &mut dyn Host) -> Result<(), Stop> {
+pub(crate) fn tidy(function: &mut Function) -> Result<(), Stop> {
     for _ in 0..ROUNDS {
         let mut changed = false;
         // Innermost first, so that an outer operation sees its inner ones
@@ -29,7 +28,7 @@ pub(crate) fn tidy(function: &mut Function, host: &mut dyn Host) -> Result<(), S
             changed |= match function[op].kind {
                 Kind::Scf(Scf::If | Scf::IndexSwitch { .. }) => tidy_branch(function, op)?,
                 Kind::Scf(Scf::While) => {
-                    tidy_while(function, op)? || forward_loop_values(function, host, op)?
+                    tidy_while(function, op)? || forward_loop_values(function, op)?
                 }
                 _ => false,
             };
@@ -359,28 +358,17 @@ fn tidy_while(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     Ok(true)
 }
 
-/// `owner.clone()`, for a `pcode.const`: a constant of the same number.
-///
-/// One of the Python's own tree may carry more than its number, which a copy
-/// made here cannot. The Python is asked, and a constant that does is a stop.
-fn copy_of_constant(
-    function: &mut Function,
-    host: &mut dyn Host,
-    constant: OpId,
-) -> Result<OpId, Stop> {
-    let theirs = function.asks && constant.index() < function.written.ops;
-    if theirs && host.extras(constant.0)? != 0 {
-        return Err(Stop::NotRepeated(
-            "a constant that carries more than its number is copied",
-        ));
-    }
-    let ty = function[function.result(constant)].ty;
+/// `owner.clone()`, for a `pcode.const`: a constant that carries the same.
+fn copy_of_constant(function: &mut Function, constant: OpId) -> Result<OpId, Stop> {
+    let held = &function[constant];
+    let ty = function[held.first_result].ty;
     // The Python makes a constant of whole bytes.
     if function.widths[ty.index()] <= 0 || function.widths[ty.index()] % 8 != 0 {
         return Err(Stop::NotRepeated("a constant of no whole bytes is copied"));
     }
-    let (kind, at) = (function[constant].kind.clone(), function[constant].at);
-    Ok(function.create(NewOp::reading(kind, &[]).making(&[ty]).from(at)))
+    let copy = NewOp::reading(held.kind.clone(), &[]);
+    let copy = copy.from(held.at).carrying(held.more);
+    Ok(function.create(copy.making(&[ty])))
 }
 
 /// The `pcode.const` that makes a value, when one does.
@@ -392,11 +380,7 @@ fn constant_that_makes(function: &Function, value: ValueId) -> Option<OpId> {
 /// `forward_loop_values`: let the work of a loop, and what follows it, read
 /// directly what the test only hands on: a value from outside the loop, or a
 /// constant. True if something changed.
-fn forward_loop_values(
-    function: &mut Function,
-    host: &mut dyn Host,
-    op: OpId,
-) -> Result<bool, Stop> {
+fn forward_loop_values(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     let (before, after) = loop_blocks(function, op)?;
     let closing = function[before]
         .last_op
@@ -419,7 +403,7 @@ fn forward_loop_values(
         }
         if let Some(constant) = constant_that_makes(function, handed) {
             for target in targets {
-                let copy = copy_of_constant(function, host, constant)?;
+                let copy = copy_of_constant(function, constant)?;
                 if target == result {
                     function.insert_after(copy, op)?;
                 } else {
@@ -446,7 +430,6 @@ mod tests {
     use super::*;
     use crate::function::testing::{Build, OTHER, text};
     use crate::nested::testing::{add, number, plain, region, structured, value};
-    use crate::testing::Arithmetic;
     use ouro_core::Opcode::IntAdd;
 
     const WORD: TypeId = TypeId(0);
@@ -483,7 +466,7 @@ mod tests {
     /// What `tidy` leaves of a function that is ended here.
     fn tidied(mut function: Function, entry: BlockId) -> Vec<String> {
         add(&mut function, entry, OTHER, &[], &[], &[]);
-        tidy(&mut function, &mut Arithmetic).unwrap();
+        tidy(&mut function).unwrap();
         text(&function)
     }
 
@@ -642,41 +625,23 @@ mod tests {
         );
     }
 
-    /// A loop that hands `five` on, and a store of what it hands on.
-    fn stored_after_a_loop(
-        function: &mut Function,
-        entry: BlockId,
-        [given, flag, five]: [ValueId; 3],
-    ) {
-        let held = carrying(function, entry, flag, &[given], |_, _, _| vec![five]);
-        let reads = [given, function.result(held)];
-        add(function, entry, Pcode::Store, &reads, &[], &[]);
-        add(function, entry, OTHER, &[], &[], &[]);
-    }
-
     #[test]
-    fn a_constant_that_carries_more_is_not_copied() {
-        struct Carrying;
-        impl Host for Carrying {
-            fn extras(&mut self, _: u32) -> Result<u32, Stop> {
-                Ok(1)
-            }
-        }
-        let mut build = Build::new(&[32, 1]);
-        let entry = build.block(&[0]);
-        let given = build.argument(entry, 0);
-        let flag = build.op(entry, Pcode::Bool, &[given], 1);
-        let five = build.constant(entry, 5, 0);
-        let mut function = build.done();
-        function.asks = true;
-        stored_after_a_loop(&mut function, entry, [given, flag, five]);
-        assert!(tidy(&mut function, &mut Carrying).is_err());
-        // One that was made here carries nothing, and nobody is asked.
+    fn a_copy_of_a_constant_carries_all_the_constant_does() {
         let (mut function, entry, given, flag) = begun();
-        function.asks = true;
         let five = number(&mut function, entry, plain, 5, WORD);
-        stored_after_a_loop(&mut function, entry, [given, flag, five]);
-        assert_eq!(tidy(&mut function, &mut Carrying), Ok(()));
+        let constant = function.maker(five).unwrap();
+        function[constant].at = Some(0x1000);
+        function[constant].more = 7;
+        let held = carrying(&mut function, entry, flag, &[given], |_, _, _| vec![five]);
+        let reads = [given, function.result(held)];
+        let store = add(&mut function, entry, Pcode::Store, &reads, &[], &[]);
+        add(&mut function, entry, OTHER, &[], &[], &[]);
+        tidy(&mut function).unwrap();
+        let copy = function.maker(function[store].operands[1]).unwrap();
+        assert_ne!(copy, constant);
+        let (copy, constant) = (&function[copy], &function[constant]);
+        assert_eq!(copy.kind, constant.kind);
+        assert_eq!((copy.at, copy.more), (Some(0x1000), 7));
     }
 
     #[test]

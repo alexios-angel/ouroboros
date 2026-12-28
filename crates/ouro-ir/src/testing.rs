@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 
 use crate::function::Function;
 use crate::text;
-use crate::{Called, Calls, Conventions, Count, Gives, Host, Place, Runs, Stop};
+use crate::{Called, Calls, Conventions, Count, Gives, Place, Runs, Stop};
 
 /// The spaces of the language these tests make their functions in.
 pub(crate) const TEMPORARY: u32 = 1;
@@ -141,15 +141,6 @@ impl Calls for Callees {
     fn gives_pair(&mut self) -> Result<bool, Stop> {
         self.asked.push(Question::GivesPair);
         Ok(self.gives_pair)
-    }
-}
-
-/// A host that says of every operation that it carries nothing.
-pub(crate) struct Arithmetic;
-
-impl Host for Arithmetic {
-    fn extras(&mut self, _: u32) -> Result<u32, Stop> {
-        Ok(0)
     }
 }
 

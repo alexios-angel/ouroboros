@@ -16,7 +16,6 @@ use pyo3::prelude::*;
 use pyo3::types::PyList;
 
 use crate::heritage::Counts;
-use crate::host::Asked;
 use crate::simplify::{Told, groups_of};
 
 static COUNTS: Counts = Counts::new();
@@ -86,14 +85,10 @@ impl Held {
     /// then is or, when it is left to the Python, the reason in words.
     fn simplified(&self, groups: Vec<Told>, look: bool) -> PyResult<Simplified> {
         let groups = groups_of(groups)?;
-        let mut asked = Asked::new(None);
         // A panic in the twin leaves the function to the Python, like any stop.
         let run = catch_unwind(AssertUnwindSafe(|| {
-            ouro_ir::simplify_whole(&self.numbers, &groups, look, &mut asked)
+            ouro_ir::simplify_whole(&self.numbers, &groups, look)
         }));
-        if let Some(interrupt) = asked.interrupt {
-            return Err(interrupt);
-        }
         Ok(match COUNTS.tally(run, "the compiled simplify failed") {
             Ok((answered, numbers)) => Simplified::Described((answered, Self::of(numbers))),
             Err(why) => Simplified::Left(why),

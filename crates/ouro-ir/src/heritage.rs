@@ -20,7 +20,7 @@ use crate::place::Place;
 use crate::prototype::{Signature, recover_signature};
 use crate::regions::erase_unreachable_blocks;
 use crate::ssa::{self, Changes, Conventions, Runs, Variables};
-use crate::{Group, Host, Stop, rewrite, simplify, wire};
+use crate::{Group, Stop, rewrite, simplify, wire};
 use rustc_hash::FxHashMap;
 
 /// How far [`apply`] goes. The stops before the last exist so that a test
@@ -163,9 +163,9 @@ fn reports_the_guard(function: &Function, block: BlockId, conventions: &Conventi
 
 /// One `simplify`, with the rules of its own group. True when the function
 /// came to rest.
-pub(crate) fn simplify_once(function: &mut Function, host: &mut dyn Host) -> Result<bool, Stop> {
+pub(crate) fn simplify_once(function: &mut Function) -> Result<bool, Stop> {
     let mut apply = rewrite::Apply::new(&[Group::Simplify]);
-    simplify::simplify(function, host, &mut apply)
+    simplify::simplify(function, &mut apply)
 }
 
 /// Work out what the function takes and gives, once its calls are cut down.
@@ -175,15 +175,13 @@ fn sign(
     function: &mut Function,
     conventions: &Conventions,
     (second, pairs): (Second, &[u64]),
-    host: &mut dyn Host,
 ) -> Result<Signature, Stop> {
-    let mut simplify = |function: &mut Function| simplify_once(function, host);
     if !pairs.is_empty() {
-        simplify(function)?;
+        simplify_once(function)?;
     }
-    let signature = recover_signature(function, conventions, second, &mut simplify)?;
+    let signature = recover_signature(function, conventions, second, &mut simplify_once)?;
     if take_from_lanes(function, conventions)? {
-        simplify(function)?;
+        simplify_once(function)?;
     }
     Ok(signature)
 }
@@ -194,7 +192,6 @@ struct Steps<'a> {
     conventions: &'a Conventions,
     /// Where the function starts.
     entry: u64,
-    host: &'a mut dyn Host,
     calls: &'a mut dyn Calls,
     /// The registers and temporaries, which `cover` finds and the two steps
     /// after it work on.
@@ -224,7 +221,7 @@ impl Steps<'_> {
             Upto::Clobber => ssa::clobber(function, conventions, &self.places, &self.changes)?,
             Upto::Promote => ssa::promote(function, conventions, &self.places)?,
             Upto::Simplify | Upto::Trimmed | Upto::Checked | Upto::Framed => {
-                return simplify_once(function, self.host);
+                return simplify_once(function);
             }
             Upto::TrimCalls => {
                 self.targets = trim_calls(function, conventions, self.calls)?;
@@ -233,12 +230,11 @@ impl Steps<'_> {
             Upto::Signature => {
                 self.pairs = find_pairs(function, &self.targets)?;
                 let found = (self.second, &self.pairs[..]);
-                self.signature = Some(sign(function, conventions, found, self.host)?);
+                self.signature = Some(sign(function, conventions, found)?);
             }
             Upto::StackChecks => drop_stack_checks(function, conventions)?,
             Upto::Frame => {
-                let mut simplify = |function: &mut Function| simplify_once(function, self.host);
-                let frame = recover_frame(function, conventions, self.calls, &mut simplify)?;
+                let frame = recover_frame(function, conventions, self.calls, &mut simplify_once)?;
                 self.frame = Some(frame);
             }
         }
@@ -253,14 +249,12 @@ pub(crate) fn apply(
     conventions: &Conventions,
     entry: u64,
     upto: Upto,
-    host: &mut dyn Host,
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
     let mut steps = Steps {
         function,
         conventions,
         entry,
-        host,
         calls,
         places: Vec::new(),
         changes: Changes::default(),
@@ -291,7 +285,7 @@ mod tests {
     use crate::function::testing::{Build, readers, text};
     use crate::kinds::Pcode;
     use crate::testing::{
-        Arithmetic, Callees, GUARD, NOBODY, back, conventions, printed, register, x86, x86_function,
+        Callees, GUARD, NOBODY, back, conventions, printed, register, x86, x86_function,
     };
     use crate::{Called, Count};
     use ouro_core::Opcode::IntAdd;
@@ -340,7 +334,7 @@ mod tests {
         let signed = |pairs: &[u64]| {
             let mut function = x86_function(&body);
             let found = (Second::Unsaid, pairs);
-            sign(&mut function, &x86(), found, &mut Arithmetic).unwrap();
+            sign(&mut function, &x86(), found).unwrap();
             printed(&function)
         };
         assert!(signed(&[]).contains("int_add"));
@@ -485,7 +479,7 @@ mod tests {
         }
 
         fn simplify(&mut self) {
-            let rests = simplify_once(&mut self.function, &mut Arithmetic).unwrap();
+            let rests = simplify_once(&mut self.function).unwrap();
             self.note(rests);
         }
 
@@ -518,7 +512,7 @@ mod tests {
             self.simplify();
             let (function, conventions) = (&mut self.function, &self.conventions);
             let pairs = find_pairs(function, &targets).unwrap();
-            let found = sign(function, conventions, (second, &pairs), &mut Arithmetic).unwrap();
+            let found = sign(function, conventions, (second, &pairs)).unwrap();
             self.note(false);
             found
         }
@@ -561,8 +555,8 @@ mod tests {
         assert!(after.iter().any(|(_, rested)| *rested));
 
         for (stop, (function, rested)) in Upto::ALL.into_iter().zip(after) {
-            let (host, calls) = (&mut Arithmetic, &mut steps.calls);
-            let found = crate::heritage(&written, &steps.conventions, ENTRY, stop, host, calls);
+            let calls = &mut steps.calls;
+            let found = crate::heritage(&written, &steps.conventions, ENTRY, stop, calls);
             let expected = Done {
                 rested: *rested,
                 function: function.clone(),

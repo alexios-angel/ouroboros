@@ -13,7 +13,7 @@ use smallvec::SmallVec;
 use crate::Stop;
 use crate::attribute::{Attr, Attributes, Name};
 use crate::function::{
-    BlockId, Def, Function, NewOp, OpId, RegionId, TypeId, UseId, ValueId, Written,
+    BlockId, Def, Function, NewOp, Op, OpId, RegionId, TypeId, UseId, ValueId, Written,
 };
 use crate::kinds::{Carried, Cf, Described, Does, Foreign, Kind, Pcode, Upstream};
 use crate::nested::BRANCH_LEFT;
@@ -21,7 +21,7 @@ use crate::place::Place;
 use ouro_core::number::{Number, WIDEST};
 
 /// The version of the layout this crate reads: `VERSION` of `flat.py`.
-pub const VERSION: i64 = 5;
+pub const VERSION: i64 = 6;
 
 /// What an answer begins with: whether it describes the function as blocks
 /// of one region, for `put` of `rebuild.py`, or region by region, for
@@ -112,7 +112,6 @@ pub(crate) fn read(numbers: &[i64]) -> Result<Function, Stop> {
         .map(|_| what_a_class_does(&mut numbers))
         .collect::<Result<Vec<_>, _>>()?;
     let mut function = Function::new(widths);
-    function.asks = numbers.below(1)? == 0;
 
     let block_count = numbers.count()?;
     for _ in 0..block_count {
@@ -163,7 +162,7 @@ fn read_block(
     let argument_types = numbers.some_of(type_count, TypeId::new)?;
     let block = function.append_block(&argument_types);
     for _ in 0..numbers.count()? {
-        let (kind, at) = read_kind(numbers, others, function.asks)?;
+        let (kind, at, more) = read_kind(numbers, others)?;
         // A value may be made further on, so which values there are is only
         // known once every block is read: `check_operands` asks then.
         let operands: SmallVec<[ValueId; 2]> = (0..numbers.count()?)
@@ -174,46 +173,43 @@ fn read_block(
         let written = NewOp::reading(kind, &operands)
             .making(&result_types)
             .leading_to(&successors)
-            .from(at);
+            .from(at)
+            .carrying(more);
         check_shape(function, &written)?;
         function.append_op(block, written);
     }
     Ok(())
 }
 
-/// The operation a class is, with what it carries, and the address it came
-/// from. Where the Python only writes what this crate has to know, an
-/// operation it wrote less of than there is stays its own.
-fn read_kind(
-    numbers: &mut Numbers<'_>,
-    others: &[Does],
-    asks: bool,
-) -> Result<(Kind, Option<u64>), Stop> {
+/// The operation a class is with what it carries, the address it came from,
+/// and the number of what else it carries that only the Python knows. Where
+/// that is what its class can't be without, it stays the Python's own.
+fn read_kind(numbers: &mut Numbers<'_>, others: &[Does]) -> Result<(Kind, Option<u64>, u32), Stop> {
     let class = numbers.next()?;
+    let more = numbers.below(u32::MAX as usize)? as u32;
     let no_class = Stop::Malformed("a class that is none");
+    let foreign = |does| {
+        let class = class as u32;
+        Kind::Foreign(Foreign { class, does })
+    };
     if class >= OTHER {
         let does = *others.get((class - OTHER) as usize).ok_or(no_class)?;
-        numbers.below(0)?;
-        let class = class as u32;
-        return Ok((Kind::Foreign(Foreign { class, does }), None));
+        let (at, _) = read_carried(numbers, &[])?;
+        return Ok((foreign(does), at, more));
     }
     if class < NAMED {
         let opcode = u32::try_from(class).ok().and_then(Opcode::from_number);
         let opcode = opcode.filter(|opcode| opcode.is_computation());
         let opcode = opcode.ok_or(no_class)?;
         let (at, _) = read_carried(numbers, &[])?;
-        return Ok((opcode.into(), at));
+        return Ok((opcode.into(), at, more));
     }
     let described = Kind::described().nth((class - NAMED) as usize);
     let described = described.ok_or(no_class)?;
     let (at, mut carried) = read_carried(numbers, described.properties)?;
-    let foreign = Foreign {
-        class: class as u32,
-        does: described.does,
-    };
     match Kind::read(described.name, &mut carried) {
-        Some(Ok(kind)) => Ok((kind, at)),
-        _ if asks => Ok((Kind::Foreign(foreign), at)),
+        Some(Ok(kind)) => Ok((kind, at, more)),
+        _ if more != 0 => Ok((foreign(described.does), at, more)),
         _ => Err(Stop::Malformed(
             "an operation carries what its class has not",
         )),
@@ -708,7 +704,7 @@ fn write_new(function: &Function, kept: &Kept, out: &mut Vec<i64>) -> Result<(),
     out.push(kept.new_ops.len() as i64);
     for op in &kept.new_ops {
         let made = &function[*op];
-        write_kind(&made.kind, made.at, out)?;
+        write_kind(made, out)?;
         out.push(i64::from(made.results));
         let types = function.results(*op).map(|result| function[result].ty);
         out.extend(types.map(|ty| i64::from(ty.0)));
@@ -724,8 +720,8 @@ fn write_new(function: &Function, kept: &Kept, out: &mut Vec<i64>) -> Result<(),
 }
 
 /// The class of an operation and what it carries, as [`read_kind`] reads them.
-fn write_kind(kind: &Kind, at: Option<u64>, out: &mut Vec<i64>) -> Result<(), Stop> {
-    let (class, names) = match (kind.opcode(), Described::of(kind)) {
+fn write_kind(op: &Op, out: &mut Vec<i64>) -> Result<(), Stop> {
+    let (class, names) = match (op.kind.opcode(), Described::of(&op.kind)) {
         (Some(opcode), _) => (i64::from(opcode.number()), &[][..]),
         (None, Some((place, described))) => (NAMED + place as i64, described.properties),
         (None, None) => {
@@ -734,9 +730,10 @@ fn write_kind(kind: &Kind, at: Option<u64>, out: &mut Vec<i64>) -> Result<(), St
             ));
         }
     };
-    let carried = kind.properties();
-    out.extend([class, (carried.len() + usize::from(at.is_some())) as i64]);
-    if let Some(at) = at {
+    let carried = op.kind.properties();
+    let count = carried.len() + usize::from(op.at.is_some());
+    out.extend([class, i64::from(op.more), count as i64]);
+    if let Some(at) = op.at {
         out.extend([0, form::ADDRESS, at as i64]);
     }
     for (name, attr) in &carried {
@@ -801,11 +798,6 @@ fn write_attr(attr: &Attr, out: &mut Vec<i64>) -> Result<(), Stop> {
 /// Types are numbered in the order a walk of the function meets them, as the
 /// Python numbers them, so the two write one function alike.
 pub(crate) fn write_whole(function: &Function) -> Result<Vec<i64>, Stop> {
-    if function.asks {
-        return Err(Stop::NotRepeated(
-            "what an operation carries was not written",
-        ));
-    }
     let mut whole = Whole::of(function);
     let mut body = vec![whole.blocks.len() as i64];
     for block in whole.blocks.clone() {
@@ -840,9 +832,8 @@ pub(crate) fn write_whole(function: &Function) -> Result<Vec<i64>, Stop> {
 
     let mut out = vec![VERSION, whole.widths.len() as i64];
     out.extend(whole.widths.iter().map(|width| i64::from(*width)));
-    // No operation of a class known only by what it does is written whole,
-    // and all that the others carry is.
-    out.extend([0, 1]);
+    // No operation of a class known only by what it does is written whole.
+    out.push(0);
     out.extend(body);
     Ok(out)
 }
@@ -933,7 +924,12 @@ impl<'a> Whole<'a> {
     fn write_op(&mut self, op: OpId, out: &mut Vec<i64>) -> Result<(), Stop> {
         let function = self.function;
         let held = &function[op];
-        write_kind(&held.kind, held.at, out)?;
+        if held.more != 0 {
+            return Err(Stop::NotRepeated(
+                "an operation carries what was not written",
+            ));
+        }
+        write_kind(held, out)?;
         out.push(held.operands.len() as i64);
         for value in &held.operands {
             out.push(self.value(*value)?);
@@ -997,23 +993,22 @@ mod tests {
             // One type, 32 bits wide, and one other class, which ends a block.
             1, 32,
             1, 1, 0,
-            // What the operations carry is asked for.
-            0,
             3,
             // The first block takes one argument and holds four operations.
-            // The constant carries its number, which is written all the same.
+            // None carries what only the Python knows, and the constant
+            // carries its number.
             1, 0,
             4,
-            constant, 1, 1, form::NUMBER, 1, 5, 0, 1, 0, 0,
-            ADD, 0, 2, 0, 1, 1, 0, 0,
-            ADD, 0, 2, 2, 2, 1, 0, 0,
-            go, 0, 1, 2, 0, 1, 2,
+            constant, 0, 1, 1, form::NUMBER, 1, 5, 0, 1, 0, 0,
+            ADD, 0, 0, 2, 0, 1, 1, 0, 0,
+            ADD, 0, 0, 2, 2, 2, 1, 0, 0,
+            go, 0, 0, 1, 2, 0, 1, 2,
             1, 0,
             1,
-            OTHER, 0, 1, 4, 0, 0,
+            OTHER, 0, 0, 1, 4, 0, 0,
             1, 0,
             1,
-            go, 0, 1, 5, 0, 1, 1,
+            go, 0, 0, 1, 5, 0, 1, 1,
             // Who reads each of the six values.
             1, 1, 0,
             1, 1, 1,
@@ -1026,6 +1021,12 @@ mod tests {
             1, 5, 0,
             1, 3, 0,
         ]
+    }
+
+    /// The constant in it.
+    fn five() -> Pcode {
+        let value = Number::from(5);
+        Pcode::Const { value }
     }
 
     /// What describes `small` when nothing was done to it.
@@ -1060,10 +1061,7 @@ mod tests {
         let function = read(&small()).unwrap();
         assert_eq!(function.written.ops, 6);
         assert_eq!(function.written.values, 6);
-        let five = Pcode::Const {
-            value: Number::from(5),
-        };
-        assert_eq!(function[OpId::new(0)].kind, five);
+        assert_eq!(function[OpId::new(0)].kind, five());
         assert_eq!(write(&function, 7).unwrap(), SMALL_UNCHANGED);
     }
 
@@ -1089,12 +1087,12 @@ mod tests {
         #[rustfmt::skip]
         let made = [
             1, 256,
-            1, constant, 1, 1, form::NUMBER, 4, -1, 2, 3, 4, 1, 1,
+            1, constant, 0, 1, 1, form::NUMBER, 4, -1, 2, 3, 4, 1, 1,
             1, 0, 6, 0,
         ];
-        assert_eq!(answer[2..20], made);
+        assert_eq!(answer[2..21], made);
         // The first block now holds five operations, the new one fourth.
-        assert_eq!(answer[21..30], [0, 1, 0, 5, 0, 1, 2, 6, 3]);
+        assert_eq!(answer[22..31], [0, 1, 0, 5, 0, 1, 2, 6, 3]);
     }
 
     /// A function whose first block takes a truth value and goes one of two
@@ -1119,7 +1117,7 @@ mod tests {
             Err(Stop::NotRepeated(BRANCH_LEFT))
         );
 
-        crate::cfg_to_scf::lift(&mut function, &mut |_| Ok(1)).unwrap();
+        crate::cfg_to_scf::lift(&mut function).unwrap();
         let [constant, branch, yields] = ["arith.constant", "scf.if", "scf.yield"].map(class);
         #[rustfmt::skip]
         let expected = vec![
@@ -1130,10 +1128,10 @@ mod tests {
             // a constant of that type, which is zero and so has no words, the
             // `scf.if`, and the two that end its regions.
             4,
-            constant, 1, 1, form::NUMBER, 0, 1, 1,
-            branch, 0, 0,
-            yields, 0, 0,
-            yields, 0, 0,
+            constant, 0, 1, 1, form::NUMBER, 0, 1, 1,
+            branch, 0, 0, 0,
+            yields, 0, 0, 0,
+            yields, 0, 0, 0,
             // One new value: what operation 4 makes first.
             1, 0, 4, 0,
             // No new block, and three regions. The function's own has block 0,
@@ -1163,15 +1161,19 @@ mod tests {
         refused(&small[..small.len() - 1]);
         refused(&[&small[..], &[0]].concat());
         // The first sum reads a value that is not there.
-        refused(&changed(&small, &[ADD, 0, 2, 0, 1], &[ADD, 0, 2, 99, 1]));
+        refused(&changed(
+            &small,
+            &[ADD, 0, 0, 2, 0, 1],
+            &[ADD, 0, 0, 2, 99, 1],
+        ));
         // A reader is named that reads something else.
         let readers = [0, 1, 1, 0, 1, 1, 1, 3];
         let wrong = [0, 1, 2, 0, 1, 1, 1, 3];
         refused(&changed(&small, &readers[1..], &wrong[1..]));
         // More blocks than there are numbers left.
-        assert_eq!(small[7], 3);
+        assert_eq!(small[6], 3);
         let mut huge_count = small.clone();
-        huge_count[7] = i64::MAX;
+        huge_count[6] = i64::MAX;
         refused(&huge_count);
     }
 
@@ -1216,18 +1218,16 @@ mod tests {
             VERSION,
             1, 64,
             0,
-            // Everything the operations carry is written.
-            1,
             // One block, of no arguments and four operations: each its class,
             // the address it came from and what more it carries, what it reads,
             // what it makes and where it leads.
             1,
             0,
             4,
-            reads, 2, 0, form::ADDRESS, 0x1000, 1, form::PLACE, 2, 8, 8, 0, 1, 0, 0,
-            writes, 2, 0, form::ADDRESS, 0x1000, 1, form::PLACE, 2, 8, 8, 1, 0, 0, 0,
-            calls, 2, 0, form::ADDRESS, 0x1004, 1, form::ADDRESS, 0x2000, 0, 0, 0,
-            leaves, 1, 0, form::ADDRESS, 0x1009, 0, 0, 0,
+            reads, 0, 2, 0, form::ADDRESS, 0x1000, 1, form::PLACE, 2, 8, 8, 0, 1, 0, 0,
+            writes, 0, 2, 0, form::ADDRESS, 0x1000, 1, form::PLACE, 2, 8, 8, 1, 0, 0, 0,
+            calls, 0, 2, 0, form::ADDRESS, 0x1004, 1, form::ADDRESS, 0x2000, 0, 0, 0,
+            leaves, 0, 1, 0, form::ADDRESS, 0x1009, 0, 0, 0,
             // The one value is read by the write, and nothing leads to the block.
             1, 1, 0,
             0,
@@ -1258,18 +1258,17 @@ mod tests {
             VERSION,
             1, 64,
             0,
-            1,
             // One block of two arguments and two operations. The call names
             // the register its one argument arrives in and the register its
             // result comes back in.
             1,
             2, 0, 0,
             2,
-            calls, 3, 0, form::ADDRESS, 0x1000,
+            calls, 0, 3, 0, form::ADDRESS, 0x1000,
                 1, form::LIST, 1, form::PLACE, 2, 0, 8,
                 2, form::LIST, 1, form::PLACE, 2, 8, 8,
                 2, 0, 1, 1, 0, 0,
-            leaves, 0, 1, 2, 0, 0,
+            leaves, 0, 0, 1, 2, 0, 0,
             // Each argument is read by the call, and its result by the return.
             1, 0, 0,
             1, 0, 1,
@@ -1305,23 +1304,22 @@ mod tests {
             1, 64,
             0,
             1,
-            1,
             0,
             6,
             // The slot sixteen bytes below the stack pointer on entry.
-            input, 1, 1, form::PLACE, -1, -16, 8, 0, 1, 0, 0,
+            input, 0, 1, 1, form::PLACE, -1, -16, 8, 0, 1, 0, 0,
             // An object of 24 bytes that starts 32 below it.
-            variable, 2, 1, form::INT, -32, 2, form::INT, 24, 0, 1, 0, 0,
+            variable, 0, 2, 1, form::INT, -32, 2, form::INT, 24, 0, 1, 0, 0,
             // A call of `pow`, whose second argument is a floating-point
             // number, as its result is.
-            named, 4, 0, form::ADDRESS, 0x1000, 1, form::TEXT, 3, 112, 111, 119,
+            named, 0, 4, 0, form::ADDRESS, 0x1000, 1, form::TEXT, 3, 112, 111, 119,
                 2, form::COUNTS, 1, 1, 3, form::UNIT, 2, 0, 1, 0, 0,
             // A call of 0x2000 whose result comes back in a register, and a
             // computed call with none.
-            known, 3, 0, form::ADDRESS, 0x1004, 1, form::ADDRESS, 0x2000,
+            known, 0, 3, 0, form::ADDRESS, 0x1004, 1, form::ADDRESS, 0x2000,
                 3, form::LIST, 1, form::PLACE, 2, 0, 8, 1, 0, 1, 0, 0,
-            computed, 2, 0, form::ADDRESS, 0x1008, 2, form::LIST, 0, 2, 1, 2, 0, 0,
-            leaves, 0, 0, 0, 0,
+            computed, 0, 2, 0, form::ADDRESS, 0x1008, 2, form::LIST, 0, 2, 1, 2, 0, 0,
+            leaves, 0, 0, 0, 0, 0,
             // Who reads each of the three values.
             2, 3, 0, 2, 0,
             2, 4, 0, 2, 1,
@@ -1379,8 +1377,8 @@ mod tests {
         let object = [form::INT, -32, 2, form::INT, 24];
         refused(&object, &[form::TEXT, 0, 2, form::INT, 24], &carries);
         let variable = class("high.var");
-        let whole = [&[variable, 2, 1][..], &object].concat();
-        refused(&whole, &[variable, 1, 1, form::INT, -32], &carries);
+        let whole = [&[variable, 0, 2, 1][..], &object].concat();
+        refused(&whole, &[variable, 0, 1, 1, form::INT, -32], &carries);
         // It makes one value and reads none.
         refused(&[24, 0, 1, 0, 0], &[24, 0, 0, 0], &shape);
         refused(&[24, 0, 1, 0, 0], &[24, 1, 0, 1, 0, 0], &shape);
@@ -1411,7 +1409,7 @@ mod tests {
         function.insert_before(input, first).unwrap();
 
         let written = write_whole(&function).unwrap();
-        assert_eq!(written[..6], [VERSION, 2, 8, 64, 0, 1]);
+        assert_eq!(written[..5], [VERSION, 2, 8, 64, 0]);
         // The block now has five operations. The input makes value 0, of
         // type 0, so the read makes value 1, of type 1, and the write reads it.
         let [input, reads, writes] = ["pcode.input", "pcode.read", "pcode.write"].map(class);
@@ -1420,11 +1418,11 @@ mod tests {
             1,
             0,
             5,
-            input, 1, 1, form::PLACE, 2, 0, 1, 0, 1, 0, 0,
-            reads, 2, 0, form::ADDRESS, 0x1000, 1, form::PLACE, 2, 8, 8, 0, 1, 1, 0,
-            writes, 2, 0, form::ADDRESS, 0x1000, 1, form::PLACE, 2, 8, 8, 1, 1, 0, 0,
+            input, 0, 1, 1, form::PLACE, 2, 0, 1, 0, 1, 0, 0,
+            reads, 0, 2, 0, form::ADDRESS, 0x1000, 1, form::PLACE, 2, 8, 8, 0, 1, 1, 0,
+            writes, 0, 2, 0, form::ADDRESS, 0x1000, 1, form::PLACE, 2, 8, 8, 1, 1, 0, 0,
         ];
-        assert_eq!(written[6..6 + block.len()], block);
+        assert_eq!(written[5..5 + block.len()], block);
         // Nobody reads the input, and the write is the operation at 2 now.
         assert_eq!(written[written.len() - 5..], [0, 1, 2, 0, 0]);
         // Read again, it is written the same.
@@ -1436,9 +1434,9 @@ mod tests {
     fn refused_in_a_call(old: &[i64], new: &[i64], why: &'static str) {
         #[rustfmt::skip]
         let numbers = [
-            VERSION, 0, 0, 1,
+            VERSION, 0, 0,
             1, 0, 1,
-            class("high.call"), 2, 0, form::ADDRESS, 0x1000, 1, form::TEXT, 1, 104,
+            class("high.call"), 0, 2, 0, form::ADDRESS, 0x1000, 1, form::TEXT, 1, 104,
                 0, 0, 0,
             0,
         ];
@@ -1498,11 +1496,46 @@ mod tests {
     }
 
     #[test]
+    fn what_only_the_python_knows_of_an_operation_goes_with_it() {
+        let (small, call) = (small(), class("pcode.call"));
+        // A constant that carries more than its number is a constant.
+        let constant = class("pcode.const");
+        let function = read(&changed(&small, &[constant, 0], &[constant, 7])).unwrap();
+        let first = &function[OpId::new(0)];
+        assert_eq!((first.more, &first.kind), (7, &five().into()));
+        // A call that was written without where it goes is one of the
+        // Python's own, and does what a call does.
+        let returned = [OTHER, 0, 0, 1, 4];
+        let numbers = changed(&small, &returned, &[call, 3, 0, 1, 4]);
+        let function = read(&numbers).unwrap();
+        let foreign = Foreign {
+            class: call as u32,
+            does: Does::Acts,
+        };
+        let written = &function[OpId::new(4)];
+        assert_eq!((written.more, &written.kind), (3, &foreign.into()));
+        // It has to say that there is more.
+        let numbers = changed(&small, &returned, &[call, 0, 0, 1, 4]);
+        let why = "an operation carries what its class has not";
+        assert_eq!(refusal(&numbers), Stop::Malformed(why));
+    }
+
+    #[test]
+    fn an_operation_of_another_class_has_an_address_and_no_more() {
+        let noted = [OTHER, 2, 1, 0, form::ADDRESS, 0x1000, 1, 4];
+        let numbers = changed(&small(), &[OTHER, 0, 0, 1, 4], &noted);
+        let function = read(&numbers).unwrap();
+        let written = &function[OpId::new(4)];
+        assert_eq!((written.more, written.at), (2, Some(0x1000)));
+    }
+
+    #[test]
     fn a_function_that_cannot_be_made_anew_is_not_written_whole() {
-        // What its operations carry was not written.
-        let asked = read(&small()).unwrap();
-        let why = "what an operation carries was not written";
-        assert_eq!(left(&asked), Some(Stop::NotRepeated(why)));
+        // One of its operations carries what was not written.
+        let mut function = read(&whole()).unwrap();
+        function[OpId::new(1)].more = 1;
+        let why = "an operation carries what was not written";
+        assert_eq!(left(&function), Some(Stop::NotRepeated(why)));
 
         // An operation of a class known only by its facts.
         let mut build = Build::new(&[32]);

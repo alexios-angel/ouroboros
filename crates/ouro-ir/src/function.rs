@@ -125,6 +125,9 @@ pub(crate) struct Op {
     pub results: u32,
     /// The address of the instruction it came from.
     pub at: Option<u64>,
+    /// What else it carries that only the Python knows, as a number: two
+    /// operations share it exactly when that is the same, and 0 is nothing.
+    pub more: u32,
     /// The regions it holds: none, but for structured control flow.
     pub regions: SmallVec<[RegionId; 2]>,
     /// The block it is in. An operation in no block is not part of the function.
@@ -161,6 +164,7 @@ pub(crate) struct Region {
 pub(crate) struct NewOp<'a> {
     pub kind: Kind,
     pub at: Option<u64>,
+    pub more: u32,
     pub operands: &'a [ValueId],
     pub result_types: &'a [TypeId],
     pub successors: &'a [BlockId],
@@ -174,6 +178,7 @@ impl<'a> NewOp<'a> {
         Self {
             kind: kind.into(),
             at: None,
+            more: 0,
             operands,
             result_types: &[],
             successors: &[],
@@ -195,6 +200,11 @@ impl<'a> NewOp<'a> {
     /// The address of the instruction it came from.
     pub(crate) fn from(self, at: Option<u64>) -> Self {
         Self { at, ..self }
+    }
+
+    /// What else it carries that only the Python knows: see [`Op::more`].
+    pub(crate) fn carrying(self, more: u32) -> Self {
+        Self { more, ..self }
     }
 
     /// The regions it holds, which no other operation holds yet.
@@ -227,9 +237,6 @@ pub(crate) struct Function {
     /// How many operands read [`ValueId::ERASED`]. A function is only handed
     /// back while this is zero.
     pub erased_reads: usize,
-    /// Whether the Python holds what the operations it wrote carry, and the
-    /// [`Host`](crate::Host) has to be asked for it.
-    pub asks: bool,
     /// The plain integer type of each width met so far.
     type_of_width: FxHashMap<i32, TypeId>,
 }
@@ -352,7 +359,6 @@ impl Function {
             regions: vec![Region::default()],
             written: Written::default(),
             erased_reads: 0,
-            asks: false,
             type_of_width,
         }
     }
@@ -365,6 +371,18 @@ impl Function {
     pub(crate) fn results(&self, op: OpId) -> impl Iterator<Item = ValueId> + use<> {
         let first = self[op].first_result.0;
         (first..first + self[op].results).map(ValueId)
+    }
+
+    /// Whether two operations differ at most in which values they read,
+    /// where they lead and where they came from.
+    pub(crate) fn do_the_same(&self, left: OpId, right: OpId) -> bool {
+        let (ours, theirs) = (&self[left], &self[right]);
+        let types = |op: OpId| self.results(op).map(|result| self[result].ty);
+        ours.kind == theirs.kind
+            && ours.more == theirs.more
+            && ours.operands.len() == theirs.operands.len()
+            && ours.successors.len() == theirs.successors.len()
+            && types(left).eq(types(right))
     }
 
     /// The readers of a value, newest first: `value.uses`.
@@ -601,6 +619,7 @@ impl Function {
             first_result,
             results: written.result_types.len() as u32,
             at: written.at,
+            more: written.more,
             regions: SmallVec::new(),
             block: Some(block),
             prev: before,
@@ -700,6 +719,7 @@ impl Function {
             first_result,
             results: new.result_types.len() as u32,
             at: new.at,
+            more: new.more,
             regions: new.regions.into(),
             block: None,
             prev: None,

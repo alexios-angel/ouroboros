@@ -10,17 +10,16 @@ Both are lists of whole numbers.
 
 What is written:
 
-    5 (the version of this layout)
+    6 (the version of this layout)
     how many types, then for each its width in bits, or -1 when it is no plain integer
     how many other classes, then for each: whether it ends a block, whether it is dead
         once nothing reads it
-    1 when all that the operations carry is written; or 0 when only what the twin cannot
-        do without is (a constant's number, how many values a branch hands each way, and
-        where a computed jump goes), and it asks for the rest
     how many blocks, then for each block:
         how many arguments, then the type of each
         how many operations, then for each operation:
             its class
+            what it carries that is not written, as a number: two operations share it
+                exactly when that is the same, and 0 is nothing
             how many things it carries, then for each: which it is, and what it holds
             how many operands, then the value each reads
             how many results, then the type of each
@@ -53,9 +52,11 @@ What one holds is its form and then:
     7  whole numbers with a sign, or addresses: how many, and each
     8  a constant's number: how many 64-bit words it is, and each, the lowest first
 
-With all of it written, the numbers are all of the function, and `build` makes it anew
-from them. A twin that works on a function no Python object was made for answers in this
-same layout.
+Given the names of the language's spaces, `write` writes all that the operations carry.
+The numbers are then all of the function, and `build` makes it anew from them. A twin that
+works on a function no Python object was made for answers in this same layout. Without the
+names it only writes what a twin cannot do without: where an operation came from, a
+constant's number, how many values a branch hands each way, and where a computed jump goes.
 
 What comes back, when the twin did the work (when it did not, it gives its reason in
 words and no numbers):
@@ -105,6 +106,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain
 from typing import Any
 
 from xdsl.dialects import arith, cf, func, scf, ub
@@ -131,14 +133,13 @@ from ouroboros.dialects.pcode import (
     Compute,
     ConstOp,
     Pcode,
-    ReturnOp,
     VarnodeAttr,
 )
 from ouroboros.dialects.upstream import IndexCastUIOp
 from ouroboros.passes.graph.simplify_regions import _FACTS, _learn
 from ouroboros.passes.pcode.ssa import STACK
 
-VERSION = 5
+VERSION = 6
 # The classes the compiled side has in its tables are numbered from here, and those it
 # knows nothing more of from there.
 NAMED = 200
@@ -164,6 +165,7 @@ _WRITTEN: tuple[type[Operation], ...] = (
     *High.operations,
     cf.BranchOp,
     cf.ConditionalBranchOp,
+    func.ReturnOp,
 )
 _MADE: tuple[type[Operation], ...] = (
     cf.SwitchOp,
@@ -177,7 +179,6 @@ _MADE: tuple[type[Operation], ...] = (
     arith.XOrIOp,
     IndexCastUIOp,
     ub.PoisonOp,
-    func.ReturnOp,
 )
 _TABLE: dict[str, Any] = {
     name: (NAMED + place, *rest) for place, (name, *rest) in enumerate(_ouro.OPERATIONS)
@@ -213,14 +214,12 @@ _GRANTED: dict[type, tuple[int, bool, bool]] = {
 _KNOWN = (Compute, *_GRANTED)
 # The branches that hand values to the blocks they lead to.
 _HANDS = (cf.BranchOp, cf.ConditionalBranchOp)
-# The property the twin holds itself for a class, which is written in any case, and what
-# a class's properties are when it carries nothing more.
+# The property of a class that is written in any case: the twin cannot do without it.
 _HELD: dict[type, str] = {
     ConstOp: "value",
     cf.ConditionalBranchOp: _SEGMENTS,
     BranchIndOp: "targets",
 }
-_PLAIN = {made: ((held, None),) for made, held in _HELD.items()}
 # The number of each class met so far, and the other classes in the order of theirs. A
 # class gets its number when it is first met, which is when what is taken for granted of
 # it is checked against what its traits say.
@@ -354,12 +353,12 @@ def _holds(what: str, held: Any, space_of: Mapping[str, int]) -> Iterable[int] |
 
 
 def _carried(op: Operation, number: int, space_of: Mapping[str, int]) -> list[int]:
-    """What `op` carries: how many things, and each as its number and what it holds.
+    """What `op` carries, all of it: how many things, and each as its number and what it holds.
 
     Only the attributes and properties the dialects' own code gives an operation have
     numbers, and only in the order it gives them.
     """
-    out = [len(op.attributes) + len(op.properties)]
+    out = [0, len(op.attributes) + len(op.properties)]
     for name, held in op.attributes.items():
         if name != AT or type(held) is not IntAttr:
             raise NotWritten(f"{op.name} has attributes the twin has no number for")
@@ -379,15 +378,39 @@ def _carried(op: Operation, number: int, space_of: Mapping[str, int]) -> list[in
     return out
 
 
-def _held_anyway(op: Operation) -> list[int]:
-    """What the twin can't do without, when the rest of what `op` carries is not written."""
-    held: Any = op.properties[_HELD[type(op)]]
+def _held_anyway(op: Operation, held: Any) -> list[int]:
+    """What the property of `_HELD` holds, its place in the table first."""
     match op:
         case ConstOp():
-            return [1, 1, *_number(held)]
+            return [1, *_number(held)]
         case BranchIndOp():
-            return [1, 1, *_several(INTS, held, _address)]
-    return [1, 1, *_several(COUNTS, held, int)]
+            return [1, *_several(INTS, held, _address)]
+    return [1, *_several(COUNTS, held, int)]
+
+
+def _in_part(op: Operation, alike: dict[Any, tuple[int, Operation]]) -> list[int]:
+    """What `op` carries, only what the twin can't do without written and the rest a number.
+
+    `alike` has the rest of what each operation before it carries, with its number and the
+    first operation that carries it. The rest is one when it is equal and in one order, and
+    of one class, which is what `simplify_regions._signature` asks.
+    """
+    attributes: dict[str, Any] = op.attributes
+    properties: dict[str, Any] = op.properties
+    written: list[list[int]] = []
+    at = attributes.get(AT)
+    if type(at) is IntAttr and 0 <= at.data <= _WORD:
+        written.append([0, ADDRESS, as_signed(at.data, 64)])
+        attributes = attributes | {AT: None}
+    name = _HELD.get(type(op))
+    if name is not None:
+        written.append(_held_anyway(op, properties[name]))
+        properties = properties | {name: None}
+    rest = 0
+    if any(held is not None for held in chain(attributes.values(), properties.values())):
+        carried = (type(op), tuple(attributes.items()), tuple(properties.items()))
+        rest, _ = alike.setdefault(carried, (len(alike) + 1, op))
+    return [rest, len(written), *chain.from_iterable(written)]
 
 
 @dataclass(slots=True)
@@ -399,6 +422,8 @@ class Written:
     ops: list[Operation]
     values: list[SSAValue]
     types: list[Attribute]
+    # For each number, from 1 on, of what is carried and not written: an operation with it.
+    alike: list[Operation]
 
 
 def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
@@ -450,9 +475,9 @@ def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
         by_object[id(kind)] = found
         return found
 
+    alike: dict[Any, tuple[int, Operation]] = {}
     body: list[int] = [len(blocks)]
     add, extend = body.append, body.extend
-    kinds = _KIND
     try:
         for block, size in zip(blocks, sizes, strict=True):
             arguments = block._args
@@ -468,18 +493,18 @@ def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
             while op is not None:
                 if op.regions:
                     raise NotWritten(f"{op.name} holds a region of its own")
-                number = kinds.get(type(op))
+                number = _KIND.get(type(op))
                 if number is None:
                     number = _kind_of(op)
                 add(number)
                 if whole and number >= OTHER:
                     raise NotWritten(f"{op.name} is of a class that is not made anew")
-                if whole and (op.attributes or op.properties or number in _NEEDS):
+                if not (op.attributes or op.properties or number in _NEEDS):
+                    extend((0, 0))
+                elif whole:
                     extend(_carried(op, number, space_of))
-                elif type(op) in _HELD:
-                    extend(_held_anyway(op))
                 else:
-                    add(0)
+                    extend(_in_part(op, alike))
                 operands = op._operands
                 add(len(operands))
                 extend([value_id[value] for value in operands])
@@ -535,61 +560,5 @@ def write(region: Region, spaces: Sequence[str] | None = None) -> Written:
         raise NotWritten("a value of a type that is no plain integer")
     # Nothing of a class known only by its facts is in a function written whole.
     others = [] if whole else _OTHERS
-    head = [VERSION, len(widths), *widths, len(others)]
-    head += [fact for facts in others for fact in facts]
-    head.append(int(whole))
-    return Written(head + body, blocks, ops, values, types)
-
-
-def extras_of(written: Written) -> Callable[[int], int]:
-    """A number for all an operation carries that is not written, for the twin to ask by.
-
-    Two operations of one class get one number exactly when their attributes and their
-    properties are equal and in the same order, which is what
-    `simplify_regions._signature` asks, but for the property the twin holds itself. Zero
-    is for an operation that carries nothing more, as every one the twin makes does.
-    """
-    numbers: dict[Any, int] = {}
-    ops = written.ops
-
-    def extras(index: int) -> int:
-        op = ops[index]
-        made = type(op)
-        held = _HELD.get(made)
-        properties = tuple(
-            [(name, None if name == held else value) for name, value in op.properties.items()]
-        )
-        if not op.attributes and properties == _PLAIN.get(made, ()):
-            return 0
-        try:
-            carried = (made, tuple(op.attributes.items()), properties)
-            return numbers.setdefault(carried, len(numbers) + 1)
-        except TypeError:
-            # What cannot be looked up cannot be numbered, and the twin stops at -1.
-            return -1
-
-    return extras
-
-
-def exits_of(written: Written) -> Callable[[int], int]:
-    """A number for the kind of way out an operation is, for the twin to ask by.
-
-    Two operations get one number exactly when they have one name and their attributes
-    and properties are equal and in the same order, which is what
-    `cfg_to_scf._ExitCombiner` asks of two ways out besides what they read and make.
-    Where a return came from is left out: the pass drops that before it lifts, and
-    the twin works on a function no object of which was changed. Zero is for a
-    `func.return` that carries nothing, the one way out the twin makes itself.
-    """
-    numbers: dict[Any, int] = {(func.ReturnOp.name, (), ()): 0}
-    ops = written.ops
-
-    def exits(index: int) -> int:
-        op = ops[index]
-        attributes = op.attributes
-        if type(op) is ReturnOp and AT in attributes:
-            attributes = {name: held for name, held in attributes.items() if name != AT}
-        carried = (op.name, tuple(op.properties.items()), tuple(attributes.items()))
-        return numbers.setdefault(carried, len(numbers))
-
-    return exits
+    head = [VERSION, len(widths), *widths, len(others), *chain.from_iterable(others)]
+    return Written(head + body, blocks, ops, values, types, [op for _, op in alike.values()])

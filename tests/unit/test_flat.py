@@ -24,7 +24,7 @@ from tests.support import (
     unchanged,
     well_linked,
 )
-from xdsl.dialects import cf, func
+from xdsl.dialects import cf, func, test
 from xdsl.dialects.builtin import (
     ArrayAttr,
     FileLineColLoc,
@@ -40,6 +40,7 @@ from xdsl.dialects.builtin import (
     i64,
 )
 from xdsl.ir import Attribute, Block, Operation, Region
+from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import registry
 from ouroboros.dialects import high
@@ -132,12 +133,14 @@ def words_written(number: int, size: int) -> list[int]:
     """The words of a constant of `size` bytes, as they are written."""
     numbers = flat.write(a_block(ConstOp.of(number, size), func.ReturnOp())).numbers
     assert numbers[:3] == [flat.VERSION, 1, 8 * size]
-    at = numbers.index(flat.CONST) + 1
+    # Between its class and what it carries it says that nothing is not written.
+    at = numbers.index(flat.CONST) + 2
+    assert numbers[at - 1] == 0
     count = numbers[at + 3]
     words = numbers[at + 4 : at + 4 + count]
     # It reads nothing, makes one value of the only type and leads nowhere, and after it
     # come the return, nobody who reads the value and nothing that leads here.
-    after = [0, 1, 0, 0, flat._KIND[func.ReturnOp], 0, 0, 0, 0, 0, 0]
+    after = [0, 1, 0, 0, flat._KIND[func.ReturnOp], 0, 0, 0, 0, 0, 0, 0]
     assert numbers[at:] == [*carries(*words), *after]
     return words
 
@@ -152,28 +155,32 @@ def no_class_met(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("no_class_met")
 def test_a_function_is_written_as_the_layout_says() -> None:
     _, region = small()
+    # Its return, made an operation of a class that is in no table.
+    returned = region.blocks[1].last_op
+    assert returned is not None
+    Rewriter.replace_op(returned, test.TestTermOp(operands=returned.operands))
     written = flat.write(region)
     assert written.numbers == [
-        *(5,),  # the version
+        *(6,),  # the version
         *(1, 32),  # one type, 32 bits wide
-        *(1, 1, 0),  # one other class: `func.return` ends a block and is not dead unread
-        *(0,),  # of what the operations carry only what the twin can't do without is written
+        *(1, 1, 0),  # one other class: it ends a block and is not dead unread
         *(3,),  # three blocks
         *(1, 0, 4),  # the first has one argument, of type 0, and four operations
-        # A constant: it carries a number of one word, 5, and has one result of type 0.
-        *(flat.CONST, 1, 1, flat.NUMBER, 1, 5, 0, 1, 0, 0),
-        *(ADD, 0, 2, 0, 1, 1, 0, 0),  # the sum of values 0 and 1: one result of type 0
-        *(ADD, 0, 2, 2, 2, 1, 0, 0),  # the sum of value 2 and itself
-        *(BRANCH, 0, 1, 2, 0, 1, 2),  # a branch that hands value 2 to block 2
+        # A constant: all it carries is written, a number of one word, 5, and it has one
+        # result of type 0.
+        *(flat.CONST, 0, 1, 1, flat.NUMBER, 1, 5, 0, 1, 0, 0),
+        *(ADD, 0, 0, 2, 0, 1, 1, 0, 0),  # the sum of values 0 and 1: one result of type 0
+        *(ADD, 0, 0, 2, 2, 2, 1, 0, 0),  # the sum of value 2 and itself
+        *(BRANCH, 0, 0, 1, 2, 0, 1, 2),  # a branch that hands value 2 to block 2
         *(1, 0, 1),  # the second has one argument, of type 0, and one operation
-        *(flat.OTHER, 0, 1, 4, 0, 0),  # the return, which reads value 4
+        *(flat.OTHER, 0, 0, 1, 4, 0, 0),  # the one of another class, which reads value 4
         *(1, 0, 1),  # the third has one argument too
-        *(BRANCH, 0, 1, 5, 0, 1, 1),  # and hands it to block 1
+        *(BRANCH, 0, 0, 1, 5, 0, 1, 1),  # and hands it to block 1
         *(1, 1, 0),  # the first block's argument is read by operation 1, as operand 0
         *(1, 1, 1),  # the constant by operation 1, as operand 1
         *(3, 3, 0, 2, 1, 2, 0),  # the sum by the branch, then as the doubling's second and first
         *(0,),  # the doubled sum by nobody
-        *(1, 4, 0),  # the second block's argument by the return
+        *(1, 4, 0),  # the second block's argument by the one of another class
         *(1, 5, 0),  # the third's by its branch
         *(0,),  # nothing leads to the first block
         *(1, 5, 0),  # the third block's branch leads to the second, as its successor 0
@@ -197,7 +204,7 @@ def test_a_wide_constant_an_answer_makes_is_put_with_every_word() -> None:
     answer = [
         *(1, 0),
         *(1, 256),  # one new type, 256 bits wide
-        *(1, flat.CONST, *carries(*WIDER_WORDS), 1, 0),  # operation 1, a constant of it
+        *(1, flat.CONST, 0, *carries(*WIDER_WORDS), 1, 0),  # operation 1, a constant of it
         *(1, 0, 1, 0),  # value 0 is its result
         *(1, 0, 0, 2, 1, 0),  # the block: no arguments, the constant and then the return
         *(0, 0),
@@ -239,8 +246,8 @@ def test_a_changed_answer_leaves_what_the_same_change_made_through_xdsl_leaves()
         *(1, 0),
         *(2, 8, 128),  # new types 1 and 2: eight bits and 128
         # Operations 6 to 9: a 7, a narrow 9, a wide number, and a sum.
-        *(4, flat.CONST, *carries(7), 1, 0, flat.CONST, *carries(9), 1, 1),
-        *(flat.CONST, *carries(*WIDE_HALVES), 1, 2, ADD, 0, 1, 0),
+        *(4, flat.CONST, 0, *carries(7), 1, 0, flat.CONST, 0, *carries(9), 1, 1),
+        *(flat.CONST, 0, *carries(*WIDE_HALVES), 1, 2, ADD, 0, 0, 1, 0),
         *(5, 0, 6, 0, 0, 7, 0, 0, 8, 0, 0, 9, 0),  # values 6 to 9 are theirs,
         *(1, 0),  # and value 10 is a new argument of type 0
         *(2,),
@@ -341,10 +348,10 @@ def test_what_the_twin_cannot_hold_is_not_written(monkeypatch: pytest.MonkeyPatc
 
     # What a class settles is learned from its traits. A class whose traits settle too
     # little, or other than the twin takes for granted, is refused when it is first met.
-    plain = a_block(ConstOp.of(5, 4), func.ReturnOp())
+    plain = a_block(ConstOp.of(5, 4), test.TestTermOp())
     for kind, facts, why in (
-        (func.ReturnOp, (0, True, None), "settles too little"),
-        (func.ReturnOp, (1, True, False), "settles too little"),
+        (test.TestTermOp, (0, True, None), "settles too little"),
+        (test.TestTermOp, (1, True, False), "settles too little"),
         (ConstOp, (0, False, False), "not what the twin takes it for"),
     ):
         with monkeypatch.context() as patched:
@@ -366,7 +373,7 @@ def test_what_the_twin_cannot_hold_is_not_written(monkeypatch: pytest.MonkeyPatc
     class Sub(ConstOp):
         name = "test.const"
 
-    class Again(func.ReturnOp):
+    class Again(test.TestTermOp):
         pass
 
     with monkeypatch.context() as patched:
@@ -376,12 +383,34 @@ def test_what_the_twin_cannot_hold_is_not_written(monkeypatch: pytest.MonkeyPatc
         made = Sub.create(properties={"value": _number(5, 4)}, result_types=(int_type(4),))
         assert "made from a class the twin knows" in refusal(a_block(made, func.ReturnOp()))
         flat.write(plain)
-        assert "two classes are named func.return" in refusal(a_block(Again.create()))
+        assert "two classes are named test.termop" in refusal(a_block(Again.create()))
     flat.write(plain)
 
 
+def ops_in(numbers: Sequence[int]) -> list[tuple[int, int, tuple[int, ...]]]:
+    """The operations of a written function: the class of each, the number for what it carries
+    that is not written, and what is."""
+    take = iter(numbers).__next__
+    assert take() == flat.VERSION
+    listed(take)
+    for _ in range(take()):
+        take(), take()
+    found = []
+    for _ in range(take()):
+        listed(take)
+        for _ in range(take()):
+            found.append((take(), take(), tuple(carried_by(take))))
+            listed(take), listed(take), listed(take)
+    return found
+
+
+def not_written(written: flat.Written) -> list[int]:
+    """The number of each operation for what it carries that is not written."""
+    return [rest for _, rest, _ in ops_in(written.numbers)]
+
+
 def test_what_an_operation_carries_besides_has_a_number() -> None:
-    def const(value: int, **attributes: StringAttr) -> ConstOp:
+    def const(value: int, **attributes: Attribute) -> ConstOp:
         return ConstOp.create(
             properties={"value": _number(value, 4)},
             attributes=attributes,
@@ -390,28 +419,71 @@ def test_what_an_operation_carries_besides_has_a_number() -> None:
 
     a, b = StringAttr("a"), StringAttr("b")
     ops = [
-        *(const(1), const(2)),  # nothing more than their numbers, which the twin holds
+        *(const(1), const(2)),  # nothing more than their numbers, which are written
         *(const(3, note=a), const(4, note=a)),  # the same more
         const(5, note=b),  # other
         *(const(6, note=a, more=b), const(7, more=b, note=a)),  # and in another order
         func.ReturnOp(),
     ]
-    extras = flat.extras_of(flat.write(a_block(*ops)))
-    assert [extras(at) for at in range(len(ops))] == [0, 0, 1, 1, 2, 3, 4, 0]
+    written = flat.write(a_block(*ops))
+    assert not_written(written) == [0, 0, 1, 1, 2, 3, 4, 0]
+    assert written.alike == [ops[2], *ops[4:7]]
 
-    # What a branch with two ways hands on is the twin's to hold as well.
+    # What a branch with two ways hands on is written as well.
     one = ConstOp.of(1, 1)
     flag = BoolOp.create(operands=(one.result,), result_types=(i1,))
     target = Block([func.ReturnOp()])
     split = cf.ConditionalBranchOp(flag.result, target, [], target, [])
-    extras = flat.extras_of(flat.write(Region([Block([one, flag, split]), target])))
-    assert [extras(at) for at in range(3)] == [0, 0, 0]
+    written = flat.write(Region([Block([one, flag, split]), target]))
+    assert not_written(written) == [0, 0, 0, 0] and not written.alike
+
+
+def test_where_an_operation_came_from_is_written_in_any_case() -> None:
+    def calls(target: int, at: Attribute) -> CallOp:
+        properties = {"target": IntAttr(target)}
+        call = CallOp.build(operands=[[]], properties=properties, result_types=[[]])
+        call.attributes[AT] = at
+        return call
+
+    last = (1 << 64) - 1
+    ops = [
+        *(calls(1, IntAttr(0x10)), calls(1, IntAttr(last))),  # one call from two places
+        calls(2, IntAttr(0x10)),  # and another
+        # An address that 64 bits do not hold, and what is none, are for the Python to know.
+        *(calls(1, IntAttr(last + 1)), calls(1, StringAttr("a"))),
+        *noted(0x20, leave()),
+    ]
+    written = flat.write(a_block(*ops))
+    assert [(rest, carried) for _, rest, carried in ops_in(written.numbers)] == [
+        *((1, (*CAME_FROM, 0x10)), (1, (*CAME_FROM, -1)), (2, (*CAME_FROM, 0x10))),
+        *((3, ()), (4, ()), (0, (*CAME_FROM, 0x20))),
+    ]
+
+
+def test_an_operation_made_like_another_carries_what_that_one_does() -> None:
+    five = ConstOp.of(5, 4)
+    five.attributes |= {"note": StringAttr("a"), AT: IntAttr(0x10)}
+    region = a_block(five, func.ReturnOp())
+    written = flat.write(region)
+    answer = [
+        *(1, 0, 0),
+        # Operation 2 is a constant like the first, but for its number and where it is from.
+        *(1, flat.CONST, 1, 2, *CAME_FROM, 0x20, *carries(7)[1:], 1, 0),
+        *(1, 0, 2, 0),
+        *(1, 0, 0, 3, 0, 2, 1),  # the block: the two constants and the return
+        *(0, 0, 0, 0, 0, 0),
+        *(0, 0, 0),
+    ]
+    assert rebuild.put(region, written, answer) is False
+    seven = five.next_op
+    assert isinstance(seven, ConstOp) and seven.number == 7
+    assert list(seven.attributes.items()) == [("note", StringAttr("a")), (AT, IntAttr(0x20))]
+    assert five.number == 5 and five.attributes[AT] == IntAttr(0x10)
 
 
 def a_new_op(op: Operation, kind: int) -> list[int]:
     """An operation an answer makes: its class, what it carries, and the type it gives."""
-    held = flat._held_anyway(op) if isinstance(op, ConstOp) else [0]
-    return [flat._NAMED[type(op)], *held, 1, kind]
+    return [flat._NAMED[type(op)], *flat._in_part(op, {}), 1, kind]
 
 
 def describe(written: flat.Written, region: Region, rested: bool) -> list[int]:
@@ -524,19 +596,9 @@ def test_what_simplify_made_of_a_function_is_put_onto_its_copy(
 
 def carried_in(numbers: Sequence[int]) -> list[tuple[int, ...]]:
     """What each operation of a function written whole carries, without how many it is."""
-    take = iter(numbers).__next__
-    assert take() == flat.VERSION
-    listed(take)
-    # No class is known only by its facts, and all that the operations carry is written.
-    assert (take(), take()) == (0, 1)
-    found = []
-    for _ in range(take()):
-        listed(take)
-        for _ in range(take()):
-            take()
-            found.append(tuple(carried_by(take)))
-            listed(take), listed(take), listed(take)
-    return found
+    ops = ops_in(numbers)
+    assert not any(rest for _, rest, _ in ops)
+    return [carried for _, _, carried in ops]
 
 
 def anew(module: ModuleOp, region: Region) -> list[int]:
@@ -561,18 +623,18 @@ def test_a_decoded_function_is_written_whole_as_the_layout_says() -> None:
     module = ModuleOp([func.FuncOp("f", ((), ()), region)])
     kinds = [flat._NAMED[type(op)] for op in ops]
     numbers = [
-        *(5,),  # the version
+        *(6,),  # the version
         *(1, 64),  # one type, 64 bits wide
         *(0,),  # no class known only by its facts
-        *(1,),  # all that the operations carry is written
         *(1,),  # one block
         *(0, 4),  # of no arguments and four operations
         # The read carries an address and a place, in space 2, at 8, 8 bytes. It makes value 0.
-        *(kinds[0], 2, *CAME_FROM, 0x1000, 1, flat.PLACE, 2, 8, 8, 0, 1, 0, 0),
+        *(kinds[0], 0, 2, *CAME_FROM, 0x1000, 1, flat.PLACE, 2, 8, 8, 0, 1, 0, 0),
         # The write carries the same, and reads value 0.
-        *(kinds[1], 2, *CAME_FROM, 0x1000, 1, flat.PLACE, 2, 8, 8, 1, 0, 0, 0),
-        *(kinds[2], 2, *CAME_FROM, 0x1004, 1, flat.ADDRESS, 0x2000, 0, 0, 0),  # where it goes
-        *(kinds[3], 1, *CAME_FROM, 0x1009, 0, 0, 0),
+        *(kinds[1], 0, 2, *CAME_FROM, 0x1000, 1, flat.PLACE, 2, 8, 8, 1, 0, 0, 0),
+        # The call carries where it goes.
+        *(kinds[2], 0, 2, *CAME_FROM, 0x1004, 1, flat.ADDRESS, 0x2000, 0, 0, 0),
+        *(kinds[3], 0, 1, *CAME_FROM, 0x1009, 0, 0, 0),
         *(1, 1, 0),  # the value is read by the write
         *(0,),  # nothing leads to the block
     ]
@@ -636,7 +698,7 @@ EVERY_FORM = [
 
 def test_every_form_of_what_is_carried_is_written() -> None:
     numbers = anew(*every_form())
-    assert numbers[:5] == [5, 3, 64, 128, 1]
+    assert numbers[:6] == [6, 3, 64, 128, 1, 0]
     assert carried_in(numbers) == EVERY_FORM
 
 
@@ -781,7 +843,7 @@ def test_what_cannot_be_made_anew_is_not_written_whole() -> None:
 
     # A class known only by its facts is written for a twin that works on the Python's
     # own objects, which stay. No object could be made for it from numbers.
-    plain = a_block(ConstOp.of(5, 4), func.ReturnOp())
+    plain = a_block(ConstOp.of(5, 4), test.TestTermOp())
     flat.write(plain)
     with pytest.raises(flat.NotWritten, match="of a class that is not made anew"):
         flat.write(plain, SPACES)

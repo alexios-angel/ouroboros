@@ -766,9 +766,6 @@ def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
     listed(take)
     for _ in range(take()):
         take(), take()
-    # An answer says what changed, and is for a function written without what its
-    # operations carry: one written with that is made anew.
-    assert take() == 0
     blocks: list[tuple[list[int], list[int]]] = []
     wiring: list[tuple[list[int], list[int]]] = []
     values = 0
@@ -779,7 +776,7 @@ def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
         values += count
         own = []
         for _ in range(take()):
-            take(), carried_by(take)
+            take(), take(), carried_by(take)
             operands = listed(take)
             values += len(listed(take))
             own.append(ops)

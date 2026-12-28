@@ -115,7 +115,7 @@ def both_ways(
         ours, theirs = copy_of(module, numbers), copy_of(module, numbers)
         wanted = STEPS[step](body_of(theirs), groups)
         written = flat.write(body_of(ours))
-        answer = compiled.simplify(written.numbers, step, flat.extras_of(written), told)
+        answer = compiled.simplify(written.numbers, step, told)
         assert not isinstance(answer, str), (groups, step, answer)
         rebuild.put(body_of(ours), written, answer)
         ours.verify()
@@ -1262,7 +1262,7 @@ def test_an_expression_nested_too_deep_is_left_to_the_python() -> None:
     before = str(module)
     written = flat.write(body_of(module))
     told = simplify_module._told(MBA)
-    answer = compiled.simplify(written.numbers, 1, flat.extras_of(written), told)
+    answer = compiled.simplify(written.numbers, 1, told)
     assert answer == "left to the Python: an expression nested deeper than it is followed"
     # The Python follows it to its end, and finds nothing to do.
     described, left, faults = compiled.simplify_counts()
@@ -1323,7 +1323,7 @@ def test_the_twin_takes_each_operation_for_what_the_python_does() -> None:
     with pytest.raises(ValueError, match="no such group"):
         compiled.simplify_knows(ADD, 4)
     with pytest.raises(ValueError, match="no such group"):
-        compiled.simplify(flat.write(small()[1]).numbers, 0, lambda _: 0, [(4, 0)])
+        compiled.simplify(flat.write(small()[1]).numbers, 0, [(4, 0)])
     held = held_of(high_half())
     with pytest.raises(ValueError, match="no such group"):
         held.fits([(4, 0)])

@@ -252,6 +252,7 @@ class _Shape(_Numbers):
     """
 
     __slots__ = (
+        "alike",
         "arguments",
         "blocks",
         "kept_blocks",
@@ -267,6 +268,7 @@ class _Shape(_Numbers):
         # The first two numbers say what the answer is and what the step answered.
         super().__init__(answer, 2, ())
         self.nested = nested
+        self.alike = written.alike
         self.types = list(written.types)
         self.ops = list(written.ops)
         # A new argument has no object until its block is read, and holds its place with None.
@@ -284,8 +286,12 @@ class _Shape(_Numbers):
             self.new_value()
 
     def new_op(self) -> Operation:
-        number = self.next()
+        number, rest = self.next(), self.next()
         attributes, properties = self.carried(number)
+        if rest:
+            like = self.alike[rest - 1]
+            attributes = like.attributes | attributes
+            properties = like.properties | properties
         result_types: list[Any] = [self.types[kind] for kind in self.several()]
         made = CLASS_OF[number]
         if made is arith.ConstantOp:
@@ -477,9 +483,8 @@ class _Function(_Numbers):
         super().__init__(numbers, 1, spaces)
         assert numbers[0] == VERSION
         self.types: list[Any] = [_type_of(width) for width in self.several()]
-        # No class known only by its facts is written whole, so none has to be made, and
-        # then all that the operations carry is written.
-        assert (self.next(), self.next()) == (0, 1)
+        # No class known only by its facts is written whole, so none has to be made.
+        assert self.next() == 0
         self.blocks = [Block() for _ in range(self.next())]
         self.ops: list[Operation] = []
         self.values: list[SSAValue] = []
@@ -497,7 +502,8 @@ class _Function(_Numbers):
         self.ops += held
 
     def made_op(self) -> Operation:
-        number = self.next()
+        number, rest = self.next(), self.next()
+        assert rest == 0
         attributes, properties = self.carried(number)
         reads = self.several()
         result_types = [self.types[kind] for kind in self.several()]

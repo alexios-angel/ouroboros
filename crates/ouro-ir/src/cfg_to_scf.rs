@@ -36,11 +36,6 @@ use ouro_core::number::Number;
 
 use exits::ExitCombiner;
 
-/// Asks the Python which class of way out a written operation is: a number
-/// that two share exactly when they have one name and carry the same. Zero is
-/// what a `func.return` that carries nothing has.
-pub(crate) type Exits<'a> = &'a mut dyn FnMut(u32) -> Result<u32, Stop>;
-
 /// What the lifting of one region keeps as it goes: the variables of `lift`,
 /// which its helpers reach as `switch_value`, `undef_value` and their
 /// arguments.
@@ -55,7 +50,6 @@ pub(crate) struct Lifting<'a> {
     switch_values: FxHashMap<u32, ValueId>,
     dominance: Dominance,
     combiner: ExitCombiner,
-    exits: Exits<'a>,
 }
 
 /// The edges by which the arms of a branch go on to what comes after it.
@@ -79,7 +73,7 @@ struct ArmRegions {
 
 /// `lift`, for the function's own region: false when it had no control flow
 /// to lift.
-pub(crate) fn lift(function: &mut Function, exits: Exits<'_>) -> Result<bool, Stop> {
+pub(crate) fn lift(function: &mut Function) -> Result<bool, Stop> {
     let region = RegionId::TOP;
     let Some(entry) = function[region].first_block else {
         return Ok(false);
@@ -96,7 +90,6 @@ pub(crate) fn lift(function: &mut Function, exits: Exits<'_>) -> Result<bool, St
         switch_values: FxHashMap::default(),
         dominance: Dominance::default(),
         combiner: ExitCombiner::new(region),
-        exits,
     };
     // The blocks the combiner adds are met too.
     let mut block = Some(entry);
@@ -568,10 +561,9 @@ mod tests {
         build.done()
     }
 
-    /// The function as the lifting leaves it, every way out being of one
-    /// class.
+    /// The function as the lifting leaves it.
     fn lifted(mut function: Function) -> Vec<String> {
-        assert_eq!(lift(&mut function, &mut |_| Ok(1)), Ok(true));
+        assert_eq!(lift(&mut function), Ok(true));
         text(&function)
     }
 
@@ -666,9 +658,10 @@ mod tests {
                 "^2(): other0()",
             ]
         );
-        // Nor does anything join two ways out that the Python tells apart.
+        // Nor does anything join two that differ in what only the Python knows.
         let mut function = blocks(&[&[1, 2], &[], &[]]);
-        assert_eq!(lift(&mut function, &mut |op| Ok(op + 1)), Ok(true));
+        function[OpId::new(2)].more = 1;
+        assert_eq!(lift(&mut function), Ok(true));
         assert_eq!(
             text(&function),
             [
@@ -711,13 +704,13 @@ mod tests {
     #[test]
     fn a_function_of_one_block_has_nothing_to_lift() {
         let mut function = blocks(&[&[]]);
-        assert_eq!(lift(&mut function, &mut |_| Ok(1)), Ok(false));
+        assert_eq!(lift(&mut function), Ok(false));
         assert_eq!(text(&function), ["^0(v0): other0()"]);
     }
 
     #[test]
     fn what_the_python_refuses_is_a_stop() {
-        let refused = |function: &mut Function| lift(function, &mut |_| Ok(1)).unwrap_err();
+        let refused = |function: &mut Function| lift(function).unwrap_err();
         // 2 is reached by nothing.
         assert_eq!(
             refused(&mut blocks(&[&[1], &[], &[1]])),

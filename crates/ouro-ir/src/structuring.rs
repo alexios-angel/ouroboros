@@ -1,10 +1,9 @@
 //! A function's blocks and branches raised to structured control flow:
 //! `Structuring.apply` of `passes/pcode/structuring.py`.
 
-use crate::cfg_to_scf::{self, Exits};
 use crate::function::Function;
 use crate::kinds::{Kind, Pcode};
-use crate::{Host, Stop, loop_guards, nested, regions, tidy_scf, wire};
+use crate::{Stop, cfg_to_scf, loop_guards, nested, regions, tidy_scf, wire};
 
 /// How far to take a function through `Structuring.apply`. The stops exist
 /// so that a test can hold each step against the Python's alone; `ouro`
@@ -39,18 +38,8 @@ impl Until {
 /// Take a function through the pass as far as `until` says, and describe
 /// what is left of it: as blocks of one region after the clean-ups, and
 /// region by region from the lifting on.
-///
-/// Between the clean-ups and the lifting the Python drops from every return
-/// where it came from, so that returns from different places are one way out.
-/// Nothing is dropped here, where no operation holds what it carries: `exits`
-/// answers for each way out as if it had been.
-pub(crate) fn apply(
-    function: &mut Function,
-    until: Until,
-    host: &mut dyn Host,
-    exits: Exits<'_>,
-) -> Result<Vec<i64>, Stop> {
-    regions::clean_regions(function, host)?;
+pub(crate) fn apply(function: &mut Function, until: Until) -> Result<Vec<i64>, Stop> {
+    regions::clean_regions(function)?;
     if until == Until::Cleaned {
         return wire::write(function, 0);
     }
@@ -61,7 +50,7 @@ pub(crate) fn apply(
     if computed_jump {
         return Err(Stop::NotRepeated("a computed jump is not resolved"));
     }
-    cfg_to_scf::lift(function, exits)?;
+    cfg_to_scf::lift(function)?;
     if until == Until::Lifted {
         return wire::write_nested(function, 0);
     }
@@ -70,7 +59,7 @@ pub(crate) fn apply(
     nested::check_lifted(function)?;
     loop_guards::recover_loop_guards(function)?;
     if until == Until::Tidied {
-        tidy_scf::tidy(function, host)?;
+        tidy_scf::tidy(function)?;
     }
     wire::write_nested(function, 0)
 }
@@ -81,12 +70,11 @@ mod tests {
     use crate::function::testing::Build;
     use crate::kinds::Described;
     use crate::nested::testing::structured;
-    use crate::testing::Arithmetic;
     use crate::wire::{FLAT, NESTED};
     use ouro_core::number::ZERO;
 
     fn taken(mut function: Function, until: Until) -> Result<Vec<i64>, Stop> {
-        apply(&mut function, until, &mut Arithmetic, &mut |_| Ok(1))
+        apply(&mut function, until)
     }
 
     #[test]
@@ -113,7 +101,7 @@ mod tests {
     fn a_function_is_cleaned_and_then_lifted() {
         // The lifting alone refuses a block that nothing reaches.
         let mut function = with_a_block_nothing_reaches();
-        assert!(cfg_to_scf::lift(&mut function, &mut |_| Ok(1)).is_err());
+        assert!(cfg_to_scf::lift(&mut function).is_err());
 
         let cleaned = taken(with_a_block_nothing_reaches(), Until::Cleaned).unwrap();
         assert_eq!(cleaned[0], FLAT);
@@ -130,7 +118,7 @@ mod tests {
         let expected = [
             NESTED, 0,
             0,
-            1, constant, 1, 1, 8, 0, 1, 0,
+            1, constant, 0, 1, 1, 8, 0, 1, 0,
             1, 0, 3, 0,
             0, 1,
             -1, 1, 0, 0, 2, 3, 1,

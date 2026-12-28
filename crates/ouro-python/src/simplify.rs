@@ -14,8 +14,6 @@ use ouro_ir::{Group, Step};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::host::Asked;
-
 /// A rule group as the Python tells it: the number of an `ouro_ir::Group`
 /// and the setting told with it.
 pub type Told = (u32, i64);
@@ -56,22 +54,11 @@ pub enum Answer {
     clippy::needless_pass_by_value,
     reason = "a Python list is read into a vector of its own"
 )]
-pub fn simplify(
-    written: Vec<i64>,
-    step: u32,
-    extras: &Bound<'_, PyAny>,
-    groups: Vec<Told>,
-) -> PyResult<Answer> {
+pub fn simplify(written: Vec<i64>, step: u32, groups: Vec<Told>) -> PyResult<Answer> {
     let step = Step::from_number(step).ok_or_else(|| PyValueError::new_err("no such step"))?;
     let groups = groups_of(groups)?;
-    let mut asked = Asked::new(Some(extras));
     // A panic in the twin leaves the function to the Python, like any stop.
-    let run = catch_unwind(AssertUnwindSafe(|| {
-        ouro_ir::run(&written, step, &groups, &mut asked)
-    }));
-    if let Some(interrupt) = asked.interrupt {
-        return Err(interrupt);
-    }
+    let run = catch_unwind(AssertUnwindSafe(|| ouro_ir::run(&written, step, &groups)));
     let count = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
     Ok(match run {
         Ok(Ok(described)) => {

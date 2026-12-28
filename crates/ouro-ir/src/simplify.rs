@@ -1,10 +1,10 @@
 //! The rounds of `simplify`: `simplify` of `passes/pcode/simplify.py`.
 
+use crate::Stop;
 use crate::cleanups::{drop_unused_loads, merge_repeats, narrow_arguments};
 use crate::function::Function;
 use crate::regions::clean_regions;
 use crate::rewrite::{Apply, run_rules};
-use crate::{Host, Stop};
 
 /// How many rounds are run at most before the function is said not to have
 /// come to rest.
@@ -16,17 +16,13 @@ const ROUNDS: usize = 64;
 /// True when the function came to rest: in the last round every rule was
 /// asked of every computation and had nothing to say, and no clean-up touched
 /// anything.
-pub(crate) fn simplify(
-    function: &mut Function,
-    host: &mut dyn Host,
-    apply: &mut Apply,
-) -> Result<bool, Stop> {
+pub(crate) fn simplify(function: &mut Function, apply: &mut Apply) -> Result<bool, Stop> {
     for _ in 0..ROUNDS {
         let mut changed = run_rules(function, apply)?;
         changed |= narrow_arguments(function)?;
         changed |= merge_repeats(function)?;
         changed |= drop_unused_loads(function)?;
-        let cleaned = clean_regions(function, host)?;
+        let cleaned = clean_regions(function)?;
         if !(changed || cleaned.changed) {
             // An argument nobody read may have gone without counting as a
             // change. The rounds end here all the same, but the rules have
@@ -42,7 +38,6 @@ mod tests {
     use super::*;
     use crate::Group;
     use crate::function::testing::{Build, text};
-    use crate::testing::Arithmetic;
     use ouro_core::Opcode::{Copy, IntAdd, IntAnd, IntMult, IntXor};
 
     #[test]
@@ -61,18 +56,12 @@ mod tests {
         // 2 + 3 is folded, the copy is its input, the constant goes right,
         // and the constants that are left over are dead.
         let mut apply = Apply::new(&[Group::Simplify]);
-        assert_eq!(
-            simplify(&mut function, &mut Arithmetic, &mut apply),
-            Ok(true)
-        );
+        assert_eq!(simplify(&mut function, &mut apply), Ok(true));
         assert_eq!(
             text(&function),
             ["^0(v0): v6 = const 5; v7 = INT_ADD(v0, v6); other0(v7)"]
         );
-        assert_eq!(
-            simplify(&mut function, &mut Arithmetic, &mut apply),
-            Ok(true)
-        );
+        assert_eq!(simplify(&mut function, &mut apply), Ok(true));
     }
 
     /// (x ^ y) + 2 * (x & y), which is x + y.
@@ -95,10 +84,7 @@ mod tests {
         let mut function = hidden_sum();
         let before = text(&function);
         let mut apply = Apply::new(&[Group::Simplify, Group::KnownBits]);
-        assert_eq!(
-            simplify(&mut function, &mut Arithmetic, &mut apply),
-            Ok(true)
-        );
+        assert_eq!(simplify(&mut function, &mut apply), Ok(true));
         assert_eq!(text(&function), before);
 
         // With it the sum is found, and the clean-ups take away what hid it.
@@ -107,10 +93,7 @@ mod tests {
             Group::KnownBits,
             Group::Mba { variables: 3 },
         ];
-        assert_eq!(
-            simplify(&mut function, &mut Arithmetic, &mut Apply::new(&groups)),
-            Ok(true)
-        );
+        assert_eq!(simplify(&mut function, &mut Apply::new(&groups)), Ok(true));
         assert_eq!(
             text(&function),
             ["^0(v0, v1): v7 = INT_ADD(v0, v1); other0(v7)"]

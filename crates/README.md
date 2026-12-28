@@ -82,7 +82,7 @@ name some 150 crates that are never built.
   the place it reads or writes, where a call goes). It answers with
   the function as the pass leaves it (in SSA form, each call cut down to
   the arguments it passes, the stack frame recovered), written the same
-  way, and with the signature and the frame it found. `flat.build` makes
+  way, and with the signature and the frame it found. `rebuild.build` makes
   that anew in place of the decoded one. Most of what was decoded is gone
   by then, so no Python object is made for it. What the twin has to know
   of a callee (its name, how its arguments are counted, how many values a
@@ -106,12 +106,9 @@ name some 150 crates that are never built.
   would hold a wider one, or would fail, the twin stops and says why in
   words, and the Python solves that function.
 - Structuring is given a function as `simplify` is, and answers region by
-  region, for `flat.put_nested` to give the function that shape. Which
-  ways out of the function are of one class it asks the Python
-  (`exits_of` of `passes/pcode/flat.py`): returns from different places are
-  one way out, as the pass has them. It stops where the Python's lifting
-  would refuse the function or leave a branch in it, and the Python then
-  does the whole pass.
+  region, for `rebuild.put_nested` to give the function that shape. It stops
+  where the Python's lifting would refuse the function or leave a branch in
+  it, and the Python then does the whole pass.
 - `OURO_PURE=1` in the environment turns every twin off, so that a test can
   ask the Python.
 
