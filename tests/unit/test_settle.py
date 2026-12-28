@@ -202,7 +202,7 @@ class Jump:
     relative: bool = True
     # The blocks the jump is known to lead to, by their places.
     places: tuple[int, ...] = (0, 1, 2)
-    # Where the number is in memory and read again after the test: what is done before.
+    # Where the number is in memory and read again after the test: what is done between.
     between: str | None = None
     # Whether numbers without a case are handed on, and which of the blocks only go on to
     # where these go.
@@ -237,6 +237,8 @@ class Jump:
     def end_with_the_test(self, line: Line, jumps: Block, others: Block) -> SSAValue:
         given = line.block.args[0]
         index = self.index_of(line, given)
+        if self.between == "a store ahead of the test":
+            line.block.add_op(StoreOp.of(given, given))
         if self.kept in ("mask", "nothing"):
             line.block.add_op(cf.BranchOp(jumps))
             return index
@@ -322,6 +324,7 @@ ONE_WAY = {
     "more indexes than the number has": Jump(bound=300, size=1, widened=True, entries=(0,) * 300),
     "a store before the number is read again": Jump(between="a store"),
     "a call before the number is read again": Jump(between="a call"),
+    "a store ahead of the test": Jump(between="a store ahead of the test"),
 }
 
 

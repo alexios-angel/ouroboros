@@ -246,7 +246,7 @@ impl<'a> Table<'a> {
             return Ok(None);
         };
         let target = at(&held.operands, 0)?;
-        let mut given = read_again(function, number, held.block);
+        let mut given = read_again(function, number, held.block)?;
         given.push(number);
         let successors = held.successors.iter().copied();
         Ok(steps_to(function, target, &given).map(|steps| Self {
@@ -293,21 +293,38 @@ impl<'a> Table<'a> {
     }
 }
 
-/// The loads in a block of the memory `number` was loaded from, before
-/// anything there could change it.
-fn read_again(function: &Function, number: ValueId, block: Option<BlockId>) -> Vec<ValueId> {
+/// The loads in a block of the memory `number` was loaded from, where nothing
+/// could change it since.
+///
+// ponytail: only a load in the block right before is followed on to this one.
+fn read_again(
+    function: &Function,
+    number: ValueId,
+    block: Option<BlockId>,
+) -> Result<Vec<ValueId>, Stop> {
     let is_load = |op: &OpId| function[*op].kind == Pcode::Load;
+    let leaves_memory = |op: &OpId| is_load(op) || function[*op].kind.does() != Does::Acts;
     let first = function.maker(number).filter(is_load);
     let (Some(first), Some(block)) = (first, block) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
+    let ways = function.predecessors(block)?;
+    let before = function[first].block;
+    let is_the_way = !ways.is_empty() && ways.iter().all(|way| Some(way.source) == before);
+    let mut since = before
+        .into_iter()
+        .flat_map(|before| function.ops_of(before))
+        .skip_while(|op| *op != first);
+    if !is_the_way || !since.all(|op| leaves_memory(&op)) {
+        return Ok(Vec::new());
+    }
     let loaded = |op: OpId| (&function[op].operands, function[function.result(op)].ty);
-    function
+    let again = function
         .ops_of(block)
-        .take_while(|op| is_load(op) || function[*op].kind.does() != Does::Acts)
+        .take_while(leaves_memory)
         .filter(|op| is_load(op) && loaded(*op) == loaded(first))
-        .map(|op| function.result(op))
-        .collect()
+        .map(|op| function.result(op));
+    Ok(again.collect())
 }
 
 /// The operations that make `target`, each after those it reads from, back to
@@ -741,6 +758,17 @@ mod tests {
             build.op(block, IntZExt, &[narrow], WORD)
         });
         assert_eq!(of_another_width, None);
+    }
+
+    #[test]
+    fn a_number_that_may_be_another_by_the_time_of_the_test_is_not_known() {
+        let mut jump = Jump::by(WORD);
+        let number = load(&mut jump.build, jump.entry, jump.x);
+        store(&mut jump.build, jump.entry, jump.x);
+        jump.below(number, 3);
+        let again = load(&mut jump.build, jump.jumps, jump.x);
+        jump.jump(jump.jumps, again);
+        assert_eq!(jump.made(THREE), None);
     }
 
     #[test]
