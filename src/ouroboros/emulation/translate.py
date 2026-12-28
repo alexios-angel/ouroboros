@@ -253,11 +253,7 @@ class _Writer:
         raise _Punt
 
     def write(self, at: int, out: Varnode, text: str, fits: bool) -> None:
-        """Have `out` hold what `text` gives, cut to its size unless that already `fits`.
-
-        Memory is handed a result as it is, by the interpreter too: one that may not
-        fit is left to it.
-        """
+        """Have `out` hold what `text` gives, cut to its size unless that already `fits`."""
         space, offset, size = out
         place = (offset, size)
         if not fits:
@@ -280,7 +276,7 @@ class _Writer:
             self.lines.append(
                 f"{word} = {text}" if word else f"put({self.argument('r', offset)}, {size}, {text})"
             )
-        elif space == self.ram and fits:
+        elif space == self.ram:
             self.store(at, self.argument("c", offset), size, text)
         else:
             raise _Punt

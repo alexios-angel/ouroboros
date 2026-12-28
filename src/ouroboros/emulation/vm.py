@@ -300,6 +300,8 @@ class VM:
     def assign(self, varnode: Varnode, value: Value) -> None:
         space, offset, size = varnode
         language = self.analysis.language
+        if value is not None:
+            value &= (1 << (8 * size)) - 1
         if space == language.default_space.index:
             self.write_memory(offset, size, value)
             return
@@ -308,7 +310,7 @@ class VM:
                 self._cells[(space, offset + index)] = None
             return
         order = "big" if language.spaces[space].bigendian else "little"
-        for index, byte in enumerate((value & ((1 << (8 * size)) - 1)).to_bytes(size, order)):
+        for index, byte in enumerate(value.to_bytes(size, order)):
             self._cells[(space, offset + index)] = byte
 
     def register(self, name: str) -> Varnode:

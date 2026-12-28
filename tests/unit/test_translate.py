@@ -420,30 +420,32 @@ def test_memory_at_a_fixed_address_is_followed_by_a_look_at_the_registers(
     assert entered == [0, 2 if wrote else 1]
 
 
-def test_what_memory_would_not_take_is_left_to_the_interpreter(
-    tmp_path: Path, entered: list[int]
+# `neg dword ptr [global]` puts a number below zero straight into memory, and `not` does
+# too. A sign that is carried on and a place that is too small for what is copied give
+# more bytes than there is room for.
+@pytest.mark.parametrize(
+    ("name", "wide", "byte", "wanted"),
+    [
+        ("INT_2COMP", 8, b"\x05", b"\xfb" + b"\xfa" * 7),
+        ("INT_NEGATE", 8, b"\x05", b"\xfa" * 8),
+        ("INT_SEXT", 8, b"\xff", b"\xff" * 8),
+        ("COPY", 4, b"\x05", b"\x05" * 4 + bytes(4)),
+    ],
+)
+def test_a_result_is_cut_to_its_width_before_memory_takes_it(
+    tmp_path: Path, entered: list[int], name: str, wide: int, byte: bytes, wanted: bytes
 ) -> None:
     engines = two_machines(tmp_path)
     cpu = engines[0].cpu
     maker = Maker(random.Random(1), cpu)
-    size = len(cpu.registers.bytes)
-    rax = cpu.register("RAX")
-    registers, memory = b"\x05" * size, bytes(SCRATCH_SIZE)
-    # The interpreter hands memory a result as it is: a number below zero, or one too
-    # wide for the place, is refused there, and so it is by the function.
-    for name, wide in (("INT_2COMP", 8), ("INT_NEGATE", 8), ("INT_SEXT", 8), ("COPY", 4)):
-        del entered[:]
-        ops = [maker.op(name, Varnode(maker.ram, SCRATCH + 0x40, wide), rax)]
-        if name == "INT_SEXT":
-            registers = b"\xff" * size
-        left = either_way(engines, ops, registers, memory, set(), "unwatched")
-        assert left[0] == "OverflowError", name
-        assert entered == [0, 0]
-    # One that fits is written by the function.
-    del entered[:]
-    ops = [maker.op("INT_ADD", Varnode(maker.ram, SCRATCH + 0x40, 8), rax, rax)]
-    left = either_way(engines, ops, registers, memory, set(), "unwatched")
-    assert left[0] == NEXT and entered == [0]
+    place = Varnode(maker.ram, SCRATCH + 0x40, wide)
+    ops = [maker.op(name, place, cpu.register("RAX"))]
+    registers = byte * len(cpu.registers.bytes)
+    left = either_way(engines, ops, registers, bytes(SCRATCH_SIZE), set(), "unwatched")
+    assert left[0] == NEXT
+    assert left[5][0x40:0x48] == wanted
+    # The function does all of it, without the interpreter.
+    assert entered == [0]
 
 
 def test_each_operation_gives_the_interpreters_answer_at_every_size(tmp_path: Path) -> None:
