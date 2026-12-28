@@ -126,9 +126,9 @@ Another version of `gcc` may give slightly different numbers.
 
 You need three things: [git](https://git-scm.com/downloads),
 [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches
-Python and everything else for you, and [Rust](https://rustup.rs), which the
-fast parts are written in. The first start takes a few minutes, because it
-builds them. No Java, no account.
+Python and everything else for you, and [Rust](https://rustup.rs) 1.95 or newer,
+which the fast parts are written in. The first start takes a few minutes, because
+it builds them. No Java, no account.
 
 ```bash
 git clone https://github.com/alexios-angel/ouroboros.git
@@ -210,9 +210,8 @@ flowchart LR
 4. **Rebuild.** Turn jumps from one place to another back into `if`, `while`
    and `switch`.
 
-Most of it is Python, on top of four packages: [xDSL](https://xdsl.dev),
-[lark](https://github.com/lark-parser/lark), demangle and esprima. The parts
-that work hardest are written in Rust; see [crates/](crates/).
+The parts that work hardest are written in Rust, and the rest in Python:
+[how the two share the work](#-rust-inside-python-around-it).
 
 ## 🧰 What do you want to do?
 
@@ -504,6 +503,33 @@ main|tail-eater
 ...
 ```
 
+### 🦀 Rust inside, Python around it
+
+`ouro` began as Python and is moving to Rust piece by piece. The output stays the
+same on the way, byte for byte: every step is compared with the Python it replaces
+over the whole test corpus.
+
+| Crate | Does |
+| --- | --- |
+| [`ouro-sleigh`](crates/ouro-sleigh) | turns instruction bytes into p-code |
+| [`ouro-ir`](crates/ouro-ir) | holds a function, and has the passes from p-code to SSA form: arguments and results, the stack frame, known bits, mixed boolean-arithmetic, loops and branches |
+| [`ouro-analysis`](crates/ouro-analysis) | works out which values a register can hold, which is how a jump table is read |
+| [`ouro-solver`](crates/ouro-solver) | asks [Zorn](https://github.com/alexios-angel/zorn), an SMT solver in pure Rust, whether conditions can hold together |
+| [`ouro-python`](crates/ouro-python) | makes one Python module of the others |
+
+- **Done so far:** reading instructions, SSA form and the solver. Types, the C
+  printer, the loaders and the emulator are still Python.
+- **For now** some passes are there twice. Where the Rust meets something it does
+  not know yet, it says so and the Python does that function.
+- **Staying in Python:** the command line, everything that speaks Ghidra, the
+  readers for C, Java and JavaScript source, and the place to try out a new pass.
+  It stands on [xDSL](https://xdsl.dev), [lark](https://github.com/lark-parser/lark),
+  demangle and esprima.
+
+`uv build --wheel` makes a package that runs without Rust.
+[crates/README.md](crates/README.md) has the details, and says what each crate
+from elsewhere is for.
+
 ### 🔩 Make it yours
 
 Loaders, calling conventions, analyzers, passes, printers, solvers, front ends
@@ -525,8 +551,9 @@ passes run, and in what order.
 ## 🛠️ Work on `ouro` itself
 
 ```bash
-uv sync
+uv sync                 # builds the Rust as well, and again after a change to it
 pre-commit install      # checks each commit's style, and that it names the AI model that helped
+cargo test              # the Rust's own tests
 ./check                 # every check a change has to pass
 ```
 
