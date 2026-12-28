@@ -33,6 +33,8 @@ use pyo3::prelude::*;
 
 #[pymodule(name = "_ouro")]
 mod module {
+    use ouro_core::Opcode;
+    use ouro_ir::kinds::Kind;
     use pyo3::prelude::*;
 
     #[pymodule_export]
@@ -53,28 +55,31 @@ mod module {
     use crate::valuesets::{value_sets, value_sets_counts, value_sets_evaluate};
 
     /// Tell the Python which layout of a language image this build reads, the
-    /// p-code numbers `simplify` knows by name and those of every operation,
-    /// the folds of `settle` it can say would find nothing, each with its bit,
-    /// and the classes the twins know by name: each with its kind and what
-    /// the twins take for granted of it (how many successors it hands values
-    /// to, whether it ends a block, whether it is dead once nothing reads it).
-    /// And the classes only a twin makes, each with its kind.
+    /// folds of `settle` it can say would find nothing, each with its bit, and
+    /// the operations of p-code, each with its number.
+    ///
+    /// And the operations of every dialect, in the order of their tables: the
+    /// name of each, what it reads and makes, what it carries (the name of
+    /// each property, what it holds, and whether it may be left out) and what
+    /// it does besides making its results.
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("IMAGE_FORMAT", ouro_sleigh::image::FORMAT)?;
-        module.add("OPCODE_NAMES", ouro_ir::kinds::OPCODE_NAMES.to_vec())?;
         module.add("SETTLE_FOLDS", ouro_ir::FOLDS.to_vec())?;
-        let opcodes = ouro_core::Opcode::ALL.iter();
+        let opcodes = Opcode::ALL.iter();
         let opcodes = opcodes.map(|opcode| (opcode.name(), opcode.number()));
         module.add("OPCODES", opcodes.collect::<Vec<_>>())?;
-        let classes: Vec<_> = ouro_ir::kinds::CLASS_NAMES
-            .iter()
-            .filter_map(|(name, kind)| {
-                let facts = ouro_ir::kinds::Facts::named(*kind)?;
-                Some((*name, *kind, facts.hands, facts.ends, facts.dead_unread))
-            })
-            .collect();
-        module.add("CLASSES", classes)?;
-        module.add("MADE", ouro_ir::kinds::MADE_NAMES.to_vec())
+        let operations = Kind::described().map(|held| {
+            let carried = held.properties.iter();
+            let carried = carried.map(|one| (one.name, one.holds, one.optional));
+            (
+                held.name,
+                held.operands.to_vec(),
+                held.results.to_vec(),
+                carried.collect::<Vec<_>>(),
+                held.does.name(),
+            )
+        });
+        module.add("OPERATIONS", operations.collect::<Vec<_>>())
     }
 }

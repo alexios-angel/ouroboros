@@ -3,7 +3,7 @@
 //! [`Callees`] is `ouroboros.passes.pcode.prototype.Calls` seen from the twin. It
 //! answers the Python's own `trim_calls` as well, so both are told the same.
 
-use ouro_ir::{Called, Calls, Count, Gives, Runs, Stop};
+use ouro_ir::{Called, Calls, Count, Gives, Name, Runs, Stop};
 use pyo3::call::PyCallArgs;
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -11,15 +11,14 @@ use pyo3::types::PyString;
 
 use crate::host::{NOT_HELD, ask};
 
-/// A callee as the Python hands it over: the number its name is written as,
-/// when it has a name, then the way its arguments are counted and the two
-/// numbers that go with the way, as `ouro_ir::Count::from_numbers` takes them,
+/// A callee as the Python hands it over: its name, when it has one, then the
+/// way its arguments are counted and the two numbers that go with the way, as
+/// `ouro_ir::Count::from_numbers` takes them,
 /// and which registers it gives something back in, as
 /// `ouro_ir::Gives::from_number` takes it.
-type Answered = (Option<u32>, u32, u32, u32, u32);
+type Answered = (Option<String>, u32, u32, u32, u32);
 
-/// The Python's `Calls`, with the name of each callee given as the number
-/// `flat.py` writes it as.
+/// The Python's `Calls`.
 pub struct Callees<'a, 'py> {
     calls: &'a Bound<'py, PyAny>,
     /// What the Python raised that is no error of its own (the user's
@@ -44,6 +43,7 @@ impl<'a, 'py> Callees<'a, 'py> {
         let (name, way, count, format, gives): Answered = told.extract().map_err(|_| NOT_HELD)?;
         let count = Count::from_numbers(way, count, format).ok_or(NOT_HELD)?;
         let gives = Gives::from_number(gives).ok_or(NOT_HELD)?;
+        let name = name.map(Name::from);
         Ok(Called { name, count, gives })
     }
 }

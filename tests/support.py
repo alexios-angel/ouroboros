@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 from xdsl.dialects import cf, func
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr, i1
-from xdsl.ir import Block, Operation, Region
+from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp, StringAttr, UnitAttr, i1
+from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.printer import Printer
 
 from ouroboros.analysis.scheduler import Scheduler
@@ -728,6 +728,31 @@ def golden_named(binary: Path) -> Path:
     return CORPUS / "golden" / "c-named" / f"{binary.parent.name}.{binary.name}.c"
 
 
+def listed(take: Callable[[], int]) -> list[int]:
+    """The next list of a written function: how many numbers it has, and then each."""
+    return [take() for _ in range(take())]
+
+
+def held_by(take: Callable[[], int]) -> list[int]:
+    """What a property holds, its form first."""
+    form = take()
+    if form == flat.UNIT:
+        return [form]
+    if form in (flat.INT, flat.ADDRESS):
+        return [form, take()]
+    if form == flat.PLACE:
+        return [form, take(), take(), take()]
+    count = take()
+    if form == flat.LIST:
+        return [form, count, *(number for _ in range(count) for number in held_by(take))]
+    return [form, count, *(take() for _ in range(count))]
+
+
+def carried_by(take: Callable[[], int]) -> list[int]:
+    """What the next operation carries: for each thing which it is, and what it holds."""
+    return [number for _ in range(take()) for number in (take(), *held_by(take))]
+
+
 def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
     """The answer that describes a written function exactly as it was written.
 
@@ -737,35 +762,28 @@ def unchanged(numbers: Sequence[int], rested: bool = False) -> list[int]:
     read = iter(numbers)
     take = read.__next__
     assert take() == flat.VERSION
-    widths = [take() for _ in range(take())]
+    listed(take)
     for _ in range(take()):
         take(), take()
     # An answer says what changed, and is for a function written without what its
     # operations carry: one written with that is made anew.
-    assert take() == -1
+    assert take() == 0
     blocks: list[tuple[list[int], list[int]]] = []
     wiring: list[tuple[list[int], list[int]]] = []
     values = 0
     ops = 0
     for _ in range(take()):
-        count = take()
-        for _ in range(count):
-            take()
+        count = len(listed(take))
         arguments = list(range(values, values + count))
         values += count
         own = []
         for _ in range(take()):
-            kind = take()
-            operands = [take() for _ in range(take())]
-            results = [take() for _ in range(take())]
-            values += len(results)
-            successors = [take() for _ in range(take())]
-            if kind == flat.CONST:
-                for _ in range(flat.words_of(widths[results[0]])):
-                    take()
+            take(), carried_by(take)
+            operands = listed(take)
+            values += len(listed(take))
             own.append(ops)
             ops += 1
-            wiring.append((operands, successors))
+            wiring.append((operands, listed(take)))
         blocks.append((arguments, own))
     answer = [1, int(rested), 0, 0, 0, len(blocks)]
     for number, (arguments, own) in enumerate(blocks):
@@ -1091,8 +1109,53 @@ def leave(*values: Any) -> ReturnOp:
     return ReturnOp.build(operands=[list(values)])
 
 
+def known_by_name(given: SSAValue, returned: SSAValue) -> list[Operation]:
+    """What the passes after SSA form know by name, and the floating-point numbers that
+    calls take and give, at the end of a block that returns one."""
+    string = high.SymbolOp.create(
+        properties={
+            "address": IntAttr(0x3000),
+            "symbol": StringAttr("greeting"),
+            "text": StringAttr("na\u00efve"),
+        },
+        result_types=(int_type(8),),
+    )
+    inside = high.SymbolOp.create(
+        properties={
+            "address": IntAttr((1 << 64) - 16),
+            "symbol": StringAttr("table"),
+            "offset": IntAttr(8),
+            "size": IntAttr(64),
+        },
+        result_types=(int_type(8),),
+    )
+    field = high.MemberOp.create(
+        operands=(inside.result,),
+        properties={
+            "field": StringAttr("angle"),
+            "size": IntAttr(8),
+            "alias": StringAttr(""),
+            "target": StringAttr("shape"),
+            "real": UnitAttr(),
+        },
+        result_types=(int_type(8),),
+    )
+    takes_reals = {"reals": ArrayAttr([IntAttr(1), IntAttr(3)]), "returns_real": UnitAttr()}
+    known = CallOp.create(
+        operands=(given, returned),
+        properties={"target": IntAttr(0x2000), "outputs": ArrayAttr([]), **takes_reals},
+    )
+    named = high.CallOp.create(
+        operands=(field.result, returned),
+        properties={"callee": StringAttr("pow"), **takes_reals},
+        result_types=(int_type(8),),
+    )
+    leaves = ReturnOp.create(operands=(returned,), properties={"returns_real": UnitAttr()})
+    return [string, inside, field, known, named, leaves]
+
+
 def every_form() -> tuple[ModuleOp, Region]:
-    """A function with an operation for every form of record, and some that carry nothing."""
+    """A function whose operations carry every form of thing, and some that carry nothing."""
     entry, first, second = Block(arg_types=[int_type(8)]), Block(), Block()
     given = entry.args[0]
     a0, f0 = VarnodeAttr.of(REG, 0, 8), VarnodeAttr.of(REG, 64, 16)
@@ -1155,6 +1218,6 @@ def every_form() -> tuple[ModuleOp, Region]:
     below = ReadOp.of(STACK, -8, 8)
     second.add_ops(noted(0x1020, trimmed, named))
     second.add_ops([through, held, below, WriteOp.of(STACK, 16, 8, below.result)])
-    second.add_ops([leave(nothing.result)])
+    second.add_ops(known_by_name(given, nothing.result))
     region = Region([entry, first, second])
     return ModuleOp([func.FuncOp("f", ((int_type(8),), ()), region)]), region

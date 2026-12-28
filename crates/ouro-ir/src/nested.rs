@@ -15,7 +15,7 @@
 
 use crate::Stop;
 use crate::function::{BlockId, Def, Function, OpId, RegionId, TypeId, ValueId};
-use crate::kinds::{ARITH_CONSTANT, CONDITION, IF, INDEX_SWITCH, WHILE, YIELD};
+use crate::kinds::{Does, Kind, Scf, Upstream};
 use crate::number::{ONE, ZERO};
 
 /// What is said of a function in which the lifting left a branch.
@@ -149,9 +149,7 @@ impl Function {
     /// A new `arith.constant` that is true, in no block yet: the one bit, set.
     pub(crate) fn make_true(&mut self) -> OpId {
         let bit = self.type_of_width(1);
-        let made = self.make(ARITH_CONSTANT, &[], bit);
-        self[made].number = ONE;
-        made
+        self.make(Upstream::Constant { value: ONE }, &[], bit)
     }
 
     /// `Region(Block(arg_types=takes))`: a new region of one block, which
@@ -197,12 +195,12 @@ pub(crate) enum Flag {
 /// xDSL keeps the number of a plain integer type as a signed one, so the one
 /// bit that is set reads as minus one there, and is no one.
 pub(crate) fn arith_flag(function: &Function, value: ValueId) -> Option<Flag> {
-    let maker = function.maker(value)?;
-    if function[maker].kind != ARITH_CONSTANT {
+    let Kind::Upstream(Upstream::Constant { value: number }) =
+        function[function.maker(value)?].kind
+    else {
         return None;
-    }
+    };
     let one_bit = function.widths[function[value].ty.index()] == 1;
-    let number = function[maker].number;
     Some(if number == ZERO {
         Flag::Zero
     } else if number == ONE && !one_bit {
@@ -221,16 +219,21 @@ fn holds_no_effect(function: &Function, op: OpId) -> Result<bool, Stop> {
             for inner in function.ops_of(block) {
                 let harmless = match function[inner].kind {
                     // Both end a region and are pure.
-                    YIELD | CONDITION => true,
-                    IF | WHILE | INDEX_SWITCH => holds_no_effect(function, inner)?,
-                    // What its class settles is said of an operation that
-                    // ends a block without regard to its effects.
-                    _ if function.facts(inner).ends => {
-                        return Err(Stop::NotRepeated(
-                            "a way out of the function inside structured control flow",
-                        ));
+                    Kind::Scf(Scf::Yield | Scf::Condition) => true,
+                    Kind::Scf(Scf::If | Scf::While | Scf::IndexSwitch { .. }) => {
+                        holds_no_effect(function, inner)?
                     }
-                    _ => function.facts(inner).dead_unread,
+                    ref other => match other.does() {
+                        Does::Computes => true,
+                        Does::Acts => false,
+                        // What its class settles is said of an operation that
+                        // ends a block without regard to its effects.
+                        Does::Ends => {
+                            return Err(Stop::NotRepeated(
+                                "a way out of the function inside structured control flow",
+                            ));
+                        }
+                    },
                 };
                 if !harmless {
                     return Ok(false);
@@ -244,13 +247,9 @@ fn holds_no_effect(function: &Function, op: OpId) -> Result<bool, Stop> {
 /// `_would_be_trivially_dead`: whether an operation neither ends a block nor
 /// does anything besides making its results.
 pub(crate) fn only_computes(function: &Function, op: OpId) -> Result<bool, Stop> {
-    let facts = function.facts(op);
-    if facts.ends {
-        return Ok(false);
-    }
-    match function[op].kind {
-        IF | WHILE | INDEX_SWITCH => holds_no_effect(function, op),
-        _ => Ok(facts.dead_unread),
+    match &function[op].kind {
+        Kind::Scf(Scf::If | Scf::While | Scf::IndexSwitch { .. }) => holds_no_effect(function, op),
+        other => Ok(other.does() == Does::Computes),
     }
 }
 
@@ -374,7 +373,7 @@ pub(crate) fn delete_dead(function: &mut Function) -> Result<bool, Stop> {
 #[cfg(test)]
 pub(crate) mod testing {
     use crate::function::{BlockId, Function, NewOp, OpId, RegionId, TypeId, ValueId};
-    use crate::kinds::Kind;
+    use crate::kinds::{Kind, Pcode, Upstream};
     use crate::number::Number;
 
     /// A new region of one block, which takes values of these types. Gives
@@ -388,7 +387,7 @@ pub(crate) mod testing {
     pub(crate) fn add(
         function: &mut Function,
         block: BlockId,
-        kind: Kind,
+        kind: impl Into<Kind>,
         reads: &[ValueId],
         makes: &[TypeId],
         holds: &[RegionId],
@@ -402,7 +401,7 @@ pub(crate) mod testing {
     pub(crate) fn value(
         function: &mut Function,
         block: BlockId,
-        kind: Kind,
+        kind: impl Into<Kind>,
         reads: &[ValueId],
         ty: TypeId,
     ) -> ValueId {
@@ -410,28 +409,35 @@ pub(crate) mod testing {
         function.result(op)
     }
 
-    /// A new last operation of a block that makes a number, of a kind of
-    /// constant.
+    /// A number as structuring makes one.
+    pub(crate) fn structured(value: Number) -> Kind {
+        Upstream::Constant { value }.into()
+    }
+
+    /// A number as every step before structuring makes one.
+    pub(crate) fn plain(value: Number) -> Kind {
+        Pcode::Const { value }.into()
+    }
+
+    /// A new last operation of a block that makes a number, as `kind` does.
     pub(crate) fn number(
         function: &mut Function,
         block: BlockId,
-        kind: Kind,
+        kind: fn(Number) -> Kind,
         number: u64,
         ty: TypeId,
     ) -> ValueId {
-        let op = add(function, block, kind, &[], &[ty], &[]);
-        function[op].number = Number::from(number);
-        function.result(op)
+        value(function, block, kind(Number::from(number)), &[], ty)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{add, number, region, value};
+    use super::testing::{add, number, plain, region, structured, value};
     use super::*;
-    use crate::function::testing::{Build, text};
-    use crate::kinds::opcode::INT_ADD;
-    use crate::kinds::{BOOL, CONST, STORE};
+    use crate::function::testing::{Build, OTHER, text};
+    use crate::kinds::Pcode;
+    use ouro_core::Opcode::IntAdd;
 
     const WORD: TypeId = TypeId(0);
     const BIT: TypeId = TypeId(1);
@@ -441,7 +447,7 @@ mod tests {
         let mut build = Build::new(&[32, 1]);
         let entry = build.block(&[0]);
         let given = build.argument(entry, 0);
-        let flag = build.op(entry, BOOL, &[given], 1);
+        let flag = build.op(entry, Pcode::Bool, &[given], 1);
         (build.done(), entry, given, flag)
     }
 
@@ -458,20 +464,20 @@ mod tests {
         for then in [true, false] {
             let (arm, inside) = region(function, &[]);
             let yielded = arms(function, inside, then);
-            add(function, inside, YIELD, &yielded, &[], &[]);
+            add(function, inside, Scf::Yield, &yielded, &[], &[]);
             regions.push(arm);
         }
-        add(function, block, IF, &[flag], makes, &regions)
+        add(function, block, Scf::If, &[flag], makes, &regions)
     }
 
     #[test]
     fn a_walk_meets_an_operation_before_what_it_holds_or_after() {
         let (mut function, entry, given, flag) = begun();
         let held = branch(&mut function, entry, flag, &[], |function, inside, _| {
-            value(function, inside, INT_ADD, &[given, given], WORD);
+            value(function, inside, IntAdd, &[given, given], WORD);
             Vec::new()
         });
-        let last = add(&mut function, entry, crate::kinds::OTHER, &[], &[], &[]);
+        let last = add(&mut function, entry, OTHER, &[], &[], &[]);
         let names = |ops: Vec<OpId>| -> Vec<u32> { ops.iter().map(|op| op.0).collect() };
         // 0 is the flag; 1 and 2 are the sum and the yield of one arm, 3 and
         // 4 those of the other, and 5 is the `scf.if`.
@@ -491,7 +497,7 @@ mod tests {
         let (mut function, entry, given, flag) = begun();
         let mut sums = Vec::new();
         let held = branch(&mut function, entry, flag, &[], |function, inside, _| {
-            sums.push(value(function, inside, INT_ADD, &[given, given], WORD));
+            sums.push(value(function, inside, IntAdd, &[given, given], WORD));
             Vec::new()
         });
         let sum = function.maker(sums[0]).unwrap();
@@ -515,11 +521,11 @@ mod tests {
             entry,
             flag,
             &[WORD],
-            |function, inside, _| vec![value(function, inside, INT_ADD, &[given, given], WORD)],
+            |function, inside, _| vec![value(function, inside, IntAdd, &[given, given], WORD)],
         );
         let loud = branch(&mut function, entry, flag, &[], |function, inside, then| {
             if then {
-                add(function, inside, STORE, &[given, given], &[], &[]);
+                add(function, inside, Pcode::Store, &[given, given], &[], &[]);
             }
             Vec::new()
         });
@@ -531,7 +537,14 @@ mod tests {
         assert_eq!(only_computes(&function, ending.unwrap()), Ok(false));
         // Read, the quiet one is not dead.
         let result = function.result(quiet);
-        add(&mut function, entry, STORE, &[given, result], &[], &[]);
+        add(
+            &mut function,
+            entry,
+            Pcode::Store,
+            &[given, result],
+            &[],
+            &[],
+        );
         assert_eq!(is_trivially_dead(&function, quiet), Ok(false));
     }
 
@@ -539,8 +552,8 @@ mod tests {
     fn a_way_out_inside_a_region_is_not_guessed_at() {
         let (mut function, entry, _, flag) = begun();
         let (arm, inside) = region(&mut function, &[]);
-        add(&mut function, inside, crate::kinds::OTHER, &[], &[], &[]);
-        let held = add(&mut function, entry, IF, &[flag], &[], &[arm]);
+        add(&mut function, inside, OTHER, &[], &[], &[]);
+        let held = add(&mut function, entry, Scf::If, &[flag], &[], &[arm]);
         assert!(only_computes(&function, held).is_err());
     }
 
@@ -555,17 +568,17 @@ mod tests {
             entry,
             flag,
             &[WORD],
-            |function, inside, _| vec![value(function, inside, INT_ADD, &[given, given], WORD)],
+            |function, inside, _| vec![value(function, inside, IntAdd, &[given, given], WORD)],
         );
         branch(&mut function, entry, flag, &[], |function, inside, then| {
-            let sum = value(function, inside, INT_ADD, &[given, given], WORD);
-            value(function, inside, INT_ADD, &[sum, sum], WORD);
+            let sum = value(function, inside, IntAdd, &[given, given], WORD);
+            value(function, inside, IntAdd, &[sum, sum], WORD);
             if then {
-                add(function, inside, STORE, &[given, sum], &[], &[]);
+                add(function, inside, Pcode::Store, &[given, sum], &[], &[]);
             }
             Vec::new()
         });
-        add(&mut function, entry, crate::kinds::OTHER, &[], &[], &[]);
+        add(&mut function, entry, OTHER, &[], &[], &[]);
         assert_eq!(delete_dead(&mut function), Ok(true));
         assert_eq!(
             text(&function),
@@ -582,12 +595,12 @@ mod tests {
     fn a_constant_of_one_bit_is_no_one() {
         let (mut function, entry, given, _) = begun();
         let read = |function: &Function, value| arith_flag(function, value);
-        let zero = number(&mut function, entry, ARITH_CONSTANT, 0, WORD);
-        let one = number(&mut function, entry, ARITH_CONSTANT, 1, WORD);
-        let two = number(&mut function, entry, ARITH_CONSTANT, 2, WORD);
-        let truth = number(&mut function, entry, ARITH_CONSTANT, 1, BIT);
-        let lie = number(&mut function, entry, ARITH_CONSTANT, 0, BIT);
-        let other = number(&mut function, entry, CONST, 1, WORD);
+        let zero = number(&mut function, entry, structured, 0, WORD);
+        let one = number(&mut function, entry, structured, 1, WORD);
+        let two = number(&mut function, entry, structured, 2, WORD);
+        let truth = number(&mut function, entry, structured, 1, BIT);
+        let lie = number(&mut function, entry, structured, 0, BIT);
+        let other = number(&mut function, entry, plain, 1, WORD);
         assert_eq!(read(&function, zero), Some(Flag::Zero));
         assert_eq!(read(&function, one), Some(Flag::One));
         assert_eq!(read(&function, two), Some(Flag::Other));
@@ -625,7 +638,7 @@ mod tests {
         let mut block = entry;
         for _ in 0..=DEEPEST {
             let (arm, inside) = region(&mut function, &[]);
-            add(&mut function, block, IF, &[flag], &[], &[arm]);
+            add(&mut function, block, Scf::If, &[flag], &[], &[arm]);
             block = inside;
         }
         assert!(check_lifted(&function).is_err());

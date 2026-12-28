@@ -28,7 +28,7 @@ use crate::host::{Asked, NOT_HELD, ask, raised};
 static COUNTS: Counts = Counts::new();
 
 /// What the Python tells of the language and of how the program's
-/// instructions are decoded: an object with these attributes. The last five
+/// instructions are decoded: an object with these attributes. The last three
 /// are as `ouro_ir::Machine` has them.
 #[derive(FromPyObject)]
 pub struct Decoding<'py> {
@@ -41,8 +41,6 @@ pub struct Decoding<'py> {
     ram: u32,
     spaces: u32,
     pointer_size: u32,
-    computations: Vec<u32>,
-    unimplemented: u32,
 }
 
 /// One of the function's blocks: where it starts, where it ends, and the
@@ -66,8 +64,7 @@ struct Shown<'a, 'py> {
     context: u64,
     window: usize,
     blocks: &'a [Block<'py>],
-    /// `ouroboros.passes.pcode.lift.Facts`, with each name the language has for
-    /// something given as the number `flat.py` writes it as.
+    /// `ouroboros.passes.pcode.lift.Facts`.
     facts: &'a Bound<'py, PyAny>,
     /// What the Python raised that is no error of its own, to be raised
     /// again once the twin has stopped.
@@ -139,13 +136,13 @@ impl Program for Shown<'_, '_> {
     fn userop(&mut self, address: u64, index: u64, has_output: bool) -> Result<Userop, Stop> {
         let py = self.facts.py();
         let told = self.ask(intern!(py, "userop"), (address, index, has_output))?;
-        if let Ok(name) = told.extract::<u32>() {
-            return Ok(Userop::Named(name));
+        if let Ok(name) = told.extract::<String>() {
+            return Ok(Userop::Named(name.into()));
         }
-        let (label, taken, result): (u32, Vec<Told>, Told) =
+        let (label, taken, result): (String, Vec<Told>, Told) =
             told.extract().map_err(|_| NOT_HELD)?;
         Ok(Userop::Service {
-            label,
+            label: label.into(),
             taken: taken.into_iter().map(varnode).collect(),
             result: varnode(result),
         })
@@ -187,8 +184,6 @@ pub fn lift<'py>(
         ram: decoding.ram,
         spaces: decoding.spaces,
         pointer_size: decoding.pointer_size,
-        computations: decoding.computations.iter().copied().collect(),
-        unimplemented: decoding.unimplemented,
     };
     let conventions = Conventions::from(facts);
     let spans: Vec<(u64, u64)> = blocks

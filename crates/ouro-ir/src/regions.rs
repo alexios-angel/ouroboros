@@ -171,7 +171,7 @@ fn one_value(fed: &[(ValueId, Vec<ValueId>)]) -> FxHashMap<ValueId, ValueId> {
 mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
-    use crate::kinds::opcode::INT_ADD;
+    use ouro_core::Opcode::{self, IntAdd};
 
     /// A host nobody should have to ask in these tests.
     struct Unasked;
@@ -179,7 +179,7 @@ mod tests {
     impl Host for Unasked {
         fn evaluate(
             &mut self,
-            _: u32,
+            _: Opcode,
             _: &[crate::Number],
             _: &[u32],
             _: u32,
@@ -202,7 +202,7 @@ mod tests {
         build.branch(entry, join, &[x]);
         let taken = build.argument(join, 0);
         build.other(join, &[taken], &[]);
-        let sum = build.op(orphan, INT_ADD, &[x, x], 0);
+        let sum = build.op(orphan, IntAdd, &[x, x], 0);
         build.branch(orphan, join, &[sum]);
         let mut function = build.done();
 

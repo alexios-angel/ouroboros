@@ -12,9 +12,7 @@ use std::collections::BTreeSet;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use crate::carried::CarriedId;
 use crate::function::{BlockId, Def, Function, OpId, Use, ValueId};
-use crate::kinds::{CONST, SPLIT};
 use crate::{Host, Stop};
 
 /// One pass over the function. True if blocks were merged, and then another
@@ -122,46 +120,31 @@ fn can_be_handed_to(function: &Function, block: BlockId, operand: ValueId) -> Re
 
 /// `_signature`: whether two operations differ in their operands at most.
 ///
-/// The Python compares names, attributes, properties and result types. Here a
-/// kind stands for the name; a constant's number and what a branch two ways
-/// hands on are held by the operation; and the [`Host`] answers for whatever
-/// else an operation of the Python's carries.
+/// The Python compares names, attributes, properties and result types. A
+/// kind holds the first three but for the address an operation came from.
+/// For an operation of the Python's own tree the [`Host`] answers instead.
 fn alike(function: &Function, host: &mut dyn Host, left: OpId, right: OpId) -> Result<bool, Stop> {
     let (ours, theirs) = (&function[left], &function[right]);
     let same_shape = ours.kind == theirs.kind
+        && ours.at == theirs.at
         && ours.successors.len() == theirs.successors.len()
-        && ours.operands.len() == theirs.operands.len()
-        && (ours.kind != CONST || ours.number == theirs.number)
-        && (ours.kind != SPLIT || ours.handed == theirs.handed);
+        && ours.operands.len() == theirs.operands.len();
     let types = |op: OpId| function.results(op).map(|result| function[result].ty);
     if !same_shape || !types(left).eq(types(right)) {
         return Ok(false);
     }
-    Ok(extras(function, host, left)? == extras(function, host, right)?)
-}
-
-/// What an operation carries besides what is held here.
-#[derive(PartialEq, Eq)]
-enum Extras {
-    /// A record of the function's own. Equal records have one id.
-    Known(CarriedId),
-    /// What the Python says of an operation whose record was not written: a
-    /// number that is the same for the same, and never zero.
-    Asked(u32),
-}
-
-/// What an operation carries. An operation written without its record is
-/// asked for, and one the Python says carries nothing is like one made here
-/// that carries nothing.
-fn extras(function: &Function, host: &mut dyn Host, op: OpId) -> Result<Extras, Stop> {
-    let carried = function[op].carried;
-    if carried != CarriedId::ASKED {
-        return Ok(Extras::Known(carried));
+    if !function.asks {
+        return Ok(true);
     }
-    Ok(match host.extras(op.0)? {
-        0 => Extras::Known(CarriedId::NOTHING),
-        number => Extras::Asked(number),
-    })
+    // One made here carries nothing the Python would have to tell.
+    let mut asked = |op: OpId| {
+        if op.index() < function.written.ops {
+            host.extras(op.0)
+        } else {
+            Ok(0)
+        }
+    };
+    Ok(asked(left)? == asked(right)?)
 }
 
 /// A block and the blocks found to do the same thing: `_Cluster`.
@@ -389,7 +372,8 @@ fn fold_what_is_always_the_same(
 mod tests {
     use super::*;
     use crate::function::testing::{Build, readers, text};
-    use crate::kinds::opcode::INT_ADD;
+    use crate::kinds::{Cf, Pcode};
+    use ouro_core::Opcode::IntAdd;
 
     /// A host that is never asked what a computation comes to, and says of
     /// every operation that it carries nothing more.
@@ -398,7 +382,7 @@ mod tests {
     impl Host for Plain {
         fn evaluate(
             &mut self,
-            _: u32,
+            _: ouro_core::Opcode,
             _: &[crate::Number],
             _: &[u32],
             _: u32,
@@ -425,7 +409,7 @@ mod tests {
         for (block, added) in [(left, first), (right, second)] {
             let taken = build.argument(block, 0);
             let added = build.argument(entry, added);
-            let sum = build.op(block, INT_ADD, &[taken, added], 0);
+            let sum = build.op(block, IntAdd, &[taken, added], 0);
             build.branch(block, join, &[sum]);
         }
         let result = build.argument(join, 0);
@@ -467,7 +451,10 @@ mod tests {
                 "^3(v5): other0(v5)",
             ]
         );
-        assert_eq!(function[OpId::new(0)].handed, [2, 2]);
+        assert_eq!(
+            function[OpId::new(0)].kind,
+            Cf::CondBranch { handed: [2, 2] }
+        );
         assert_eq!(readers(&function, ValueId::new(8)), [(1, 1)]);
     }
 
@@ -488,19 +475,13 @@ mod tests {
     /// Two blocks that each store their function's argument and end.
     /// `first` and `second` are the addresses the stores are noted at.
     fn two_stores(first: u64, second: u64) -> Function {
-        use crate::carried::{Carried, More};
-
         let mut build = Build::new(&[32, 8]);
         let entry = build.block(&[0, 1]);
         let (x, flag) = (build.argument(entry, 0), build.argument(entry, 1));
         let (left, right) = (build.block(&[]), build.block(&[]));
         build.split(entry, flag, (left, &[]), (right, &[]));
         for (block, address) in [(left, first), (right, second)] {
-            let noted = Carried {
-                at: Some(address),
-                more: More::Nothing,
-            };
-            build.carrying(block, crate::kinds::STORE, noted, &[x, x], &[], &[]);
+            build.noted(block, (Pcode::Store, Some(address)), &[x, x], &[], &[]);
             build.other(block, &[], &[]);
         }
         build.done()
@@ -520,7 +501,7 @@ mod tests {
     impl Host for Telling {
         fn evaluate(
             &mut self,
-            _: u32,
+            _: ouro_core::Opcode,
             _: &[crate::Number],
             _: &[u32],
             _: u32,
@@ -539,9 +520,8 @@ mod tests {
         // side, and the last one. The two sums are asked what they carry.
         let merged = |carried: [u32; 6]| {
             let mut function = two_sides(0, 0);
-            for op in 0..function.ops.len() {
-                function[OpId::new(op)].carried = CarriedId::ASKED;
-            }
+            function.asks = true;
+            function.written.ops = function.ops.len();
             merge_identical_blocks(&mut function, &mut Telling(carried.to_vec()))
         };
         assert_eq!(merged([0, 7, 0, 7, 0, 0]), Ok(true));

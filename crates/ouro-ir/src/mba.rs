@@ -31,13 +31,13 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::function::{Function, OpId, ValueId};
-use crate::kinds::opcode::{
-    INT_2COMP, INT_ADD, INT_AND, INT_LEFT, INT_MULT, INT_NEGATE, INT_OR, INT_SUB, INT_XOR,
-};
-use crate::kinds::{CONST, Kind, is_computation};
+use crate::kinds::{Kind, Pcode};
 use crate::number::{Number, ONE, WIDEST, ZERO, below, low_ones, mask};
 use crate::rewrite::Builder;
 use crate::rules::{Answer, Rule, at, rule};
+use ouro_core::Opcode::{
+    self, IntAdd, IntAnd, IntLeft, IntMult, IntNegative, IntNot, IntOr, IntSub, IntXor,
+};
 
 /// The most variables the parts are worked out for: the 4 of
 /// `min(variables, 4)`.
@@ -49,17 +49,18 @@ const DEEPEST: usize = 500;
 
 /// The rules of a kind of operation: what `rules._GROUPS["mba"]` holds once
 /// `passes/pcode/mba.py` is loaded. The kinds are `BITWISE` and `ARITHMETIC` there.
-pub(crate) fn of(kind: Kind) -> &'static [Rule] {
+pub(crate) fn of(kind: Opcode) -> &'static [Rule] {
     match kind {
-        INT_AND | INT_OR | INT_XOR | INT_NEGATE | INT_ADD | INT_SUB | INT_MULT | INT_2COMP
-        | INT_LEFT => &[rule!(linear_combination)],
+        IntAnd | IntOr | IntXor | IntNot | IntAdd | IntSub | IntMult | IntNegative | IntLeft => {
+            &[rule!(linear_combination)]
+        }
         _ => &[],
     }
 }
 
 /// `BITWISE`.
-const fn is_bitwise(kind: Kind) -> bool {
-    matches!(kind, INT_AND | INT_OR | INT_XOR | INT_NEGATE)
+const fn is_bitwise(kind: Opcode) -> bool {
+    matches!(kind, IntAnd | IntOr | IntXor | IntNot)
 }
 
 /// What a value is in an expression of one width: what `_Shape.kind` answers.
@@ -87,7 +88,7 @@ enum Input {
 }
 
 /// What `_alone` is asked: an operation, its width in bytes, and its inputs.
-type Single = (Kind, u32, SmallVec<[Input; 2]>);
+type Single = (Opcode, u32, SmallVec<[Input; 2]>);
 
 /// What the rule keeps from one computation to the next.
 #[derive(Default)]
@@ -128,8 +129,10 @@ fn made_by(function: &Function, value: ValueId) -> Result<OpId, Stop> {
     function
         .maker(value)
         .filter(|maker| {
-            let kind = function[*maker].kind;
-            kind == CONST || is_computation(kind)
+            matches!(
+                function[*maker].kind,
+                Kind::Compute(_) | Kind::Pcode(Pcode::Const { .. })
+            )
         })
         .ok_or(Stop::NotRepeated(
             "part of an expression that no computation made",
@@ -188,14 +191,16 @@ impl<'a> Shape<'a> {
         let mut found = What::Leaf;
         if let Some(maker) = function.maker(value) {
             let made = &function[maker];
-            if made.kind == CONST {
-                found = What::Const;
-            } else if is_computation(made.kind) && function.size_of(value)? == self.size {
-                let mut kinds: SmallVec<[What; 2]> = SmallVec::new();
-                for input in &made.operands {
-                    kinds.push(self.kind(*input, deeper(nesting)?)?);
+            match made.kind {
+                Kind::Pcode(Pcode::Const { .. }) => found = What::Const,
+                Kind::Compute(opcode) if function.size_of(value)? == self.size => {
+                    let mut kinds: SmallVec<[What; 2]> = SmallVec::new();
+                    for input in &made.operands {
+                        kinds.push(self.kind(*input, deeper(nesting)?)?);
+                    }
+                    found = self.of_computation(opcode, &made.operands, &kinds)?;
                 }
-                found = self.of_computation(made.kind, &made.operands, &kinds)?;
+                _ => {}
             }
         }
         self.kinds.insert((self.size, value), found);
@@ -204,7 +209,12 @@ impl<'a> Shape<'a> {
 
     /// What a computation as wide as the expression is, from what its inputs
     /// are: the middle of `_Shape.kind`.
-    fn of_computation(&self, kind: Kind, inputs: &[ValueId], kinds: &[What]) -> Result<What, Stop> {
+    fn of_computation(
+        &self,
+        kind: Opcode,
+        inputs: &[ValueId],
+        kinds: &[What],
+    ) -> Result<What, Stop> {
         if is_bitwise(kind) {
             let plain = kinds.iter().zip(inputs).all(|(what, input)| match what {
                 What::Leaf | What::Bits => true,
@@ -217,7 +227,7 @@ impl<'a> Shape<'a> {
             });
             return Ok(if plain {
                 What::Bits
-            } else if kind == INT_NEGATE {
+            } else if kind == IntNot {
                 // Not e is minus e minus one.
                 What::Linear
             } else {
@@ -225,9 +235,9 @@ impl<'a> Shape<'a> {
             });
         }
         let linear = match kind {
-            INT_ADD | INT_SUB | INT_2COMP => true,
-            INT_MULT => kinds.contains(&What::Const),
-            INT_LEFT => {
+            IntAdd | IntSub | IntNegative => true,
+            IntMult => kinds.contains(&What::Const),
+            IntLeft => {
                 let by = kinds
                     .get(1)
                     .ok_or(Stop::NotRepeated("a shift that has one input"))?;
@@ -279,16 +289,19 @@ impl<'a> Shape<'a> {
         if let Some(found) = given.get(&value) {
             return Ok(*found);
         }
-        let made = &self.function[made_by(self.function, value)?];
-        if made.kind == CONST {
-            return Ok(made.number);
+        if let Some(number) = self.function.constant(value) {
+            return Ok(number);
         }
+        let made = &self.function[made_by(self.function, value)?];
         let first = self.value_at(at(&made.operands, 0)?, given, deeper(nesting)?)?;
         let second = match made.operands.get(1) {
             Some(second) => self.value_at(*second, given, deeper(nesting)?)?,
             None => ZERO,
         };
-        let found = operate(made.kind, first, second)? & self.mask;
+        let opcode = made.kind.opcode().ok_or(Stop::NotRepeated(
+            "part of an expression that no computation made",
+        ))?;
+        let found = operate(opcode, first, second)? & self.mask;
         given.insert(value, found);
         Ok(found)
     }
@@ -298,19 +311,19 @@ impl<'a> Shape<'a> {
 ///
 /// The Python's answer may be longer than a number here, or below zero.
 /// Under a mask as wide as an expression it is this one.
-fn operate(kind: Kind, first: Number, second: Number) -> Result<Number, Stop> {
+fn operate(kind: Opcode, first: Number, second: Number) -> Result<Number, Stop> {
     Ok(match kind {
-        INT_AND => first & second,
-        INT_OR => first | second,
-        INT_XOR => first ^ second,
-        INT_NEGATE => !first,
-        INT_ADD => first.wrapping_add(second),
-        INT_SUB => first.wrapping_sub(second),
-        INT_MULT => first.wrapping_mul(second),
-        INT_2COMP => first.wrapping_neg(),
+        IntAnd => first & second,
+        IntOr => first | second,
+        IntXor => first ^ second,
+        IntNot => !first,
+        IntAdd => first.wrapping_add(second),
+        IntSub => first.wrapping_sub(second),
+        IntMult => first.wrapping_mul(second),
+        IntNegative => first.wrapping_neg(),
         // `a << b if b < 1024 else 0`. A shift by 512 or more leaves nothing
         // in 512 bits either way.
-        INT_LEFT => below(second, WIDEST).map_or(ZERO, |shift| first << shift as usize),
+        IntLeft => below(second, WIDEST).map_or(ZERO, |shift| first << shift as usize),
         _ => {
             return Err(Stop::NotRepeated(
                 "an operation that expressions are not made of",
@@ -348,8 +361,8 @@ fn coefficients(table: &[Number], mask: Number) -> Vec<Number> {
 /// products: `_Part`.
 #[derive(Debug)]
 struct Part {
-    /// How the variables are joined: `INT_AND`, `INT_OR` or `INT_XOR`.
-    kind: Kind,
+    /// How the variables are joined: `IntAnd`, `IntOr` or `IntXor`.
+    kind: Opcode,
     /// Which variables, by their places.
     chosen: Vec<usize>,
     /// The coefficient of each product of variables.
@@ -362,10 +375,10 @@ struct Part {
 type Join = fn(Number, Number) -> Number;
 
 /// The three ways a part joins its variables.
-const JOINS: [(Kind, Join); 3] = [
-    (INT_AND, |joined, value| joined & value),
-    (INT_OR, |joined, value| joined | value),
-    (INT_XOR, |joined, value| joined ^ value),
+const JOINS: [(Opcode, Join); 3] = [
+    (IntAnd, |joined, value| joined & value),
+    (IntOr, |joined, value| joined | value),
+    (IntXor, |joined, value| joined ^ value),
 ];
 
 /// `_parts`: what the answer may be built from: variables, and bitwise joins
@@ -602,10 +615,9 @@ fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
         return Ok(None);
     }
     let mask = shape.mask;
-    let asked = &b.function[op];
     if shape.cost == 1 {
         let mut inputs = SmallVec::new();
-        for value in &asked.operands {
+        for value in &b.function[op].operands {
             inputs.push(match b.function.constant(*value) {
                 Some(number) => Input::Number(number),
                 None => shape
@@ -616,7 +628,7 @@ fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
                     .ok_or(Stop::NotRepeated("an input that is no variable"))?,
             });
         }
-        if !alone(&mut kept.alone, (asked.kind, b.size, inputs))? {
+        if !alone(&mut kept.alone, (b.opcode, b.size, inputs))? {
             return Ok(None);
         }
     }
@@ -640,7 +652,7 @@ fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
     let (leaves, cost) = (shape.leaves, shape.cost);
     if form.negation {
         let joined = join(b, &leaves, form.terms[0].part);
-        let answer = b.op(INT_NEGATE, &[joined]);
+        let answer = b.op(IntNot, &[joined]);
         return fewer(b, cost, answer);
     }
     let mut total: Option<ValueId> = None;
@@ -649,13 +661,13 @@ fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
         if term.times != ONE {
             // The multiplier is made before the product, as the Python makes it.
             let times = b.constant(term.times)?;
-            joined = b.op(INT_MULT, &[joined, times]);
+            joined = b.op(IntMult, &[joined, times]);
         }
         total = Some(match total {
-            None if term.negative => b.op(INT_2COMP, &[joined]),
+            None if term.negative => b.op(IntNegative, &[joined]),
             None => joined,
-            Some(total) if term.negative => b.op(INT_SUB, &[total, joined]),
-            Some(total) => b.op(INT_ADD, &[total, joined]),
+            Some(total) if term.negative => b.op(IntSub, &[total, joined]),
+            Some(total) => b.op(IntAdd, &[total, joined]),
         });
     }
     let answer = match total {
@@ -663,7 +675,7 @@ fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
         Some(total) if form.constant.is_zero() => total,
         Some(total) => {
             let constant = b.constant(form.constant)?;
-            b.op(INT_ADD, &[total, constant])
+            b.op(IntAdd, &[total, constant])
         }
     };
     fewer(b, cost, answer)
@@ -684,7 +696,7 @@ fn fewer(b: &Builder<'_>, cost: usize, answer: ValueId) -> Answer {
     let operations = b
         .made
         .iter()
-        .filter(|made| b.function[**made].kind != CONST)
+        .filter(|made| b.function[**made].kind.opcode().is_some())
         .count();
     if operations < cost {
         Ok(Some(answer))
@@ -700,10 +712,9 @@ mod tests {
     use super::*;
     use crate::Group;
     use crate::function::testing::{Build, text};
-    use crate::kinds::LOAD;
-    use crate::kinds::opcode::{INT_EQUAL, INT_RIGHT};
     use crate::rewrite::{Apply, run_rules};
     use crate::testing::Arithmetic;
+    use ouro_core::Opcode::{Copy, IntEqual, IntRight};
 
     /// Run the rule alone over a function, for expressions of up to so many
     /// variables.
@@ -719,12 +730,20 @@ mod tests {
     #[test]
     fn the_rule_is_asked_of_bitwise_and_arithmetic_computations() {
         for kind in [
-            INT_AND, INT_OR, INT_XOR, INT_NEGATE, INT_ADD, INT_SUB, INT_MULT, INT_2COMP, INT_LEFT,
+            IntAnd,
+            IntOr,
+            IntXor,
+            IntNot,
+            IntAdd,
+            IntSub,
+            IntMult,
+            IntNegative,
+            IntLeft,
         ] {
             let names: Vec<_> = of(kind).iter().map(|rule| rule.name).collect();
             assert_eq!(names, ["linear_combination"]);
         }
-        for kind in [INT_EQUAL, INT_RIGHT, CONST, LOAD] {
+        for kind in [IntEqual, IntRight, Copy] {
             assert!(of(kind).is_empty());
         }
     }
@@ -746,17 +765,17 @@ mod tests {
         assert_eq!(
             two,
             [
-                (INT_AND, &[0][..], &[0, 1, 0, 0][..]),
-                (INT_AND, &[1][..], &[0, 0, 1, 0][..]),
-                (INT_AND, &[0, 1][..], &[0, 0, 0, 1][..]),
-                (INT_OR, &[0, 1][..], &[0, 1, 1, -1][..]),
-                (INT_XOR, &[0, 1][..], &[0, 1, 1, -2][..]),
+                (IntAnd, &[0][..], &[0, 1, 0, 0][..]),
+                (IntAnd, &[1][..], &[0, 0, 1, 0][..]),
+                (IntAnd, &[0, 1][..], &[0, 0, 0, 1][..]),
+                (IntOr, &[0, 1][..], &[0, 1, 1, -1][..]),
+                (IntXor, &[0, 1][..], &[0, 1, 1, -2][..]),
             ]
         );
         // Of three variables, the pairs come in the order of their places.
         let pairs: Vec<_> = PARTS[2]
             .iter()
-            .filter(|part| part.kind == INT_OR && part.chosen.len() == 2)
+            .filter(|part| part.kind == IntOr && part.chosen.len() == 2)
             .map(|part| part.chosen.as_slice())
             .collect();
         assert_eq!(pairs, [[0, 1], [0, 2], [1, 2]]);
@@ -789,7 +808,7 @@ mod tests {
     #[test]
     fn the_shortest_sum_takes_the_part_that_leaves_the_fewest_coefficients() {
         let mask = number(0xff);
-        let terms = |vector: [u64; 4]| -> Vec<(bool, Number, Kind, Vec<usize>)> {
+        let terms = |vector: [u64; 4]| -> Vec<(bool, Number, Opcode, Vec<usize>)> {
             shortest(&vector.map(number), 2, mask)
                 .unwrap()
                 .iter()
@@ -804,19 +823,19 @@ mod tests {
                 .collect()
         };
         // x + y - 2 * (x & y) is x ^ y, in one part.
-        assert_eq!(terms([0, 1, 1, 0xfe]), [(false, ONE, INT_XOR, vec![0, 1])]);
+        assert_eq!(terms([0, 1, 1, 0xfe]), [(false, ONE, IntXor, vec![0, 1])]);
         // Of parts that leave as few, the first: x before y.
         assert_eq!(
             terms([0, 1, 2, 0]),
             [
-                (false, ONE, INT_AND, vec![0]),
-                (false, number(2), INT_AND, vec![1])
+                (false, ONE, IntAnd, vec![0]),
+                (false, number(2), IntAnd, vec![1])
             ]
         );
         // A coefficient above half the mask is one below zero.
         assert_eq!(
             terms([0, 0, 0, 0xfd]),
-            [(true, number(3), INT_AND, vec![0, 1])]
+            [(true, number(3), IntAnd, vec![0, 1])]
         );
         // The constant is no part's to take away.
         assert!(terms([9, 0, 0, 0]).is_empty());
@@ -849,20 +868,20 @@ mod tests {
     #[test]
     fn an_operation_is_what_the_python_makes_of_it_under_a_mask() {
         let (three, five) = (number(3), number(5));
-        assert_eq!(operate(INT_SUB, three, five), Ok(Number::MAX - ONE));
-        assert_eq!(operate(INT_2COMP, ONE, five), Ok(Number::MAX));
-        assert_eq!(operate(INT_NEGATE, ZERO, five), Ok(Number::MAX));
+        assert_eq!(operate(IntSub, three, five), Ok(Number::MAX - ONE));
+        assert_eq!(operate(IntNegative, ONE, five), Ok(Number::MAX));
+        assert_eq!(operate(IntNot, ZERO, five), Ok(Number::MAX));
         assert_eq!(
-            operate(INT_MULT, Number::MAX, three),
+            operate(IntMult, Number::MAX, three),
             Ok(Number::MAX - number(2))
         );
-        assert_eq!(operate(INT_LEFT, three, number(4)), Ok(number(48)));
-        assert_eq!(operate(INT_LEFT, three, number(511)), Ok(ONE << 511));
+        assert_eq!(operate(IntLeft, three, number(4)), Ok(number(48)));
+        assert_eq!(operate(IntLeft, three, number(511)), Ok(ONE << 511));
         // Shifted out of every bit there is, and by more than the Python shifts by.
-        assert_eq!(operate(INT_LEFT, three, number(512)), Ok(ZERO));
-        assert_eq!(operate(INT_LEFT, three, number(1024)), Ok(ZERO));
-        assert_eq!(operate(INT_LEFT, three, ONE << 64), Ok(ZERO));
-        assert!(operate(INT_RIGHT, three, five).is_err());
+        assert_eq!(operate(IntLeft, three, number(512)), Ok(ZERO));
+        assert_eq!(operate(IntLeft, three, number(1024)), Ok(ZERO));
+        assert_eq!(operate(IntLeft, three, ONE << 64), Ok(ZERO));
+        assert!(operate(IntRight, three, five).is_err());
     }
 
     #[test]
@@ -872,10 +891,10 @@ mod tests {
         let entry = build.block(&[0, 0]);
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
         let two = build.constant(entry, 2, 0);
-        let either = build.op(entry, INT_XOR, &[x, y], 0);
-        let both = build.op(entry, INT_AND, &[x, y], 0);
-        let twice = build.op(entry, INT_MULT, &[both, two], 0);
-        let sum = build.op(entry, INT_ADD, &[either, twice], 0);
+        let either = build.op(entry, IntXor, &[x, y], 0);
+        let both = build.op(entry, IntAnd, &[x, y], 0);
+        let twice = build.op(entry, IntMult, &[both, two], 0);
+        let sum = build.op(entry, IntAdd, &[either, twice], 0);
         build.other(entry, &[sum], &[]);
         let mut function = build.done();
 
@@ -897,12 +916,12 @@ mod tests {
         let mut build = Build::new(&[32]);
         let entry = build.block(&[0, 0]);
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
-        let sum = build.op(entry, INT_ADD, &[x, y], 0);
-        let more = build.op(entry, INT_ADD, &[sum, y], 0);
+        let sum = build.op(entry, IntAdd, &[x, y], 0);
+        let more = build.op(entry, IntAdd, &[sum, y], 0);
         let two = build.constant(entry, 2, 0);
-        let above = build.op(entry, INT_ADD, &[more, two], 0);
+        let above = build.op(entry, IntAdd, &[more, two], 0);
         let three = build.constant(entry, 3, 0);
-        let last = build.op(entry, INT_ADD, &[above, three], 0);
+        let last = build.op(entry, IntAdd, &[above, three], 0);
         build.other(entry, &[last], &[]);
         let mut function = build.done();
 
@@ -923,9 +942,9 @@ mod tests {
             let mut build = Build::new(&[width]);
             let entry = build.block(&[0]);
             let x = build.argument(entry, 0);
-            let minus = build.op(entry, INT_2COMP, &[x], 0);
+            let minus = build.op(entry, IntNegative, &[x], 0);
             let one = build.constant(entry, 1, 0);
-            let less = build.op(entry, INT_SUB, &[minus, one], 0);
+            let less = build.op(entry, IntSub, &[minus, one], 0);
             build.other(entry, &[less], &[]);
             let mut function = build.done();
 
@@ -943,11 +962,11 @@ mod tests {
         let mut build = Build::new(&[32]);
         let entry = build.block(&[0, 0]);
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
-        let nothing = build.op(entry, INT_XOR, &[x, x], 0);
-        let itself = build.op(entry, INT_AND, &[x, x], 0);
-        let both = build.op(entry, INT_AND, &[x, y], 0);
+        let nothing = build.op(entry, IntXor, &[x, x], 0);
+        let itself = build.op(entry, IntAnd, &[x, x], 0);
+        let both = build.op(entry, IntAnd, &[x, y], 0);
         let eight = build.constant(entry, 8, 0);
-        let above = build.op(entry, INT_ADD, &[x, eight], 0);
+        let above = build.op(entry, IntAdd, &[x, eight], 0);
         build.other(entry, &[nothing, itself, both, above], &[]);
         let mut function = build.done();
 
@@ -968,10 +987,10 @@ mod tests {
             let entry = build.block(&[0, 0]);
             let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
             let two = build.constant(entry, 2, 0);
-            let either = build.op(entry, INT_XOR, &[x, y], 0);
-            let both = build.op(entry, INT_AND, &[x, y], 0);
-            let twice = build.op(entry, INT_MULT, &[both, two], 0);
-            let sum = build.op(entry, INT_ADD, &[either, twice], 0);
+            let either = build.op(entry, IntXor, &[x, y], 0);
+            let both = build.op(entry, IntAnd, &[x, y], 0);
+            let twice = build.op(entry, IntMult, &[both, two], 0);
+            let sum = build.op(entry, IntAdd, &[either, twice], 0);
             build.other(entry, &[sum], &[]);
             build.done()
         };
@@ -1000,17 +1019,17 @@ mod tests {
         let narrow = build.argument(entry, 2);
         let all = build.constant(entry, 0xffff_ffff, 0);
         let some = build.constant(entry, 0xff, 0);
-        let flipped = build.op(entry, INT_XOR, &[x, all], 0);
-        let masked = build.op(entry, INT_AND, &[x, some], 0);
-        let sum = build.op(entry, INT_ADD, &[x, y], 0);
-        let over = build.op(entry, INT_OR, &[sum, y], 0);
-        let not = build.op(entry, INT_NEGATE, &[sum], 0);
-        let product = build.op(entry, INT_MULT, &[x, y], 0);
-        let scaled = build.op(entry, INT_MULT, &[x, some], 0);
-        let shifted = build.op(entry, INT_LEFT, &[x, some], 0);
-        let shifted_by = build.op(entry, INT_LEFT, &[x, y], 0);
-        let small = build.op(entry, INT_ADD, &[narrow, narrow], 1);
-        let equal = build.op(entry, INT_EQUAL, &[x, y], 0);
+        let flipped = build.op(entry, IntXor, &[x, all], 0);
+        let masked = build.op(entry, IntAnd, &[x, some], 0);
+        let sum = build.op(entry, IntAdd, &[x, y], 0);
+        let over = build.op(entry, IntOr, &[sum, y], 0);
+        let not = build.op(entry, IntNot, &[sum], 0);
+        let product = build.op(entry, IntMult, &[x, y], 0);
+        let scaled = build.op(entry, IntMult, &[x, some], 0);
+        let shifted = build.op(entry, IntLeft, &[x, some], 0);
+        let shifted_by = build.op(entry, IntLeft, &[x, y], 0);
+        let small = build.op(entry, IntAdd, &[narrow, narrow], 1);
+        let equal = build.op(entry, IntEqual, &[x, y], 0);
         build.other(entry, &[], &[]);
         let function = build.done();
 
@@ -1041,7 +1060,7 @@ mod tests {
         let mut build = Build::new(&[32]);
         let entry = build.block(&[0]);
         let x = build.argument(entry, 0);
-        let shifted = build.op(entry, INT_LEFT, &[x], 0);
+        let shifted = build.op(entry, IntLeft, &[x], 0);
         build.other(entry, &[shifted], &[]);
         assert!(settle(&mut build.done(), 3).is_err());
     }
@@ -1053,7 +1072,7 @@ mod tests {
         let mut sum = build.argument(entry, 0);
         for place in 1..values {
             let next = build.argument(entry, place);
-            sum = build.op(entry, INT_ADD, &[sum, next], 0);
+            sum = build.op(entry, IntAdd, &[sum, next], 0);
         }
         build.other(entry, &[sum], &[]);
         build.done()
@@ -1082,11 +1101,11 @@ mod tests {
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
         let q = build.argument(entry, 2);
         build.branch(entry, early, &[]);
-        let sum = build.op(early, INT_ADD, &[x, y], 0);
-        let back = build.op(early, INT_SUB, &[sum, y], 0);
+        let sum = build.op(early, IntAdd, &[x, y], 0);
+        let back = build.op(early, IntSub, &[sum, y], 0);
         build.branch(early, late, &[]);
-        let masked = build.op(late, INT_AND, &[back, q], 0);
-        let joined = build.op(late, INT_OR, &[masked, x], 0);
+        let masked = build.op(late, IntAnd, &[back, q], 0);
+        let joined = build.op(late, IntOr, &[masked, x], 0);
         build.other(late, &[joined], &[]);
         let mut function = build.done();
 

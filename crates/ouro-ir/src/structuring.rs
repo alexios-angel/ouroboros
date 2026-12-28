@@ -3,7 +3,7 @@
 
 use crate::cfg_to_scf::{self, Exits};
 use crate::function::Function;
-use crate::kinds::JUMPIND;
+use crate::kinds::{Kind, Pcode};
 use crate::{Host, Stop, loop_guards, nested, regions, tidy_scf, wire};
 
 /// How far to take a function through `Structuring.apply`. The stops exist
@@ -57,7 +57,7 @@ pub(crate) fn apply(
     let computed_jump = function
         .blocks_in_order()
         .flat_map(|block| function.ops_of(block))
-        .any(|op| function[op].kind == JUMPIND);
+        .any(|op| matches!(function[op].kind, Kind::Pcode(Pcode::BranchInd { .. })));
     if computed_jump {
         return Err(Stop::NotRepeated("a computed jump is not resolved"));
     }
@@ -79,7 +79,9 @@ pub(crate) fn apply(
 mod tests {
     use super::*;
     use crate::function::testing::Build;
-    use crate::kinds::ARITH_CONSTANT;
+    use crate::kinds::Described;
+    use crate::nested::testing::structured;
+    use crate::number::ZERO;
     use crate::testing::Arithmetic;
     use crate::wire::{FLAT, NESTED};
 
@@ -122,12 +124,13 @@ mod tests {
         // operation that was written. Neither reads, and nobody reads the
         // constant.
         let lifted = taken(with_a_block_nothing_reaches(), Until::Lifted).unwrap();
-        let constant = i64::from(ARITH_CONSTANT);
+        let (place, _) = Described::of(&structured(ZERO)).unwrap();
+        let constant = 200 + place as i64;
         #[rustfmt::skip]
         let expected = [
             NESTED, 0,
             0,
-            1, constant, 1, 0, 0, 0,
+            1, constant, 1, 1, 8, 0, 1, 0,
             1, 0, 3, 0,
             0, 1,
             -1, 1, 0, 0, 2, 3, 1,

@@ -9,10 +9,10 @@
 use smallvec::SmallVec;
 
 use crate::function::{Function, OpId, RegionId, ValueId};
-use crate::kinds::Kind;
 use crate::number::{Number, mask};
 use crate::worklist::Worklist;
 use crate::{Group, Host, Stop, known_bits, mba, nested};
+use ouro_core::Opcode;
 
 /// What rules have worked out about the function as it stands, for the next
 /// rule that asks: `Builder.kept` of `passes/pcode/rules.py`. Each group keeps its
@@ -38,7 +38,9 @@ impl Kept {
 pub(crate) struct Builder<'a> {
     pub function: &'a mut Function,
     pub host: &'a mut dyn Host,
-    /// The width in bytes of the computation being rewritten.
+    /// The computation being rewritten.
+    pub opcode: Opcode,
+    /// Its width in bytes.
     pub size: u32,
     /// What was made, in the order it was made.
     pub made: SmallVec<[OpId; 4]>,
@@ -57,12 +59,13 @@ impl<'a> Builder<'a> {
         host: &'a mut dyn Host,
         kept: &'a mut Kept,
         variables: i64,
-        op: OpId,
+        (op, opcode): (OpId, Opcode),
     ) -> Result<Self, Stop> {
         let size = function.size_of(function.result(op))?;
         Ok(Self {
             function,
             host,
+            opcode,
             size,
             made: SmallVec::new(),
             kept,
@@ -85,14 +88,14 @@ impl<'a> Builder<'a> {
     }
 
     /// `b.op(name, *inputs)`: a computation as wide as the one being rewritten.
-    pub(crate) fn op(&mut self, kind: Kind, inputs: &[ValueId]) -> ValueId {
-        self.op_of(kind, inputs, self.size)
+    pub(crate) fn op(&mut self, opcode: Opcode, inputs: &[ValueId]) -> ValueId {
+        self.op_of(opcode, inputs, self.size)
     }
 
     /// `b.op(name, *inputs, size=size)`: a computation `size` bytes wide.
-    pub(crate) fn op_of(&mut self, kind: Kind, inputs: &[ValueId], size: u32) -> ValueId {
+    pub(crate) fn op_of(&mut self, opcode: Opcode, inputs: &[ValueId], size: u32) -> ValueId {
         let ty = self.function.int_type(size);
-        let made = self.function.make(kind, inputs, ty);
+        let made = self.function.make(opcode, inputs, ty);
         self.made.push(made);
         self.function.result(made)
     }
@@ -132,11 +135,15 @@ impl Apply {
         }
     }
 
-    /// Whether no group asked has a rule for a kind of operation. Such an
-    /// operation is passed over before anything is asked of it, its width
-    /// least of all.
-    fn asks_nothing_of(&self, kind: Kind) -> bool {
-        self.groups.iter().all(|group| group.rules(kind).is_empty())
+    /// The computation an operation is, when a group asked has a rule for
+    /// it. Any other operation is passed over before anything is asked of it,
+    /// its width least of all.
+    fn asks_of(&self, function: &Function, op: OpId) -> Option<Opcode> {
+        function[op].kind.opcode().filter(|opcode| {
+            self.groups
+                .iter()
+                .any(|group| !group.rules(*opcode).is_empty())
+        })
     }
 
     /// What `any_fits` asks of one operation: whether a rule of its class
@@ -147,12 +154,12 @@ impl Apply {
         host: &mut dyn Host,
         op: OpId,
     ) -> Result<bool, Stop> {
-        let kind = function[op].kind;
-        if self.asks_nothing_of(kind) {
+        let Some(opcode) = self.asks_of(function, op) else {
             return Ok(false);
-        }
-        let mut builder = Builder::of(function, host, &mut self.kept, self.variables, op)?;
-        for rule in self.groups.iter().flat_map(|group| group.rules(kind)) {
+        };
+        let asked = (op, opcode);
+        let mut builder = Builder::of(function, host, &mut self.kept, self.variables, asked)?;
+        for rule in self.groups.iter().flat_map(|group| group.rules(opcode)) {
             let answer = (rule.apply)(&mut builder, op)?;
             builder.take_back()?;
             if answer.is_some() {
@@ -172,13 +179,13 @@ impl Apply {
         worklist: &mut Worklist,
         op: OpId,
     ) -> Result<bool, Stop> {
-        let kind = function[op].kind;
-        if self.asks_nothing_of(kind) {
+        let Some(opcode) = self.asks_of(function, op) else {
             return Ok(false);
-        }
+        };
         let result = function.result(op);
-        let mut builder = Builder::of(function, host, &mut self.kept, self.variables, op)?;
-        for rule in self.groups.iter().flat_map(|group| group.rules(kind)) {
+        let asked = (op, opcode);
+        let mut builder = Builder::of(function, host, &mut self.kept, self.variables, asked)?;
+        for rule in self.groups.iter().flat_map(|group| group.rules(opcode)) {
             let Some(answer) = (rule.apply)(&mut builder, op)? else {
                 builder.take_back()?;
                 continue;

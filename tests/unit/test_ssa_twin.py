@@ -32,15 +32,35 @@ from tests.support import (
     ssa_steps,
 )
 from xdsl.dialects import cf, func
-from xdsl.dialects.builtin import ArrayAttr, IntAttr, ModuleOp
-from xdsl.ir import Block, Operation, Region, SSAValue
+from xdsl.dialects.builtin import (
+    ArrayAttr,
+    IntAttr,
+    IntegerAttr,
+    ModuleOp,
+    StringAttr,
+    UnitAttr,
+    i64,
+)
+from xdsl.ir import Attribute, Block, Operation, Region, SSAValue
+from xdsl.irdl import (
+    AttrConstraint,
+    IRDLOperation,
+    OptPropertyDef,
+    VarOperandDef,
+    VarResultDef,
+    VerificationContext,
+)
+from xdsl.traits import IsTerminator, Pure
+from xdsl.utils.exceptions import VerifyException
 
 from ouroboros.abi import prototypes
 from ouroboros.abi.profiles import Conventions, Prototype
 from ouroboros.core import native
 from ouroboros.core.registry import registry
 from ouroboros.dialects import high
+from ouroboros.dialects.high import High
 from ouroboros.dialects.pcode import (
+    NUMBER_OF,
     BranchIndOp,
     CallIndOp,
     CallOp,
@@ -49,8 +69,10 @@ from ouroboros.dialects.pcode import (
     ConstOp,
     InputOp,
     LoadOp,
+    Pcode,
     ReadOp,
     StoreOp,
+    VarnodeAttr,
     WriteOp,
     branch,
     compute,
@@ -930,7 +952,7 @@ def test_what_few_corpus_functions_do_is_done_alike(build: Any, told: dict[str, 
     assert stepped.left_at == (None if one else getattr(build, "left_at", None))
 
 
-def test_every_form_of_record_is_read_and_written_as_the_python_writes_it() -> None:
+def test_every_form_of_what_is_carried_is_read_and_written_as_the_python_writes_it() -> None:
     """Stopped before its first step, the twin gives back the numbers it was given."""
     _, region = every_form()
     analysis = machine()
@@ -1318,8 +1340,8 @@ def test_what_the_twin_is_told_is_what_the_python_reads(tmp_path: Path) -> None:
         assert told.integer_result is not None and keys([told.integer_result]) == [result]
         assert len(told.integers) < len(told.arguments) and len(told.results) == 3
         assert told.memory_bigendian is language.default_space.bigendian
-        assert [flat._TEXTS[number] for number in told.guards] == sorted(heritage.GUARD_FAILURES)
-        assert {flat._TEXTS[name]: tuple(at) for name, *at in told.writes} == prototypes.WRITES
+        assert told.guards == sorted(heritage.GUARD_FAILURES)
+        assert {name: tuple(at) for name, *at in told.writes} == prototypes.WRITES
     # The corpus has programs for two processors.
     assert len(seen) == 2, seen
 
@@ -1356,18 +1378,71 @@ def test_what_the_twin_cannot_be_told_is_left_to_the_python() -> None:
     assert told.bigendian is False and told.results == [(2, 64, 16)]
 
 
-def test_the_twin_knows_each_class_as_the_python_writes_it() -> None:
+# One of everything a property may hold, by the table's word for it.
+SAMPLES: dict[str, Attribute] = {
+    "flag": UnitAttr(),
+    "int": IntAttr(-1),
+    "address": IntAttr(1),
+    "text": StringAttr("a"),
+    "place": VarnodeAttr.of(REG, 0, 8),
+    "places": ArrayAttr([VarnodeAttr.of(REG, 0, 8)]),
+    "counts": ArrayAttr([IntAttr(-1)]),
+    "addresses": ArrayAttr([IntAttr(1)]),
+    "number": IntegerAttr(1, i64),
+}
+# xDSL has one attribute for a whole number, whatever the number is.
+ALIKE = ({"int", "address"}, {"counts", "addresses"})
+
+
+def accepts(constraint: AttrConstraint, held: Attribute) -> bool:
+    try:
+        constraint.verify(held, VerificationContext())
+    except VerifyException:
+        return False
+    return True
+
+
+def declared(made: type[IRDLOperation]) -> tuple[Any, ...]:
+    """What a class says of itself, as the twin's table has it. What a property holds is
+    given as the words for all that the class takes there."""
+    of = made.get_irdl_definition()
+    several = VarOperandDef | VarResultDef
+    properties = [
+        (
+            name,
+            {word for word, held in SAMPLES.items() if accepts(one.constr, held)},
+            isinstance(one, OptPropertyDef),
+        )
+        for name, one in of.properties.items()
+    ]
+    ends, computes = made.has_trait(IsTerminator), made.has_trait(Pure)
+    return (
+        ["*" * isinstance(one, several) + name for name, one in of.operands],
+        ["*" * isinstance(one, several) + name for name, one in of.results],
+        properties,
+        "ends" if ends else "computes" if computes else "acts",
+    )
+
+
+def test_the_twin_knows_each_class_as_the_python_declares_it() -> None:
     compiled = twin()
-    known = {name: (kind, hands, ends, dead) for name, kind, hands, ends, dead in compiled.CLASSES}
-    assert len(known) == len(compiled.CLASSES)
-    named: dict[Any, int] = flat._NAMED
-    assert known == {
-        made.name: (kind, *flat._GRANTED[made])
-        for made, kind in named.items()
-        if made in flat._GRANTED
-    }
-    assert known["high.call"][0] == flat.HIGH_CALL and known["high.var"][0] == flat.HIGH_VAR
-    analysis = machine()
+    known = {name: entry for name, *entry in compiled.OPERATIONS}
+    assert len(known) == len(compiled.OPERATIONS)
+    classes: list[Any] = [made for made in Pcode.operations if made not in NUMBER_OF]
+    classes += High.operations
+    # They come first in the table.
+    assert sorted(made.name for made in classes) == sorted(list(known)[: len(classes)])
+    for made in classes:
+        operands, results, carries, does = known[made.name]
+        held = [
+            (name, next((words for words in ALIKE if what in words), {what}), optional)
+            for name, what, optional in carries
+        ]
+        assert (operands, results, held, does) == declared(made), made.name
+
+
+def test_a_step_that_is_none_is_refused() -> None:
+    compiled, analysis = twin(), machine()
     with pytest.raises(ValueError, match="no such step"):
         asked = asked_of(analysis.program)
         compiled.heritage([], told_for(analysis), asked, 0, heritage.EVERY_STEP + 1, evaluate)
@@ -1483,13 +1558,9 @@ def test_what_the_program_answers_of_a_call_is_held_or_left() -> None:
     most = (1 << 32) - 1
     assert kept(answered(at=(None, prototype.EXACTLY, most, 0, pairs.UNKNOWN))) == 2
     assert kept(answered(at=(None, prototype.EXACTLY, 0, most, pairs.UNKNOWN))) == 0
-    # A callee with a name is called by it. The name is a number, as `flat.py`
-    # writes it.
-    name = flat.text_number("by_this_name")
-    assert left_as(answered(at=(name, prototype.AS_SET, 0, 0, pairs.UNKNOWN))) == (
-        "by_this_name",
-        1,
-    )
+    # A callee with a name is called by it.
+    named = ("by_this_name", prototype.AS_SET, 0, 0, pairs.UNKNOWN)
+    assert left_as(answered(at=named)) == ("by_this_name", 1)
     # A format the call does not reach as far as, and one whose text says how many.
     formatted = (None, prototype.FORMATTED, 1, most, pairs.UNKNOWN)
     assert kept(answered(at=formatted)) == 1
@@ -1518,7 +1589,8 @@ def test_what_the_program_answers_of_a_call_is_held_or_left() -> None:
         (None, prototype.EXACTLY, 0, 0, pairs.UNKNOWN, 0),
         (-1, prototype.EXACTLY, 0, 0, pairs.UNKNOWN),
         (most + 1, prototype.EXACTLY, 0, 0, pairs.UNKNOWN),
-        ("puts", prototype.EXACTLY, 0, 0, pairs.UNKNOWN),
+        (b"puts", prototype.EXACTLY, 0, 0, pairs.UNKNOWN),
+        ("\ud800", prototype.EXACTLY, 0, 0, pairs.UNKNOWN),
         (None, None, 0, 0, pairs.UNKNOWN),
         (None, -1, 0, 0, pairs.UNKNOWN),
         # A result of two registers is the Python's to make one number of.

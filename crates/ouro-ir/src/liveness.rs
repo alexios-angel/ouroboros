@@ -9,6 +9,7 @@
 use crate::Stop;
 use crate::dominance::{Walk, walk};
 use crate::function::{BlockId, Def, Edge, Function, OpId, Operands, ValueId};
+use crate::kinds::Does;
 
 /// The operations and block arguments that are live.
 pub(crate) struct Liveness {
@@ -95,20 +96,19 @@ impl Marking<'_> {
         let function = self.function;
         for block in reachable {
             for op in function.ops_of(*block) {
-                let facts = function.facts(op);
-                if facts.ends {
-                    self.mark(op);
-                    if facts.hands == 0 {
-                        // What an ending the crate knows nothing more of hands
-                        // on cannot be told apart, so all it leads to is read.
-                        for successor in &function[op].successors {
-                            for argument in &function[*successor].args {
-                                self.hand(*argument);
-                            }
+                let does = function[op].kind.does();
+                if does == Does::Computes {
+                    continue;
+                }
+                self.mark(op);
+                if does == Does::Ends && function.handed(op).is_none() {
+                    // What an ending the crate knows nothing more of hands
+                    // on cannot be told apart, so all it leads to is read.
+                    for successor in &function[op].successors {
+                        for argument in &function[*successor].args {
+                            self.hand(*argument);
                         }
                     }
-                } else if !facts.dead_unread {
-                    self.mark(op);
                 }
             }
         }
@@ -273,8 +273,8 @@ fn keep_what_is_taken(function: &mut Function, live: &Liveness, edge: Edge) -> R
 mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
-    use crate::kinds::LOAD;
-    use crate::kinds::opcode::INT_ADD;
+    use crate::kinds::Pcode;
+    use ouro_core::Opcode::IntAdd;
 
     #[test]
     fn what_nothing_with_an_effect_reads_goes() {
@@ -283,12 +283,12 @@ mod tests {
         let x = build.argument(entry, 0);
         let join = build.block(&[0, 0]);
         let (used, unused) = (build.argument(join, 0), build.argument(join, 1));
-        let sum = build.op(entry, INT_ADD, &[x, x], 0);
-        let dead = build.op(entry, INT_ADD, &[sum, x], 0);
+        let sum = build.op(entry, IntAdd, &[x, x], 0);
+        let dead = build.op(entry, IntAdd, &[sum, x], 0);
         build.branch(entry, join, &[sum, dead]);
-        build.op(join, INT_ADD, &[unused, unused], 0);
+        build.op(join, IntAdd, &[unused, unused], 0);
         // A read of memory is kept whoever reads it: dropping it is not this step's.
-        build.op(join, LOAD, &[used], 0);
+        build.op(join, Pcode::Load, &[used], 0);
         build.other(join, &[], &[]);
         let mut function = build.done();
 

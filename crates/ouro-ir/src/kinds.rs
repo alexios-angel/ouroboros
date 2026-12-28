@@ -1,429 +1,319 @@
-//! What an operation is, as a number, and what its class settles of it.
-//!
-//! `passes/pcode/flat.py` gives every operation a *kind*: the p-code number of a
-//! computation (`sleigh/types.py`, `OPCODES`), one of the numbers below for
-//! the classes this crate knows by name, or [`OTHER`] and upward for any
-//! other class, in the order `flat.py` wrote their facts.
+//! What an operation is.
 
-/// The kind of an operation.
-pub type Kind = u32;
+use ouro_core::Opcode;
 
-/// `pcode.const`: a number.
-pub const CONST: Kind = 200;
-/// `pcode.bool`: whether a flag is set, as one bit.
-pub const BOOL: Kind = 201;
-/// `pcode.load`: memory read through a pointer.
-pub const LOAD: Kind = 202;
-/// `cf.br`: go to one block, handing it its arguments.
-pub const BRANCH: Kind = 203;
-/// `cf.cond_br`: go to one of two blocks by a condition.
-pub const SPLIT: Kind = 204;
-/// `pcode.read`: what a register or a temporary holds now.
-pub const READ: Kind = 205;
-/// `pcode.write`: a value put into a register or a temporary.
-pub const WRITE: Kind = 206;
-/// `pcode.input`: what a register held when the function was entered.
-pub const INPUT: Kind = 207;
-/// `pcode.undef`: a value nothing is known about.
-pub const UNDEF: Kind = 208;
-/// `pcode.store`: memory written through a pointer.
-pub const STORE: Kind = 209;
-/// `pcode.call`: a call of a known address.
-pub const CALL: Kind = 210;
-/// `pcode.callind`: a call of a computed address, its first operand.
-pub const CALLIND: Kind = 211;
-/// `pcode.callother`: something the processor does that p-code has no
-/// operation for.
-pub const CALLOTHER: Kind = 212;
-/// `pcode.branch`: go to one block, as decoded. It hands nothing on.
-pub const JUMP: Kind = 213;
-/// `pcode.cbranch`: go to one of two blocks by a flag, as decoded.
-pub const CJUMP: Kind = 214;
-/// `pcode.branchind`: a computed jump to one of the blocks it names.
-pub const JUMPIND: Kind = 215;
-/// `pcode.return`: leave the function.
-pub const RETURN: Kind = 216;
-/// `high.call`: a call of a function known by name, with the arguments it
-/// really takes.
-pub const HIGH_CALL: Kind = 217;
-/// `high.var`: the address of an object that lives in the stack frame.
-pub const HIGH_VAR: Kind = 218;
-/// `cf.switch`: go to one of several blocks by a number, or to a default.
-/// Structuring makes every branch of its own one of these.
-pub const SWITCH: Kind = 219;
-/// `scf.if`: one of two regions is run, by a condition.
-pub const IF: Kind = 220;
-/// `scf.while`: a loop. Its first region says whether to go round again,
-/// and its second is run before each further round.
-pub const WHILE: Kind = 221;
-/// `scf.index_switch`: one of several regions is run, by a number.
-pub const INDEX_SWITCH: Kind = 222;
-/// `scf.yield`: the end of a region, giving the values the region makes.
-pub const YIELD: Kind = 223;
-/// `scf.condition`: the end of a loop's first region, saying whether the
-/// loop goes round again and with what.
-pub const CONDITION: Kind = 224;
-/// `arith.constant`: a number that structuring made for itself.
-pub const ARITH_CONSTANT: Kind = 225;
-/// `arith.trunci`: the low bits of a number.
-pub const TRUNCI: Kind = 226;
-/// `arith.xori`: exclusive or.
-pub const XORI: Kind = 227;
-/// `ub.poison`: a value of a way that is never taken.
-pub const POISON: Kind = 228;
-/// `arith.index_castui`: a number as an index, for `scf.index_switch`.
-pub const INDEX_CAST: Kind = 229;
-/// `func.return`: the end of a block nothing can reach, after a loop that
-/// nothing leaves.
-pub const FUNC_RETURN: Kind = 230;
-/// The first of the kinds given to classes this crate knows nothing more of.
-pub const OTHER: Kind = 1000;
+use crate::attribute::{Attributes, Name};
+pub use crate::dialects::{Carried, Cf, Described, Does, High, NO_PCODE, Pcode, Scf, Upstream};
 
-/// The last of the kinds `passes/pcode/flat.py` writes by name. The kinds from
-/// there to [`OTHER`] are of structured control flow, which is only made
-/// here.
-pub const LAST_WRITTEN: Kind = HIGH_VAR;
-
-/// A kind below this is the p-code number of a computation.
-const COMPUTATIONS: Kind = 200;
-
-/// The p-code numbers this crate asks for by name.
-pub mod opcode {
-    #![allow(missing_docs, reason = "each is the p-code operation of that name")]
-
-    // These ten are no computations. Lifting makes of each an operation of a
-    // class of its own, or branches by it.
-    pub const UNIMPLEMENTED: u32 = 0;
-    pub const LOAD: u32 = 2;
-    pub const STORE: u32 = 3;
-    pub const BRANCH: u32 = 4;
-    pub const CBRANCH: u32 = 5;
-    pub const BRANCHIND: u32 = 6;
-    pub const CALL: u32 = 7;
-    pub const CALLIND: u32 = 8;
-    pub const CALLOTHER: u32 = 9;
-    pub const RETURN: u32 = 10;
-
-    pub const COPY: u32 = 1;
-    pub const INT_EQUAL: u32 = 11;
-    pub const INT_NOTEQUAL: u32 = 12;
-    pub const INT_SLESS: u32 = 13;
-    pub const INT_SLESSEQUAL: u32 = 14;
-    pub const INT_LESS: u32 = 15;
-    pub const INT_LESSEQUAL: u32 = 16;
-    pub const INT_ZEXT: u32 = 17;
-    pub const INT_SEXT: u32 = 18;
-    pub const INT_ADD: u32 = 19;
-    pub const INT_SUB: u32 = 20;
-    pub const INT_CARRY: u32 = 21;
-    pub const INT_SCARRY: u32 = 22;
-    pub const INT_SBORROW: u32 = 23;
-    pub const INT_2COMP: u32 = 24;
-    pub const INT_NEGATE: u32 = 25;
-    pub const INT_XOR: u32 = 26;
-    pub const INT_AND: u32 = 27;
-    pub const INT_OR: u32 = 28;
-    pub const INT_LEFT: u32 = 29;
-    pub const INT_RIGHT: u32 = 30;
-    pub const INT_SRIGHT: u32 = 31;
-    pub const INT_MULT: u32 = 32;
-    pub const INT_DIV: u32 = 33;
-    pub const INT_REM: u32 = 35;
-    pub const BOOL_NEGATE: u32 = 37;
-    pub const BOOL_XOR: u32 = 38;
-    pub const BOOL_AND: u32 = 39;
-    pub const BOOL_OR: u32 = 40;
-    pub const FLOAT_EQUAL: u32 = 41;
-    pub const FLOAT_NOTEQUAL: u32 = 42;
-    pub const FLOAT_LESS: u32 = 43;
-    pub const FLOAT_LESSEQUAL: u32 = 44;
-    pub const FLOAT_NAN: u32 = 46;
-    pub const ROUND: u32 = 59;
-    pub const PIECE: u32 = 62;
-    pub const SUBPIECE: u32 = 63;
+/// What an operation is, with all it carries but its address.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Kind {
+    /// A computation of p-code: it works one value out of its inputs and
+    /// does nothing else.
+    Compute(Opcode),
+    /// What else p-code is made of.
+    Pcode(Pcode),
+    /// What is known by name.
+    High(High),
+    /// Branches that hand values on.
+    Cf(Cf),
+    /// Control flow that holds what it runs.
+    Scf(Scf),
+    /// What structuring needs besides.
+    Upstream(Upstream),
+    /// An operation this crate knows nothing of.
+    Open(Box<Open>),
+    /// An operation of the Python's own tree, which holds what it carries.
+    Foreign(Foreign),
 }
 
-/// The names of the numbers in [`opcode`], for a test on the Python side to
-/// hold against `sleigh/types.py`.
-pub const OPCODE_NAMES: &[(&str, u32)] = &[
-    ("UNIMPLEMENTED", opcode::UNIMPLEMENTED),
-    ("LOAD", opcode::LOAD),
-    ("STORE", opcode::STORE),
-    ("BRANCH", opcode::BRANCH),
-    ("CBRANCH", opcode::CBRANCH),
-    ("BRANCHIND", opcode::BRANCHIND),
-    ("CALL", opcode::CALL),
-    ("CALLIND", opcode::CALLIND),
-    ("CALLOTHER", opcode::CALLOTHER),
-    ("RETURN", opcode::RETURN),
-    ("COPY", opcode::COPY),
-    ("INT_EQUAL", opcode::INT_EQUAL),
-    ("INT_NOTEQUAL", opcode::INT_NOTEQUAL),
-    ("INT_SLESS", opcode::INT_SLESS),
-    ("INT_SLESSEQUAL", opcode::INT_SLESSEQUAL),
-    ("INT_LESS", opcode::INT_LESS),
-    ("INT_LESSEQUAL", opcode::INT_LESSEQUAL),
-    ("INT_ZEXT", opcode::INT_ZEXT),
-    ("INT_SEXT", opcode::INT_SEXT),
-    ("INT_ADD", opcode::INT_ADD),
-    ("INT_SUB", opcode::INT_SUB),
-    ("INT_CARRY", opcode::INT_CARRY),
-    ("INT_SCARRY", opcode::INT_SCARRY),
-    ("INT_SBORROW", opcode::INT_SBORROW),
-    ("INT_2COMP", opcode::INT_2COMP),
-    ("INT_NEGATE", opcode::INT_NEGATE),
-    ("INT_XOR", opcode::INT_XOR),
-    ("INT_AND", opcode::INT_AND),
-    ("INT_OR", opcode::INT_OR),
-    ("INT_LEFT", opcode::INT_LEFT),
-    ("INT_RIGHT", opcode::INT_RIGHT),
-    ("INT_SRIGHT", opcode::INT_SRIGHT),
-    ("INT_MULT", opcode::INT_MULT),
-    ("INT_DIV", opcode::INT_DIV),
-    ("INT_REM", opcode::INT_REM),
-    ("BOOL_NEGATE", opcode::BOOL_NEGATE),
-    ("BOOL_XOR", opcode::BOOL_XOR),
-    ("BOOL_AND", opcode::BOOL_AND),
-    ("BOOL_OR", opcode::BOOL_OR),
-    ("FLOAT_EQUAL", opcode::FLOAT_EQUAL),
-    ("FLOAT_NOTEQUAL", opcode::FLOAT_NOTEQUAL),
-    ("FLOAT_LESS", opcode::FLOAT_LESS),
-    ("FLOAT_LESSEQUAL", opcode::FLOAT_LESSEQUAL),
-    ("FLOAT_NAN", opcode::FLOAT_NAN),
-    ("ROUND", opcode::ROUND),
-    ("PIECE", opcode::PIECE),
-    ("SUBPIECE", opcode::SUBPIECE),
-];
-
-/// The name xDSL has for the class of each kind above, for a test on the
-/// Python side to hold against `_NAMED` of `passes/pcode/flat.py`.
-pub const CLASS_NAMES: &[(&str, Kind)] = &[
-    ("pcode.const", CONST),
-    ("pcode.bool", BOOL),
-    ("pcode.load", LOAD),
-    ("cf.br", BRANCH),
-    ("cf.cond_br", SPLIT),
-    ("pcode.read", READ),
-    ("pcode.write", WRITE),
-    ("pcode.input", INPUT),
-    ("pcode.undef", UNDEF),
-    ("pcode.store", STORE),
-    ("pcode.call", CALL),
-    ("pcode.callind", CALLIND),
-    ("pcode.callother", CALLOTHER),
-    ("pcode.branch", JUMP),
-    ("pcode.cbranch", CJUMP),
-    ("pcode.branchind", JUMPIND),
-    ("pcode.return", RETURN),
-    ("high.call", HIGH_CALL),
-    ("high.var", HIGH_VAR),
-];
-
-/// The name xDSL has for the class of each kind that is only made here, for
-/// a test on the Python side to hold against `passes/pcode/flat.py`.
-pub const MADE_NAMES: &[(&str, Kind)] = &[
-    ("cf.switch", SWITCH),
-    ("scf.if", IF),
-    ("scf.while", WHILE),
-    ("scf.index_switch", INDEX_SWITCH),
-    ("scf.yield", YIELD),
-    ("scf.condition", CONDITION),
-    ("arith.constant", ARITH_CONSTANT),
-    ("arith.trunci", TRUNCI),
-    ("arith.xori", XORI),
-    ("ub.poison", POISON),
-    ("arith.index_castui", INDEX_CAST),
-    ("func.return", FUNC_RETURN),
-];
-
-/// Whether a kind is a computation: it works one value out of its inputs and
-/// does nothing else (`Compute` in `dialects/pcode.py`).
-#[must_use]
-pub const fn is_computation(kind: Kind) -> bool {
-    kind < COMPUTATIONS
+/// An operation this crate knows nothing of but what it says of itself: a
+/// prototype may use what has no entry in a table yet. A pass has to take it
+/// that it may do anything, unless it says that it does nothing.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Open {
+    /// Its name in the text form.
+    pub name: Name,
+    /// What it carries.
+    pub attributes: Attributes,
+    /// What it does besides making its results.
+    pub does: Does,
 }
 
-/// Whether the two inputs of a computation may change places: `COMMUTATIVE` of
-/// `passes/pcode/rules.py`.
-#[must_use]
-pub const fn is_commutative(kind: Kind) -> bool {
-    use opcode::{
-        BOOL_AND, BOOL_OR, BOOL_XOR, INT_ADD, INT_AND, INT_CARRY, INT_EQUAL, INT_MULT,
-        INT_NOTEQUAL, INT_OR, INT_SCARRY, INT_XOR,
-    };
-    matches!(
-        kind,
-        INT_ADD
-            | INT_MULT
-            | INT_AND
-            | INT_OR
-            | INT_XOR
-            | INT_EQUAL
-            | INT_NOTEQUAL
-            | BOOL_AND
-            | BOOL_OR
-            | BOOL_XOR
-            | INT_CARRY
-            | INT_SCARRY
-    )
+/// An operation of the Python's own tree. The [`Host`](crate::Host) is asked
+/// what it carries.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Foreign {
+    /// Its class, by the number `passes/pcode/flat.py` gave it.
+    pub class: u32,
+    /// What it does besides making its results.
+    pub does: Does,
 }
 
-/// Whether a computation's result can only be zero or one: `TRUTH` of
-/// `passes/pcode/rules.py`.
-#[must_use]
-pub const fn is_truth(kind: Kind) -> bool {
-    use opcode::{
-        BOOL_AND, BOOL_NEGATE, BOOL_OR, BOOL_XOR, FLOAT_EQUAL, FLOAT_LESS, FLOAT_LESSEQUAL,
-        FLOAT_NAN, FLOAT_NOTEQUAL, INT_CARRY, INT_EQUAL, INT_LESS, INT_LESSEQUAL, INT_NOTEQUAL,
-        INT_SBORROW, INT_SCARRY, INT_SLESS, INT_SLESSEQUAL,
-    };
-    matches!(
-        kind,
-        INT_EQUAL
-            | INT_NOTEQUAL
-            | INT_LESS
-            | INT_LESSEQUAL
-            | INT_SLESS
-            | INT_SLESSEQUAL
-            | INT_CARRY
-            | INT_SCARRY
-            | INT_SBORROW
-            | BOOL_NEGATE
-            | BOOL_AND
-            | BOOL_OR
-            | BOOL_XOR
-            | FLOAT_EQUAL
-            | FLOAT_NOTEQUAL
-            | FLOAT_LESS
-            | FLOAT_LESSEQUAL
-            | FLOAT_NAN
-    )
-}
-
-/// What the class of an operation settles of it: `_Facts` of
-/// `passes/graph/simplify_regions.py`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Facts {
-    /// How many successors it hands values to: one or two for the two
-    /// branches, none for anything else.
-    pub hands: u8,
-    /// Whether it ends a block.
-    pub ends: bool,
-    /// Whether it is dead once nothing reads its results.
-    pub dead_unread: bool,
-}
-
-impl Facts {
-    /// A computation, a constant or a flag: it only makes its result.
-    pub const COMPUTES: Self = Self {
-        hands: 0,
-        ends: false,
-        dead_unread: true,
-    };
-
-    /// It does something besides making its results, so it stays when
-    /// nothing reads them.
-    pub const ACTS: Self = Self {
-        hands: 0,
-        ends: false,
-        dead_unread: false,
-    };
-
-    /// It ends a block and hands nothing on.
-    pub const ENDS: Self = Self {
-        hands: 0,
-        ends: true,
-        dead_unread: false,
-    };
-
-    /// The facts of a kind this crate knows by name. `flat.py` checks them
-    /// against the class's own traits before it writes the kind.
-    ///
-    /// An operation that holds regions is dead once nothing reads it only
-    /// when nothing in its regions acts. That is asked of the operation, and
-    /// what is said of its kind here is for one whose regions do act.
-    #[must_use]
-    pub const fn named(kind: Kind) -> Option<Self> {
-        Some(match kind {
-            LOAD | READ | WRITE | STORE | CALL | CALLIND | CALLOTHER | HIGH_CALL | IF | WHILE
-            | INDEX_SWITCH => Self::ACTS,
-            // The Python's clean-ups know only the two branches below for
-            // ones that hand values on, so to them a switch hands none.
-            JUMP | CJUMP | JUMPIND | RETURN | SWITCH | YIELD | CONDITION | FUNC_RETURN => {
-                Self::ENDS
-            }
-            BRANCH => Self {
-                hands: 1,
-                ends: true,
-                dead_unread: false,
-            },
-            SPLIT => Self {
-                hands: 2,
-                ends: true,
-                dead_unread: false,
-            },
-            CONST | BOOL | INPUT | UNDEF | HIGH_VAR | ARITH_CONSTANT | TRUNCI | XORI | POISON
-            | INDEX_CAST => Self::COMPUTES,
-            _ if is_computation(kind) => Self::COMPUTES,
-            _ => return None,
-        })
+impl PartialEq<Opcode> for Kind {
+    fn eq(&self, other: &Opcode) -> bool {
+        matches!(self, Self::Compute(held) if held == other)
     }
+}
+
+impl From<Opcode> for Kind {
+    fn from(held: Opcode) -> Self {
+        Self::Compute(held)
+    }
+}
+
+impl Kind {
+    /// What it does besides making its results.
+    ///
+    /// An operation that holds regions does what they do. That is asked of
+    /// the operation, and what is said here is for one whose regions act.
+    #[must_use]
+    pub const fn does(&self) -> Does {
+        match self {
+            Self::Compute(_) => Does::Computes,
+            Self::Pcode(held) => held.does(),
+            Self::High(held) => held.does(),
+            Self::Cf(held) => held.does(),
+            Self::Scf(held) => held.does(),
+            Self::Upstream(held) => held.does(),
+            Self::Open(held) => held.does,
+            Self::Foreign(held) => held.does,
+        }
+    }
+
+    /// Its computation, when it is one.
+    #[must_use]
+    pub const fn opcode(&self) -> Option<Opcode> {
+        match self {
+            Self::Compute(opcode) => Some(*opcode),
+            _ => None,
+        }
+    }
+
+    /// Its name in the text form, when it has an entry in a table.
+    const fn name(&self) -> Option<&'static str> {
+        match self {
+            Self::Pcode(held) => Some(held.name()),
+            Self::High(held) => Some(held.name()),
+            Self::Cf(held) => Some(held.name()),
+            Self::Scf(held) => Some(held.name()),
+            Self::Upstream(held) => Some(held.name()),
+            Self::Compute(_) | Self::Open(_) | Self::Foreign(_) => None,
+        }
+    }
+
+    /// What it carries, by the names the text form has for it.
+    #[must_use]
+    pub fn properties(&self) -> Attributes {
+        match self {
+            Self::Pcode(held) => held.properties(),
+            Self::High(held) => held.properties(),
+            Self::Cf(held) => held.properties(),
+            Self::Scf(held) => held.properties(),
+            Self::Upstream(held) => held.properties(),
+            Self::Open(held) => held.attributes.clone(),
+            Self::Compute(_) | Self::Foreign(_) => Attributes::new(),
+        }
+    }
+
+    /// The operation that has the entry of this name, with what it carries
+    /// taken out of `held`. None when there is no such entry.
+    ///
+    /// # Errors
+    ///
+    /// The name of the property that is missing, or is something else than
+    /// the operation carries there.
+    pub fn read(name: &str, held: &mut Attributes) -> Option<Result<Self, &'static str>> {
+        let (dialect, _) = name.split_once('.')?;
+        match dialect {
+            "pcode" => Pcode::read(name, held).map(|read| read.map(Self::from)),
+            "high" => High::read(name, held).map(|read| read.map(Self::from)),
+            "cf" => Cf::read(name, held).map(|read| read.map(Self::from)),
+            "scf" => Scf::read(name, held).map(|read| read.map(Self::from)),
+            _ => Upstream::read(name, held).map(|read| read.map(Self::from)),
+        }
+    }
+
+    /// Every operation that has an entry in a table.
+    pub fn described() -> impl Iterator<Item = &'static Described> {
+        [Pcode::ALL, High::ALL, Cf::ALL, Scf::ALL, Upstream::ALL]
+            .into_iter()
+            .flatten()
+    }
+}
+
+impl Described {
+    /// The entry of an operation that has one, and its place among all of
+    /// them.
+    pub(crate) fn of(kind: &Kind) -> Option<(usize, &'static Self)> {
+        let name = kind.name()?;
+        Kind::described()
+            .enumerate()
+            .find(|(_, described)| described.name == name)
+    }
+
+    /// Whether an operation may read and make this many values.
+    pub(crate) fn takes(&self, operands: usize, results: usize) -> bool {
+        let fits = |names: &[&str], count| match names.split_last() {
+            Some((last, before)) if last.starts_with('*') => count >= before.len(),
+            _ => count == names.len(),
+        };
+        fits(self.operands, operands) && fits(self.results, results)
+    }
+}
+
+/// Whether the two inputs of a computation may change places.
+#[must_use]
+pub const fn is_commutative(opcode: Opcode) -> bool {
+    use Opcode::{
+        BoolAnd, BoolOr, BoolXor, IntAdd, IntAnd, IntCarry, IntEqual, IntMult, IntNotEqual, IntOr,
+        IntSCarry, IntXor,
+    };
+    matches!(
+        opcode,
+        IntAdd
+            | IntMult
+            | IntAnd
+            | IntOr
+            | IntXor
+            | IntEqual
+            | IntNotEqual
+            | BoolAnd
+            | BoolOr
+            | BoolXor
+            | IntCarry
+            | IntSCarry
+    )
+}
+
+/// Whether a computation's result can only be zero or one.
+#[must_use]
+pub const fn is_truth(opcode: Opcode) -> bool {
+    use Opcode::{
+        BoolAnd, BoolNot, BoolOr, BoolXor, FloatEqual, FloatLess, FloatLessEqual, FloatNan,
+        FloatNotEqual, IntCarry, IntEqual, IntLess, IntLessEqual, IntNotEqual, IntSBorrow,
+        IntSCarry, IntSLess, IntSLessEqual,
+    };
+    matches!(
+        opcode,
+        IntEqual
+            | IntNotEqual
+            | IntLess
+            | IntLessEqual
+            | IntSLess
+            | IntSLessEqual
+            | IntCarry
+            | IntSCarry
+            | IntSBorrow
+            | BoolNot
+            | BoolAnd
+            | BoolOr
+            | BoolXor
+            | FloatEqual
+            | FloatNotEqual
+            | FloatLess
+            | FloatLessEqual
+            | FloatNan
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attribute::Attr;
 
     #[test]
-    fn the_names_are_of_their_own_numbers() {
+    fn no_two_operations_have_one_name() {
         let mut seen = std::collections::HashSet::new();
-        for (name, number) in OPCODE_NAMES {
-            // A p-code number is below every kind of a class known by name.
-            assert!(*number < COMPUTATIONS, "{name}");
-            assert!(seen.insert(number), "{name} shares its number");
+        for described in Kind::described() {
+            assert!(
+                seen.insert(described.name),
+                "{} is there twice",
+                described.name
+            );
+            // A name says its dialect first, and only the last part may take any number.
+            assert!(described.name.contains('.'), "{}", described.name);
+            for names in [described.operands, described.results] {
+                let any = names.iter().position(|name| name.starts_with('*'));
+                assert!(
+                    any.is_none_or(|at| at + 1 == names.len()),
+                    "{}",
+                    described.name
+                );
+            }
         }
     }
 
     #[test]
-    fn only_the_two_branches_hand_values_on() {
-        assert_eq!(Facts::named(BRANCH).map(|facts| facts.hands), Some(1));
-        assert_eq!(Facts::named(SPLIT).map(|facts| facts.hands), Some(2));
-        assert_eq!(Facts::named(opcode::INT_ADD), Some(Facts::COMPUTES));
-        assert_eq!(
-            Facts::named(LOAD).map(|facts| facts.dead_unread),
-            Some(false)
+    fn an_operation_is_read_back_from_what_it_carries() {
+        let call = High::Call {
+            callee: "printf".into(),
+            reals: Some(vec![1]),
+            returns_real: false,
+        };
+        let mut held = call.properties();
+        let names: Vec<_> = held.iter().map(|(name, _)| name.to_string()).collect();
+        // A flag that is not set says nothing.
+        assert_eq!(names, ["callee", "reals"]);
+        assert_eq!(High::read("high.call", &mut held), Some(Ok(call)));
+        assert!(held.is_empty());
+        assert_eq!(High::read("high.nothing", &mut held), None);
+        // What is missing, or is something else, is named.
+        assert_eq!(High::read("high.call", &mut held), Some(Err("callee")));
+        held.push(("callee".into(), Attr::Int(3)));
+        assert_eq!(High::read("high.call", &mut held), Some(Err("callee")));
+    }
+
+    #[test]
+    fn a_table_says_what_an_operation_does() {
+        let do_that = |does, names: &[&str]| {
+            for name in names {
+                let described = Kind::described().find(|held| held.name == *name);
+                assert_eq!(described.map(|held| held.does), Some(does), "{name}");
+            }
+        };
+        do_that(
+            Does::Computes,
+            &["pcode.input", "pcode.undef", "high.var", "ub.poison"],
         );
-        assert_eq!(Facts::named(OTHER), None);
-        assert_eq!(Facts::named(FUNC_RETURN + 1), None);
+        // A read of memory may be seen, and a call may do anything.
+        do_that(
+            Does::Acts,
+            &["pcode.load", "pcode.store", "pcode.call", "high.call"],
+        );
+        do_that(
+            Does::Ends,
+            &["pcode.return", "cf.br", "cf.switch", "scf.yield"],
+        );
     }
 
     #[test]
-    fn every_class_that_is_only_made_here_has_its_facts() {
-        let mut seen = std::collections::HashSet::new();
-        for (name, kind) in MADE_NAMES {
-            assert!((LAST_WRITTEN + 1..OTHER).contains(kind), "{name}");
-            assert!(Facts::named(*kind).is_some(), "{name}");
-            assert!(seen.insert(kind), "{name} shares its kind");
-        }
-        assert_eq!(seen.len() as u32, FUNC_RETURN - LAST_WRITTEN);
-        assert_eq!(Facts::named(SWITCH), Some(Facts::ENDS));
-        assert_eq!(Facts::named(POISON), Some(Facts::COMPUTES));
+    fn a_call_says_where_it_goes_unless_that_was_worked_out() {
+        let sets = |name: &str| {
+            let mut held = vec![("outputs".into(), Attr::List(Vec::new()))];
+            Kind::read(name, &mut held)
+        };
+        assert_eq!(sets("pcode.call"), Some(Err("target")));
+        let Some(Ok(Kind::Pcode(Pcode::CallInd {
+            inputs, outputs, ..
+        }))) = sets("pcode.callind")
+        else {
+            panic!("a computed call may name the registers it sets");
+        };
+        assert_eq!((inputs, outputs), (None, Some(Vec::new())));
+        // As decoded it carries nothing.
+        let decoded = Kind::read("pcode.callind", &mut Vec::new());
+        assert_eq!(decoded, Some(Ok(Pcode::computed_call().into())));
     }
 
     #[test]
-    fn every_class_known_by_name_has_its_facts() {
-        let mut seen = std::collections::HashSet::new();
-        for (name, kind) in CLASS_NAMES {
-            assert!(!is_computation(*kind) && *kind <= LAST_WRITTEN, "{name}");
-            assert!(Facts::named(*kind).is_some(), "{name}");
-            assert!(seen.insert(kind), "{name} shares its kind");
-        }
-        assert_eq!(Facts::named(INPUT), Some(Facts::COMPUTES));
-        assert_eq!(Facts::named(STORE), Some(Facts::ACTS));
-        assert_eq!(Facts::named(RETURN), Some(Facts::ENDS));
-        // A call by name may do anything, and the address of an object in
-        // the frame is only worked out.
-        assert_eq!(Facts::named(HIGH_CALL), Some(Facts::ACTS));
-        assert_eq!(Facts::named(HIGH_VAR), Some(Facts::COMPUTES));
+    fn a_kind_is_told_by_its_operation() {
+        let (sum, load) = (Kind::from(Opcode::IntAdd), Kind::from(Pcode::Load));
+        assert_eq!(sum, Opcode::IntAdd);
+        assert_eq!(load, Pcode::Load);
+        assert_ne!(load, Opcode::Load);
+        assert_eq!(Kind::from(Pcode::Store).does(), Does::Acts);
+        assert_eq!(sum.opcode(), Some(Opcode::IntAdd));
+        assert_eq!(Kind::from(Pcode::Undef).opcode(), None);
     }
 }

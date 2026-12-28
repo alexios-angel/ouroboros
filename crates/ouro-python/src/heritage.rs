@@ -7,7 +7,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ouro_ir::{Conventions, Done, Place, Runs, Stop, Upto};
+use ouro_ir::{Conventions, Done, Name, Place, Runs, Stop, Upto};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -147,11 +147,10 @@ pub struct Facts {
     integers: Vec<Told>,
     integer_result: Option<Told>,
     reals: Vec<Told>,
-    guards: Vec<u32>,
-    writes: Vec<(u32, usize, usize)>,
+    guards: Vec<String>,
+    writes: Vec<(String, usize, usize)>,
     memory_bigendian: bool,
     entered: Vec<(Told, u64)>,
-    unimplemented: u32,
 }
 
 impl From<Facts> for Conventions {
@@ -169,15 +168,18 @@ impl From<Facts> for Conventions {
             integers: places(facts.integers),
             integer_result: facts.integer_result.map(place),
             reals: places(facts.reals),
-            guards: facts.guards,
-            writes: facts.writes,
+            guards: facts.guards.into_iter().map(Name::from).collect(),
+            writes: facts
+                .writes
+                .into_iter()
+                .map(|(name, to, count)| (name.into(), to, count))
+                .collect(),
             memory_bigendian: facts.memory_bigendian,
             entered: facts
                 .entered
                 .into_iter()
                 .map(|(register, held)| (place(register), held))
                 .collect(),
-            unimplemented: facts.unimplemented,
         }
     }
 }

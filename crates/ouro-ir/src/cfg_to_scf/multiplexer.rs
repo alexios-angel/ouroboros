@@ -6,8 +6,8 @@ use rustc_hash::FxBuildHasher;
 
 use super::{Lifting, add_arguments_from};
 use crate::Stop;
-use crate::function::{BlockId, Edge, Function, NewOp, OpId, Switch, TypeId, ValueId};
-use crate::kinds::SWITCH;
+use crate::function::{BlockId, Edge, Function, NewOp, OpId, TypeId, ValueId};
+use crate::kinds::Cf;
 
 /// One case of a switch: its number, where it leads and what it hands on.
 pub(super) type Case = (i64, BlockId, Vec<ValueId>);
@@ -24,17 +24,15 @@ pub(super) fn make_switch(
     let mut operands = vec![flag];
     operands.extend_from_slice(default.1);
     let mut successors = vec![default.0];
-    let mut held = Switch::default();
-    held.handed.push(default.1.len() as u32);
-    for (number, block, handed) in cases {
-        operands.extend_from_slice(handed);
+    let mut handed = vec![default.1.len() as u32];
+    for (_, block, values) in cases {
+        operands.extend_from_slice(values);
         successors.push(*block);
-        held.cases.push(*number);
-        held.handed.push(handed.len() as u32);
+        handed.push(values.len() as u32);
     }
-    let made = function.create(NewOp::reading(SWITCH, &operands).leading_to(&successors));
-    function.switches.insert(made, held);
-    made
+    let cases = cases.iter().map(|(number, ..)| *number).collect();
+    let made = NewOp::reading(Cf::Switch { cases, handed }, &operands);
+    function.create(made.leading_to(&successors))
 }
 
 /// One block standing in front of several, taking every edge that led to

@@ -38,7 +38,6 @@ from ouroboros.analysis.session import WINDOW, Analysis
 from ouroboros.core import native
 from ouroboros.core.registry import register_pass, registry
 from ouroboros.dialects import high
-from ouroboros.dialects.pcode import COMPUTE, NO_PCODE
 from ouroboros.emulation.vm import evaluate
 from ouroboros.passes.context import FunctionContext
 from ouroboros.passes.frontends import Machine
@@ -75,7 +74,6 @@ from ouroboros.passes.pcode.ssa import (
 )
 from ouroboros.sleigh.decoder import image_of
 from ouroboros.sleigh.language import Language
-from ouroboros.sleigh.types import Varnode
 
 # A place as the twin is told it: its space, by the space's place among the language's,
 # its offset and its size.
@@ -89,8 +87,9 @@ EVERY_STEP = 13
 # which registers a call of it may leave changed, and where each object in its stack frame
 # starts and how many bytes it is.
 Answer = tuple[bool, list[int], tuple[int, bool, Runs | None] | None, list[tuple[int, int]] | None]
-# The p-code numbers the dialect has a computation for, as the twin is told them.
-_COMPUTATIONS: Final = tuple(sorted(COMPUTE))
+# A callee as the twin is told it: its name, the way its arguments are counted with the two
+# numbers that go with the way, and which registers it gives something back in.
+Counted = tuple[str | None, int, int, int, int]
 # One more than the largest address the twin holds.
 _WORDS: Final = 1 << 64
 # Functions the compiler calls when its stack guard was overwritten.
@@ -165,16 +164,14 @@ class Told(NamedTuple):
     integer_result: Place | None
     # The registers floating-point numbers are passed in.
     reals: list[Place]
-    # The numbers `flat.py` writes the names of `GUARD_FAILURES` as.
-    guards: tuple[int, ...]
-    # `WRITES` of `abi/prototypes.py`, each name as the number `flat.py` writes it as.
-    writes: list[tuple[int, int, int]]
+    # `GUARD_FAILURES`.
+    guards: list[str]
+    # `WRITES` of `abi/prototypes.py`: the name of each function and its two numbers.
+    writes: list[tuple[str, int, int]]
     # Whether memory holds the highest byte of a number first.
     memory_bigendian: bool
     # The registers known to hold a number when a function starts, each with the number.
     entered: list[tuple[Place, int]]
-    # The number the name of an instruction with no p-code is written as.
-    unimplemented: int
 
 
 def told_of(language: Language, conventions: Conventions) -> Told | None:
@@ -207,11 +204,10 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
         places(prototype.integer_arguments),
         next(iter(places([prototype.integer_result])), None),
         places(prototype.float_arguments),
-        tuple(flat.text_number(name) for name in sorted(GUARD_FAILURES)),
-        [(flat.text_number(name), *arguments) for name, arguments in prototypes.WRITES.items()],
+        sorted(GUARD_FAILURES),
+        [(name, *arguments) for name, arguments in prototypes.WRITES.items()],
         language.default_space.bigendian,
         [(places([name])[0], held) for name, held in conventions.entered.items()],
-        flat.text_number(NO_PCODE),
     )
     # The registers of whole numbers are among the arguments and the results.
     held = all(
@@ -228,8 +224,8 @@ def told_of(language: Language, conventions: Conventions) -> Told | None:
 
 
 class _NumberedCalls:
-    """What the twin asks of the program: `Calls`, with a callee's name given as the number
-    `flat.py` writes it as, and how deep the stack frame of the function goes."""
+    """What the twin asks of the program: `Calls`, with each callee as a few numbers, and
+    how deep the stack frame of the function goes."""
 
     __slots__ = ("_calls", "depth")
 
@@ -237,13 +233,13 @@ class _NumberedCalls:
         self._calls = calls
         self.depth = deep
 
-    def at(self, target: int) -> tuple[int | None, int, int, int, int]:
+    def at(self, target: int) -> Counted:
         return _numbered(self._calls.at(target))
 
-    def through(self, slot: int) -> tuple[int | None, int, int, int, int]:
+    def through(self, slot: int) -> Counted:
         return _numbered(self._calls.through(slot))
 
-    def nobody(self) -> tuple[int | None, int, int, int, int]:
+    def nobody(self) -> Counted:
         return _numbered(self._calls.nobody())
 
     def overwrites(self, target: int) -> Runs | None:
@@ -262,12 +258,11 @@ class NotNumbered(Exception):
     asks."""
 
 
-def _numbered(called: Called) -> tuple[int | None, int, int, int, int]:
+def _numbered(called: Called) -> Counted:
     wide = called.gives in (PAIR, KEPT) or any(arithmetic_of(called.name, n) for n in (4, 8))
     if called.reals or called.real_result or wide:
         raise NotNumbered
-    name = None if called.name is None else flat.text_number(called.name)
-    return name, called.way, called.count, called.format, called.gives
+    return called.name, called.way, called.count, called.format, called.gives
 
 
 def _made(context: FunctionContext, region: Region, answer: Answer) -> None:
@@ -338,31 +333,6 @@ class Decoding(NamedTuple):
     ram: int
     spaces: int
     pointer_size: int
-    # The p-code numbers the dialect has a computation for.
-    computations: tuple[int, ...]
-    # The number the name of an instruction with no p-code is written as.
-    unimplemented: int
-
-
-class _Numbered:
-    """`Facts` as the twin asks them: a name is the number `flat.py` writes it as."""
-
-    __slots__ = ("_userop", "callee", "jumps", "no_return")
-
-    def __init__(self, facts: Facts) -> None:
-        self.callee = facts.callee
-        self.no_return = facts.no_return
-        self.jumps = facts.jumps
-        self._userop = facts.userop
-
-    def userop(
-        self, address: int, index: int, has_output: bool
-    ) -> int | tuple[int, list[Varnode], Varnode]:
-        told = self._userop(address, index, has_output)
-        if isinstance(told, str):
-            return flat.text_number(told)
-        label, taken, result = told
-        return flat.text_number(label), taken, result
 
 
 def lift_by_twin(
@@ -404,12 +374,10 @@ def lift_by_twin(
         language.default_space.index,
         len(told.spaces),
         analysis.pointer_size,
-        _COMPUTATIONS,
-        flat.text_number(NO_PCODE),
     )
-    asked = _Numbered(Facts(analysis))
     calls = _NumberedCalls(Calls(program), partial(depth, analysis, entry))
-    answer = twin.lift(decoding, told, asked, calls, entry, blocks, upto, evaluate, hold)
+    facts = Facts(analysis)
+    answer = twin.lift(decoding, told, facts, calls, entry, blocks, upto, evaluate, hold)
     # A reason in words says the twin left the function to the Python.
     return None if isinstance(answer, str) else answer
 

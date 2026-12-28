@@ -30,10 +30,8 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::dominance::{Dominance, walk};
-use crate::function::{BlockId, Edge, Function, NewOp, OpId, RegionId, Switch, TypeId, ValueId};
-use crate::kinds::{
-    ARITH_CONSTANT, BRANCH, IF, INDEX_CAST, INDEX_SWITCH, POISON, SPLIT, SWITCH, YIELD,
-};
+use crate::function::{BlockId, Edge, Function, NewOp, OpId, RegionId, TypeId, ValueId};
+use crate::kinds::{Cf, Kind, Scf, Upstream};
 use crate::number::Number;
 
 use exits::ExitCombiner;
@@ -144,7 +142,12 @@ fn check_preconditions(function: &Function, region: RegionId) -> Result<(), Stop
                     "a function that holds structured control flow is lifted",
                 ));
             }
-            if !held.successors.is_empty() && !matches!(held.kind, BRANCH | SPLIT | SWITCH) {
+            if !held.successors.is_empty()
+                && !matches!(
+                    held.kind,
+                    Kind::Cf(Cf::Branch | Cf::CondBranch { .. } | Cf::Switch { .. })
+                )
+            {
                 return Err(Stop::NotRepeated("not structurable: non-branch-terminator"));
             }
             last = Some(op);
@@ -209,7 +212,7 @@ impl Lifting<'_> {
         if let Some(found) = self.undefined.get(&ty) {
             return Ok(*found);
         }
-        let made = self.function.make(POISON, &[], ty);
+        let made = self.function.make(Upstream::Poison, &[], ty);
         self.at_start(made)?;
         let result = self.function.result(made);
         self.undefined.insert(ty, result);
@@ -223,8 +226,10 @@ impl Lifting<'_> {
             return Ok(*found);
         }
         let ty = self.function.type_of_width(32);
-        let made = self.function.make(ARITH_CONSTANT, &[], ty);
-        self.function[made].number = Number::from(value);
+        let number = Upstream::Constant {
+            value: Number::from(value),
+        };
+        let made = self.function.make(number, &[], ty);
         self.at_start(made)?;
         let result = self.function.result(made);
         self.switch_values.insert(value, result);
@@ -424,7 +429,7 @@ impl Lifting<'_> {
         self.function.erase_op(terminator, true)?;
 
         for (block, values) in &arms.empty_blocks {
-            let forward = self.function.create(NewOp::reading(YIELD, values));
+            let forward = self.function.create(NewOp::reading(Scf::Yield, values));
             self.function.add_last(*block, forward);
         }
         // What led on to the continuation hands its values back instead.
@@ -438,7 +443,7 @@ impl Lifting<'_> {
                 "an operation in no block leads to a block",
             ))?;
             let handed = self.function.edge_operands(Edge { source, index: 0 })?;
-            let forward = self.function.create(NewOp::reading(YIELD, &handed));
+            let forward = self.function.create(NewOp::reading(Scf::Yield, &handed));
             self.function.insert_before(forward, user)?;
             self.function.erase_op(user, true)?;
         }
@@ -460,30 +465,24 @@ impl Lifting<'_> {
     ) -> Result<SmallVec<[OpId; 2]>, Stop> {
         let function = &mut *self.function;
         let decides = function[terminator].operands.first().copied();
-        match (function[terminator].kind, decides) {
-            (SPLIT, Some(condition)) => {
+        match (&function[terminator].kind, decides) {
+            (Kind::Cf(Cf::CondBranch { .. }), Some(condition)) => {
                 let reads = [condition];
-                let made = NewOp::reading(IF, &reads)
+                let made = NewOp::reading(Scf::If, &reads)
                     .making(result_types)
                     .holding(regions);
                 Ok(SmallVec::from_slice(&[function.create(made)]))
             }
-            (SWITCH, Some(flag)) => {
+            (Kind::Cf(Cf::Switch { cases, .. }), Some(flag)) => {
+                let cases = cases.clone();
                 let index_type = function.index_type();
-                let index = function.make(INDEX_CAST, &[flag], index_type);
-                let cases = function
-                    .switches
-                    .get(&terminator)
-                    .map(|switch| switch.cases.clone())
-                    .unwrap_or_default();
+                let index = function.make(Upstream::IndexCast, &[flag], index_type);
                 let reads = [function.result(index)];
                 let made = function.create(
-                    NewOp::reading(INDEX_SWITCH, &reads)
+                    NewOp::reading(Scf::IndexSwitch { cases }, &reads)
                         .making(result_types)
                         .holding(regions),
                 );
-                let handed = SmallVec::new();
-                function.switches.insert(made, Switch { cases, handed });
                 Ok(SmallVec::from_slice(&[index, made]))
             }
             _ => Err(Stop::NotRepeated("not structurable: unknown-branch")),
@@ -541,7 +540,7 @@ impl Lifting<'_> {
 mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
-    use crate::kinds::opcode::INT_ADD;
+    use ouro_core::Opcode::IntAdd;
 
     /// A function of blocks that lead where `leads` says. The first takes a
     /// truth value, which decides every branch two ways. A block that leads
@@ -692,7 +691,7 @@ mod tests {
         let (again, after) = (build.block(&[1]), build.block(&[]));
         build.branch(entry, again, &[number]);
         let taken = build.argument(again, 0);
-        let sum = build.op(again, INT_ADD, &[taken, taken], 1);
+        let sum = build.op(again, IntAdd, &[taken, taken], 1);
         build.split(again, flag, (again, &[sum]), (after, &[]));
         build.other(after, &[sum], &[]);
         assert_eq!(

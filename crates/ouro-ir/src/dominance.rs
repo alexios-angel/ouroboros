@@ -263,36 +263,22 @@ impl Dominance {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::function::WrittenOp;
-    use crate::kinds::{BRANCH, Facts, OTHER, SPLIT};
+    use crate::function::NewOp;
+    use crate::function::testing::OTHER;
+    use crate::kinds::{Cf, Kind};
 
     /// Blocks that hold one operation each, which leads where `leads` says.
     fn blocks(leads: &[&[u32]]) -> Function {
-        let ends = Facts {
-            hands: 0,
-            ends: true,
-            dead_unread: false,
-        };
-        let mut function = Function::new(Vec::new(), vec![ends]);
+        let mut function = Function::new(Vec::new());
         for successors in leads {
             let block = function.append_block(&[]);
             let successors: Vec<BlockId> = successors.iter().map(|to| BlockId(*to)).collect();
-            let kind = match successors.len() {
-                0 => OTHER,
-                1 => BRANCH,
-                _ => SPLIT,
+            let kind: Kind = match successors.len() {
+                0 => OTHER.into(),
+                1 => Cf::Branch.into(),
+                _ => Cf::CondBranch { handed: [0, 0] }.into(),
             };
-            function.append_op(
-                block,
-                WrittenOp {
-                    kind,
-                    operands: &[],
-                    result_types: &[],
-                    successors: &successors,
-                    number: crate::number::ZERO,
-                    carried: crate::carried::CarriedId::NOTHING,
-                },
-            );
+            function.append_op(block, NewOp::reading(kind, &[]).leading_to(&successors));
         }
         function
     }

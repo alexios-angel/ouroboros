@@ -7,15 +7,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec};
 
 use crate::Stop;
-use crate::carried::More;
-use crate::dialect::{compute, constant_of};
 use crate::frame::{Addresses, keeps, signed};
 use crate::function::{Def, Function, OpId, ValueId};
-use crate::kinds::INPUT;
-use crate::kinds::opcode::{INT_2COMP, INT_ADD, INT_MULT, INT_SEXT, INT_SUB, INT_ZEXT};
+use crate::kinds::{Kind, Pcode};
+use crate::make::{compute, constant_of};
 use crate::number::Number;
 use crate::rules::{at, inputs_of};
 use crate::ssa::Conventions;
+use ouro_core::Opcode::{IntAdd, IntMult, IntNegative, IntSExt, IntSub, IntZExt};
 
 /// How deep `weights` looks into what an index is worked out from.
 const DEPTH: u32 = 12;
@@ -49,7 +48,7 @@ fn terms_of(function: &Function, value: ValueId) -> Result<(Vec<ValueId>, Vec<i6
     while let Some(term) = waiting.pop() {
         if let Some(known) = function.constant(term) {
             numbers.push(signed(known, function.size_of(term)?)?);
-        } else if let Some(sides) = inputs_of(function, term, INT_ADD) {
+        } else if let Some(sides) = inputs_of(function, term, IntAdd) {
             waiting.extend(sides.iter().rev());
         } else {
             terms.push(term);
@@ -70,7 +69,7 @@ fn sums_with(function: &Function, value: ValueId, found: &mut Vec<ValueId>) {
     let mut sums = Vec::new();
     let mut by_itself = false;
     for reader in function.readers(value) {
-        if function[reader.op].kind == INT_ADD {
+        if function[reader.op].kind == IntAdd {
             add_once(&mut sums, function.result(reader.op));
         } else {
             by_itself = true;
@@ -94,9 +93,10 @@ pub(crate) fn gather_constants(
     let mut entries = Vec::new();
     for block in function.blocks_in_order() {
         for op in function.ops_of(block) {
-            if function[op].kind == INPUT
-                && function.carried(op)?.more == More::Place(conventions.pointer)
-            {
+            let entry = Pcode::Input {
+                varnode: conventions.pointer,
+            };
+            if function[op].kind == entry {
                 entries.push(function.result(op));
             }
         }
@@ -107,7 +107,7 @@ pub(crate) fn gather_constants(
         sums_with(function, entry, &mut totals);
         let mut apart = Vec::new();
         for one in totals.iter().copied().filter(|one| *one != entry) {
-            if terms_of(function, one)?.0 == [entry] && !keeps(function, one, conventions)? {
+            if terms_of(function, one)?.0 == [entry] && !keeps(function, one, conventions) {
                 sums_with(function, one, &mut apart);
             }
         }
@@ -139,11 +139,11 @@ fn gathered(function: &mut Function, total: ValueId, entry: ValueId) -> Result<b
     }
     let step = constant_of(function, step, size)?;
     let inputs = [entry, function.result(step)];
-    let mut last = compute(function, INT_ADD, &inputs, u64::from(size))?;
+    let mut last = compute(function, IntAdd, &inputs, u64::from(size))?;
     let mut made = vec![step, last];
     for term in terms.into_iter().filter(|term| *term != entry) {
         let inputs = [function.result(last), term];
-        last = compute(function, INT_ADD, &inputs, u64::from(size))?;
+        last = compute(function, IntAdd, &inputs, u64::from(size))?;
         made.push(last);
     }
     function.insert_all_before(&made, owner)?;
@@ -155,7 +155,7 @@ fn gathered(function: &mut Function, total: ValueId, entry: ValueId) -> Result<b
 /// `_forget`: take out a sum that nothing reads any more, and those it was
 /// made of.
 fn forget(function: &mut Function, op: OpId) -> Result<(), Stop> {
-    if function[op].kind != INT_ADD
+    if function[op].kind != IntAdd
         || !function.is_in_a_block(op)
         || function.is_read(function.result(op))
     {
@@ -378,11 +378,11 @@ fn parts_of(function: &Function, value: ValueId) -> Result<SmallVec<[(ValueId, i
     let made = &function[maker];
     let first = || at(&made.operands, 0);
     Ok(match made.kind {
-        INT_ADD => smallvec![(first()?, 1), (at(&made.operands, 1)?, 1)],
-        INT_SUB => smallvec![(first()?, 1), (at(&made.operands, 1)?, -1)],
-        INT_SEXT | INT_ZEXT => smallvec![(first()?, 1)],
-        INT_2COMP => smallvec![(first()?, -1)],
-        INT_MULT => match function.constant(at(&made.operands, 1)?) {
+        Kind::Compute(IntAdd) => smallvec![(first()?, 1), (at(&made.operands, 1)?, 1)],
+        Kind::Compute(IntSub) => smallvec![(first()?, 1), (at(&made.operands, 1)?, -1)],
+        Kind::Compute(IntSExt | IntZExt) => smallvec![(first()?, 1)],
+        Kind::Compute(IntNegative) => smallvec![(first()?, -1)],
+        Kind::Compute(IntMult) => match function.constant(at(&made.operands, 1)?) {
             Some(known) => smallvec![(first()?, signed(known, function.size_of(value)?)?)],
             None => smallvec![],
         },

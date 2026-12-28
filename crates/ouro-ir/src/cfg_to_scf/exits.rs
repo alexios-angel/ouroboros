@@ -8,7 +8,7 @@ use super::Lifting;
 use super::multiplexer::make_switch;
 use crate::Stop;
 use crate::function::{BlockId, OpId, RegionId, TypeId};
-use crate::kinds::FUNC_RETURN;
+use crate::kinds::Upstream;
 
 /// The class of a `func.return` that carries nothing, among the numbers the
 /// Python gives the classes of written ways out. It is the one way out that
@@ -44,7 +44,7 @@ impl Lifting<'_> {
     fn exit_kind(&mut self, op: OpId) -> Result<ExitKind, Stop> {
         let class = if op.index() < self.function.written.ops {
             (self.exits)(op.0)?
-        } else if self.function[op].kind == FUNC_RETURN {
+        } else if self.function[op].kind == Upstream::Return {
             PLAIN_RETURN
         } else {
             return Err(Stop::NotRepeated(

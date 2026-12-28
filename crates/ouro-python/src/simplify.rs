@@ -8,6 +8,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use ouro_core::Opcode;
+use ouro_ir::kinds::{is_commutative, is_truth};
 use ouro_ir::{Group, Step};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -97,18 +99,17 @@ pub fn simplify_counts() -> (u64, u64, u64) {
     (read(&DESCRIBED), read(&LEFT), read(&FAULTS))
 }
 
-/// What the twin takes a kind of operation for: the names of the rules the
-/// group of that number asks of it, in the order it asks them, whether its
-/// two inputs may change places, and whether its result is a truth. A test
-/// holds these against the Python's own tables.
+/// What the twin takes the computation of a number for: the names of the
+/// rules the group of that number asks of it, in the order it asks them,
+/// whether its two inputs may change places, and whether its result is a
+/// truth. A test holds these against the Python's own tables.
 #[pyfunction]
-pub fn simplify_knows(kind: u32, group: u32) -> PyResult<(Vec<&'static str>, bool, bool)> {
+pub fn simplify_knows(opcode: u32, group: u32) -> PyResult<(Vec<&'static str>, bool, bool)> {
+    let opcode = Opcode::from_number(opcode)
+        .filter(|opcode| opcode.is_computation())
+        .ok_or_else(|| PyValueError::new_err("no such computation"))?;
     let group =
         Group::from_number(group, 0).ok_or_else(|| PyValueError::new_err("no such group"))?;
-    let rules = group.rules(kind).iter().map(|rule| rule.name).collect();
-    Ok((
-        rules,
-        ouro_ir::kinds::is_commutative(kind),
-        ouro_ir::kinds::is_truth(kind),
-    ))
+    let rules = group.rules(opcode).iter().map(|rule| rule.name).collect();
+    Ok((rules, is_commutative(opcode), is_truth(opcode)))
 }

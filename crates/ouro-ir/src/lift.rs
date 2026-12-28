@@ -16,21 +16,22 @@
 //! Each operation is made when the Python makes it, because the order in
 //! which a block gains the branches that lead to it is part of the answer.
 //!
-//! Two kinds of number meet here and share names. `opcode::CALL` is the
+//! Two kinds of operation meet here and share names. `Opcode::Call` is the
 //! p-code operation as an instruction's specification wrote it, and
-//! `kinds::CALL` is the `pcode.call` it is lifted to.
+//! `Pcode::Call` is the `pcode.call` it is lifted to.
 
 use std::collections::BTreeMap;
 
+use ouro_core::Opcode;
 use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
-use rustc_hash::FxHashSet;
 
 use crate::Stop;
-use crate::carried::{Carried, CarriedId, More, Place};
-use crate::dialect::{compute, constant_of, int_type, read_of, write_of};
+use crate::attribute::Name;
 use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, ValueId};
-use crate::kinds::{self, opcode};
+use crate::kinds::{NO_PCODE, Pcode};
+use crate::make::{compute, constant_of, int_type, read_of, write_of};
 use crate::number::Number;
+use crate::place::Place;
 
 /// What lifting is told of the language and of the program's settings.
 #[derive(Clone, Debug)]
@@ -41,11 +42,6 @@ pub struct Machine {
     pub spaces: u32,
     /// How many bytes wide an address is.
     pub pointer_size: u32,
-    /// The p-code numbers the dialect has a computation for: `COMPUTE` of
-    /// `dialects/pcode.py`.
-    pub computations: FxHashSet<u32>,
-    /// The number `flat.py` writes the name `unimplemented` as.
-    pub unimplemented: u32,
 }
 
 /// Where a call of an address really goes: what `Facts.callee` answers.
@@ -61,13 +57,12 @@ pub enum Callee {
 /// What a `CALLOTHER` stands for: what `Facts.userop` answers.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Userop {
-    /// What the language declares under a name: the number `flat.py` writes
-    /// the name as.
-    Named(u32),
+    /// What the language declares under this name.
+    Named(Name),
     /// A raw system call, lifted as a call of the service by name.
     Service {
-        /// The number `flat.py` writes the service's name as.
-        label: u32,
+        /// The service's name.
+        label: Name,
         /// The registers its arguments are in.
         taken: Vec<Varnode>,
         /// The register its result comes back in.
@@ -231,7 +226,7 @@ impl Lifter<'_> {
             return Ok(());
         }
         if self.current.is_some() {
-            let fall = self.jump(block, CarriedId::NOTHING);
+            let fall = self.jump(block, None);
             self.add(fall)?;
         }
         let empty = self.function[block].last_op.is_none();
@@ -239,35 +234,25 @@ impl Lifter<'_> {
         Ok(())
     }
 
-    /// What an operation carries that is noted with the address of the
-    /// instruction being lifted: `note=True` of `add`, as every `end` has it.
-    fn noted(&mut self, more: More) -> CarriedId {
-        self.function.records.id_of(Carried {
-            at: Some(self.address),
-            more,
-        })
-    }
-
-    /// `branch`: a jump to a block. In no block yet, like every operation the
-    /// methods below give back.
-    fn jump(&mut self, to: BlockId, carried: CarriedId) -> OpId {
+    /// `branch`: a jump to a block, that came from the instruction at `at`.
+    /// In no block yet, like every operation the methods below give back.
+    fn jump(&mut self, to: BlockId, at: Option<u64>) -> OpId {
         self.function.create(
-            NewOp::reading(kinds::JUMP, &[])
+            NewOp::reading(Pcode::Branch, &[])
                 .leading_to(&[to])
-                .carrying(carried),
+                .from(at),
         )
     }
 
     /// A `pcode.return` as decoded, which hands nothing back yet.
-    fn leave(&mut self, carried: CarriedId) -> OpId {
+    fn leave(&mut self, at: Option<u64>) -> OpId {
         self.function
-            .create(NewOp::reading(kinds::RETURN, &[]).carrying(carried))
+            .create(NewOp::reading(Pcode::RETURN, &[]).from(at))
     }
 
     /// A `pcode.return` that ends the block control is in.
     fn leave_here(&mut self) -> Result<(), Stop> {
-        let noted = self.noted(More::Nothing);
-        let made = self.leave(noted);
+        let made = self.leave(Some(self.address));
         self.end(made)
     }
 
@@ -302,7 +287,7 @@ impl Lifter<'_> {
         } else if varnode.space == self.machine.ram {
             let address = self.address_of(varnode)?;
             let ty = int_type(&mut self.function, u64::from(varnode.size))?;
-            self.function.make(kinds::LOAD, &[address], ty)
+            self.function.make(Pcode::Load, &[address], ty)
         } else {
             let place = self.place(varnode)?;
             read_of(&mut self.function, place)?
@@ -333,16 +318,16 @@ impl Lifter<'_> {
 
     /// A `pcode.store` of a value at an address.
     fn store(&mut self, address: ValueId, value: ValueId) -> OpId {
-        let noted = self.noted(More::Nothing);
+        let at = Some(self.address);
         self.function
-            .create(NewOp::reading(kinds::STORE, &[address, value]).carrying(noted))
+            .create(NewOp::reading(Pcode::Store, &[address, value]).from(at))
     }
 
     /// A call of the address a value is.
     fn call_of(&mut self, held: ValueId) -> OpId {
-        let noted = self.noted(More::Nothing);
+        let at = Some(self.address);
         self.function
-            .create(NewOp::reading(kinds::CALLIND, &[held]).carrying(noted))
+            .create(NewOp::reading(Pcode::computed_call(), &[held]).from(at))
     }
 
     /// `call`: a call of the function at `target`, or of what it passes
@@ -350,9 +335,8 @@ impl Lifter<'_> {
     fn call(&mut self, target: u64) -> Result<OpId, Stop> {
         Ok(match self.program.callee(target)? {
             Callee::Function(target) => {
-                let noted = self.noted(More::Target(target));
-                self.function
-                    .create(NewOp::reading(kinds::CALL, &[]).carrying(noted))
+                let made = NewOp::reading(Pcode::call(target), &[]).from(Some(self.address));
+                self.function.create(made)
             }
             // The stub jumps to whatever the caller left in this register.
             Callee::Held(register) => {
@@ -366,13 +350,11 @@ impl Lifter<'_> {
     /// call and a return.
     fn leave_to(&mut self, target: u64) -> Result<OpId, Stop> {
         if let Some(block) = self.block_at(target) {
-            let noted = self.noted(More::Nothing);
-            return Ok(self.jump(block, noted));
+            return Ok(self.jump(block, Some(self.address)));
         }
         let call = self.call(target)?;
         self.add(call)?;
-        let noted = self.noted(More::Nothing);
-        Ok(self.leave(noted))
+        Ok(self.leave(Some(self.address)))
     }
 
     /// `BRANCH`: to another operation of the instruction, or to an address.
@@ -380,8 +362,7 @@ impl Lifter<'_> {
         let target = input(op, 0)?;
         let made = if target.space == CONST_SPACE {
             let to = self.block(here.label(index + step(target)?));
-            let noted = self.noted(More::Nothing);
-            self.jump(to, noted)
+            self.jump(to, Some(self.address))
         } else {
             self.leave_to(target.offset)?
         };
@@ -401,13 +382,10 @@ impl Lifter<'_> {
             self.out_of_the_function(here, index, target.offset)?
         };
         let otherwise = self.block(here.label(index + 1));
-        let noted = self.noted(More::Nothing);
         let ways = [taken, otherwise];
-        let made = self.function.create(
-            NewOp::reading(kinds::CJUMP, &[condition])
-                .leading_to(&ways)
-                .carrying(noted),
-        );
+        let reads = [condition];
+        let made = NewOp::reading(Pcode::CBranch, &reads).leading_to(&ways);
+        let made = self.function.create(made.from(Some(self.address)));
         self.end(made)
     }
 
@@ -447,12 +425,9 @@ impl Lifter<'_> {
             self.add(call)?;
             return self.leave_here();
         }
-        let noted = self.noted(More::Targets(targets));
-        let made = self.function.create(
-            NewOp::reading(kinds::JUMPIND, &[held])
-                .leading_to(&dests)
-                .carrying(noted),
-        );
+        let reads = [held];
+        let made = NewOp::reading(Pcode::BranchInd { targets }, &reads).leading_to(&dests);
+        let made = self.function.create(made.from(Some(self.address)));
         self.end(made)
     }
 
@@ -460,7 +435,7 @@ impl Lifter<'_> {
     /// comes back.
     fn call_from(&mut self, op: &PcodeOp) -> Result<(), Stop> {
         let target = input(op, 0)?;
-        let (direct, made) = if op.opcode.number() == opcode::CALL {
+        let (direct, made) = if op.opcode == Opcode::Call {
             (Some(target.offset), self.call(target.offset)?)
         } else {
             let held = self.value(target)?;
@@ -502,7 +477,7 @@ impl Lifter<'_> {
     /// `output` says.
     fn other(
         &mut self,
-        userop: u32,
+        userop: Name,
         inputs: &[Varnode],
         output: Option<Varnode>,
     ) -> Result<(), Stop> {
@@ -511,9 +486,9 @@ impl Lifter<'_> {
             Some(output) => Some(int_type(&mut self.function, u64::from(output.size))?),
             None => None,
         };
-        let noted = self.noted(More::Userop(userop));
-        let new = NewOp::reading(kinds::CALLOTHER, &values).making(result_type.as_slice());
-        let made = self.function.create(new.carrying(noted));
+        let new = NewOp::reading(Pcode::CallOther { userop }, &values);
+        let new = new.making(result_type.as_slice()).from(Some(self.address));
+        let made = self.function.create(new);
         self.add(made)?;
         match output {
             Some(output) => self.assign(output, self.function.result(made)),
@@ -526,7 +501,7 @@ impl Lifter<'_> {
         let output = output(op)?;
         let address = self.value(input(op, 1)?)?;
         let ty = int_type(&mut self.function, u64::from(output.size))?;
-        let loaded = self.function.make(kinds::LOAD, &[address], ty);
+        let loaded = self.function.make(Pcode::Load, &[address], ty);
         self.add(loaded)?;
         self.assign(output, self.function.result(loaded))
     }
@@ -549,15 +524,14 @@ impl Lifter<'_> {
     /// Any other operation: a computation, put where the output says.
     fn computation(&mut self, op: &PcodeOp) -> Result<(), Stop> {
         let output = output(op)?;
-        let number = op.opcode.number();
-        if !op.opcode.is_computation() || !self.machine.computations.contains(&number) {
+        if !op.opcode.is_computation() {
             return Err(Stop::NotRepeated(
                 "p-code the dialect has no computation for",
             ));
         }
         let inputs = self.values(&op.inputs)?;
         let size = u64::from(output.size);
-        let made = compute(&mut self.function, number, &inputs, size)?;
+        let made = compute(&mut self.function, op.opcode, &inputs, size)?;
         self.add(made)?;
         self.assign(output, self.function.result(made))
     }
@@ -571,20 +545,20 @@ impl Lifter<'_> {
             following,
             calls: ops
                 .iter()
-                .any(|op| matches!(op.opcode.number(), opcode::CALL | opcode::CALLIND)),
+                .any(|op| matches!(op.opcode, Opcode::Call | Opcode::CallInd)),
         };
         // Operations that an inside branch lands on, or that follow one,
         // start blocks.
         let mut leaders: Vec<i128> = Vec::new();
         for (index, op) in ops.iter().enumerate() {
-            if !matches!(op.opcode.number(), opcode::BRANCH | opcode::CBRANCH) {
+            if !matches!(op.opcode, Opcode::Branch | Opcode::CBranch) {
                 continue;
             }
             let target = input(op, 0)?;
             if target.space == CONST_SPACE {
                 leaders.push(index as i128 + step(target)?);
             }
-            if op.opcode.number() == opcode::CBRANCH {
+            if op.opcode == Opcode::CBranch {
                 leaders.push(index as i128 + 1);
             }
         }
@@ -600,21 +574,21 @@ impl Lifter<'_> {
             if self.current.is_none() {
                 continue;
             }
-            match op.opcode.number() {
-                opcode::CALLIND if entered_kernel => {}
-                opcode::BRANCH => self.branch(here, index, op)?,
-                opcode::CBRANCH => self.branch_if(here, index, op)?,
-                opcode::BRANCHIND => self.branch_through(op)?,
-                opcode::CALL | opcode::CALLIND => self.call_from(op)?,
-                opcode::RETURN => self.leave_here()?,
-                opcode::CALLOTHER => {
+            match op.opcode {
+                Opcode::CallInd if entered_kernel => {}
+                Opcode::Branch => self.branch(here, index, op)?,
+                Opcode::CBranch => self.branch_if(here, index, op)?,
+                Opcode::BranchInd => self.branch_through(op)?,
+                Opcode::Call | Opcode::CallInd => self.call_from(op)?,
+                Opcode::Return => self.leave_here()?,
+                Opcode::CallOther => {
                     if let Some(entered) = self.call_other(op)? {
                         entered_kernel = entered;
                     }
                 }
-                opcode::UNIMPLEMENTED => self.other(self.machine.unimplemented, &[], None)?,
-                opcode::LOAD => self.load(op)?,
-                opcode::STORE => self.store_from(here, op)?,
+                Opcode::Unimplemented => self.other(NO_PCODE.into(), &[], None)?,
+                Opcode::Load => self.load(op)?,
+                Opcode::Store => self.store_from(here, op)?,
                 _ => self.computation(op)?,
             }
         }
@@ -631,10 +605,9 @@ impl Lifter<'_> {
         if self.current.is_none() || self.current == next {
             return Ok(());
         }
-        let noted = self.noted(More::Nothing);
         let made = match next {
-            Some(block) => self.jump(block, noted),
-            None => self.leave(noted),
+            Some(block) => self.jump(block, Some(self.address)),
+            None => self.leave(Some(self.address)),
         };
         self.end(made)
     }
@@ -674,7 +647,7 @@ impl Lifter<'_> {
         let made: Vec<BlockId> = self.blocks.values().copied().collect();
         for block in &made {
             if self.function[*block].last_op.is_none() {
-                let leave = self.leave(CarriedId::NOTHING);
+                let leave = self.leave(None);
                 self.function.add_last(*block, leave);
             }
         }
@@ -682,7 +655,7 @@ impl Lifter<'_> {
             "no code was found at the function's entry",
         ))?;
         let first = self.function.new_block();
-        let begin = self.jump(entry, CarriedId::NOTHING);
+        let begin = self.jump(entry, None);
         self.function.add_last(first, begin);
         self.function.add_block(RegionId::TOP, first);
         for block in made {
@@ -705,7 +678,7 @@ pub(crate) fn lift(
     let lifter = Lifter {
         program,
         machine,
-        function: Function::new(Vec::new(), Vec::new()),
+        function: Function::new(Vec::new()),
         blocks: BTreeMap::new(),
         current: None,
         address: 0,
@@ -715,7 +688,6 @@ pub(crate) fn lift(
 
 #[cfg(test)]
 mod tests {
-    use ouro_core::Opcode;
     use rustc_hash::FxHashMap;
 
     use super::*;
@@ -726,21 +698,11 @@ mod tests {
     const REGISTER: u32 = 2;
     /// The last of the four spaces the language of these tests has.
     const UNIQUE: u32 = 3;
-    /// The number the userop at index 0 is written as, and so on upward.
-    const NAMED: u32 = 40;
-    /// A number the Python's table of computations might hold that is no
-    /// computation here.
-    const NO_COMPUTATION: u32 = Opcode::MultiEqual.number();
-
     fn machine() -> Machine {
         Machine {
             ram: RAM,
             spaces: 4,
             pointer_size: 8,
-            computations: [opcode::COPY, opcode::INT_ADD, NO_COMPUTATION]
-                .into_iter()
-                .collect(),
-            unimplemented: 7,
         }
     }
 
@@ -767,9 +729,9 @@ mod tests {
     /// The flag every conditional branch of these tests goes by.
     const FLAG: Varnode = register(0x20, 1);
 
-    fn op(opcode: u32, output: Option<Varnode>, inputs: &[Varnode]) -> PcodeOp {
+    fn op(opcode: Opcode, output: Option<Varnode>, inputs: &[Varnode]) -> PcodeOp {
         PcodeOp {
-            opcode: Opcode::from_number(opcode).unwrap(),
+            opcode,
             output,
             inputs: inputs.iter().copied().collect(),
         }
@@ -777,14 +739,14 @@ mod tests {
 
     /// `to = from`, the plainest thing an instruction does.
     fn copy(to: Varnode, from: Varnode) -> PcodeOp {
-        op(opcode::COPY, Some(to), &[from])
+        op(Opcode::Copy, Some(to), &[from])
     }
 
     /// A branch by `step` operations inside its instruction, when the flag is
     /// set.
     fn skip_if(step: i32) -> PcodeOp {
         op(
-            opcode::CBRANCH,
+            Opcode::CBranch,
             None,
             &[number(u64::from(step as u32), 4), FLAG],
         )
@@ -839,7 +801,8 @@ mod tests {
 
         fn userop(&mut self, address: u64, index: u64, has_output: bool) -> Result<Userop, Stop> {
             let service = self.services.get(&(address, index, has_output)).cloned();
-            Ok(service.unwrap_or(Userop::Named(NAMED + index as u32)))
+            let named = || Userop::Named(format!("userop{index}").into());
+            Ok(service.unwrap_or_else(named))
         }
     }
 
@@ -904,7 +867,7 @@ mod tests {
             size: 8,
             offset: 0x80,
         };
-        let add = op(opcode::INT_ADD, Some(sum), &[register(8, 8), number(5, 8)]);
+        let add = op(Opcode::IntAdd, Some(sum), &[register(8, 8), number(5, 8)]);
         // A constant is cut to the bytes it is said to have.
         let cut = copy(register(0, 4), number(0x1_0000_0007, 4));
         let mut program = program(&[(0x1000, vec![add, cut])]);
@@ -930,8 +893,8 @@ mod tests {
             (
                 0x1004,
                 vec![
-                    op(opcode::LOAD, Some(register(0, 4)), &[space, through]),
-                    op(opcode::STORE, None, &[space, through, register(0, 4)]),
+                    op(Opcode::Load, Some(register(0, 4)), &[space, through]),
+                    op(Opcode::Store, None, &[space, through, register(0, 4)]),
                 ],
             ),
         ]);
@@ -970,8 +933,8 @@ mod tests {
 
     #[test]
     fn a_jump_goes_to_a_block_of_the_function_or_calls_and_returns() {
-        let jump = |to: u64| vec![op(opcode::BRANCH, None, &[memory(to, 8)])];
-        let leave = vec![op(opcode::RETURN, None, &[register(0, 8)])];
+        let jump = |to: u64| vec![op(Opcode::Branch, None, &[memory(to, 8)])];
+        let leave = vec![op(Opcode::Return, None, &[register(0, 8)])];
         let spans = [(0x1000, 0x1004), (0x1004, 0x1008)];
 
         let mut inside = program(&[(0x1000, jump(0x1004)), (0x1004, leave.clone())]);
@@ -1073,7 +1036,7 @@ mod tests {
     #[test]
     fn a_branch_past_the_last_operation_goes_to_the_next_instruction() {
         let over = vec![skip_if(2), copy(register(0, 8), register(8, 8))];
-        let leave = vec![op(opcode::RETURN, None, &[register(0, 8)])];
+        let leave = vec![op(Opcode::Return, None, &[register(0, 8)])];
         let mut program = program(&[(0x1000, over), (0x1004, leave)]);
         let function = lifted(&mut program, 0x1000, &[(0x1000, 0x1008)]);
         assert_eq!(
@@ -1110,8 +1073,8 @@ mod tests {
 
     #[test]
     fn a_conditional_jump_goes_to_a_block_or_to_a_call_in_a_block_of_its_own() {
-        let jump_if = |to: u64| vec![op(opcode::CBRANCH, None, &[memory(to, 8), FLAG])];
-        let leave = vec![op(opcode::RETURN, None, &[register(0, 8)])];
+        let jump_if = |to: u64| vec![op(Opcode::CBranch, None, &[memory(to, 8), FLAG])];
+        let leave = vec![op(Opcode::Return, None, &[register(0, 8)])];
 
         let mut inside = program(&[
             (0x1000, jump_if(0x1008)),
@@ -1143,8 +1106,8 @@ mod tests {
 
     #[test]
     fn a_computed_jump_goes_to_the_blocks_it_is_known_to_reach() {
-        let through = vec![op(opcode::BRANCHIND, None, &[register(0, 8)])];
-        let leave = vec![op(opcode::RETURN, None, &[register(0, 8)])];
+        let through = vec![op(Opcode::BranchInd, None, &[register(0, 8)])];
+        let leave = vec![op(Opcode::Return, None, &[register(0, 8)])];
         let mut program = program(&[(0x1000, through), (0x1004, leave.clone()), (0x1008, leave)]);
         let spans = [(0x1000, 0x1004), (0x1004, 0x1008), (0x1008, 0x100c)];
 
@@ -1171,8 +1134,8 @@ mod tests {
     fn a_call_is_of_an_address_or_of_what_a_register_holds() {
         let stack = register(0x28, 8);
         let space = number(u64::from(RAM), 4);
-        let push = |pushed: u64| op(opcode::STORE, None, &[space, stack, number(pushed, 8)]);
-        let call = op(opcode::CALL, None, &[memory(0x5000, 8)]);
+        let push = |pushed: u64| op(Opcode::Store, None, &[space, stack, number(pushed, 8)]);
+        let call = op(Opcode::Call, None, &[memory(0x5000, 8)]);
         let spans = [(0x1000, 0x1004)];
 
         // The return address a call pushes is not stored, and any other
@@ -1198,7 +1161,7 @@ mod tests {
              return[@1000]()"
         );
 
-        let through = op(opcode::CALLIND, None, &[register(0, 8)]);
+        let through = op(Opcode::CallInd, None, &[register(0, 8)]);
         program
             .instructions
             .insert(0x1000, vec![push(0x1004), through]);
@@ -1210,8 +1173,8 @@ mod tests {
 
     #[test]
     fn nothing_follows_a_call_that_never_comes_back() {
-        let call = op(opcode::CALL, None, &[memory(0x5000, 8)]);
-        let through = op(opcode::CALLIND, None, &[register(0, 8)]);
+        let call = op(Opcode::Call, None, &[memory(0x5000, 8)]);
+        let through = op(Opcode::CallInd, None, &[register(0, 8)]);
         let after = copy(register(8, 8), register(0, 8));
         let direct = vec![call, after.clone()];
         let computed = vec![through, after.clone()];
@@ -1258,17 +1221,17 @@ mod tests {
         let mut program = program(&[(
             0x1000,
             vec![
-                op(opcode::CALLOTHER, Some(register(0, 4)), &inputs),
-                op(opcode::CALLOTHER, None, &inputs),
-                op(opcode::UNIMPLEMENTED, None, &[]),
+                op(Opcode::CallOther, Some(register(0, 4)), &inputs),
+                op(Opcode::CallOther, None, &inputs),
+                op(Opcode::Unimplemented, None, &[]),
             ],
         )]);
         let function = lifted(&mut program, 0x1000, &spans);
         assert_eq!(
             text(&function)[1],
-            "^1(): v0 = read[2:8:8](); v1 = const 9; v2 = callother[#43 @1000](v0, v1); \
+            "^1(): v0 = read[2:8:8](); v1 = const 9; v2 = callother[#userop3 @1000](v0, v1); \
              write[2:0:4](v2); v3 = read[2:8:8](); v4 = const 9; \
-             callother[#43 @1000](v3, v4); callother[#7 @1000](); return[@1000]()"
+             callother[#userop3 @1000](v3, v4); callother[#unimplemented @1000](); return[@1000]()"
         );
         assert_eq!(widths(&function), [64, 8, 32, 64, 8]);
     }
@@ -1277,14 +1240,14 @@ mod tests {
     fn a_system_call_is_a_call_of_the_service_with_its_arguments() {
         let handler = register(0x100, 8);
         let service = Userop::Service {
-            label: 77,
+            label: "write".into(),
             taken: vec![register(0x38, 8), register(0x30, 4)],
             result: register(0, 2),
         };
         let enter = |output: Option<Varnode>| {
             vec![
-                op(opcode::CALLOTHER, output, &[number(3, 4), register(8, 8)]),
-                op(opcode::CALLIND, None, &[handler]),
+                op(Opcode::CallOther, output, &[number(3, 4), register(8, 8)]),
+                op(Opcode::CallInd, None, &[handler]),
                 copy(register(8, 8), register(0, 8)),
             ]
         };
@@ -1300,7 +1263,7 @@ mod tests {
             text(&function)[1],
             format!(
                 "^1(): v0 = read[2:38:8](); v1 = read[2:30:4](); \
-                 v2 = callother[#77 @1000](v0, v1); write[2:0:2](v2); {after}"
+                 v2 = callother[#write @1000](v0, v1); write[2:0:2](v2); {after}"
             )
         );
         assert_eq!(widths(&function), [64, 32, 16, 64, 64]);
@@ -1311,7 +1274,7 @@ mod tests {
         assert_eq!(
             text(&lifted(&mut program, 0x1000, &spans))[1],
             "^1(): v0 = read[2:38:8](); v1 = read[2:30:4](); \
-             v2 = callother[#77 @1000](v0, v1); write[2:0:2](v2); v3 = read[2:100:8](); \
+             v2 = callother[#write @1000](v0, v1); write[2:0:2](v2); v3 = read[2:100:8](); \
              callind[@1000](v3); v4 = read[2:0:8](); v5 = COPY(v4); write[2:8:8](v5); \
              return[@1000]()"
         );
@@ -1319,8 +1282,8 @@ mod tests {
 
     #[test]
     fn the_blocks_stand_in_the_order_of_their_addresses_after_one_that_enters() {
-        let back = vec![op(opcode::BRANCH, None, &[memory(0x2000, 8)])];
-        let leave = vec![op(opcode::RETURN, None, &[register(0, 8)])];
+        let back = vec![op(Opcode::Branch, None, &[memory(0x2000, 8)])];
+        let leave = vec![op(Opcode::Return, None, &[register(0, 8)])];
         let mut program = program(&[(0x1000, leave), (0x2000, back)]);
         program.lengths.insert(0x2000, 2);
         let spans = [(0x1000, 0x1004), (0x2000, 0x2002)];
@@ -1351,19 +1314,19 @@ mod tests {
         let cases = [
             (
                 "a branch by a number of no bytes",
-                op(opcode::BRANCH, None, &[number(1, 0)]),
+                op(Opcode::Branch, None, &[number(1, 0)]),
             ),
-            (few, op(opcode::BRANCH, None, &[])),
-            (few, op(opcode::CBRANCH, None, &[number(1, 4)])),
-            (few, op(opcode::LOAD, out, &[space])),
-            (few, op(opcode::STORE, None, &[space, register(8, 8)])),
+            (few, op(Opcode::Branch, None, &[])),
+            (few, op(Opcode::CBranch, None, &[number(1, 4)])),
+            (few, op(Opcode::Load, out, &[space])),
+            (few, op(Opcode::Store, None, &[space, register(8, 8)])),
             (
                 "p-code with no output where its operation makes a value",
-                op(opcode::LOAD, None, &[space, register(8, 8)]),
+                op(Opcode::Load, None, &[space, register(8, 8)]),
             ),
             (
                 "p-code with no output where its operation makes a value",
-                op(opcode::COPY, None, &[register(8, 8)]),
+                op(Opcode::Copy, None, &[register(8, 8)]),
             ),
             (
                 "a varnode in a space the language has not",
@@ -1375,11 +1338,11 @@ mod tests {
             ),
             (
                 "p-code the dialect has no computation for",
-                op(opcode::INT_SUB, out, &[register(8, 8), register(8, 8)]),
+                op(Opcode::MultiEqual, out, &[register(8, 8), register(8, 8)]),
             ),
             (
                 "p-code the dialect has no computation for",
-                op(NO_COMPUTATION, out, &[register(8, 8)]),
+                op(Opcode::Indirect, out, &[register(8, 8)]),
             ),
             (
                 "a value of no bytes, or of too many",
@@ -1401,7 +1364,7 @@ mod tests {
 
     #[test]
     fn a_function_that_is_not_laid_out_as_one_is_left_to_the_python() {
-        let leave = vec![op(opcode::RETURN, None, &[register(0, 8)])];
+        let leave = vec![op(Opcode::Return, None, &[register(0, 8)])];
 
         let mut plain = program(&[(0x1000, leave.clone())]);
         assert_eq!(
@@ -1430,7 +1393,7 @@ mod tests {
 
         // Two blocks that overlap have an instruction lifted twice, and the
         // block of its call out of the function would be made twice.
-        let out = vec![op(opcode::CBRANCH, None, &[memory(0x5000, 8), FLAG])];
+        let out = vec![op(Opcode::CBranch, None, &[memory(0x5000, 8), FLAG])];
         let step = vec![copy(register(0, 8), register(8, 8))];
         let mut overlap = program(&[(0x1000, step.clone()), (0x1002, step), (0x1004, out)]);
         overlap.lengths.insert(0x1002, 2);

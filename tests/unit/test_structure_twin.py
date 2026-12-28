@@ -196,8 +196,11 @@ def the_pass_both_ways(
     assert places_in_a_source(module) == places_in_a_source(theirs), hex(context.entry)
 
 
-def test_the_twin_knows_each_class_it_makes_by_the_kind_the_python_gives_it() -> None:
-    assert dict(twin().MADE) == {made.name: kind for kind, made in flat.MADE.items()}
+def test_the_twin_knows_each_class_it_makes_by_the_number_the_python_gives_it() -> None:
+    names = [name for name, *_ in twin().OPERATIONS]
+    assert len(set(names)) == len(names)
+    for made in flat._MADE:
+        assert flat.CLASS_OF[flat.NAMED + names.index(made.name)] is made
 
 
 def test_the_pass_by_the_twin_is_the_pass_by_the_python(

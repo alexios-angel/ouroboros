@@ -14,7 +14,7 @@ use smallvec::SmallVec;
 use super::{UNEVEN, erase, safe_while_inputs};
 use crate::Stop;
 use crate::function::{BlockId, Function, OpId, RegionId, Use, ValueId};
-use crate::kinds::WHILE;
+use crate::kinds::Scf;
 use crate::nested::{check_lifted, is_trivially_dead, walk};
 
 /// MLIR's default: a rewriting that still changes the function after this
@@ -212,7 +212,9 @@ impl<'a> Rewriter<'a> {
                 if is_trivially_dead(self.function, op)? {
                     self.erase(op)?;
                     changed = true;
-                } else if self.function[op].kind == WHILE && safe_while_inputs(self.function, op)? {
+                } else if self.function[op].kind == Scf::While
+                    && safe_while_inputs(self.function, op)?
+                {
                     changed |= self.rewrite(op)?;
                 }
             }
@@ -228,25 +230,39 @@ impl<'a> Rewriter<'a> {
 mod tests {
     use super::*;
     use crate::function::testing::text;
-    use crate::kinds::opcode::INT_ADD;
-    use crate::kinds::{IF, STORE, YIELD};
+    use crate::kinds::Pcode;
     use crate::loop_guards::testing::{WORD, begun, ended};
     use crate::nested::testing::{add, region, value};
+    use ouro_core::Opcode::IntAdd;
 
     /// A function with a sum, an `scf.if` whose one arm holds a sum and a
     /// store of it, and a store after it: the function, and those four
     /// operations and the `scf.if`.
     fn nested() -> (Function, [OpId; 5]) {
         let (mut function, entry, given, flag) = begun();
-        let outer = value(&mut function, entry, INT_ADD, &[given, given], WORD);
+        let outer = value(&mut function, entry, IntAdd, &[given, given], WORD);
         let (arm, inside) = region(&mut function, &[]);
-        let inner = value(&mut function, inside, INT_ADD, &[outer, outer], WORD);
-        let stored = add(&mut function, inside, STORE, &[inner, inner], &[], &[]);
-        add(&mut function, inside, YIELD, &[], &[], &[]);
+        let inner = value(&mut function, inside, IntAdd, &[outer, outer], WORD);
+        let stored = add(
+            &mut function,
+            inside,
+            Pcode::Store,
+            &[inner, inner],
+            &[],
+            &[],
+        );
+        add(&mut function, inside, Scf::Yield, &[], &[], &[]);
         let (other, empty) = region(&mut function, &[]);
-        add(&mut function, empty, YIELD, &[], &[], &[]);
-        let held = add(&mut function, entry, IF, &[flag], &[], &[arm, other]);
-        let last = add(&mut function, entry, STORE, &[outer, outer], &[], &[]);
+        add(&mut function, empty, Scf::Yield, &[], &[], &[]);
+        let held = add(&mut function, entry, Scf::If, &[flag], &[], &[arm, other]);
+        let last = add(
+            &mut function,
+            entry,
+            Pcode::Store,
+            &[outer, outer],
+            &[],
+            &[],
+        );
         ended(&mut function, entry);
         let (outer, inner) = (
             function.maker(outer).unwrap(),
@@ -307,7 +323,14 @@ mod tests {
         // With a third operation reading it, it does not.
         let read = rewriter.function.result(outer);
         let entry = rewriter.function[held].block.unwrap();
-        add(rewriter.function, entry, STORE, &[read, read], &[], &[]);
+        add(
+            rewriter.function,
+            entry,
+            Pcode::Store,
+            &[read, read],
+            &[],
+            &[],
+        );
         let mut rewriter = Rewriter::new(&mut function);
         rewriter.touch_definers(inner);
         assert!(waiting(&rewriter).is_empty());

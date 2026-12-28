@@ -13,7 +13,7 @@ use super::rewriter::Rewriter;
 use super::{ELSE, Parts, THEN, UNEVEN, arm_end, goes_by, handed_on, retyped};
 use crate::Stop;
 use crate::function::{BlockId, Def, Function, NewOp, OpId, Operands, RegionId, TypeId, ValueId};
-use crate::kinds::{CONDITION, IF, WHILE};
+use crate::kinds::Scf;
 use crate::nested::{Flag, arith_flag, walk};
 
 /// One operand of one operation: where a value that a loop hands over can
@@ -192,7 +192,7 @@ impl Rewriter<'_> {
 
         let mut reads: Operands = smallvec![goes_by(self.function, old.condition)];
         reads.extend_from_slice(&taken);
-        let aligned = self.function.create(NewOp::reading(CONDITION, &reads));
+        let aligned = self.function.create(NewOp::reading(Scf::Condition, &reads));
         self.insert_before(aligned, old.condition)?;
         self.replace(old.condition, &[])?;
 
@@ -209,7 +209,7 @@ impl Rewriter<'_> {
         let (test, before) = self.function.new_region_of(&takes);
         let (body, after) = self.function.new_region_of(&kinds);
         let made = self.function.create(
-            NewOp::reading(WHILE, &given)
+            NewOp::reading(Scf::While, &given)
                 .making(&kinds)
                 .holding(&[test, body]),
         );
@@ -232,7 +232,7 @@ impl Rewriter<'_> {
     /// its other arm does nothing.
     fn guard_of(&self, condition: OpId) -> Result<Option<OpId>, Stop> {
         let function = &*self.function;
-        let is_branch = |before: &OpId| function[*before].kind == IF;
+        let is_branch = |before: &OpId| function[*before].kind == Scf::If;
         let Some(branch) = function[condition].prev.filter(is_branch) else {
             return Ok(None);
         };
@@ -471,10 +471,10 @@ impl Rewriter<'_> {
 mod tests {
     use super::*;
     use crate::function::testing::text;
-    use crate::kinds::opcode::INT_ADD;
-    use crate::kinds::{ARITH_CONSTANT, STORE};
+    use crate::kinds::Pcode;
     use crate::loop_guards::testing::{BIT, WORD, begun, ended, looping};
-    use crate::nested::testing::{add, number, value};
+    use crate::nested::testing::{add, number, structured, value};
+    use ouro_core::Opcode::IntAdd;
 
     /// What `pattern` says of a function's one loop, and what it leaves.
     fn tried(
@@ -491,11 +491,11 @@ mod tests {
         let after = Parts::of(function, held).unwrap().after;
         let taken = function[after].args.clone();
         let end = function[after].last_op.unwrap();
-        let stored = function.create(NewOp::reading(STORE, &taken));
+        let stored = function.create(NewOp::reading(Pcode::Store, &taken));
         function.insert_before(stored, end).unwrap();
         let results: Vec<ValueId> = function.results(held).collect();
         let home = function[held].block.unwrap();
-        add(function, home, STORE, &results, &[], &[]);
+        add(function, home, Pcode::Store, &results, &[], &[]);
     }
 
     #[test]
@@ -512,7 +512,7 @@ mod tests {
         let after = Parts::of(&function, held).unwrap().after;
         let taken = function[after].args.clone();
         let end = function[after].last_op.unwrap();
-        let stored = function.create(NewOp::reading(STORE, &[taken[0], taken[2]]));
+        let stored = function.create(NewOp::reading(Pcode::Store, &[taken[0], taken[2]]));
         function.insert_before(stored, end).unwrap();
         ended(&mut function, entry);
         let (said, left) = tried(function, held, |rewriter, op| rewriter.condition_truth(op));
@@ -548,7 +548,7 @@ mod tests {
     #[test]
     fn what_the_test_hands_on_in_another_order_is_put_in_its_order() {
         let (mut function, entry, given, flag) = begun();
-        let sum = value(&mut function, entry, INT_ADD, &[given, given], BIT);
+        let sum = value(&mut function, entry, IntAdd, &[given, given], BIT);
         // The test takes a number and a bit, and hands them on the other way
         // round. The body hands back what it takes, turned round again.
         let held = looping(
@@ -635,7 +635,7 @@ mod tests {
                 let taken = function[after].args.clone();
                 vec![
                     taken[0],
-                    value(function, after, INT_ADD, &[taken[1], taken[1]], WORD),
+                    value(function, after, IntAdd, &[taken[1], taken[1]], WORD),
                 ]
             },
         );
@@ -669,7 +669,7 @@ mod tests {
             },
             |function, after| {
                 let taken = function[after].args.clone();
-                let sum = value(function, after, INT_ADD, &[taken[0], taken[1]], WORD);
+                let sum = value(function, after, IntAdd, &[taken[0], taken[1]], WORD);
                 vec![sum, sum]
             },
         );
@@ -740,14 +740,14 @@ mod tests {
     fn a_loop_whose_condition_is_false_is_its_test_run_once() {
         for number_of in [0, 1] {
             let (mut function, entry, given, _) = begun();
-            let never = number(&mut function, entry, ARITH_CONSTANT, number_of, BIT);
+            let never = number(&mut function, entry, structured, number_of, BIT);
             let held = looping(
                 &mut function,
                 entry,
                 &[given],
                 |function, before| {
                     let taken = function[before].args[0];
-                    let sum = value(function, before, INT_ADD, &[taken, taken], WORD);
+                    let sum = value(function, before, IntAdd, &[taken, taken], WORD);
                     (never, vec![sum])
                 },
                 |function, after| function[after].args.clone(),

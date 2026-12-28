@@ -42,8 +42,8 @@ mod tests {
     use super::*;
     use crate::Group;
     use crate::function::testing::{Build, text};
-    use crate::kinds::opcode::{COPY, INT_ADD, INT_AND, INT_MULT, INT_XOR};
     use crate::testing::Arithmetic;
+    use ouro_core::Opcode::{Copy, IntAdd, IntAnd, IntMult, IntXor};
 
     #[test]
     fn rules_and_clean_ups_take_turns_until_nothing_changes() {
@@ -52,9 +52,9 @@ mod tests {
         let x = build.argument(entry, 0);
         let two = build.constant(entry, 2, 0);
         let three = build.constant(entry, 3, 0);
-        let five = build.op(entry, INT_ADD, &[two, three], 0);
-        let copy = build.op(entry, COPY, &[x], 0);
-        let sum = build.op(entry, INT_ADD, &[five, copy], 0);
+        let five = build.op(entry, IntAdd, &[two, three], 0);
+        let copy = build.op(entry, Copy, &[x], 0);
+        let sum = build.op(entry, IntAdd, &[five, copy], 0);
         build.other(entry, &[sum], &[]);
         let mut function = build.done();
 
@@ -81,10 +81,10 @@ mod tests {
         let entry = build.block(&[0, 0]);
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
         let two = build.constant(entry, 2, 0);
-        let either = build.op(entry, INT_XOR, &[x, y], 0);
-        let both = build.op(entry, INT_AND, &[x, y], 0);
-        let twice = build.op(entry, INT_MULT, &[both, two], 0);
-        let sum = build.op(entry, INT_ADD, &[either, twice], 0);
+        let either = build.op(entry, IntXor, &[x, y], 0);
+        let both = build.op(entry, IntAnd, &[x, y], 0);
+        let twice = build.op(entry, IntMult, &[both, two], 0);
+        let sum = build.op(entry, IntAdd, &[either, twice], 0);
         build.other(entry, &[sum], &[]);
         build.done()
     }

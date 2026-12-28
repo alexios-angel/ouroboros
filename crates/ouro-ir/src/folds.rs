@@ -17,7 +17,7 @@
 use crate::Host;
 use crate::constants::Constants;
 use crate::function::{Function, ValueId};
-use crate::kinds::{BOOL, JUMPIND, LOAD, SPLIT};
+use crate::kinds::{Cf, Kind, Pcode};
 
 /// `fold_loads` would find nothing.
 const LOADS: i64 = 1 << 1;
@@ -70,7 +70,7 @@ fn loads_from_a_constant(function: &Function) -> bool {
     function.blocks_in_order().any(|block| {
         function.ops_of(block).any(|op| {
             let held = &function[op];
-            held.kind == LOAD && is_constant(function, held.operands.first())
+            held.kind == Pcode::Load && is_constant(function, held.operands.first())
         })
     })
 }
@@ -81,7 +81,7 @@ fn ends_in_a_computed_jump(function: &Function) -> bool {
     function
         .blocks_in_order()
         .filter_map(|block| function[block].last_op)
-        .any(|last| function[last].kind == JUMPIND)
+        .any(|last| matches!(function[last].kind, Kind::Pcode(Pcode::BranchInd { .. })))
 }
 
 /// Whether `fold_branches` has a branch to fold: one two ways whose
@@ -90,10 +90,11 @@ fn tests_a_constant(function: &Function) -> bool {
     function
         .blocks_in_order()
         .filter_map(|block| function[block].last_op)
-        .filter(|last| function[*last].kind == SPLIT)
+        .filter(|last| matches!(function[*last].kind, Kind::Cf(Cf::CondBranch { .. })))
         .filter_map(|last| function.maker(*function[last].operands.first()?))
         .any(|flag| {
-            function[flag].kind == BOOL && is_constant(function, function[flag].operands.first())
+            function[flag].kind == Pcode::Bool
+                && is_constant(function, function[flag].operands.first())
         })
 }
 
@@ -107,8 +108,8 @@ mod tests {
     use super::*;
     use crate::function::BlockId;
     use crate::function::testing::Build;
-    use crate::kinds::opcode::INT_MULT;
     use crate::testing::Arithmetic;
+    use ouro_core::Opcode::IntMult;
 
     /// The types of these tests, by their place: a word and a flag.
     const WIDTHS: &[i32] = &[32, 1];
@@ -126,7 +127,7 @@ mod tests {
         let entry = build.block(&[WORD]);
         let x = build.argument(entry, 0);
         let two = build.constant(entry, 2, WORD);
-        let twice = build.op(entry, INT_MULT, &[x, two], WORD);
+        let twice = build.op(entry, IntMult, &[x, two], WORD);
         build.other(entry, &[twice], &[]);
         assert_eq!(nothing(&build.done()), EVERY);
     }
@@ -143,14 +144,14 @@ mod tests {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[WORD]);
         let pointer = build.argument(entry, 0);
-        let loaded = build.op(entry, LOAD, &[pointer], WORD);
+        let loaded = build.op(entry, Pcode::Load, &[pointer], WORD);
         build.other(entry, &[loaded], &[]);
         assert_eq!(nothing(&build.done()), EVERY);
 
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[]);
         let address = build.constant(entry, 0x1000, WORD);
-        let loaded = build.op(entry, LOAD, &[address], WORD);
+        let loaded = build.op(entry, Pcode::Load, &[address], WORD);
         build.other(entry, &[loaded], &[]);
         // What the load reads is no constant to anybody until it is looked up.
         assert_eq!(nothing(&build.done()), EVERY & !LOADS);
@@ -160,7 +161,7 @@ mod tests {
     fn a_load_that_reads_nothing_is_not_looked_up() {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[]);
-        let loaded = build.op(entry, LOAD, &[], WORD);
+        let loaded = build.op(entry, Pcode::Load, &[], WORD);
         build.other(entry, &[loaded], &[]);
         assert_eq!(nothing(&build.done()), EVERY);
     }
@@ -189,7 +190,7 @@ mod tests {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[]);
         let one = build.constant(entry, 1, WORD);
-        let flag = build.op(entry, BOOL, &[one], FLAG);
+        let flag = build.op(entry, Pcode::Bool, &[one], FLAG);
         tested(&mut build, flag, entry);
         // The flag is one number, so to constant propagation the branch goes
         // one way too.
@@ -201,7 +202,7 @@ mod tests {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[WORD]);
         let x = build.argument(entry, 0);
-        let flag = build.op(entry, BOOL, &[x], FLAG);
+        let flag = build.op(entry, Pcode::Bool, &[x], FLAG);
         tested(&mut build, flag, entry);
         assert_eq!(nothing(&build.done()), EVERY);
     }
@@ -213,7 +214,7 @@ mod tests {
         let entry = build.block(&[WORD]);
         let x = build.argument(entry, 0);
         let one = build.constant(entry, 1, WORD);
-        let product = build.op(entry, INT_MULT, &[one, x], FLAG);
+        let product = build.op(entry, IntMult, &[one, x], FLAG);
         tested(&mut build, product, entry);
         assert_eq!(nothing(&build.done()), EVERY);
     }
@@ -225,7 +226,7 @@ mod tests {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[]);
         let one = build.constant(entry, 1, WORD);
-        let flag = build.op(entry, BOOL, &[one], FLAG);
+        let flag = build.op(entry, Pcode::Bool, &[one], FLAG);
         build.other(entry, &[flag], &[]);
         assert_eq!(nothing(&build.done()), EVERY);
     }

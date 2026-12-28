@@ -17,7 +17,7 @@ use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
 use crate::function::{BlockId, Function, OpId, ValueId};
-use crate::kinds::{BOOL, BRANCH, CJUMP, CONST, JUMP, JUMPIND, SPLIT, is_computation};
+use crate::kinds::{Cf, Kind, Pcode};
 use crate::number::{Number, ONE, ZERO};
 use crate::{Host, Stop};
 
@@ -170,6 +170,20 @@ impl<'a> Constants<'a> {
         changed
     }
 
+    /// Those of `values` that are one number each, as these. None while
+    /// nothing is known yet of one of them.
+    fn numbers_among(&self, values: &[ValueId]) -> Option<SmallVec<[Number; 2]>> {
+        let mut numbers = SmallVec::new();
+        for value in values {
+            match self.seen[value.index()] {
+                Seen::Nothing => return None,
+                Seen::One(number) => numbers.push(number),
+                Seen::Many => {}
+            }
+        }
+        Some(numbers)
+    }
+
     /// `ConstantPropagation._visit_operation`: what an operation makes of
     /// what it reads, once all it reads was given something.
     fn compute(&mut self, op: OpId, host: &mut dyn Host) -> Result<bool, Stop> {
@@ -183,37 +197,32 @@ impl<'a> Constants<'a> {
         {
             return Ok(false);
         }
-        let mut numbers: SmallVec<[Number; 2]> = SmallVec::new();
-        for operand in &held.operands {
-            match self.seen[operand.index()] {
-                Seen::Nothing => return Ok(false),
-                Seen::One(number) => numbers.push(number),
-                Seen::Many => {}
+        let Some(numbers) = self.numbers_among(&held.operands) else {
+            return Ok(false);
+        };
+        let folded = match held.kind {
+            Kind::Pcode(Pcode::Const { value }) => Some(value),
+            _ if numbers.len() < held.operands.len() => None,
+            Kind::Pcode(Pcode::Bool) => {
+                let flag = numbers
+                    .first()
+                    .ok_or(Stop::NotRepeated("a flag of nothing"))?;
+                Some(if *flag == ZERO { ZERO } else { ONE })
             }
-        }
-        let folded = if held.kind == CONST {
-            Some(held.number)
-        } else if numbers.len() < held.operands.len() {
-            None
-        } else if held.kind == BOOL {
-            let flag = numbers
-                .first()
-                .ok_or(Stop::NotRepeated("a flag of nothing"))?;
-            Some(if *flag == ZERO { ZERO } else { ONE })
-        } else if is_computation(held.kind) {
-            if matches!(self.seen[results[0].index()], Seen::One(_)) {
-                // It was worked out from these same numbers before: one that
-                // is read has not changed while it is still one number.
-                return Ok(false);
+            Kind::Compute(opcode) => {
+                if matches!(self.seen[results[0].index()], Seen::One(_)) {
+                    // It was worked out from these same numbers before: one
+                    // that is read has not changed while it is still one number.
+                    return Ok(false);
+                }
+                let sizes = held
+                    .operands
+                    .iter()
+                    .map(|operand| function.size_of(*operand))
+                    .collect::<Result<SmallVec<[u32; 2]>, Stop>>()?;
+                host.evaluate(opcode, &numbers, &sizes, function.size_of(results[0])?)?
             }
-            let sizes = held
-                .operands
-                .iter()
-                .map(|operand| function.size_of(*operand))
-                .collect::<Result<SmallVec<[u32; 2]>, Stop>>()?;
-            host.evaluate(held.kind, &numbers, &sizes, function.size_of(results[0])?)?
-        } else {
-            None
+            _ => None,
         };
         Ok(match folded {
             Some(number) => self.seen[results[0].index()].join(Seen::One(number)),
@@ -242,7 +251,7 @@ impl<'a> Constants<'a> {
         // `taken_successors`: a branch whose condition is one number goes
         // one way, by the number's lowest bit.
         let ways = match held.kind {
-            SPLIT => {
+            Kind::Cf(Cf::CondBranch { .. }) => {
                 let condition = held.operands.first().ok_or(no_such_way.clone())?;
                 match self.seen[condition.index()] {
                     Seen::One(number) => {
@@ -252,7 +261,10 @@ impl<'a> Constants<'a> {
                     Seen::Nothing | Seen::Many => &held.successors[..],
                 }
             }
-            BRANCH | JUMP | CJUMP | JUMPIND => &held.successors[..],
+            Kind::Cf(Cf::Branch)
+            | Kind::Pcode(Pcode::Branch | Pcode::CBranch | Pcode::BranchInd { .. }) => {
+                &held.successors[..]
+            }
             _ => {
                 return Err(Stop::NotRepeated(
                     "where an operation of a class nothing more is known of leads",
@@ -308,7 +320,7 @@ impl<'a> Constants<'a> {
                 .first()
                 .is_some_and(|condition| matches!(self.seen[condition.index()], Seen::One(_)));
             let one_way = held.successors.len() == 2 && held.successors[0] == held.successors[1];
-            held.kind == SPLIT && settled && !one_way
+            matches!(held.kind, Kind::Cf(Cf::CondBranch { .. })) && settled && !one_way
         })
     }
 }
@@ -317,9 +329,8 @@ impl<'a> Constants<'a> {
 mod tests {
     use super::*;
     use crate::function::testing::Build;
-    use crate::kinds::opcode::{INT_ADD, INT_EQUAL};
-    use crate::kinds::{INPUT, STORE};
-    use crate::testing::Arithmetic;
+    use crate::testing::{Arithmetic, register};
+    use ouro_core::Opcode::{IntAdd, IntEqual};
 
     /// The types of these tests, by their place: a word, a flag, and one
     /// that is no plain integer.
@@ -347,7 +358,7 @@ mod tests {
         let entry = build.block(&[]);
         let end = build.block(&[]);
         let one = build.constant(entry, 1, WORD);
-        let flag = build.op(entry, BOOL, &[one], FLAG);
+        let flag = build.op(entry, Pcode::Bool, &[one], FLAG);
         build.split(entry, flag, (end, &[]), (end, &[]));
         build.other(end, &[], &[]);
         assert!(writes_nothing(&build.done()));
@@ -363,7 +374,7 @@ mod tests {
         let x = build.argument(entry, 0);
         let flag = match tested {
             Some(number) => build.constant(entry, number, WORD),
-            None => build.op(entry, BOOL, &[x], FLAG),
+            None => build.op(entry, Pcode::Bool, &[x], FLAG),
         };
         build.split(entry, flag, (left, &[]), (right, &[]));
         let one = build.constant(left, first, WORD);
@@ -371,7 +382,7 @@ mod tests {
         let other = build.constant(right, second, WORD);
         build.branch(right, meet, &[other]);
         let met = build.argument(meet, 0);
-        build.op(meet, STORE, &[x, met], WORD);
+        build.op(meet, Pcode::Store, &[x, met], WORD);
         build.other(meet, &[], &[]);
         (build.done(), [left, right], met)
     }
@@ -416,7 +427,7 @@ mod tests {
         build.branch(left, meet, &[one]);
         build.branch(right, meet, &[other]);
         let met = build.argument(meet, 0);
-        build.op(meet, STORE, &[x, met], WORD);
+        build.op(meet, Pcode::Store, &[x, met], WORD);
         build.other(meet, &[], &[]);
         let function = build.done();
         let found = found(&function);
@@ -430,14 +441,14 @@ mod tests {
         let entry = build.block(&[WORD]);
         let meet = build.block(&[WORD]);
         let x = build.argument(entry, 0);
-        let flag = build.op(entry, BOOL, &[x], FLAG);
+        let flag = build.op(entry, Pcode::Bool, &[x], FLAG);
         let (one, other) = (
             build.constant(entry, 5, WORD),
             build.constant(entry, 6, WORD),
         );
         build.split(entry, flag, (meet, &[one]), (meet, &[other]));
         let met = build.argument(meet, 0);
-        build.op(meet, STORE, &[x, met], WORD);
+        build.op(meet, Pcode::Store, &[x, met], WORD);
         build.other(meet, &[], &[]);
         let function = build.done();
         assert_eq!(found(&function).seen[met.index()], Seen::Many);
@@ -452,13 +463,13 @@ mod tests {
         let entry = build.block(&[WORD]);
         let (early, reads, makes) = (build.block(&[]), build.block(&[]), build.block(&[]));
         let x = build.argument(entry, 0);
-        let flag = build.op(entry, BOOL, &[x], FLAG);
+        let flag = build.op(entry, Pcode::Bool, &[x], FLAG);
         build.split(entry, flag, (makes, &[]), (early, &[]));
         build.branch(early, reads, &[]);
         let made = build.constant(makes, 5, WORD);
         build.branch(makes, reads, &[]);
-        let sum = build.op(reads, INT_ADD, &[made, made], WORD);
-        build.op(reads, STORE, &[x, sum], WORD);
+        let sum = build.op(reads, IntAdd, &[made, made], WORD);
+        build.op(reads, Pcode::Store, &[x, sum], WORD);
         build.other(reads, &[], &[]);
         let function = build.done();
         assert_eq!(
@@ -479,8 +490,8 @@ mod tests {
         build.branch(entry, after, &[two]);
         let handed = build.argument(after, 0);
         let three = build.constant(after, 3, WORD);
-        let sum = build.op(after, INT_ADD, &[handed, three], WORD);
-        build.op(after, STORE, &[x, sum], WORD);
+        let sum = build.op(after, IntAdd, &[handed, three], WORD);
+        build.op(after, Pcode::Store, &[x, sum], WORD);
         build.other(after, &[], &[]);
         let function = build.done();
         assert_eq!(found(&function).seen[sum.index()], five());
@@ -498,7 +509,7 @@ mod tests {
         build.branch(entry, after, &[handed]);
         let taken = build.argument(after, 0);
         if read {
-            build.op(after, STORE, &[x, taken], WORD);
+            build.op(after, Pcode::Store, &[x, taken], WORD);
         }
         build.other(after, &[], &[]);
         build.done()
@@ -520,7 +531,7 @@ mod tests {
         let entry = build.block(&[WORD]);
         let x = build.argument(entry, 0);
         let one = build.constant(entry, 1, WORD);
-        build.op(entry, STORE, &[x, one], WORD);
+        build.op(entry, Pcode::Store, &[x, one], WORD);
         build.other(entry, &[], &[]);
         let function = build.done();
         assert_eq!(
@@ -540,8 +551,8 @@ mod tests {
             build.constant(entry, 2, WORD),
             build.constant(entry, 3, WORD),
         );
-        let same = build.op(entry, INT_EQUAL, &[two, three], WORD);
-        build.op(entry, STORE, &[x, same], WORD);
+        let same = build.op(entry, IntEqual, &[two, three], WORD);
+        build.op(entry, Pcode::Store, &[x, same], WORD);
         build.other(entry, &[], &[]);
         let function = build.done();
         assert_eq!(found(&function).seen[same.index()], Seen::Many);
@@ -556,8 +567,8 @@ mod tests {
             build.constant(entry, 0, WORD),
             build.constant(entry, 6, WORD),
         );
-        let unset = build.op(entry, BOOL, &[zero], FLAG);
-        let set = build.op(entry, BOOL, &[six], FLAG);
+        let unset = build.op(entry, Pcode::Bool, &[zero], FLAG);
+        let set = build.op(entry, Pcode::Bool, &[six], FLAG);
         build.other(entry, &[unset, set], &[]);
         let function = build.done();
         let found = found(&function);
@@ -578,7 +589,7 @@ mod tests {
         let handed_on = build.constant(entry, 5, WORD);
         build.branch(entry, after, &[handed_on]);
         let handed = build.argument(after, 0);
-        build.op(after, STORE, &[x, handed], WORD);
+        build.op(after, Pcode::Store, &[x, handed], WORD);
         build.other(after, &[], &[]);
         let function = build.done();
         let found = found(&function);
@@ -595,7 +606,7 @@ mod tests {
         let entry = build.block(&[]);
         let (never, after) = (build.block(&[WORD]), build.block(&[WORD]));
         let unseen = build.argument(never, 0);
-        let sum = build.op(never, INT_ADD, &[unseen, unseen], WORD);
+        let sum = build.op(never, IntAdd, &[unseen, unseen], WORD);
         build.branch(never, after, &[sum]);
         build.branch(entry, never, &[sum]);
         build.other(after, &[], &[]);
@@ -616,7 +627,7 @@ mod tests {
         build.branch(never, after, &[handed_on]);
         build.computed_jump(entry, x, &[after]);
         let handed = build.argument(after, 0);
-        build.op(after, STORE, &[x, handed], WORD);
+        build.op(after, Pcode::Store, &[x, handed], WORD);
         build.other(after, &[], &[]);
         let function = build.done();
         let found = found(&function);
@@ -655,10 +666,11 @@ mod tests {
     fn what_an_operation_only_reads_in_is_no_constant() {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[]);
-        let read = build.op(entry, INPUT, &[], WORD);
+        let varnode = register(0, 4);
+        let read = build.op(entry, Pcode::Input { varnode }, &[], WORD);
         let one = build.constant(entry, 1, WORD);
-        let sum = build.op(entry, INT_ADD, &[read, one], WORD);
-        build.op(entry, STORE, &[read, sum], WORD);
+        let sum = build.op(entry, IntAdd, &[read, one], WORD);
+        build.op(entry, Pcode::Store, &[read, sum], WORD);
         build.other(entry, &[], &[]);
         let function = build.done();
         let found = found(&function);

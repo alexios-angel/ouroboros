@@ -20,7 +20,7 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::function::{BlockId, Def, Function, NewOp, OpId, Operands, RegionId, TypeId, ValueId};
-use crate::kinds::{CONDITION, IF, TRUNCI, WHILE};
+use crate::kinds::{Scf, Upstream};
 use crate::nested::{Flag, arith_flag, walk};
 use rewriter::Rewriter;
 
@@ -59,7 +59,7 @@ impl Parts {
         let after = function.only_block(body)?;
         let condition = function[before]
             .last_op
-            .filter(|last| function[*last].kind == CONDITION)
+            .filter(|last| function[*last].kind == Scf::Condition)
             // What the loop goes by is the first value it reads.
             .filter(|last| !function[*last].operands.is_empty())
             .ok_or(Stop::NotRepeated(
@@ -116,7 +116,7 @@ fn retyped(function: &mut Function, op: OpId, result_types: &[TypeId]) -> Result
     function.add_block(regions[1], parts.after);
     let reads = function[op].operands.clone();
     let made = function.create(
-        NewOp::reading(WHILE, &reads)
+        NewOp::reading(Scf::While, &reads)
             .making(result_types)
             .holding(&regions),
     );
@@ -152,7 +152,7 @@ fn safe_while_inputs(function: &Function, op: OpId) -> Result<bool, Stop> {
     let parts = Parts::of(function, op)?;
     let mut forwarded: SmallVec<[ValueId; 8]> = SmallVec::new();
     for (index, value) in handed_on(function, parts.condition).into_iter().enumerate() {
-        let made_by_branch = |maker: &OpId| function[*maker].kind == IF;
+        let made_by_branch = |maker: &OpId| function[*maker].kind == Scf::If;
         let Some(branch) = function.maker(value).filter(made_by_branch) else {
             continue;
         };
@@ -178,7 +178,7 @@ fn forward_header_captures(function: &mut Function, op: OpId, branch: OpId) -> R
         let maker = function.maker(value);
         if maker != Some(branch) {
             // A result of another `scf.if` is left as it is, and so is the loop.
-            if maker.is_some_and(|maker| function[maker].kind == IF) {
+            if maker.is_some_and(|maker| function[maker].kind == Scf::If) {
                 return Ok(op);
             }
             continue;
@@ -227,7 +227,7 @@ fn recover(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     let condition = Parts::of(function, op)?.condition;
     let cut = goes_by(function, condition);
     // The loop goes by a number cut down to one bit...
-    let is_truncation = |maker: &OpId| function[*maker].kind == TRUNCI;
+    let is_truncation = |maker: &OpId| function[*maker].kind == Upstream::TruncI;
     let Some(truncate) = function.maker(cut).filter(is_truncation) else {
         return Ok(false);
     };
@@ -243,7 +243,7 @@ fn recover(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     else {
         return Ok(false);
     };
-    if function[branch].kind != IF {
+    if function[branch].kind != Scf::If {
         return Ok(false);
     }
     // ...and the three come one after the other, with nothing reading them
@@ -287,7 +287,7 @@ fn recover(function: &mut Function, op: OpId) -> Result<bool, Stop> {
 /// one changed.
 pub(crate) fn recover_loop_guards(function: &mut Function) -> Result<bool, Stop> {
     let mut loops = walk(function, RegionId::TOP, true);
-    loops.retain(|op| function[*op].kind == WHILE);
+    loops.retain(|op| function[*op].kind == Scf::While);
     let mut recovered = false;
     // Every loop is tried, whatever came of the ones before it.
     for op in loops {
@@ -302,10 +302,10 @@ pub(crate) fn recover_loop_guards(function: &mut Function) -> Result<bool, Stop>
 /// What the tests of the loops' guards build their functions with.
 #[cfg(test)]
 mod testing {
-    use crate::function::testing::Build;
+    use crate::function::testing::{Build, OTHER};
     use crate::function::{BlockId, Function, OpId, TypeId, ValueId};
-    use crate::kinds::{ARITH_CONSTANT, BOOL, CONDITION, IF, OTHER, TRUNCI, WHILE, YIELD};
-    use crate::nested::testing::{add, number, region, value};
+    use crate::kinds::{Pcode, Scf, Upstream};
+    use crate::nested::testing::{add, number, region, structured, value};
 
     pub(super) const WORD: TypeId = TypeId(0);
     pub(super) const BIT: TypeId = TypeId(1);
@@ -315,7 +315,7 @@ mod testing {
         let mut build = Build::new(&[32, 1]);
         let entry = build.block(&[0]);
         let given = build.argument(entry, 0);
-        let flag = build.op(entry, BOOL, &[given], 1);
+        let flag = build.op(entry, Pcode::Bool, &[given], 1);
         (build.done(), entry, given, flag)
     }
 
@@ -339,11 +339,18 @@ mod testing {
         let (by, handed) = test(function, before);
         let gives: Vec<TypeId> = handed.iter().map(|value| function[*value].ty).collect();
         let reads: Vec<ValueId> = [&[by][..], &handed[..]].concat();
-        add(function, before, CONDITION, &reads, &[], &[]);
+        add(function, before, Scf::Condition, &reads, &[], &[]);
         let (second, after) = region(function, &gives);
         let back = body(function, after);
-        add(function, after, YIELD, &back, &[], &[]);
-        add(function, block, WHILE, initial, &gives, &[first, second])
+        add(function, after, Scf::Yield, &back, &[], &[]);
+        add(
+            function,
+            block,
+            Scf::While,
+            initial,
+            &gives,
+            &[first, second],
+        )
     }
 
     /// What the lifting leaves at the end of a loop's test: an `scf.if` on
@@ -357,32 +364,28 @@ mod testing {
         stored: ValueId,
         mut also: impl FnMut(&mut Function, BlockId, bool) -> Vec<ValueId>,
     ) -> (OpId, ValueId) {
-        let one = number(function, block, ARITH_CONSTANT, 1, WORD);
-        let zero = number(function, block, ARITH_CONSTANT, 0, WORD);
+        let one = number(function, block, structured, 1, WORD);
+        let zero = number(function, block, structured, 0, WORD);
         let mut regions = Vec::new();
         let mut makes = vec![WORD];
         for then in [true, false] {
             let (arm, inside) = region(function, &[]);
             if then {
-                add(
-                    function,
-                    inside,
-                    crate::kinds::STORE,
-                    &[stored, stored],
-                    &[],
-                    &[],
-                );
+                add(function, inside, Pcode::Store, &[stored, stored], &[], &[]);
             }
             let mut yielded = vec![if then { one } else { zero }];
             yielded.extend(also(function, inside, then));
             makes.truncate(1);
             makes.extend(yielded[1..].iter().map(|value| function[*value].ty));
-            add(function, inside, YIELD, &yielded, &[], &[]);
+            add(function, inside, Scf::Yield, &yielded, &[], &[]);
             regions.push(arm);
         }
-        let branch = add(function, block, IF, &[decides], &makes, &regions);
+        let branch = add(function, block, Scf::If, &[decides], &makes, &regions);
         let flag = function.result(branch);
-        (branch, value(function, block, TRUNCI, &[flag], BIT))
+        (
+            branch,
+            value(function, block, Upstream::TruncI, &[flag], BIT),
+        )
     }
 }
 
@@ -391,9 +394,9 @@ mod tests {
     use super::testing::{WORD, begun, ended, guard, looping};
     use super::*;
     use crate::function::testing::text;
-    use crate::kinds::opcode::INT_ADD;
-    use crate::kinds::{ARITH_CONSTANT, STORE};
-    use crate::nested::testing::{add, number, value};
+    use crate::kinds::{Kind, Pcode};
+    use crate::nested::testing::{add, number, structured, value};
+    use ouro_core::Opcode::IntAdd;
 
     /// A loop as the lifting leaves one: its test stores what it takes while
     /// a flag is set, and the body hands back what it is handed.
@@ -482,14 +485,14 @@ mod tests {
         // Something between the cut and the condition.
         let between = spoiled(|function, held| {
             let (_, _, condition) = ending(function, held);
-            let sum = function.make(INT_ADD, &[ValueId(0), ValueId(0)], WORD);
+            let sum = function.make(IntAdd, &[ValueId(0), ValueId(0)], WORD);
             function.insert_before(sum, condition).unwrap();
         });
         assert_eq!(between, (Ok(false), true));
         // Something between the `scf.if` and the cut.
         let before_the_cut = spoiled(|function, held| {
             let (_, truncate, _) = ending(function, held);
-            let sum = function.make(INT_ADD, &[ValueId(0), ValueId(0)], WORD);
+            let sum = function.make(IntAdd, &[ValueId(0), ValueId(0)], WORD);
             function.insert_before(sum, truncate).unwrap();
         });
         assert_eq!(before_the_cut, (Ok(false), true));
@@ -507,7 +510,7 @@ mod tests {
             let (branch, _, _) = ending(function, held);
             let flag = function.result(branch);
             let entry = function[held].block.unwrap();
-            let stored = function.create(NewOp::reading(STORE, &[flag, flag]));
+            let stored = function.create(NewOp::reading(Pcode::Store, &[flag, flag]));
             function.add_last(entry, stored);
         });
         assert_eq!(flag_read.0, Ok(false));
@@ -520,8 +523,9 @@ mod tests {
                 let (branch, _, _) = ending(function, held);
                 let end = arm_end(function, branch, arm).unwrap();
                 let maker = function.maker(function[end].operands[0]).unwrap();
-                assert_eq!(function[maker].kind, ARITH_CONSTANT);
-                function[maker].number = crate::Number::from(becomes);
+                let was = &mut function[maker].kind;
+                assert!(matches!(was, Kind::Upstream(Upstream::Constant { .. })));
+                *was = structured(crate::Number::from(becomes));
             });
             assert_eq!(said.0, Ok(false), "{arm} {becomes}");
         }
@@ -537,14 +541,14 @@ mod tests {
             &[given],
             |function, before| {
                 let taken = function[before].args[0];
-                let sum = value(function, before, INT_ADD, &[taken, taken], WORD);
+                let sum = value(function, before, IntAdd, &[taken, taken], WORD);
                 let (branch, cut) = guard(function, before, flag, taken, |_, _, _| vec![sum]);
                 let yielded = function.results(branch).nth(1).unwrap();
                 (cut, vec![yielded])
             },
             |function, after| {
                 let handed = function[after].args[0];
-                add(function, after, STORE, &[handed, handed], &[], &[]);
+                add(function, after, Pcode::Store, &[handed, handed], &[], &[]);
                 vec![handed]
             },
         );
@@ -575,7 +579,7 @@ mod tests {
     #[test]
     fn one_result_of_a_guard_handed_on_twice_is_not_sound() {
         let (mut function, entry, given, flag) = begun();
-        let zero = number(&mut function, entry, ARITH_CONSTANT, 0, WORD);
+        let zero = number(&mut function, entry, structured, 0, WORD);
         let held = looping(
             &mut function,
             entry,

@@ -12,13 +12,14 @@
 use rustc_hash::FxHashSet;
 
 use crate::Stop;
-use crate::carried::{Carried, More, Place};
+use crate::attribute::Name;
 use crate::function::{Def, Function, NewOp, OpId, Operands, TypeId, ValueId};
-use crate::kinds::opcode::{INT_ADD, INT_MULT, INT_SUB, INT_ZEXT, SUBPIECE};
-use crate::kinds::{CALL, CALLIND, HIGH_CALL, INPUT, LOAD, RETURN, UNDEF};
+use crate::kinds::{High, Kind, Pcode};
 use crate::number::Number;
+use crate::place::Place;
 use crate::reals;
 use crate::ssa::{Conventions, Runs};
+use ouro_core::Opcode::{IntAdd, IntMult, IntSub, IntZExt, SubPiece};
 
 /// How many blocks a value is followed through, from one that hands it on to
 /// the next. The Python follows one as deep as its interpreter lets it, which
@@ -113,11 +114,11 @@ const SECOND: usize = 2;
 
 /// What the Python knows of where a call goes: `Called` of
 /// `passes/pcode/prototype.py`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Called {
-    /// The number `flat.py` writes the callee's name as, when it has a name.
-    /// A call of a function with a name becomes a `high.call` of that name.
-    pub name: Option<u32>,
+    /// The callee's name, when it has one. A call of a function with a name
+    /// becomes a `high.call` of that name.
+    pub name: Option<Name>,
     /// How the number of its arguments is found.
     pub count: Count,
     /// Which registers it gives something back in.
@@ -218,8 +219,9 @@ fn arrives_set(
         // result holds nothing a call is known to have put there.
         Def::Result { op, index } => {
             return Ok(match function[op].kind {
-                UNDEF | INPUT => false,
-                CALL | CALLIND | HIGH_CALL => (index as usize) < SECOND,
+                Kind::Pcode(Pcode::Undef | Pcode::Input { .. }) => false,
+                Kind::Pcode(Pcode::Call { .. } | Pcode::CallInd { .. })
+                | Kind::High(High::Call { .. }) => (index as usize) < SECOND,
                 _ => true,
             });
         }
@@ -312,7 +314,7 @@ fn argument_count(
 /// constant: what `callee_of` looks an import up by.
 fn slot_of(function: &Function, callee: ValueId) -> Option<Number> {
     let load = function.maker(callee)?;
-    if function[load].kind != LOAD {
+    if function[load].kind != Pcode::Load {
         return None;
     }
     function.constant(*function[load].operands.first()?)
@@ -336,6 +338,23 @@ fn callee_of(
     }
 }
 
+/// A call, and the registers it says it reads. The call given back no longer
+/// says: it is the one to make once it is cut down to its arguments. None for
+/// a call that does not say, and for what is no call.
+fn with_its_registers(kind: &Kind) -> Option<(Pcode, Vec<Place>)> {
+    let Kind::Pcode(Pcode::Call { inputs, .. } | Pcode::CallInd { inputs, .. }) = kind else {
+        return None;
+    };
+    let registers = inputs.clone()?;
+    let Kind::Pcode(mut call) = kind.clone() else {
+        return None;
+    };
+    if let Pcode::Call { inputs, .. } | Pcode::CallInd { inputs, .. } = &mut call {
+        *inputs = None;
+    }
+    Some((call, registers))
+}
+
 /// `trim_calls`: cut every call down to the arguments its callee takes. A
 /// call of a function with a name becomes a `high.call` of that name.
 pub(crate) fn trim_calls(
@@ -345,36 +364,26 @@ pub(crate) fn trim_calls(
 ) -> Result<(), Stop> {
     reals::none_worked_out(function)?;
     for op in walk(function) {
-        let kind = function[op].kind;
-        if !matches!(kind, CALL | CALLIND) {
-            continue;
-        }
-        // A call that does not say which registers it reads is passed over.
-        let Carried {
-            at,
-            more: More::Registers { target, registers },
-        } = function.carried(op)?.clone()
-        else {
+        let Some((call, registers)) = with_its_registers(&function[op].kind) else {
             continue;
         };
         let operands = function[op].operands.clone();
         // A computed call reads where it goes before its arguments.
-        let (callee, arguments) = if kind == CALLIND {
+        let (target, callee, arguments) = if let Pcode::Call { target, .. } = call {
+            (Some(target), None, &operands[..])
+        } else {
             let (callee, arguments) = operands
                 .split_first()
                 .ok_or(Stop::Malformed("a computed call of nothing"))?;
-            (Some(*callee), arguments)
-        } else {
-            (None, &operands[..])
+            (None, Some(*callee), arguments)
         };
-        if registers.inputs.len() != arguments.len() {
+        if registers.len() != arguments.len() {
             return Err(Stop::NotRepeated(
                 "a call that reads other than its registers",
             ));
         }
         // Only whole numbers and addresses are counted among the arguments.
         let values: Vec<ValueId> = registers
-            .inputs
             .iter()
             .zip(arguments)
             .filter(|(register, _)| conventions.integers.contains(register))
@@ -382,29 +391,25 @@ pub(crate) fn trim_calls(
             .collect();
         let called = callee_of(function, calls, target, callee)?;
         if !matches!(called.count, Count::Exactly(_)) {
-            let real = registers.inputs.iter().zip(arguments);
+            let real = registers.iter().zip(arguments);
             let real = real.filter(|(register, _)| conventions.reals.contains(register));
             let real: Vec<ValueId> = real.map(|(_, value)| *value).collect();
             reals::none_passed(function, &real)?;
         }
         let kept = &values[..argument_count(function, calls, called.count, &values)?];
 
-        let (kind, read, more) = if let Some(name) = called.name {
-            (HIGH_CALL, Operands::from_slice(kept), More::Named(name))
+        let (kind, read) = if let Some(name) = called.name {
+            (High::call(name).into(), Operands::from_slice(kept))
         } else {
-            // A call of no name stays what it was, and no longer says which
-            // registers its operands arrive in.
             let read = callee.into_iter().chain(kept.iter().copied()).collect();
-            let outputs = registers.outputs;
-            (kind, read, More::Outputs { target, outputs })
+            (Kind::from(call), read)
         };
         let result_types: Vec<TypeId> = function
             .results(op)
             .map(|result| function[result].ty)
             .collect();
-        let carried = function.records.id_of(Carried { at, more });
         let new = NewOp::reading(kind, &read).making(&result_types);
-        let made = function.create(new.carrying(carried));
+        let made = function.create(new.from(function[op].at));
         function.insert_before(made, op)?;
         for (old, new) in function.results(op).zip(function.results(made)) {
             function.replace_all_uses_with(old, new);
@@ -421,7 +426,7 @@ fn forget(function: &mut Function, call: OpId, first: usize) -> Result<(), Stop>
     for result in function.results(call).skip(first) {
         if function.is_read(result) {
             let ty = function[result].ty;
-            let nothing = function.create(NewOp::reading(UNDEF, &[]).making(&[ty]));
+            let nothing = function.create(NewOp::reading(Pcode::Undef, &[]).making(&[ty]));
             function.insert_before(nothing, call)?;
             function.replace_all_uses_with(result, function.result(nothing));
         }
@@ -432,7 +437,7 @@ fn forget(function: &mut Function, call: OpId, first: usize) -> Result<(), Stop>
 /// Every return of the function, in the order of its blocks.
 fn exits_of(function: &Function) -> Vec<OpId> {
     let mut ops = walk(function);
-    ops.retain(|op| function[*op].kind == RETURN);
+    ops.retain(|op| matches!(function[*op].kind, Kind::Pcode(Pcode::Return { .. })));
     ops
 }
 
@@ -440,14 +445,14 @@ fn exits_of(function: &Function) -> Vec<OpId> {
 /// where `is_upper_half` of `passes/pcode/pairs.py` says so, and more often. A yes
 /// too many costs time and never an answer.
 fn may_be_upper_half(function: &Function, high: ValueId, low: ValueId) -> bool {
-    let kind = |value: ValueId| function.maker(value).map(|maker| function[maker].kind);
+    let kind = |value: ValueId| function.maker(value).map(|maker| &function[maker].kind);
     let Some(maker) = function.maker(high) else {
         return false;
     };
     match function[maker].kind {
-        SUBPIECE => kind(low) == Some(INT_MULT),
-        INT_ADD | INT_SUB => {
-            let widened = |side: &ValueId| kind(*side) == Some(INT_ZEXT);
+        Kind::Compute(SubPiece) => kind(low) == Some(&IntMult.into()),
+        Kind::Compute(IntAdd | IntSub) => {
+            let widened = |side: &ValueId| kind(*side) == Some(&IntZExt.into());
             kind(low) == kind(high) && function[maker].operands.iter().any(widened)
         }
         _ => false,
@@ -481,8 +486,10 @@ const TWO_REGISTERS: Stop = Stop::NotRepeated("a result that takes two registers
 /// where `find_pairs` finds something.
 fn none_in_two_registers(function: &Function) -> Result<(), Stop> {
     for op in walk(function) {
-        if matches!(function[op].kind, CALL | CALLIND | HIGH_CALL)
-            && let Some(second) = function.results(op).nth(SECOND)
+        if matches!(
+            function[op].kind,
+            Kind::Pcode(Pcode::Call { .. } | Pcode::CallInd { .. }) | Kind::High(High::Call { .. })
+        ) && let Some(second) = function.results(op).nth(SECOND)
             && function.is_read(second)
         {
             return Err(TWO_REGISTERS);
@@ -491,11 +498,10 @@ fn none_in_two_registers(function: &Function) -> Result<(), Stop> {
     Ok(())
 }
 
-/// A return of `values` in place of `exit`. It carries what the old one
-/// carried: the address it came from.
+/// A return of `values` in place of `exit`, that carries what it carried.
 fn replace_return(function: &mut Function, exit: OpId, values: &[ValueId]) -> Result<(), Stop> {
-    let carried = function[exit].carried;
-    let made = function.create(NewOp::reading(RETURN, values).carrying(carried));
+    let (kind, at) = (function[exit].kind.clone(), function[exit].at);
+    let made = function.create(NewOp::reading(kind, values).from(at));
     function.insert_before(made, exit)?;
     function.erase_op(exit, true)
 }
@@ -503,14 +509,6 @@ fn replace_return(function: &mut Function, exit: OpId, values: &[ValueId]) -> Re
 /// One past the last byte of a place, as a number that cannot go round.
 fn end(place: Place) -> u128 {
     u128::from(place.offset) + u128::from(place.size)
-}
-
-/// The place an input is of.
-fn input_place(function: &Function, op: OpId) -> Result<Place, Stop> {
-    match function.carried(op)?.more {
-        More::Place(place) => Ok(place),
-        _ => Err(Stop::Malformed("an input that names no place")),
-    }
 }
 
 /// How many parameters there are if `read`, a register the function reads as
@@ -528,18 +526,15 @@ fn parameters_up_to(conventions: &Conventions, read: Place) -> usize {
 
 /// Whether a return hands back a value of the function's own. A register
 /// nothing is known of, or the result register as the caller left it, is none.
-fn hands_back(function: &Function, conventions: &Conventions, exit: OpId) -> Result<bool, Stop> {
+fn hands_back(function: &Function, conventions: &Conventions, exit: OpId) -> bool {
     let Some(value) = function[exit].operands.first() else {
-        return Ok(false);
+        return false;
     };
-    let Some(maker) = function.maker(*value) else {
-        return Ok(true);
-    };
-    Ok(match function[maker].kind {
-        UNDEF => false,
-        INPUT => Some(input_place(function, maker)?) != conventions.integer_result,
+    match function.maker(*value).map(|maker| &function[maker].kind) {
+        Some(Kind::Pcode(Pcode::Undef)) => false,
+        Some(Kind::Pcode(Pcode::Input { varnode })) => Some(*varnode) != conventions.integer_result,
         _ => true,
-    })
+    }
 }
 
 /// `own_signature`: count the parameters the function reads, see whether it
@@ -553,16 +548,17 @@ pub(crate) fn own_signature(
     let ops = walk(function);
     let mut params = 0;
     for op in &ops {
-        if function[*op].kind == INPUT && function.is_read(function.result(*op)) {
-            let read = input_place(function, *op)?;
-            params = params.max(parameters_up_to(conventions, read));
+        if let Kind::Pcode(Pcode::Input { varnode }) = function[*op].kind
+            && function.is_read(function.result(*op))
+        {
+            params = params.max(parameters_up_to(conventions, varnode));
         }
     }
 
     let exits = exits_of(function);
     let mut returns = false;
     for exit in &exits {
-        returns |= hands_back(function, conventions, *exit)?;
+        returns |= hands_back(function, conventions, *exit);
     }
     for exit in exits {
         let kept: Operands = function[exit]
@@ -583,52 +579,23 @@ pub(crate) fn own_signature(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::carried::Registers;
     use crate::function::BlockId;
     use crate::function::testing::{Build, readers, text};
-    use crate::kinds::STORE;
-    use crate::kinds::opcode::INT_ADD;
     use crate::number::ONE;
     use crate::testing::{Callees, NOBODY, Question, conventions, register};
+    use ouro_core::Opcode;
 
     /// The one type these functions have: 64 bits.
     const QUAD: usize = 0;
 
-    /// What a read, a write or an input of `place` carries.
-    fn of(place: Place) -> Carried {
-        Carried {
-            at: None,
-            more: More::Place(place),
-        }
-    }
-
-    /// What a call in SSA form carries, made at 0x1000.
-    fn registers(target: Option<u64>, inputs: &[Place], outputs: &[Place]) -> Carried {
-        Carried {
-            at: Some(0x1000),
-            more: More::Registers {
-                target,
-                registers: Registers {
-                    inputs: inputs.to_vec(),
-                    outputs: outputs.to_vec(),
-                },
-            },
-        }
-    }
-
     /// What a register held when the function was entered.
-    fn input(build: &mut Build, block: BlockId, place: Place) -> ValueId {
-        let op = build.carrying(block, INPUT, of(place), &[], &[QUAD], &[]);
-        build.result(op)
+    fn input(build: &mut Build, block: BlockId, varnode: Place) -> ValueId {
+        build.op(block, Pcode::Input { varnode }, &[], QUAD)
     }
 
     /// A return of `values`, that came from 0x1009.
     fn ret(build: &mut Build, block: BlockId, values: &[ValueId]) -> OpId {
-        let carried = Carried {
-            at: Some(0x1009),
-            more: More::Nothing,
-        };
-        build.carrying(block, RETURN, carried, values, &[], &[])
+        build.noted(block, (Pcode::RETURN, Some(0x1009)), values, &[], &[])
     }
 
     /// A function of one block whose values a test asks about: one a
@@ -638,8 +605,8 @@ mod tests {
         let mut build = Build::new(&[64]);
         let block = build.block(&[]);
         let entry = input(&mut build, block, register(0, 8));
-        let unknown = build.op(block, UNDEF, &[], QUAD);
-        let made = build.op(block, INT_ADD, &[entry, entry], QUAD);
+        let unknown = build.op(block, Pcode::Undef, &[], QUAD);
+        let made = build.op(block, IntAdd, &[entry, entry], QUAD);
         ret(&mut build, block, &[]);
         (build.done(), [made, unknown, entry])
     }
@@ -680,7 +647,7 @@ mod tests {
         let join = build.block(&[QUAD, QUAD, QUAD]);
         let set = build.constant(first, 1, QUAD);
         build.split(first, set, (join, &[set, set, set]), (second, &[]));
-        let unknown = build.op(second, UNDEF, &[], QUAD);
+        let unknown = build.op(second, Pcode::Undef, &[], QUAD);
         build.branch(second, join, &[set, unknown, set]);
         let arguments = [0, 1, 2].map(|index| build.argument(join, index));
         let again = [arguments[0], arguments[1], arguments[2]];
@@ -785,8 +752,8 @@ mod tests {
         let block = build.block(&[]);
         let text = build.constant(block, 0x4000, QUAD);
         let no_text = build.constant(block, 0x5000, QUAD);
-        let unknown = build.op(block, UNDEF, &[], QUAD);
-        let made = build.op(block, INT_ADD, &[text, text], QUAD);
+        let unknown = build.op(block, Pcode::Undef, &[], QUAD);
+        let made = build.op(block, IntAdd, &[text, text], QUAD);
         ret(&mut build, block, &[]);
         let mut calls = Callees::default();
         calls.formats.insert(0x4000, 2);
@@ -831,7 +798,7 @@ mod tests {
     fn a_format_at_an_address_wider_than_64_bits_is_left_to_the_python() {
         let (mut function, [text, ..], mut calls) = formats();
         let maker = function.maker(text).unwrap();
-        function[maker].number = ONE << 64;
+        function[maker].kind = Pcode::Const { value: ONE << 64 }.into();
         let count = Count::Formatted {
             fixed: 1,
             format: 0,
@@ -844,22 +811,26 @@ mod tests {
 
     /// A function that calls 0x2000 with two argument registers, the first
     /// set and the second not, and returns what the call gives.
-    fn calling(carried: Carried) -> Function {
+    fn calling(call: Pcode) -> Function {
         let mut build = Build::new(&[64]);
         let block = build.block(&[]);
         let set = build.constant(block, 5, QUAD);
         let entry = input(&mut build, block, register(8, 8));
-        build.op(block, INT_ADD, &[set, entry], QUAD);
-        let call = build.carrying(block, CALL, carried, &[set, entry], &[QUAD], &[]);
+        build.op(block, IntAdd, &[set, entry], QUAD);
+        let call = build.noted(block, (call, Some(0x1000)), &[set, entry], &[QUAD], &[]);
         let given = build.result(call);
         ret(&mut build, block, &[given]);
         build.done()
     }
 
-    /// The registers of the calls these tests make.
-    fn both() -> Carried {
-        let arguments = [register(0, 8), register(8, 8)];
-        registers(Some(0x2000), &arguments, &[register(0, 8)])
+    /// A call of 0x2000 that gives its result in the first register.
+    fn reads(arguments: &[Place]) -> Pcode {
+        Pcode::call(0x2000).with_registers(arguments, &[register(0, 8)])
+    }
+
+    /// One that reads both of the registers for arguments.
+    fn both() -> Pcode {
+        reads(&[register(0, 8), register(8, 8)])
     }
 
     #[test]
@@ -867,14 +838,14 @@ mod tests {
         let mut function = calling(both());
         let mut calls = Callees::default();
         let named = Called {
-            name: Some(7),
+            name: Some("puts".into()),
             count: Count::Exactly(2),
             gives: Gives::Unknown,
         };
         calls.at.insert(0x2000, named);
         trim_calls(&mut function, &conventions(), &mut calls).unwrap();
         let expected = "^0(): v0 = const 5; v1 = input[2:8:8](); v2 = INT_ADD(v0, v1); \
-                        v4 = high.call[named#7 @1000](v0, v1); return[@1009](v4)";
+                        v4 = high.call[named#puts @1000](v0, v1); return[@1009](v4)";
         assert_eq!(text(&function), [expected]);
         assert_eq!(calls.asked, [Question::At(0x2000)]);
         // The new call reads its arguments after everything that read them.
@@ -900,19 +871,12 @@ mod tests {
         let mut build = Build::new(&[64]);
         let block = build.block(&[]);
         let outputs = [register(0, 8), register(64, 8), register(8, 8)];
-        let carried = registers(Some(0x2000), &[], &outputs);
-        let call = build.carrying(block, CALL, carried, &[], &[QUAD, QUAD, QUAD], &[]);
+        let called = Pcode::call(0x2000).with_registers(&[], &outputs);
+        let call = build.noted(block, (called, Some(0x1000)), &[], &[QUAD, QUAD, QUAD], &[]);
         let first = build.result(call);
         let results = [0, 1, 2].map(|index| ValueId::new(first.index() + index));
         for value in &results[..2] {
-            build.carrying(
-                block,
-                STORE,
-                Carried::default(),
-                &[*value, *value],
-                &[],
-                &[],
-            );
+            build.append(block, NewOp::reading(Pcode::Store, &[*value, *value]));
         }
         ret(&mut build, block, &[results[0], results[1], results[2]]);
         build.done()
@@ -957,7 +921,7 @@ mod tests {
     fn a_return_of_what_may_be_two_halves_is_left_to_the_python() {
         // The low half worked out by `low`, and the high one as `high` of it
         // and of a flag widened by `widened`.
-        let trimmed = |high: u32, low: u32, widened: u32| {
+        let trimmed = |high: Opcode, low: Opcode, widened: Kind| {
             let mut build = Build::new(&[64]);
             let block = build.block(&[]);
             let a = input(&mut build, block, register(0, 8));
@@ -967,14 +931,14 @@ mod tests {
             ret(&mut build, block, &[low, a, high]);
             trim_returns(&mut build.done())
         };
-        for (high, low) in [(INT_ADD, INT_ADD), (INT_SUB, INT_SUB), (SUBPIECE, INT_MULT)] {
-            assert_eq!(trimmed(high, low, INT_ZEXT), Err(TWO_REGISTERS));
+        for (high, low) in [(IntAdd, IntAdd), (IntSub, IntSub), (SubPiece, IntMult)] {
+            assert_eq!(trimmed(high, low, IntZExt.into()), Err(TWO_REGISTERS));
         }
         for (high, low, widened) in [
-            (INT_ADD, INT_SUB, INT_ZEXT),
-            (INT_ADD, INT_ADD, LOAD),
-            (SUBPIECE, INT_ADD, INT_ZEXT),
-            (INT_MULT, INT_MULT, INT_ZEXT),
+            (IntAdd, IntSub, IntZExt.into()),
+            (IntAdd, IntAdd, Pcode::Load.into()),
+            (SubPiece, IntAdd, IntZExt.into()),
+            (IntMult, IntMult, IntZExt.into()),
         ] {
             assert_eq!(trimmed(high, low, widened), Ok(()));
         }
@@ -982,11 +946,7 @@ mod tests {
 
     #[test]
     fn a_call_that_names_no_registers_is_passed_over() {
-        let decoded = Carried {
-            at: Some(0x1000),
-            more: More::Target(0x2000),
-        };
-        let mut function = calling(decoded);
+        let mut function = calling(Pcode::call(0x2000));
         let before = text(&function);
         let mut calls = Callees::default();
         trim_calls(&mut function, &conventions(), &mut calls).unwrap();
@@ -997,9 +957,7 @@ mod tests {
     #[test]
     fn only_the_registers_of_whole_numbers_are_counted() {
         // The second register is none of the two that whole numbers go in.
-        let arguments = [register(40, 8), register(8, 8)];
-        let carried = registers(Some(0x2000), &arguments, &[register(0, 8)]);
-        let mut function = calling(carried);
+        let mut function = calling(reads(&[register(40, 8), register(8, 8)]));
         let mut calls = Callees::default();
         let named = Called {
             name: None,
@@ -1015,8 +973,7 @@ mod tests {
 
     #[test]
     fn a_call_that_reads_other_than_its_registers_is_left_to_the_python() {
-        let one = registers(Some(0x2000), &[register(0, 8)], &[register(0, 8)]);
-        let mut function = calling(one);
+        let mut function = calling(reads(&[register(0, 8)]));
         let found = trim_calls(&mut function, &conventions(), &mut Callees::default());
         let stop = Stop::NotRepeated("a call that reads other than its registers");
         assert_eq!(found, Err(stop));
@@ -1029,14 +986,21 @@ mod tests {
         let block = build.block(&[]);
         let slot = build.constant(block, 0x3000, QUAD);
         let pointer = if loaded {
-            build.op(block, LOAD, &[slot], QUAD)
+            build.op(block, Pcode::Load, &[slot], QUAD)
         } else {
             input(&mut build, block, register(16, 8))
         };
-        let carried = registers(None, &[register(0, 8)], &[register(0, 8)]);
-        let call = build.carrying(block, CALLIND, carried, &[pointer, slot], &[QUAD], &[]);
+        let first = [register(0, 8)];
+        let called = Pcode::computed_call().with_registers(&first, &first);
+        let call = build.noted(
+            block,
+            (called, Some(0x1000)),
+            &[pointer, slot],
+            &[QUAD],
+            &[],
+        );
         let given = build.result(call);
-        build.carrying(block, STORE, Carried::default(), &[slot, given], &[], &[]);
+        build.append(block, NewOp::reading(Pcode::Store, &[slot, given]));
         ret(&mut build, block, &[]);
         build.done()
     }
@@ -1046,7 +1010,7 @@ mod tests {
         let mut function = calling_through(true);
         let mut calls = Callees::default();
         let named = Called {
-            name: Some(3),
+            name: Some("free".into()),
             count: Count::AsSet,
             gives: Gives::Unknown,
         };
@@ -1054,7 +1018,7 @@ mod tests {
         trim_calls(&mut function, &conventions(), &mut calls).unwrap();
         // The call by name no longer reads the pointer.
         let expected = "^0(): v0 = const 12288; v1 = load(v0); \
-                        v3 = high.call[named#3 @1000](v0); store(v0, v3); return[@1009]()";
+                        v3 = high.call[named#free @1000](v0); store(v0, v3); return[@1009]()";
         assert_eq!(text(&function), [expected]);
         assert_eq!(calls.asked, [Question::Through(0x3000)]);
     }
@@ -1086,7 +1050,7 @@ mod tests {
     #[test]
     fn a_pointer_loaded_from_an_address_wider_than_64_bits_is_left_to_the_python() {
         let mut function = calling_through(true);
-        function[OpId::new(0)].number = ONE << 64;
+        function[OpId::new(0)].kind = Pcode::Const { value: ONE << 64 }.into();
         let found = trim_calls(&mut function, &conventions(), &mut Callees::default());
         assert_eq!(
             found,
@@ -1126,14 +1090,7 @@ mod tests {
             .map(|place| input(&mut build, block, *place))
             .collect();
         for value in &values {
-            build.carrying(
-                block,
-                STORE,
-                Carried::default(),
-                &[*value, *value],
-                &[],
-                &[],
-            );
+            build.append(block, NewOp::reading(Pcode::Store, &[*value, *value]));
         }
         let back: Vec<ValueId> = back.iter().map(|index| values[*index]).collect();
         ret(&mut build, block, &back);
@@ -1183,10 +1140,10 @@ mod tests {
             let mut build = Build::new(&[64]);
             let first = build.block(&[]);
             let second = build.block(&[QUAD]);
-            let unknown = build.op(first, UNDEF, &[], QUAD);
+            let unknown = build.op(first, Pcode::Undef, &[], QUAD);
             build.split(first, unknown, (second, &[unknown]), (second, &[unknown]));
             let argument = build.argument(second, 0);
-            let made = build.op(second, INT_ADD, &[argument, argument], QUAD);
+            let made = build.op(second, IntAdd, &[argument, argument], QUAD);
             let back = if handed { argument } else { unknown };
             ret(&mut build, second, &[back, made]);
             build.done()
@@ -1210,8 +1167,8 @@ mod tests {
         let mut build = Build::new(&[64]);
         let first = build.block(&[]);
         let (one, other) = (build.block(&[]), build.block(&[]));
-        let unknown = build.op(first, UNDEF, &[], QUAD);
-        let made = build.op(first, INT_ADD, &[unknown, unknown], QUAD);
+        let unknown = build.op(first, Pcode::Undef, &[], QUAD);
+        let made = build.op(first, IntAdd, &[unknown, unknown], QUAD);
         build.split(first, unknown, (one, &[]), (other, &[]));
         ret(&mut build, one, &[unknown, made]);
         ret(&mut build, other, &[made, unknown]);

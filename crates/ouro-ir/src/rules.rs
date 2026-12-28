@@ -12,15 +12,15 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::function::{Function, OpId, Operands, ValueId};
-use crate::kinds::opcode::{
-    BOOL_AND, BOOL_NEGATE, BOOL_OR, BOOL_XOR, COPY, FLOAT_EQUAL, FLOAT_NOTEQUAL, INT_ADD, INT_AND,
-    INT_CARRY, INT_DIV, INT_EQUAL, INT_LEFT, INT_LESS, INT_LESSEQUAL, INT_MULT, INT_NOTEQUAL,
-    INT_OR, INT_REM, INT_RIGHT, INT_SBORROW, INT_SCARRY, INT_SEXT, INT_SLESS, INT_SLESSEQUAL,
-    INT_SRIGHT, INT_SUB, INT_XOR, INT_ZEXT, PIECE, SUBPIECE,
-};
-use crate::kinds::{CONST, Kind, is_computation, is_truth as kind_is_truth};
+use crate::kinds::{self, Kind, Pcode};
 use crate::number::{Number, ONE, ZERO, mask};
 use crate::rewrite::Builder;
+use ouro_core::Opcode::{
+    self, BoolAnd, BoolNot, BoolOr, BoolXor, Copy, FloatEqual, FloatNotEqual, IntAdd, IntAnd,
+    IntCarry, IntDiv, IntEqual, IntLeft, IntLess, IntLessEqual, IntMult, IntNotEqual, IntOr,
+    IntRem, IntRight, IntSBorrow, IntSCarry, IntSExt, IntSLess, IntSLessEqual, IntSRight, IntSub,
+    IntXor, IntZExt, Piece, SubPiece,
+};
 
 /// What a rule answers: a value to stand in for the computation, or nothing.
 pub(crate) type Answer = Result<Option<ValueId>, Stop>;
@@ -52,34 +52,33 @@ const OVERFLOW: Rule = rule!(nothing_overflows_from_zero);
 /// The rules of a kind of operation, in the order they are asked: what
 /// `rules._GROUPS["simplify"]` holds once `passes/pcode/simplify.py` is loaded. A
 /// test on the Python side holds the two against each other by name.
-pub(crate) fn of(kind: Kind) -> &'static [Rule] {
-    match kind {
-        COPY => &[FOLD, rule!(copy_is_its_input)],
-        INT_EQUAL | INT_NOTEQUAL => &[FOLD, GOES_RIGHT, rule!(equality)],
-        INT_LESS => &[FOLD, rule!(unsigned_less)],
-        INT_ZEXT | INT_SEXT => &[FOLD, rule!(widening_twice_widens_once)],
-        INT_ADD => &[
+pub(crate) fn of(opcode: Opcode) -> &'static [Rule] {
+    match opcode {
+        Copy => &[FOLD, rule!(copy_is_its_input)],
+        IntEqual | IntNotEqual => &[FOLD, GOES_RIGHT, rule!(equality)],
+        IntLess => &[FOLD, rule!(unsigned_less)],
+        IntZExt | IntSExt => &[FOLD, rule!(widening_twice_widens_once)],
+        IntAdd => &[
             FOLD,
             IDENTITIES,
             GOES_RIGHT,
             rule!(constants_added_twice_add_once),
         ],
-        INT_SUB => &[
+        IntSub => &[
             FOLD,
             IDENTITIES,
             rule!(subtracting_a_constant_adds_its_negative),
         ],
-        INT_CARRY | INT_SCARRY => &[FOLD, GOES_RIGHT, OVERFLOW],
-        INT_SBORROW => &[FOLD, OVERFLOW],
-        INT_XOR | INT_AND | INT_OR | INT_MULT | BOOL_XOR => &[FOLD, IDENTITIES, GOES_RIGHT],
-        INT_LEFT | INT_RIGHT | INT_SRIGHT => &[FOLD, IDENTITIES],
-        BOOL_NEGATE => &[FOLD, rule!(negation)],
-        BOOL_AND => &[FOLD, IDENTITIES, GOES_RIGHT, rule!(less_and_not_equal)],
-        BOOL_OR => &[FOLD, IDENTITIES, GOES_RIGHT, rule!(less_or_equal)],
-        PIECE => &[FOLD, rule!(whole_of_its_parts)],
-        SUBPIECE => &[FOLD, rule!(part_of_a_whole)],
-        _ if is_computation(kind) => &[FOLD],
-        _ => &[],
+        IntCarry | IntSCarry => &[FOLD, GOES_RIGHT, OVERFLOW],
+        IntSBorrow => &[FOLD, OVERFLOW],
+        IntXor | IntAnd | IntOr | IntMult | BoolXor => &[FOLD, IDENTITIES, GOES_RIGHT],
+        IntLeft | IntRight | IntSRight => &[FOLD, IDENTITIES],
+        BoolNot => &[FOLD, rule!(negation)],
+        BoolAnd => &[FOLD, IDENTITIES, GOES_RIGHT, rule!(less_and_not_equal)],
+        BoolOr => &[FOLD, IDENTITIES, GOES_RIGHT, rule!(less_or_equal)],
+        Piece => &[FOLD, rule!(whole_of_its_parts)],
+        SubPiece => &[FOLD, rule!(part_of_a_whole)],
+        _ => &[FOLD],
     }
 }
 
@@ -103,9 +102,9 @@ pub(crate) fn at(values: &[ValueId], index: usize) -> Result<ValueId, Stop> {
 
 /// `match(value, name)` of `passes/pcode/rules.py`: the inputs of the computation
 /// that made `value`, if it is of this kind.
-pub(crate) fn inputs_of(function: &Function, value: ValueId, kind: Kind) -> Option<Operands> {
+pub(crate) fn inputs_of(function: &Function, value: ValueId, opcode: Opcode) -> Option<Operands> {
     let maker = function.maker(value)?;
-    (function[maker].kind == kind).then(|| function[maker].operands.clone())
+    (function[maker].kind == opcode).then(|| function[maker].operands.clone())
 }
 
 /// `_sides`: the two inputs of the computation that made `value`, if it is of
@@ -113,9 +112,9 @@ pub(crate) fn inputs_of(function: &Function, value: ValueId, kind: Kind) -> Opti
 fn sides(
     function: &Function,
     value: ValueId,
-    kind: Kind,
+    opcode: Opcode,
 ) -> Result<Option<(ValueId, ValueId)>, Stop> {
-    let Some(found) = inputs_of(function, value, kind) else {
+    let Some(found) = inputs_of(function, value, opcode) else {
         return Ok(None);
     };
     Ok(Some((at(&found, 0)?, at(&found, 1)?)))
@@ -123,14 +122,12 @@ fn sides(
 
 /// `is_truth` of `passes/pcode/rules.py`: whether a value can only be zero or one.
 fn is_truth(function: &Function, value: ValueId) -> bool {
-    function.maker(value).is_some_and(|maker| {
-        let made = &function[maker];
-        if made.kind == CONST {
-            made.number <= 1
-        } else {
-            kind_is_truth(made.kind)
-        }
-    })
+    let made = function.maker(value).map(|maker| &function[maker].kind);
+    match made {
+        Some(Kind::Pcode(Pcode::Const { value })) => *value <= 1,
+        Some(Kind::Compute(opcode)) => kinds::is_truth(*opcode),
+        _ => false,
+    }
 }
 
 /// `same` of `passes/pcode/rules.py`: whether two values are surely equal, being
@@ -154,7 +151,7 @@ fn less(a: Number, b: Number, size: u32) -> Option<Number> {
 
 /// `_apart`: a value as another one and the constant added to it.
 fn apart(function: &Function, value: ValueId) -> Result<(ValueId, Number), Stop> {
-    if let Some((base, added)) = sides(function, value, INT_ADD)?
+    if let Some((base, added)) = sides(function, value, IntAdd)?
         && let Some(number) = function.constant(added)
     {
         return Ok((base, number));
@@ -170,7 +167,7 @@ fn is_difference(
     x: ValueId,
     y: ValueId,
 ) -> Result<bool, Stop> {
-    if let Some(parts) = sides(function, value, INT_SUB)? {
+    if let Some(parts) = sides(function, value, IntSub)? {
         return Ok(parts.0 == x && same(function, parts.1, y)?);
     }
     let Some(k) = function.constant(y) else {
@@ -207,8 +204,8 @@ fn is_equality(
             return Ok(true);
         }
         if k == ZERO {
-            for kind in [INT_SUB, INT_XOR] {
-                if let Some(parts) = sides(function, whole, kind)? {
+            for opcode in [IntSub, IntXor] {
+                if let Some(parts) = sides(function, whole, opcode)? {
                     return is_equality(function, pair, parts.0, parts.1);
                 }
             }
@@ -235,10 +232,7 @@ fn fold_constants(b: &mut Builder<'_>, op: OpId) -> Answer {
         .iter()
         .map(|value| function.size_of(*value))
         .collect::<Result<SmallVec<[u32; 2]>, Stop>>()?;
-    match b
-        .host
-        .evaluate(function[op].kind, &values, &sizes, b.size)?
-    {
+    match b.host.evaluate(b.opcode, &values, &sizes, b.size)? {
         Some(known) => b.constant(known).map(Some),
         None => Ok(None),
     }
@@ -250,42 +244,34 @@ fn copy_is_its_input(b: &mut Builder<'_>, op: OpId) -> Answer {
 
 fn identities(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
-    let kind = function[op].kind;
+    let opcode = b.opcode;
     let (x, y) = two(&function[op].operands)?;
     let right = function.constant(y);
     if right == Some(ZERO) {
         if matches!(
-            kind,
-            INT_ADD
-                | INT_SUB
-                | INT_OR
-                | INT_XOR
-                | INT_LEFT
-                | INT_RIGHT
-                | INT_SRIGHT
-                | BOOL_OR
-                | BOOL_XOR
+            opcode,
+            IntAdd | IntSub | IntOr | IntXor | IntLeft | IntRight | IntSRight | BoolOr | BoolXor
         ) {
             return Ok(Some(x));
         }
-        if matches!(kind, INT_AND | INT_MULT | BOOL_AND) {
+        if matches!(opcode, IntAnd | IntMult | BoolAnd) {
             return b.constant(ZERO).map(Some);
         }
     }
-    if right == Some(ONE) && kind == INT_MULT {
+    if right == Some(ONE) && opcode == IntMult {
         return Ok(Some(x));
     }
-    if right == Some(ONE) && kind == BOOL_AND && is_truth(function, x) {
+    if right == Some(ONE) && opcode == BoolAnd && is_truth(function, x) {
         return Ok(Some(x));
     }
-    if right.is_some() && right == mask(b.size) && kind == INT_AND {
+    if right.is_some() && right == mask(b.size) && opcode == IntAnd {
         return Ok(Some(x));
     }
     if x == y {
-        if matches!(kind, INT_AND | INT_OR | BOOL_AND | BOOL_OR) {
+        if matches!(opcode, IntAnd | IntOr | BoolAnd | BoolOr) {
             return Ok(Some(x));
         }
-        if matches!(kind, INT_XOR | INT_SUB | BOOL_XOR) {
+        if matches!(opcode, IntXor | IntSub | BoolXor) {
             return b.constant(ZERO).map(Some);
         }
     }
@@ -296,8 +282,8 @@ fn constant_goes_right(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let (x, y) = two(&function[op].operands)?;
     if function.constant(x).is_some() && function.constant(y).is_none() {
-        let kind = function[op].kind;
-        return Ok(Some(b.op(kind, &[y, x])));
+        let opcode = b.opcode;
+        return Ok(Some(b.op(opcode, &[y, x])));
     }
     Ok(None)
 }
@@ -308,14 +294,14 @@ fn subtracting_a_constant_adds_its_negative(b: &mut Builder<'_>, op: OpId) -> An
         return Ok(None);
     };
     let negative = b.constant(right.wrapping_neg())?;
-    Ok(Some(b.op(INT_ADD, &[x, negative])))
+    Ok(Some(b.op(IntAdd, &[x, negative])))
 }
 
 fn constants_added_twice_add_once(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let (x, y) = two(&function[op].operands)?;
     let right = function.constant(y);
-    let inner = inputs_of(function, x, INT_ADD);
+    let inner = inputs_of(function, x, IntAdd);
     let (Some(right), Some(inner)) = (right, inner) else {
         return Ok(None);
     };
@@ -323,7 +309,7 @@ fn constants_added_twice_add_once(b: &mut Builder<'_>, op: OpId) -> Answer {
         return Ok(None);
     };
     let sum = b.constant(left.wrapping_add(right))?;
-    Ok(Some(b.op(INT_ADD, &[inner[0], sum])))
+    Ok(Some(b.op(IntAdd, &[inner[0], sum])))
 }
 
 /// Whether a constant is another number, signed or not, once cut to `size` bytes.
@@ -335,6 +321,14 @@ fn cut_changes(function: &Function, value: ValueId, size: u32) -> Result<bool, S
     let kept = mask(size).ok_or(Stop::NotRepeated("a wide part"))?;
     // Below zero, every bit from the part's sign on is set.
     Ok(known > kept && known <= all - (kept >> 1_usize) - ONE)
+}
+
+/// Whether the low part of a value is plain to see: the value is a narrower
+/// one widened, two parts side by side, or a constant.
+fn has_plain_low_part(function: &Function, value: ValueId) -> bool {
+    let made = function.maker(value).map(|made| &function[made].kind);
+    matches!(made, Some(Kind::Compute(IntZExt | IntSExt | Piece)))
+        || function.constant(value).is_some()
 }
 
 fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
@@ -351,31 +345,33 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
     let Some(maker) = function.maker(whole) else {
         return Ok(None);
     };
-    let kind = function[maker].kind;
+    let Kind::Compute(opcode) = function[maker].kind else {
+        return Ok(None);
+    };
     let inner = function[maker].operands.clone();
     // Whether the part ends within the first `narrow` bytes of the whole.
     let ends_within = |narrow: u32| {
         skip.checked_add(Number::from(size))
             .is_some_and(|end| end <= narrow)
     };
-    match kind {
-        PIECE => {
+    match opcode {
+        Piece => {
             let (high, low) = two(&inner)?;
             let low_size = function.size_of(low)?;
             if ends_within(low_size) {
                 let skip = b.constant_of(skip, 4)?;
-                return Ok(Some(b.op(SUBPIECE, &[low, skip])));
+                return Ok(Some(b.op(SubPiece, &[low, skip])));
             }
             if skip >= low_size {
                 let skip = b.constant_of(skip - Number::from(low_size), 4)?;
-                return Ok(Some(b.op(SUBPIECE, &[high, skip])));
+                return Ok(Some(b.op(SubPiece, &[high, skip])));
             }
         }
         // A quotient or remainder of two widened values is that of the values.
-        INT_DIV | INT_REM if skip == 0 => {
+        IntDiv | IntRem if skip == 0 => {
             let mut narrow = Operands::new();
             for side in &inner {
-                let Some(widened) = inputs_of(function, *side, INT_ZEXT) else {
+                let Some(widened) = inputs_of(function, *side, IntZExt) else {
                     return Ok(None);
                 };
                 let value = at(&widened, 0)?;
@@ -384,40 +380,37 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
                 }
                 narrow.push(value);
             }
-            return Ok(Some(b.op(kind, &narrow)));
+            return Ok(Some(b.op(opcode, &narrow)));
         }
-        INT_ZEXT | INT_SEXT => {
+        IntZExt | IntSExt => {
             let narrow = at(&inner, 0)?;
             let narrow_size = function.size_of(narrow)?;
             if ends_within(narrow_size) {
                 let skip = b.constant_of(skip, 4)?;
-                return Ok(Some(b.op(SUBPIECE, &[narrow, skip])));
+                return Ok(Some(b.op(SubPiece, &[narrow, skip])));
             }
             if skip == 0 {
-                return Ok(Some(b.op(kind, &[narrow])));
+                return Ok(Some(b.op(opcode, &[narrow])));
             }
-            if skip >= narrow_size && kind == INT_ZEXT {
+            if skip >= narrow_size && opcode == IntZExt {
                 return b.constant(ZERO).map(Some);
             }
         }
-        SUBPIECE => {
+        SubPiece => {
             if let Some(first) = function.constant(at(&inner, 1)?) {
                 let skip = b.constant_of(first.wrapping_add(skip), 4)?;
-                return Ok(Some(b.op(SUBPIECE, &[inner[0], skip])));
+                return Ok(Some(b.op(SubPiece, &[inner[0], skip])));
             }
         }
         // The low part of a sum, product or bitwise result is that of the low parts.
-        INT_ADD | INT_SUB | INT_MULT | INT_AND | INT_OR | INT_XOR
+        IntAdd | IntSub | IntMult | IntAnd | IntOr | IntXor
             if skip == 0
-                && inner.iter().any(|value| {
-                    let widened = function.maker(*value).is_some_and(|made| {
-                        matches!(function[made].kind, INT_ZEXT | INT_SEXT | PIECE)
-                    });
-                    widened || function.constant(*value).is_some()
-                }) =>
+                && inner
+                    .iter()
+                    .any(|value| has_plain_low_part(function, *value)) =>
         {
             // An addend the cut would change may be an address, which has no name yet.
-            if matches!(kind, INT_ADD | INT_SUB) {
+            if matches!(opcode, IntAdd | IntSub) {
                 for value in &inner {
                     if cut_changes(function, *value, size)? {
                         return Ok(None);
@@ -427,9 +420,9 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
             let zero = b.constant_of(ZERO, 4)?;
             let parts: Operands = inner
                 .iter()
-                .map(|value| b.op(SUBPIECE, &[*value, zero]))
+                .map(|value| b.op(SubPiece, &[*value, zero]))
                 .collect();
-            return Ok(Some(b.op(kind, &parts)));
+            return Ok(Some(b.op(opcode, &parts)));
         }
         _ => {}
     }
@@ -440,11 +433,11 @@ fn whole_of_its_parts(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let (high, low) = two(&function[op].operands)?;
     if function.constant(high) == Some(ZERO) {
-        return Ok(Some(b.op(INT_ZEXT, &[low])));
+        return Ok(Some(b.op(IntZExt, &[low])));
     }
     let (Some(top), Some(bottom)) = (
-        inputs_of(function, high, SUBPIECE),
-        inputs_of(function, low, SUBPIECE),
+        inputs_of(function, high, SubPiece),
+        inputs_of(function, low, SubPiece),
     ) else {
         return Ok(None);
     };
@@ -458,33 +451,33 @@ fn whole_of_its_parts(b: &mut Builder<'_>, op: OpId) -> Answer {
 
 fn widening_twice_widens_once(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
-    let kind = function[op].kind;
+    let opcode = b.opcode;
     let input = at(&function[op].operands, 0)?;
-    if let Some(inner) = inputs_of(function, input, INT_ZEXT) {
+    if let Some(inner) = inputs_of(function, input, IntZExt) {
         let narrow = at(&inner, 0)?;
-        return Ok(Some(b.op(INT_ZEXT, &[narrow])));
+        return Ok(Some(b.op(IntZExt, &[narrow])));
     }
-    if kind == INT_SEXT
-        && let Some(inner) = inputs_of(function, input, INT_SEXT)
+    if opcode == IntSExt
+        && let Some(inner) = inputs_of(function, input, IntSExt)
     {
         let narrow = at(&inner, 0)?;
-        return Ok(Some(b.op(INT_SEXT, &[narrow])));
+        return Ok(Some(b.op(IntSExt, &[narrow])));
     }
     Ok(None)
 }
 
 /// `NEGATED`: what a comparison turns into when its answer is negated, and
 /// whether its two sides change places.
-const fn negated(kind: Kind) -> Option<(Kind, bool)> {
-    Some(match kind {
-        INT_EQUAL => (INT_NOTEQUAL, false),
-        INT_NOTEQUAL => (INT_EQUAL, false),
-        INT_LESS => (INT_LESSEQUAL, true),
-        INT_LESSEQUAL => (INT_LESS, true),
-        INT_SLESS => (INT_SLESSEQUAL, true),
-        INT_SLESSEQUAL => (INT_SLESS, true),
-        FLOAT_EQUAL => (FLOAT_NOTEQUAL, false),
-        FLOAT_NOTEQUAL => (FLOAT_EQUAL, false),
+const fn negated(opcode: Opcode) -> Option<(Opcode, bool)> {
+    Some(match opcode {
+        IntEqual => (IntNotEqual, false),
+        IntNotEqual => (IntEqual, false),
+        IntLess => (IntLessEqual, true),
+        IntLessEqual => (IntLess, true),
+        IntSLess => (IntSLessEqual, true),
+        IntSLessEqual => (IntSLess, true),
+        FloatEqual => (FloatNotEqual, false),
+        FloatNotEqual => (FloatEqual, false),
         _ => return None,
     })
 }
@@ -492,7 +485,7 @@ const fn negated(kind: Kind) -> Option<(Kind, bool)> {
 fn negation(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let inner = at(&function[op].operands, 0)?;
-    if let Some(twice) = inputs_of(function, inner, BOOL_NEGATE) {
+    if let Some(twice) = inputs_of(function, inner, BoolNot) {
         let first = at(&twice, 0)?;
         if is_truth(function, first) {
             return Ok(Some(first));
@@ -501,7 +494,7 @@ fn negation(b: &mut Builder<'_>, op: OpId) -> Answer {
     let Some(maker) = function.maker(inner) else {
         return Ok(None);
     };
-    let Some((other, swap)) = negated(function[maker].kind) else {
+    let Some((other, swap)) = function[maker].kind.opcode().and_then(negated) else {
         return Ok(None);
     };
     let (x, y) = two(&function[maker].operands)?;
@@ -514,8 +507,8 @@ fn negation(b: &mut Builder<'_>, op: OpId) -> Answer {
 
 fn equality(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
-    let kind = function[op].kind;
-    let asks_equal = kind == INT_EQUAL;
+    let opcode = b.opcode;
+    let asks_equal = opcode == IntEqual;
     let (x, y) = two(&function[op].operands)?;
     let right = function.constant(y);
     if x == y {
@@ -528,41 +521,37 @@ fn equality(b: &mut Builder<'_>, op: OpId) -> Answer {
                 return b.constant(Number::from(!asks_equal)).map(Some);
             }
             let is_itself = (right == 1) == asks_equal;
-            return Ok(Some(if is_itself {
-                x
-            } else {
-                b.op(BOOL_NEGATE, &[x])
-            }));
+            return Ok(Some(if is_itself { x } else { b.op(BoolNot, &[x]) }));
         }
         // x + c == k is x == k - c, and x - y == 0 is x == y.
-        if let Some(inner) = inputs_of(function, x, INT_ADD)
+        if let Some(inner) = inputs_of(function, x, IntAdd)
             && let Some(c) = function.constant(at(&inner, 1)?)
         {
             let size = function.size_of(x)?;
             let moved = b.constant_of(right.wrapping_sub(c), size)?;
-            return Ok(Some(b.op(kind, &[inner[0], moved])));
+            return Ok(Some(b.op(opcode, &[inner[0], moved])));
         }
         if right == 0 {
-            for difference in [INT_SUB, INT_XOR] {
+            for difference in [IntSub, IntXor] {
                 if let Some(inner) = inputs_of(function, x, difference) {
                     let sides = [at(&inner, 0)?, at(&inner, 1)?];
-                    return Ok(Some(b.op(kind, &sides)));
+                    return Ok(Some(b.op(opcode, &sides)));
                 }
             }
         }
     }
-    less_from_sign_and_overflow(b, kind, [x, y])
+    less_from_sign_and_overflow(b, [x, y])
 }
 
 /// The last part of `equality`: the sign of a difference `p - q`, held
 /// against whether that difference overflowed, says which of the two is less.
-fn less_from_sign_and_overflow(b: &mut Builder<'_>, kind: Kind, sides: [ValueId; 2]) -> Answer {
+fn less_from_sign_and_overflow(b: &mut Builder<'_>, sides: [ValueId; 2]) -> Answer {
     let function = &*b.function;
     let [left, right] = sides;
     for (first, second) in [(left, right), (right, left)] {
         let (Some(borrow), Some(sign)) = (
-            inputs_of(function, first, INT_SBORROW),
-            inputs_of(function, second, INT_SLESS),
+            inputs_of(function, first, IntSBorrow),
+            inputs_of(function, second, IntSLess),
         ) else {
             continue;
         };
@@ -571,10 +560,10 @@ fn less_from_sign_and_overflow(b: &mut Builder<'_>, kind: Kind, sides: [ValueId;
         }
         let (p, q) = two(&borrow)?;
         if is_difference(function, sign[0], p, q)? {
-            return Ok(Some(if kind == INT_NOTEQUAL {
-                b.op(INT_SLESS, &[p, q])
+            return Ok(Some(if b.opcode == IntNotEqual {
+                b.op(IntSLess, &[p, q])
             } else {
-                b.op(INT_SLESSEQUAL, &[q, p])
+                b.op(IntSLessEqual, &[q, p])
             }));
         }
     }
@@ -598,12 +587,12 @@ fn unsigned_less(b: &mut Builder<'_>, op: OpId) -> Answer {
     if function.constant(y) == Some(ONE) {
         let size = function.size_of(x)?;
         let zero = b.constant_of(ZERO, size)?;
-        return Ok(Some(b.op(INT_EQUAL, &[x, zero])));
+        return Ok(Some(b.op(IntEqual, &[x, zero])));
     }
     if function.constant(x) == Some(ZERO) {
         let size = function.size_of(y)?;
         let zero = b.constant_of(ZERO, size)?;
-        return Ok(Some(b.op(INT_NOTEQUAL, &[y, zero])));
+        return Ok(Some(b.op(IntNotEqual, &[y, zero])));
     }
     Ok(None)
 }
@@ -612,10 +601,10 @@ fn less_or_equal(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let (left, right) = two(&function[op].operands)?;
     for (first, second) in [(left, right), (right, left)] {
-        let Some(equal) = sides(function, first, INT_EQUAL)? else {
+        let Some(equal) = sides(function, first, IntEqual)? else {
             continue;
         };
-        for (below, both) in [(INT_SLESS, INT_SLESSEQUAL), (INT_LESS, INT_LESSEQUAL)] {
+        for (below, both) in [(IntSLess, IntSLessEqual), (IntLess, IntLessEqual)] {
             if let Some(lower) = sides(function, second, below)?
                 && is_equality(function, equal, lower.0, lower.1)?
             {
@@ -630,10 +619,10 @@ fn less_and_not_equal(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let (left, right) = two(&function[op].operands)?;
     for (first, second) in [(left, right), (right, left)] {
-        let Some(differ) = sides(function, first, INT_NOTEQUAL)? else {
+        let Some(differ) = sides(function, first, IntNotEqual)? else {
             continue;
         };
-        for (both, below) in [(INT_SLESSEQUAL, INT_SLESS), (INT_LESSEQUAL, INT_LESS)] {
+        for (both, below) in [(IntSLessEqual, IntSLess), (IntLessEqual, IntLess)] {
             if let Some(upto) = sides(function, second, both)?
                 && is_equality(function, differ, upto.0, upto.1)?
             {
@@ -648,18 +637,17 @@ fn less_and_not_equal(b: &mut Builder<'_>, op: OpId) -> Answer {
 mod tests {
     use super::*;
     // A computation no rule but the folding one is written for.
-    use crate::kinds::opcode::INT_2COMP;
-    use crate::kinds::{BRANCH, LOAD};
+    use ouro_core::Opcode::IntNegative;
 
-    fn names(kind: Kind) -> Vec<&'static str> {
-        of(kind).iter().map(|rule| rule.name).collect()
+    fn names(opcode: Opcode) -> Vec<&'static str> {
+        of(opcode).iter().map(|rule| rule.name).collect()
     }
 
     #[test]
-    fn every_computation_is_folded_first_and_nothing_else_has_rules() {
-        assert_eq!(names(INT_2COMP), ["fold_constants"]);
+    fn every_computation_is_folded_first() {
+        assert_eq!(names(IntNegative), ["fold_constants"]);
         assert_eq!(
-            names(INT_ADD),
+            names(IntAdd),
             [
                 "fold_constants",
                 "identities",
@@ -667,9 +655,11 @@ mod tests {
                 "constants_added_twice_add_once"
             ]
         );
-        for kind in [CONST, LOAD, BRANCH, 1000] {
-            assert!(of(kind).is_empty());
-        }
+        assert!(
+            Opcode::ALL
+                .iter()
+                .all(|opcode| names(*opcode)[0] == "fold_constants")
+        );
     }
 
     #[test]

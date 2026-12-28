@@ -9,13 +9,12 @@
 
 use crate::Stop;
 use crate::function::{Function, OpId, Operands, ValueId};
-use crate::kinds::Kind;
-use crate::kinds::opcode::{
-    INT_ADD, INT_CARRY, INT_LESS, INT_MULT, INT_SEXT, INT_SUB, INT_ZEXT, PIECE, SUBPIECE,
-};
 use crate::number::{Number, mask};
 use crate::rewrite::Builder;
 use crate::rules::{Answer, Rule, at, inputs_of, rule, two};
+use ouro_core::Opcode::{
+    self, IntAdd, IntCarry, IntLess, IntMult, IntSExt, IntSub, IntZExt, Piece, SubPiece,
+};
 
 /// The widest value put back together, in bytes: `WIDEST`.
 const WIDEST: u32 = 16;
@@ -24,19 +23,19 @@ const WIDEST: u32 = 16;
 /// `rules._GROUPS["double_prec"]` holds once `passes/pcode/double_prec.py` is
 /// loaded. A test on the Python side holds the two against each other by
 /// name.
-pub(crate) fn of(kind: Kind) -> &'static [Rule] {
-    match kind {
-        INT_ADD => &[rule!(high_half_of_a_sum)],
-        INT_SUB => &[rule!(high_half_of_a_difference)],
-        PIECE => &[rule!(halves_of_one_value)],
+pub(crate) fn of(opcode: Opcode) -> &'static [Rule] {
+    match opcode {
+        IntAdd => &[rule!(high_half_of_a_sum)],
+        IntSub => &[rule!(high_half_of_a_difference)],
+        Piece => &[rule!(halves_of_one_value)],
         _ => &[],
     }
 }
 
 /// `_flag`: the two numbers whose carry or borrow `value` is, seen through a
 /// widening.
-fn flag(function: &Function, value: ValueId, overflow: Kind) -> Result<Option<Operands>, Stop> {
-    let seen = match inputs_of(function, value, INT_ZEXT) {
+fn flag(function: &Function, value: ValueId, overflow: Opcode) -> Result<Option<Operands>, Stop> {
+    let seen = match inputs_of(function, value, IntZExt) {
         Some(widened) => at(&widened, 0)?,
         None => value,
     };
@@ -51,12 +50,12 @@ fn halves_of(
     b: &Builder<'_>,
     halves: ValueId,
     carried: ValueId,
-    kind: Kind,
-    overflow: Kind,
+    opcode: Opcode,
+    overflow: Opcode,
 ) -> Result<Option<(Operands, Operands)>, Stop> {
     let function = &*b.function;
     let low = flag(function, carried, overflow)?;
-    let high = inputs_of(function, halves, kind);
+    let high = inputs_of(function, halves, opcode);
     let (Some(low), Some(high)) = (low, high) else {
         return Ok(None);
     };
@@ -68,13 +67,13 @@ fn halves_of(
 
 /// `_wide`: the top half of `kind` done on the two numbers whose halves are
 /// given.
-fn wide(b: &mut Builder<'_>, kind: Kind, high: &[ValueId], low: &[ValueId]) -> Answer {
+fn wide(b: &mut Builder<'_>, opcode: Opcode, high: &[ValueId], low: &[ValueId]) -> Answer {
     let half = b.size;
-    let left = b.op_of(PIECE, &[at(high, 0)?, at(low, 0)?], 2 * half);
-    let right = b.op_of(PIECE, &[at(high, 1)?, at(low, 1)?], 2 * half);
-    let whole = b.op_of(kind, &[left, right], 2 * half);
+    let left = b.op_of(Piece, &[at(high, 0)?, at(low, 0)?], 2 * half);
+    let right = b.op_of(Piece, &[at(high, 1)?, at(low, 1)?], 2 * half);
+    let whole = b.op_of(opcode, &[left, right], 2 * half);
     let skipped = b.constant_of(Number::from(half), 4)?;
-    Ok(Some(b.op(SUBPIECE, &[whole, skipped])))
+    Ok(Some(b.op(SubPiece, &[whole, skipped])))
 }
 
 /// `(c + d) + carry(a, b)` is the top of `(c:a) + (d:b)`.
@@ -84,8 +83,8 @@ fn high_half_of_a_sum(b: &mut Builder<'_>, op: OpId) -> Answer {
     }
     let (first, second) = two(&b.function[op].operands)?;
     for (halves, carry) in [(first, second), (second, first)] {
-        if let Some((high, low)) = halves_of(b, halves, carry, INT_ADD, INT_CARRY)? {
-            return wide(b, INT_ADD, &high, &low);
+        if let Some((high, low)) = halves_of(b, halves, carry, IntAdd, IntCarry)? {
+            return wide(b, IntAdd, &high, &low);
         }
     }
     Ok(None)
@@ -98,8 +97,8 @@ fn high_half_of_a_difference(b: &mut Builder<'_>, op: OpId) -> Answer {
     }
     let operands = &b.function[op].operands;
     let (borrow, halves) = (at(operands, 1)?, at(operands, 0)?);
-    match halves_of(b, halves, borrow, INT_SUB, INT_LESS)? {
-        Some((high, low)) => wide(b, INT_SUB, &high, &low),
+    match halves_of(b, halves, borrow, IntSub, IntLess)? {
+        Some((high, low)) => wide(b, IntSub, &high, &low),
         None => Ok(None),
     }
 }
@@ -113,9 +112,9 @@ fn has_low_half(function: &Function, wide: ValueId, half: ValueId) -> Result<boo
             .ok_or(Stop::NotRepeated("a constant wider than the twin holds"))?;
         return Ok(function.constant(half) == Some(known & ones));
     }
-    let parts = [PIECE, INT_ZEXT, INT_SEXT]
+    let parts = [Piece, IntZExt, IntSExt]
         .into_iter()
-        .find_map(|kind| inputs_of(function, wide, kind));
+        .find_map(|opcode| inputs_of(function, wide, opcode));
     Ok(parts.is_some_and(|parts| parts.last() == Some(&half)))
 }
 
@@ -125,7 +124,7 @@ fn has_low_half(function: &Function, wide: ValueId, half: ValueId) -> Result<boo
 fn halves_of_one_value(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let operands = &function[op].operands;
-    let Some(top) = inputs_of(function, at(operands, 0)?, SUBPIECE) else {
+    let Some(top) = inputs_of(function, at(operands, 0)?, SubPiece) else {
         return Ok(None);
     };
     let skipped = function.constant(at(&top, 1)?);
@@ -135,9 +134,9 @@ fn halves_of_one_value(b: &mut Builder<'_>, op: OpId) -> Answer {
     if skipped != Some(Number::from(low_size)) || function.size_of(wide)? != b.size {
         return Ok(None);
     }
-    for kind in [INT_ADD, INT_SUB, INT_MULT] {
-        let whole = inputs_of(function, wide, kind);
-        let low = inputs_of(function, bottom, kind);
+    for opcode in [IntAdd, IntSub, IntMult] {
+        let whole = inputs_of(function, wide, opcode);
+        let low = inputs_of(function, bottom, opcode);
         if let (Some(whole), Some(low)) = (whole, low)
             && each_side_has_its_low_half(function, &whole, &low)?
         {
@@ -165,7 +164,7 @@ fn each_side_has_its_low_half(
     }
     if whole.len() != low.len() {
         return Err(Stop::NotRepeated(
-            "two computations of one kind that have not as many inputs",
+            "two computations of one opcode that have not as many inputs",
         ));
     }
     Ok(true)
@@ -176,10 +175,10 @@ mod tests {
     use super::*;
     use crate::Group;
     use crate::function::testing::{Build, readers, text};
-    use crate::kinds::opcode::{INT_SCARRY, INT_XOR};
-    use crate::kinds::{BRANCH, CONST, LOAD};
     use crate::rewrite::{Apply, any_fits, run_rules};
     use crate::testing::Arithmetic;
+    use ouro_core::Opcode::IntSCarry;
+    use ouro_core::Opcode::{Copy, IntXor};
 
     /// The types a test's values have, by their place: a word, a flag, half
     /// a word, two words, and what counts bytes.
@@ -190,8 +189,8 @@ mod tests {
     const TWO_WORDS: usize = 3;
     const COUNT: usize = 4;
 
-    fn names(kind: Kind) -> Vec<&'static str> {
-        of(kind).iter().map(|rule| rule.name).collect()
+    fn names(opcode: Opcode) -> Vec<&'static str> {
+        of(opcode).iter().map(|rule| rule.name).collect()
     }
 
     /// Run the rules of this group alone over a function.
@@ -210,11 +209,11 @@ mod tests {
     #[derive(Clone, Copy)]
     struct HighHalf {
         /// What is done to the high halves and the flag.
-        top: Kind,
+        top: Opcode,
         /// What is done to the two high halves.
-        inner: Kind,
+        inner: Opcode,
         /// What the flag says of the two low halves.
-        overflow: Kind,
+        overflow: Opcode,
         /// The type of the low halves, and that of the high ones.
         low: usize,
         high: usize,
@@ -226,9 +225,9 @@ mod tests {
 
     /// `(c + d) + zext(carry(a, b))`.
     const SUM: HighHalf = HighHalf {
-        top: INT_ADD,
-        inner: INT_ADD,
-        overflow: INT_CARRY,
+        top: IntAdd,
+        inner: IntAdd,
+        overflow: IntCarry,
         low: WORD,
         high: WORD,
         widened: true,
@@ -237,9 +236,9 @@ mod tests {
 
     /// `(c - d) - zext(a < b)`.
     const DIFFERENCE: HighHalf = HighHalf {
-        top: INT_SUB,
-        inner: INT_SUB,
-        overflow: INT_LESS,
+        top: IntSub,
+        inner: IntSub,
+        overflow: IntLess,
         ..SUM
     };
 
@@ -252,7 +251,7 @@ mod tests {
         let [a, b, c, d] = [0, 1, 2, 3].map(|index| build.argument(entry, index));
         let mut flag = build.op(entry, written.overflow, &[a, b], FLAG);
         if written.widened {
-            flag = build.op(entry, INT_ZEXT, &[flag], written.high);
+            flag = build.op(entry, IntZExt, &[flag], written.high);
         }
         let halves = build.op(entry, written.inner, &[c, d], written.high);
         let inputs = if written.flag_first {
@@ -275,11 +274,11 @@ mod tests {
 
     #[test]
     fn the_rules_are_asked_of_sums_differences_and_joins_alone() {
-        assert_eq!(names(INT_ADD), ["high_half_of_a_sum"]);
-        assert_eq!(names(INT_SUB), ["high_half_of_a_difference"]);
-        assert_eq!(names(PIECE), ["halves_of_one_value"]);
-        for kind in [INT_XOR, SUBPIECE, CONST, LOAD, BRANCH] {
-            assert!(of(kind).is_empty());
+        assert_eq!(names(IntAdd), ["high_half_of_a_sum"]);
+        assert_eq!(names(IntSub), ["high_half_of_a_difference"]);
+        assert_eq!(names(Piece), ["halves_of_one_value"]);
+        for opcode in [IntXor, SubPiece, Copy] {
+            assert!(of(opcode).is_empty());
         }
     }
 
@@ -328,15 +327,15 @@ mod tests {
         // halves are narrower than the high ones.
         for written in [
             HighHalf {
-                overflow: INT_SCARRY,
+                overflow: IntSCarry,
                 ..SUM
             },
             HighHalf {
-                overflow: INT_LESS,
+                overflow: IntLess,
                 ..SUM
             },
             HighHalf {
-                inner: INT_SUB,
+                inner: IntSub,
                 ..SUM
             },
             HighHalf { low: HALF, ..SUM },
@@ -377,11 +376,11 @@ mod tests {
                 ..DIFFERENCE
             },
             HighHalf {
-                overflow: INT_CARRY,
+                overflow: IntCarry,
                 ..DIFFERENCE
             },
             HighHalf {
-                inner: INT_ADD,
+                inner: IntAdd,
                 ..DIFFERENCE
             },
             HighHalf {
@@ -418,8 +417,8 @@ mod tests {
     #[derive(Clone, Copy)]
     struct Joined {
         /// What is done to the two wide numbers, and to their low halves.
-        wide: Kind,
-        low: Kind,
+        wide: Opcode,
+        low: Opcode,
         /// How many bytes of the wide result are skipped for its top; none
         /// when that is no constant.
         skipped: Option<u64>,
@@ -434,8 +433,8 @@ mod tests {
     }
 
     const SUM_JOINED: Joined = Joined {
-        wide: INT_ADD,
-        low: INT_ADD,
+        wide: IntAdd,
+        low: IntAdd,
         skipped: Some(8),
         whole: TWO_WORDS,
         exchanged: false,
@@ -450,9 +449,9 @@ mod tests {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[WORD, WORD, WORD, WORD, COUNT, TWO_WORDS]);
         let [a, b, c, d, count, other] = [0, 1, 2, 3, 4, 5].map(|at| build.argument(entry, at));
-        let first = build.op(entry, PIECE, &[c, a], TWO_WORDS);
+        let first = build.op(entry, Piece, &[c, a], TWO_WORDS);
         let second = if written.second_of_halves {
-            build.op(entry, PIECE, &[d, b], TWO_WORDS)
+            build.op(entry, Piece, &[d, b], TWO_WORDS)
         } else {
             other
         };
@@ -462,13 +461,13 @@ mod tests {
             None => count,
         };
         let top = if written.top_is_cut {
-            build.op(entry, SUBPIECE, &[wide, skipped], WORD)
+            build.op(entry, SubPiece, &[wide, skipped], WORD)
         } else {
             c
         };
         let sides = if written.exchanged { [b, a] } else { [a, b] };
         let low = build.op(entry, written.low, &sides, WORD);
-        let whole = build.op(entry, PIECE, &[top, low], written.whole);
+        let whole = build.op(entry, Piece, &[top, low], written.whole);
         build.other(entry, &[whole], &[]);
         build.done()
     }
@@ -491,8 +490,8 @@ mod tests {
     #[test]
     fn the_halves_of_one_wide_difference_are_that_difference() {
         let mut function = joined(Joined {
-            wide: INT_SUB,
-            low: INT_SUB,
+            wide: IntSub,
+            low: IntSub,
             ..SUM_JOINED
         });
         assert_eq!(settle(&mut function), Ok(true));
@@ -502,7 +501,7 @@ mod tests {
     /// The product of two words widened as `widened` says, whose top half is
     /// joined to the product of the words: `a` by `b`, or by the constant 10
     /// when `by_ten`, whose low halves are `low` by `b` or by `ten`.
-    fn product(widened: Kind, by_ten: bool, ten: u64, exchanged: bool) -> Function {
+    fn product(widened: Opcode, by_ten: bool, ten: u64, exchanged: bool) -> Function {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[WORD, WORD]);
         let (a, b) = (build.argument(entry, 0), build.argument(entry, 1));
@@ -513,19 +512,19 @@ mod tests {
         } else {
             (build.op(entry, widened, &[b], TWO_WORDS), b)
         };
-        let whole = build.op(entry, INT_MULT, &[left, right], TWO_WORDS);
+        let whole = build.op(entry, IntMult, &[left, right], TWO_WORDS);
         let skipped = build.constant(entry, 8, COUNT);
-        let top = build.op(entry, SUBPIECE, &[whole, skipped], WORD);
+        let top = build.op(entry, SubPiece, &[whole, skipped], WORD);
         let sides = if exchanged { [factor, a] } else { [a, factor] };
-        let low = build.op(entry, INT_MULT, &sides, WORD);
-        let joined = build.op(entry, PIECE, &[top, low], TWO_WORDS);
+        let low = build.op(entry, IntMult, &sides, WORD);
+        let joined = build.op(entry, Piece, &[top, low], TWO_WORDS);
         build.other(entry, &[joined], &[]);
         build.done()
     }
 
     #[test]
     fn the_halves_of_one_wide_product_are_that_product() {
-        for widened in [INT_ZEXT, INT_SEXT] {
+        for widened in [IntZExt, IntSExt] {
             for by_ten in [false, true] {
                 let mut function = product(widened, by_ten, 10, false);
                 let joins = |function: &Function| text(function)[0].matches(" PIECE(").count();
@@ -535,10 +534,10 @@ mod tests {
             }
         }
         // The low halves are of other numbers, or not each at its place.
-        assert!(is_left_alone(product(INT_ZEXT, true, 11, false)));
-        assert!(is_left_alone(product(INT_ZEXT, false, 10, true)));
+        assert!(is_left_alone(product(IntZExt, true, 11, false)));
+        assert!(is_left_alone(product(IntZExt, false, 10, true)));
         // A word is widened, and not turned over.
-        assert!(is_left_alone(product(INT_XOR, false, 10, false)));
+        assert!(is_left_alone(product(IntXor, false, 10, false)));
     }
 
     #[test]
@@ -567,11 +566,11 @@ mod tests {
             // The wide numbers are added and their low halves are not, and
             // the other way about.
             Joined {
-                low: INT_SUB,
+                low: IntSub,
                 ..SUM_JOINED
             },
             Joined {
-                wide: INT_SUB,
+                wide: IntSub,
                 ..SUM_JOINED
             },
             // The low halves are not the ones the wide numbers were joined
@@ -594,8 +593,8 @@ mod tests {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[WORD, WORD, WORD, WORD]);
         let [a, b, c, d] = [0, 1, 2, 3].map(|index| build.argument(entry, index));
-        let first = build.op(entry, PIECE, &[c, a], TWO_WORDS);
-        let second = build.op(entry, PIECE, &[d, b], TWO_WORDS);
+        let first = build.op(entry, Piece, &[c, a], TWO_WORDS);
+        let second = build.op(entry, Piece, &[d, b], TWO_WORDS);
         build.other(entry, &[first, second], &[]);
         let function = build.done();
         let pairs =

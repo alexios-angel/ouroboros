@@ -10,14 +10,14 @@
 use rustc_hash::FxHashSet;
 
 use crate::Stop;
-use crate::carried::More;
 use crate::function::{Def, Function, OpId, ValueId};
-use crate::kinds::opcode::{
-    COPY, FLOAT_EQUAL, INT_AND, INT_OR, INT_SEXT, INT_XOR, INT_ZEXT, PIECE, ROUND, SUBPIECE,
-};
-use crate::kinds::{BRANCH, CALL, CALLIND, HIGH_CALL, INPUT, LOAD, RETURN, SPLIT, UNDEF};
+use crate::kinds::{Cf, High, Kind, Pcode};
 use crate::number::{Number, ZERO};
+use crate::place::Place;
 use crate::ssa::Conventions;
+use ouro_core::Opcode::{
+    Copy, FloatEqual, IntAnd, IntOr, IntSExt, IntXor, IntZExt, Piece, Round, SubPiece,
+};
 
 /// Why such a function is left to the Python.
 const FLOATS: Stop = Stop::NotRepeated("the function may hold floating-point numbers");
@@ -32,9 +32,9 @@ fn fits(function: &Function, value: ValueId) -> Result<bool, Stop> {
 fn low_part(function: &Function, value: ValueId) -> Option<ValueId> {
     let op = &function[function.maker(value)?];
     match op.kind {
-        INT_ZEXT | INT_SEXT | COPY => op.operands.first().copied(),
-        PIECE => op.operands.get(1).copied(),
-        SUBPIECE if function.constant(*op.operands.get(1)?) == Some(ZERO) => {
+        Kind::Compute(IntZExt | IntSExt | Copy) => op.operands.first().copied(),
+        Kind::Compute(Piece) => op.operands.get(1).copied(),
+        Kind::Compute(SubPiece) if function.constant(*op.operands.get(1)?) == Some(ZERO) => {
             op.operands.first().copied()
         }
         _ => None,
@@ -74,8 +74,12 @@ impl Web {
     /// `shows_real`, where no operation works on such numbers.
     fn shows_real(&self, function: &Function) -> Result<bool, Stop> {
         for leaf in &self.leaves {
-            let kind = function.maker(*leaf).map(|maker| function[maker].kind);
-            if matches!(kind, Some(LOAD | INT_AND | INT_OR | INT_XOR)) && fits(function, *leaf)? {
+            let kind = function.maker(*leaf).map(|maker| &function[maker].kind);
+            let made = matches!(
+                kind,
+                Some(Kind::Pcode(Pcode::Load) | Kind::Compute(IntAnd | IntOr | IntXor))
+            );
+            if made && fits(function, *leaf)? {
                 return Ok(true);
             }
         }
@@ -84,29 +88,29 @@ impl Web {
 
     /// Whether something reads a member for itself, and not only to hand it
     /// on, to widen or to cut it: part of what `Web.readers` finds.
-    fn is_read(&self, function: &Function) -> Result<bool, Stop> {
-        for member in &self.members {
-            if function.constant(*member).is_some() {
-                continue;
-            }
-            for reader in function.readers(*member) {
-                if !only_hands_on(function, reader.op)? {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
+    fn is_read(&self, function: &Function) -> bool {
+        let mut members = self.members.iter();
+        members.any(|member| {
+            function.constant(*member).is_none()
+                && function
+                    .readers(*member)
+                    .any(|reader| !only_hands_on(function, reader.op))
+        })
     }
 }
 
 /// Whether an operation only hands on, widens or cuts what it reads, or
 /// leaves it in a register for a call.
-fn only_hands_on(function: &Function, op: OpId) -> Result<bool, Stop> {
-    Ok(match function[op].kind {
-        RETURN | BRANCH | SPLIT | INT_ZEXT | SUBPIECE | COPY | PIECE => true,
-        CALL | CALLIND => matches!(function.carried(op)?.more, More::Registers { .. }),
+fn only_hands_on(function: &Function, op: OpId) -> bool {
+    match function[op].kind {
+        Kind::Pcode(Pcode::Return { .. })
+        | Kind::Cf(Cf::Branch | Cf::CondBranch { .. })
+        | Kind::Compute(IntZExt | SubPiece | Copy | Piece) => true,
+        Kind::Pcode(Pcode::Call { ref inputs, .. } | Pcode::CallInd { ref inputs, .. }) => {
+            inputs.is_some()
+        }
         _ => false,
-    })
+    }
 }
 
 /// Before the calls are cut down: stop at an operation on floating-point
@@ -115,7 +119,8 @@ pub(crate) fn none_worked_out(function: &Function) -> Result<(), Stop> {
     let mut ops = function
         .blocks_in_order()
         .flat_map(|block| function.ops_of(block));
-    if ops.any(|op| (FLOAT_EQUAL..=ROUND).contains(&function[op].kind)) {
+    let works_on_them = |kind: &Kind| matches!(kind, Kind::Compute(opcode) if (FloatEqual..=Round).contains(opcode));
+    if ops.any(|op| works_on_them(&function[op].kind)) {
         return Err(FLOATS);
     }
     Ok(())
@@ -147,7 +152,7 @@ pub(crate) fn none_passed(function: &Function, values: &[ValueId]) -> Result<(),
         for leaf in &web.leaves {
             number |= may_be_plain(function, *leaf)?;
         }
-        if number && !web.is_read(function)? {
+        if number && !web.is_read(function) {
             return Err(FLOATS);
         }
     }
@@ -160,7 +165,7 @@ pub(crate) fn none_returned(function: &Function, conventions: &Conventions) -> R
     let (mut whole, mut real) = (Vec::new(), Vec::new());
     for block in function.blocks_in_order() {
         for op in function.ops_of(block) {
-            if function[op].kind != RETURN {
+            if !matches!(function[op].kind, Kind::Pcode(Pcode::Return { .. })) {
                 continue;
             }
             if let [first, second, ..] = function[op].operands[..] {
@@ -177,7 +182,7 @@ pub(crate) fn none_returned(function: &Function, conventions: &Conventions) -> R
     let constant = |leaf: &ValueId| function.constant(*leaf).is_some();
     if web.leaves.iter().any(constant) {
         for leaf in Web::of(function, whole)?.leaves {
-            if !untouched(function, conventions, leaf)? {
+            if !untouched(function, conventions, leaf) {
                 return Ok(());
             }
         }
@@ -188,18 +193,19 @@ pub(crate) fn none_returned(function: &Function, conventions: &Conventions) -> R
 
 /// `untouched`: whether a value is what the result register held when the
 /// function was entered.
-fn untouched(function: &Function, conventions: &Conventions, value: ValueId) -> Result<bool, Stop> {
-    let Some(maker) = function.maker(value) else {
-        return Ok(false);
-    };
-    Ok(match function[maker].kind {
-        UNDEF => true,
-        INPUT => matches!(
-            function.carried(maker)?.more,
-            More::Place(place) if Some(place) == conventions.integer_result
-        ),
+fn untouched(function: &Function, conventions: &Conventions, value: ValueId) -> bool {
+    match function.maker(value).map(|maker| &function[maker].kind) {
+        Some(Kind::Pcode(Pcode::Undef)) => true,
+        Some(Kind::Pcode(Pcode::Input { varnode })) => Some(*varnode) == conventions.integer_result,
         _ => false,
-    })
+    }
+}
+
+/// Whether a place starts where a floating-point register does.
+fn starts_a_real(conventions: &Conventions, place: Place) -> bool {
+    let start = (place.space, place.offset);
+    let mut reals = conventions.reals.iter();
+    reals.any(|real| (real.space, real.offset) == start)
 }
 
 /// Once the returns are cut down: stop when the function reads a number out
@@ -207,18 +213,12 @@ fn untouched(function: &Function, conventions: &Conventions, value: ValueId) -> 
 pub(crate) fn none_read(function: &Function, conventions: &Conventions) -> Result<(), Stop> {
     for block in function.blocks_in_order() {
         for op in function.ops_of(block) {
-            let value = match function[op].kind {
-                INPUT => match function.carried(op)?.more {
-                    More::Place(place)
-                        if conventions.reals.iter().any(|real| {
-                            (real.space, real.offset) == (place.space, place.offset)
-                        }) =>
-                    {
-                        function.results(op).next()
-                    }
-                    _ => None,
-                },
-                CALL | CALLIND | HIGH_CALL => function.results(op).nth(1),
+            let value = match &function[op].kind {
+                Kind::Pcode(Pcode::Input { varnode }) if starts_a_real(conventions, *varnode) => {
+                    function.results(op).next()
+                }
+                Kind::Pcode(Pcode::Call { .. } | Pcode::CallInd { .. })
+                | Kind::High(High::Call { .. }) => function.results(op).nth(1),
                 _ => None,
             };
             if let Some(value) = value
@@ -242,12 +242,12 @@ fn is_read_as_number(function: &Function, value: ValueId) -> Result<bool, Stop> 
         }
         for reader in function.readers(value) {
             let read = match function[reader.op].kind {
-                RETURN => continue,
-                BRANCH | SPLIT => {
+                Kind::Pcode(Pcode::Return { .. }) => continue,
+                Kind::Cf(Cf::Branch | Cf::CondBranch { .. }) => {
                     pending.extend(taken_from(function, reader.op, value)?);
                     continue;
                 }
-                SUBPIECE => function.result(reader.op),
+                Kind::Compute(SubPiece) => function.result(reader.op),
                 _ => value,
             };
             if fits(function, read)? {
@@ -276,11 +276,10 @@ fn taken_from(function: &Function, branch: OpId, value: ValueId) -> Result<Vec<V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::carried::{Carried, Place};
-    use crate::function::BlockId;
     use crate::function::testing::Build;
-    use crate::kinds::opcode::INT_ADD;
+    use crate::function::{BlockId, NewOp};
     use crate::testing::{conventions, register};
+    use ouro_core::Opcode::IntAdd;
 
     /// The types these functions have, by their place: 64 bits, and the 128
     /// of a whole floating-point register.
@@ -292,25 +291,16 @@ mod tests {
     const ADDRESS: u64 = 0x10_4020;
 
     /// What a register held when the function was entered.
-    fn input(build: &mut Build, block: BlockId, place: Place, ty: usize) -> ValueId {
-        let carried = Carried {
-            at: None,
-            more: More::Place(place),
-        };
-        let op = build.carrying(block, INPUT, carried, &[], &[ty], &[]);
-        build.result(op)
-    }
-
-    fn leave(build: &mut Build, block: BlockId, values: &[ValueId]) {
-        build.carrying(block, RETURN, Carried::default(), values, &[], &[]);
+    fn input(build: &mut Build, block: BlockId, varnode: Place, ty: usize) -> ValueId {
+        build.op(block, Pcode::Input { varnode }, &[], ty)
     }
 
     #[test]
     fn a_function_that_works_on_such_numbers_is_left_to_the_python() {
         let expected = [
-            (INT_ADD, Ok(())),
-            (FLOAT_EQUAL, Err(FLOATS)),
-            (ROUND, Err(FLOATS)),
+            (IntAdd, Ok(())),
+            (FloatEqual, Err(FLOATS)),
+            (Round, Err(FLOATS)),
         ];
         for (kind, answer) in expected {
             let mut build = Build::new(WIDTHS);
@@ -327,9 +317,9 @@ mod tests {
         let block = build.block(&[]);
         let address = build.constant(block, ADDRESS, QUAD);
         let number = build.constant(block, ONE_AND_A_HALF, QUAD);
-        let loaded = build.op(block, LOAD, &[address], QUAD);
-        let added = build.op(block, LOAD, &[address], QUAD);
-        build.op(block, INT_ADD, &[added, added], QUAD);
+        let loaded = build.op(block, Pcode::Load, &[address], QUAD);
+        let added = build.op(block, Pcode::Load, &[address], QUAD);
+        build.op(block, IntAdd, &[added, added], QUAD);
         let function = build.done();
         assert_eq!(none_passed(&function, &[address, added]), Ok(()));
         assert_eq!(none_passed(&function, &[number]), Err(FLOATS));
@@ -344,10 +334,10 @@ mod tests {
         let block = build.block(&[]);
         let mut whole = input(&mut build, block, register(0, 8), QUAD);
         if sum {
-            whole = build.op(block, INT_ADD, &[whole, whole], QUAD);
+            whole = build.op(block, IntAdd, &[whole, whole], QUAD);
         }
         let real = real(&mut build, block);
-        leave(&mut build, block, &[whole, real]);
+        build.append(block, NewOp::reading(Pcode::RETURN, &[whole, real]));
         none_returned(&build.done(), &conventions())
     }
 
@@ -357,7 +347,7 @@ mod tests {
         let known = |build: &mut Build, block| build.constant(block, ONE_AND_A_HALF, QUAD);
         let loaded = |build: &mut Build, block| {
             let address = build.constant(block, ADDRESS, QUAD);
-            build.op(block, LOAD, &[address], QUAD)
+            build.op(block, Pcode::Load, &[address], QUAD)
         };
         assert_eq!(returned(false, given), Ok(()));
         assert_eq!(returned(true, loaded), Err(FLOATS));
@@ -377,7 +367,7 @@ mod tests {
         if cut {
             let arrived = build.argument(second, 0);
             let none = build.constant(second, 0, QUAD);
-            build.op(second, SUBPIECE, &[arrived, none], QUAD);
+            build.op(second, SubPiece, &[arrived, none], QUAD);
         }
         none_read(&build.done(), &conventions())
     }

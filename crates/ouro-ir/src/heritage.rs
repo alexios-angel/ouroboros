@@ -8,10 +8,9 @@
 //! | [`drop_stack_checks`], `simplify`         | no check of the stack guard          |
 //! | `recover_frame`, `simplify`               | the stack frame ([`crate::frame`])   |
 
-use crate::carried::More;
 use crate::frame::recover_frame;
 use crate::function::{BlockId, Function, NewOp};
-use crate::kinds::{BRANCH, HIGH_CALL, SPLIT};
+use crate::kinds::{Cf, High, Kind};
 use crate::prototype::{Calls, Signature, own_signature, trim_calls, trim_returns};
 use crate::regions::erase_unreachable_blocks;
 use crate::ssa::{self, Changes, Conventions, Runs, Variables};
@@ -109,7 +108,7 @@ pub(crate) fn drop_stack_checks(
         let Some(last) = function[block].last_op else {
             continue;
         };
-        if function[last].kind != SPLIT {
+        if !matches!(function[last].kind, Kind::Cf(Cf::CondBranch { .. })) {
             continue;
         }
         let handed = function
@@ -120,7 +119,7 @@ pub(crate) fn drop_stack_checks(
         };
         // A way that may fail, the way then left, and which of the two that is.
         for (failing, left, which) in [(then, other, 1), (other, then, 0)] {
-            if !reports_the_guard(function, failing, conventions)? {
+            if !reports_the_guard(function, failing, conventions) {
                 continue;
             }
             let (first, count) = handed[which];
@@ -133,7 +132,7 @@ pub(crate) fn drop_stack_checks(
                 .to_vec();
             // `Rewriter.replace_op`: the new branch goes in after the old
             // one, which is then taken out.
-            let made = function.create(NewOp::reading(BRANCH, &passed).leading_to(&[left]));
+            let made = function.create(NewOp::reading(Cf::Branch, &passed).leading_to(&[left]));
             function.insert_after(made, last)?;
             function.erase_op(last, true)?;
             changed = true;
@@ -148,21 +147,9 @@ pub(crate) fn drop_stack_checks(
 
 /// Whether a block starts with a call of one of `GUARD_FAILURES`: the
 /// functions a compiler calls when its stack guard was overwritten.
-fn reports_the_guard(
-    function: &Function,
-    block: BlockId,
-    conventions: &Conventions,
-) -> Result<bool, Stop> {
-    let Some(first) = function[block].first_op else {
-        return Ok(false);
-    };
-    if function[first].kind != HIGH_CALL {
-        return Ok(false);
-    }
-    match function.carried(first)?.more {
-        More::Named(name) => Ok(conventions.guards.contains(&name)),
-        _ => Err(Stop::Malformed("a call by name that has none")),
-    }
+fn reports_the_guard(function: &Function, block: BlockId, conventions: &Conventions) -> bool {
+    let first = function[block].first_op.map(|first| &function[first].kind);
+    matches!(first, Some(Kind::High(High::Call { callee, .. })) if conventions.guards.contains(callee))
 }
 
 /// One `simplify`, with the rules of its own group. True when the function
@@ -233,32 +220,30 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::carried::{Carried, Place};
     use crate::function::ValueId;
     use crate::function::testing::{Build, readers, text};
-    use crate::kinds::opcode::INT_ADD;
-    use crate::kinds::{CALL, CJUMP, JUMP, LOAD, READ, RETURN, STORE, WRITE};
+    use crate::kinds::Pcode;
+    use crate::place::Place;
     use crate::prototype::{Called, Count, Gives};
     use crate::testing::{Arithmetic, Callees, GUARD, conventions, register};
+    use ouro_core::Opcode::IntAdd;
 
     /// The one type the functions of the first tests have: 64 bits.
     const QUAD: usize = 0;
     /// Where the functions of these tests start.
     const ENTRY: u64 = 0x1000;
 
-    /// What a call by name carries.
-    fn named(name: u32) -> Carried {
-        Carried {
-            at: None,
-            more: More::Named(name),
-        }
+    /// A block that calls the function of a name and returns nothing.
+    fn calls(build: &mut Build, block: BlockId, name: &str) {
+        build.append(block, NewOp::reading(High::call(name.into()), &[]));
+        build.append(block, NewOp::reading(Pcode::RETURN, &[]));
     }
 
     /// A function that goes one of two ways by a flag: to a block that calls
     /// the function named `name` and is handed the flag, or to one that
     /// returns the five it is handed. `swapped` puts the call on the second
     /// way, and `first` makes the call the first thing its block does.
-    fn guarded(name: u32, swapped: bool, first: bool) -> Function {
+    fn guarded(name: &str, swapped: bool, first: bool) -> Function {
         let mut build = Build::new(&[64]);
         let entry = build.block(&[]);
         let failed = build.block(&[QUAD]);
@@ -274,10 +259,9 @@ mod tests {
         if !first {
             build.constant(failed, 3, QUAD);
         }
-        build.carrying(failed, HIGH_CALL, named(name), &[], &[], &[]);
-        build.carrying(failed, RETURN, Carried::default(), &[], &[], &[]);
+        calls(&mut build, failed, name);
         let handed = build.argument(left, 0);
-        build.carrying(left, RETURN, Carried::default(), &[handed], &[], &[]);
+        build.append(left, NewOp::reading(Pcode::RETURN, &[handed]));
         build.done()
     }
 
@@ -307,7 +291,7 @@ mod tests {
             assert_eq!(text(&function), before);
         };
         // A call of a function that reports nothing of the guard.
-        untouched(guarded(GUARD + 1, false, true));
+        untouched(guarded("abort", false, true));
         // A block that does something before it reports.
         untouched(guarded(GUARD, false, false));
         untouched(guarded(GUARD, true, false));
@@ -316,8 +300,7 @@ mod tests {
         let mut build = Build::new(&[64]);
         let (entry, failed) = (build.block(&[]), build.block(&[]));
         build.branch(entry, failed, &[]);
-        build.carrying(failed, HIGH_CALL, named(GUARD), &[], &[], &[]);
-        build.carrying(failed, RETURN, Carried::default(), &[], &[], &[]);
+        calls(&mut build, failed, GUARD);
         untouched(build.done());
     }
 
@@ -329,14 +312,13 @@ mod tests {
         let flag = build.constant(entry, 1, QUAD);
         build.split(entry, flag, (one, &[]), (other, &[]));
         for block in [one, other] {
-            build.carrying(block, HIGH_CALL, named(GUARD), &[], &[], &[]);
-            build.carrying(block, RETURN, Carried::default(), &[], &[], &[]);
+            calls(&mut build, block, GUARD);
         }
         let mut function = build.done();
         drop_stack_checks(&mut function, &conventions()).unwrap();
         let expected = [
             "^0(): v0 = const 1; br() -> ^2",
-            "^2(): high.call[named#9](); return()",
+            "^2(): high.call[named#__stack_chk_fail](); return()",
         ];
         assert_eq!(text(&function), expected);
     }
@@ -364,45 +346,29 @@ mod tests {
     /// result register, and then checks a flag: one way reports the stack
     /// guard overwritten, and the other returns.
     fn decoded() -> Vec<i64> {
-        let of = |place: Place| Carried {
-            at: None,
-            more: More::Place(place),
-        };
-        let at = |address, more| Carried {
-            at: Some(address),
-            more,
-        };
-        let nothing = Carried::default;
+        let of = |varnode: Place| Pcode::Read { varnode };
         let (quad, half, byte) = (0, 1, 2);
         let mut build = Build::new(&[64, 32, 8]);
         let (entry, body) = (build.block(&[]), build.block(&[]));
         let (failed, left) = (build.block(&[]), build.block(&[]));
-        build.carrying(entry, JUMP, at(0x1000, More::Nothing), &[], &[], &[body]);
+        build.noted(entry, (Pcode::Branch, Some(0x1000)), &[], &[], &[body]);
 
-        let pointer = build.carrying(body, READ, of(conventions().pointer), &[], &[quad], &[]);
-        let pointer = build.result(pointer);
+        let pointer = build.op(body, of(conventions().pointer), &[], quad);
         let step = build.constant(body, (-8_i64) as u64, quad);
-        let slot = build.op(body, INT_ADD, &[pointer, step], quad);
-        let read = build.carrying(body, READ, of(register(40, 4)), &[], &[half], &[]);
-        let read = build.result(read);
-        build.carrying(body, STORE, nothing(), &[slot, read], &[], &[]);
-        let back = build.op(body, LOAD, &[slot], half);
-        build.carrying(body, WRITE, of(register(0, 4)), &[back], &[], &[]);
-        let flag = build.carrying(body, READ, of(register(16, 1)), &[], &[byte], &[]);
-        let flag = build.result(flag);
-        let ways = [failed, left];
-        build.carrying(body, CJUMP, at(0x1008, More::Nothing), &[flag], &[], &ways);
+        let slot = build.op(body, IntAdd, &[pointer, step], quad);
+        let read = build.op(body, of(register(40, 4)), &[], half);
+        build.append(body, NewOp::reading(Pcode::Store, &[slot, read]));
+        let back = build.op(body, Pcode::Load, &[slot], half);
+        let varnode = register(0, 4);
+        build.append(body, NewOp::reading(Pcode::Write { varnode }, &[back]));
+        let flag = build.op(body, of(register(16, 1)), &[], byte);
+        let split = (Pcode::CBranch, Some(0x1008));
+        build.noted(body, split, &[flag], &[], &[failed, left]);
 
-        build.carrying(
-            failed,
-            CALL,
-            at(0x1010, More::Target(0x2000)),
-            &[],
-            &[],
-            &[],
-        );
-        build.carrying(failed, RETURN, at(0x1015, More::Nothing), &[], &[], &[]);
-        build.carrying(left, RETURN, at(0x1020, More::Nothing), &[], &[], &[]);
+        let reports = (Pcode::call(0x2000), Some(0x1010));
+        build.noted(failed, reports, &[], &[], &[]);
+        build.noted(failed, (Pcode::RETURN, Some(0x1015)), &[], &[], &[]);
+        build.noted(left, (Pcode::RETURN, Some(0x1020)), &[], &[], &[]);
         wire::write_whole(&build.done()).unwrap()
     }
 
@@ -411,7 +377,7 @@ mod tests {
     fn reporting() -> Callees {
         let mut calls = Callees::default();
         let reports = Called {
-            name: Some(GUARD),
+            name: Some(GUARD.into()),
             count: Count::Exactly(0),
             gives: Gives::Unknown,
         };

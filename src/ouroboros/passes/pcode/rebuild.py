@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from typing import Any
 
-from xdsl.dialects import arith, cf, scf
+from xdsl.dialects import arith, cf
 from xdsl.dialects.builtin import (
     UNKNOWN_LOC,
     ArrayAttr,
@@ -21,6 +21,7 @@ from xdsl.dialects.builtin import (
     IntegerType,
     ModuleOp,
     StringAttr,
+    UnitAttr,
     i1,
     i32,
     i64,
@@ -28,22 +29,17 @@ from xdsl.dialects.builtin import (
 from xdsl.ir import Attribute, Block, BlockArgument, Operation, OpResult, Region, SSAValue
 from xdsl.ir.core import SSAValues, _Operand, _Successor
 
-from ouroboros.dialects.pcode import AT, COMPUTE, ConstOp, VarnodeAttr, _number, int_type
+from ouroboros.dialects.pcode import AT, VarnodeAttr, _number, int_type
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.pcode.flat import (
-    _CLASS_OF,
     _FRAME,
     _INDEX,
     _SEGMENTS,
-    _TEXTS,
     _WORD,
-    ARITH_CONSTANT,
-    CONST,
-    INDEX_SWITCH,
-    MADE,
+    CARRIES,
+    CLASS_OF,
     VERSION,
     Written,
-    words_of,
 )
 from ouroboros.passes.pcode.ssa import STACK
 
@@ -74,12 +70,82 @@ def _segments(then: int, other: int) -> DenseArrayBase:
     return DenseArrayBase.from_list(i32, (1, then, other))
 
 
-def _whole(words: Sequence[int]) -> int:
-    """The number written in `words`, 64 bits each, the lowest first."""
-    whole = 0
-    for place, word in enumerate(words):
-        whole |= (word & _WORD) << 64 * place
-    return whole
+# -- numbers read ------------------------------------------------------------------------
+
+
+class _Numbers:
+    """The numbers of a function or of an answer, and how far they are read."""
+
+    __slots__ = ("at", "numbers", "spaces")
+
+    def __init__(self, numbers: Sequence[int], at: int, spaces: Sequence[str]) -> None:
+        self.numbers = numbers
+        self.at = at
+        self.spaces = spaces
+
+    def next(self) -> int:
+        """The next number."""
+        number = self.numbers[self.at]
+        self.at += 1
+        return number
+
+    def several(self) -> Sequence[int]:
+        """The numbers of a list, which begins with how many they are."""
+        start = self.at + 1
+        self.at = start + self.numbers[self.at]
+        return self.numbers[start : self.at]
+
+    def place(self) -> VarnodeAttr:
+        """A place, whose form is read."""
+        space, offset, size = self.next(), self.next(), self.next()
+        if space == _FRAME:
+            return VarnodeAttr.of(STACK, offset, size)
+        return VarnodeAttr.of(self.spaces[space], offset & _WORD, size)
+
+    def places(self) -> ArrayAttr[VarnodeAttr]:
+        found = []
+        for _ in range(self.next()):
+            # The form of each, which is a place.
+            self.next()
+            found.append(self.place())
+        return ArrayAttr(found)
+
+    def whole(self) -> int:
+        """A constant's number, from its words of 64 bits, the lowest first."""
+        whole = 0
+        for place, word in enumerate(self.several()):
+            whole |= (word & _WORD) << 64 * place
+        return whole
+
+    def carried(self, number: int) -> tuple[dict[str, Attribute], dict[str, Any]]:
+        """The attributes and the properties of an operation of the class `number`."""
+        attributes: dict[str, Attribute] = {}
+        properties: dict[str, Any] = {}
+        for _ in range(self.next()):
+            place, _form = self.next(), self.next()
+            if place == 0:
+                attributes[AT] = _noted(self.next() & _WORD)
+            else:
+                name, what = CARRIES[number][place - 1]
+                properties[name] = _READ[what](self)
+        return attributes, properties
+
+
+# The attribute a property is, by the table's word for what it holds. A constant's number
+# is given as it is: it only gets a type once the operation's result has one.
+_READ: dict[str, Callable[[_Numbers], Any]] = {
+    "flag": lambda numbers: UnitAttr(),
+    "int": lambda numbers: IntAttr(numbers.next()),
+    "address": lambda numbers: _noted(numbers.next() & _WORD),
+    "text": lambda numbers: StringAttr(bytes(numbers.several()).decode()),
+    "place": _Numbers.place,
+    "places": _Numbers.places,
+    "counts": lambda numbers: ArrayAttr([IntAttr(count) for count in numbers.several()]),
+    "handed": lambda numbers: _segments(*numbers.several()[1:]),
+    "ints": lambda numbers: DenseArrayBase.from_list(i64, numbers.several()),
+    "addresses": lambda numbers: ArrayAttr([_noted(one & _WORD) for one in numbers.several()]),
+    "number": _Numbers.whole,
+}
 
 
 # -- the links between objects -----------------------------------------------------------
@@ -178,18 +244,15 @@ def _link_branches(
 # -- an answer put back ------------------------------------------------------------------
 
 
-class _Shape:
+class _Shape(_Numbers):
     """A function being given the shape an answer describes: how far the answer is read, and
     the objects its numbers stand for, the ones written first and the new ones after them.
 
-    An answer region by region (`nested`) says of a new operation how many results it has,
-    and of a new value which of them it is; in the other each new operation has one.
+    An answer region by region (`nested`) says of no operation where it leads.
     """
 
     __slots__ = (
-        "answer",
         "arguments",
-        "at",
         "blocks",
         "kept_blocks",
         "kept_ops",
@@ -201,7 +264,8 @@ class _Shape:
     )
 
     def __init__(self, written: Written, answer: Sequence[int], *, nested: bool) -> None:
-        self.answer = answer
+        # The first two numbers say what the answer is and what the step answered.
+        super().__init__(answer, 2, ())
         self.nested = nested
         self.types = list(written.types)
         self.ops = list(written.ops)
@@ -214,51 +278,28 @@ class _Shape:
         self.kept_blocks: list[Block] = []
         self.kept_ops: list[Operation] = []
         self.kept_values: list[SSAValue] = []
-        # The first two numbers say what the answer is and what the step answered.
-        self.at = 2
         self.types += [_type_of(width) for width in self.several()]
         self.ops += [self.new_op() for _ in range(self.next())]
         for _ in range(self.next()):
             self.new_value()
 
-    def next(self) -> int:
-        """The next number."""
-        number = self.answer[self.at]
-        self.at += 1
-        return number
-
-    def several(self) -> Sequence[int]:
-        """The numbers of a list, which begins with how many they are."""
-        start = self.at + 1
-        self.at = start + self.answer[self.at]
-        return self.answer[start : self.at]
-
     def new_op(self) -> Operation:
-        kind = self.next()
-        numbers = self.several() if self.nested else (self.next(),)
-        result_types = [self.types[number] for number in numbers]
-        if kind in (CONST, ARITH_CONSTANT):
-            (made,) = result_types
-            assert isinstance(made, IntegerType)
-            width = made.width.data
-            start = self.at
-            self.at += words_of(width)
-            whole = _whole(self.answer[start : self.at])
-            if kind == ARITH_CONSTANT:
-                return arith.ConstantOp.from_int_and_width(whole, width)
-            value = {"value": _number(whole, width // 8)}
-            return ConstOp.create(properties=value, result_types=result_types)
-        if kind == INDEX_SWITCH:
-            cases = {"cases": DenseArrayBase.from_list(i64, self.several())}
-            return scf.IndexSwitchOp.create(properties=cases, result_types=result_types)
+        number = self.next()
+        attributes, properties = self.carried(number)
+        result_types: list[Any] = [self.types[kind] for kind in self.several()]
+        made = CLASS_OF[number]
+        if made is arith.ConstantOp:
+            width = result_types[0].width.data
+            return arith.ConstantOp.from_int_and_width(properties["value"], width)
+        _type_number(properties, result_types)
         # What a class always carries (that a poison is one, the flags of a cut that has
         # none) xDSL gives an operation as it is made.
-        return (COMPUTE.get(kind) or MADE[kind]).create(result_types=result_types)
+        return made.create(result_types=result_types, properties=properties, attributes=attributes)
 
     def new_value(self) -> None:
         if self.next() == 0:
             op = self.ops[self.next()]
-            self.values.append(op.results[self.next() if self.nested else 0])
+            self.values.append(op.results[self.next()])
         else:
             self.arguments[len(self.values)] = self.types[self.next()]
             self.values.append(None)
@@ -294,7 +335,7 @@ class _Shape:
 
     def put_reads(self) -> None:
         """Give each operation left what it reads, and where branches are left where it leads."""
-        answer, at, values = self.answer, self.at, self.values
+        answer, at, values = self.numbers, self.at, self.values
         for op in self.kept_ops:
             stop = at + 1 + answer[at]
             _read(op, tuple([values[number] for number in answer[at + 1 : stop]]))
@@ -310,7 +351,7 @@ class _Shape:
 
     def finish(self, written: Written) -> None:
         """Let go of what was written and is gone, once all of the answer is read."""
-        assert self.at == len(self.answer), (self.at, len(self.answer))
+        assert self.at == len(self.numbers), (self.at, len(self.numbers))
         _let_go(written, set(self.kept_ops), set(self.kept_values), self.kept_blocks)
 
 
@@ -392,65 +433,13 @@ def _let_go(
 # -- a function made anew ----------------------------------------------------------------
 
 
-class _Record:
-    """The numbers of one record, read in their order."""
-
-    __slots__ = ("next", "rest", "spaces")
-
-    def __init__(self, record: Sequence[int], spaces: Sequence[str]) -> None:
-        self.rest = iter(record)
-        self.next = self.rest.__next__
-        self.spaces = spaces
-
-    def number(self) -> IntAttr:
-        return IntAttr(self.next())
-
-    def address(self) -> IntAttr:
-        return _noted(self.next() & _WORD)
-
-    def addresses(self) -> ArrayAttr[IntAttr]:
-        return ArrayAttr([self.address() for _ in range(self.next())])
-
-    def place(self) -> VarnodeAttr:
-        space, offset, size = self.next(), self.next(), self.next()
-        if space == _FRAME:
-            return VarnodeAttr.of(STACK, offset, size)
-        return VarnodeAttr.of(self.spaces[space], offset & _WORD, size)
-
-    def places(self) -> ArrayAttr[VarnodeAttr]:
-        return ArrayAttr([self.place() for _ in range(self.next())])
-
-    def text(self) -> StringAttr:
-        return StringAttr(_TEXTS[self.next()])
-
-    def target(self) -> dict[str, Attribute]:
-        """Where a call goes, if that is known."""
-        known, target = self.next(), self.address()
-        return {"target": target} if known else {}
-
-
-# What each form of record says an operation carries, by the number of the form.
-_FORMS: tuple[Callable[[_Record], dict[str, Attribute]], ...] = (
-    lambda record: {},
-    lambda record: {"varnode": record.place()},
-    lambda record: {"target": record.address()},
-    lambda record: {**record.target(), "inputs": record.places(), "outputs": record.places()},
-    lambda record: {"userop": record.text()},
-    lambda record: {"targets": record.addresses()},
-    lambda record: {"callee": record.text()},
-    lambda record: {"offset": record.number(), "size": record.number()},
-    lambda record: {**record.target(), "outputs": record.places()},
-)
-_Carried = tuple[Mapping[str, Attribute], Mapping[str, Attribute]]
-
-
-def _carried(numbers: Sequence[int], spaces: Sequence[str]) -> _Carried:
-    """The attributes and the properties a record stands for, as `flat._record` wrote it."""
-    record = _Record(numbers, spaces)
-    noted, at = record.next(), record.address()
-    properties = _FORMS[record.next()](record)
-    assert next(record.rest, None) is None, numbers
-    return {AT: at} if noted else {}, properties
+def _type_number(properties: dict[str, Any], result_types: Sequence[Any]) -> None:
+    """Give a constant's number, if it is one that has these, the type of its result."""
+    whole = properties.get("value")
+    if whole is not None:
+        width = result_types[0].width.data
+        assert width % 8 == 0, width
+        properties["value"] = _number(whole, width // 8)
 
 
 def bare(
@@ -479,28 +468,19 @@ def bare(
     return op
 
 
-class _Function:
+class _Function(_Numbers):
     """A function being made from the numbers `write` gave with the names of the spaces."""
 
-    __slots__ = ("at", "blocks", "carried", "numbers", "ops", "types", "values", "wiring")
+    __slots__ = ("blocks", "ops", "types", "values", "wiring")
 
     def __init__(self, numbers: Sequence[int], spaces: Sequence[str]) -> None:
-        self.numbers = numbers
+        super().__init__(numbers, 1, spaces)
         assert numbers[0] == VERSION
-        at = 2 + numbers[1]
-        self.types: list[Any] = [_type_of(width) for width in numbers[2:at]]
-        # No class known only by its facts is written with records, so none has to be made.
-        assert numbers[at] == 0, numbers[at]
-        # What an operation carries, by the number of its record; the first is nothing.
-        self.carried: list[_Carried] = [({}, {})]
-        count = numbers[at + 1]
-        at += 2
-        for _ in range(count):
-            stop = at + 1 + numbers[at]
-            self.carried.append(_carried(numbers[at + 1 : stop], spaces))
-            at = stop
-        self.blocks = [Block() for _ in range(numbers[at])]
-        self.at = at + 1
+        self.types: list[Any] = [_type_of(width) for width in self.several()]
+        # No class known only by its facts is written whole, so none has to be made, and
+        # then all that the operations carry is written.
+        assert (self.next(), self.next()) == (0, 1)
+        self.blocks = [Block() for _ in range(self.next())]
         self.ops: list[Operation] = []
         self.values: list[SSAValue] = []
         # What each operation reads and where it leads, as numbers, until all are made.
@@ -508,34 +488,22 @@ class _Function:
 
     def make_block(self, block: Block) -> None:
         """Give `block` new arguments and operations, as the next numbers say."""
-        numbers, at = self.numbers, self.at
-        stop = at + 1 + numbers[at]
-        kinds = enumerate(numbers[at + 1 : stop])
+        kinds = enumerate(self.several())
         own = tuple([BlockArgument(self.types[kind], block, index) for index, kind in kinds])
         block._args = own
         self.values += own
-        self.at = stop + 1
-        held = [self.made_op() for _ in range(numbers[stop])]
+        held = [self.made_op() for _ in range(self.next())]
         _fill(block, held)
         self.ops += held
 
     def made_op(self) -> Operation:
-        numbers, at = self.numbers, self.at
-        kind = numbers[at]
-        attributes, properties = self.carried[numbers[at + 1]]
-        stop = at + 3 + numbers[at + 2]
-        read = numbers[at + 3 : stop]
-        at = stop + 1 + numbers[stop]
-        result_types = [self.types[number] for number in numbers[stop + 1 : at]]
-        stop = at + 1 + numbers[at]
-        self.wiring.append((read, numbers[at + 1 : stop]))
-        if kind == CONST:
-            width = result_types[0].width.data
-            assert width % 8 == 0, width
-            at, stop = stop, stop + words_of(width)
-            properties = {"value": _number(_whole(numbers[at:stop]), width // 8)}
-        self.at = stop
-        op = bare(_CLASS_OF[kind], result_types, properties, attributes)
+        number = self.next()
+        attributes, properties = self.carried(number)
+        reads = self.several()
+        result_types = [self.types[kind] for kind in self.several()]
+        self.wiring.append((reads, self.several()))
+        _type_number(properties, result_types)
+        op = bare(CLASS_OF[number], result_types, properties, attributes)
         self.values += op.results
         return op
 

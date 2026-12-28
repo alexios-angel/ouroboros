@@ -11,9 +11,11 @@ import pytest
 from tests.support import (
     REG,
     SPACES,
+    carried_by,
     corpus_functions,
     every_form,
     leave,
+    listed,
     noted,
     shape_of,
     small,
@@ -33,12 +35,12 @@ from xdsl.dialects.builtin import (
     ModuleOp,
     Signedness,
     StringAttr,
+    UnitAttr,
     i1,
     i64,
 )
 from xdsl.ir import Attribute, Block, Operation, Region
 
-from ouroboros.core.bits import as_signed
 from ouroboros.core.registry import registry
 from ouroboros.dialects import high
 from ouroboros.dialects.pcode import (
@@ -58,7 +60,6 @@ from ouroboros.dialects.pcode import (
     _number,
     compute,
     int_type,
-    size_of,
 )
 from ouroboros.passes.context import body_of
 from ouroboros.passes.graph import simplify_regions
@@ -66,6 +67,7 @@ from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD = OPCODE_NUMBERS["INT_ADD"]
+BRANCH = flat._NAMED[cf.BranchOp]
 # A number 128 bits wide whose low half has its top bit set, and its halves as written.
 WIDE = (3 << 64) | (1 << 63) | 5
 WIDE_HALVES = (-(1 << 63) + 5, 3)
@@ -121,6 +123,25 @@ def a_block(*ops: Operation) -> Region:
     return Region([Block(ops)])
 
 
+def carries(*words: int) -> tuple[int, ...]:
+    """What a constant carries: one thing, the first in its table, a number of these words."""
+    return 1, 1, flat.NUMBER, len(words), *words
+
+
+def words_written(number: int, size: int) -> list[int]:
+    """The words of a constant of `size` bytes, as they are written."""
+    numbers = flat.write(a_block(ConstOp.of(number, size), func.ReturnOp())).numbers
+    assert numbers[:3] == [flat.VERSION, 1, 8 * size]
+    at = numbers.index(flat.CONST) + 1
+    count = numbers[at + 3]
+    words = numbers[at + 4 : at + 4 + count]
+    # It reads nothing, makes one value of the only type and leads nowhere, and after it
+    # come the return, nobody who reads the value and nothing that leads here.
+    after = [0, 1, 0, 0, flat._KIND[func.ReturnOp], 0, 0, 0, 0, 0, 0]
+    assert numbers[at:] == [*carries(*words), *after]
+    return words
+
+
 @pytest.fixture
 def no_class_met(monkeypatch: pytest.MonkeyPatch) -> None:
     """Kinds are given in the order classes are met, so a test of them starts with none."""
@@ -133,20 +154,21 @@ def test_a_function_is_written_as_the_layout_says() -> None:
     _, region = small()
     written = flat.write(region)
     assert written.numbers == [
-        *(4,),  # the version
+        *(5,),  # the version
         *(1, 32),  # one type, 32 bits wide
         *(1, 1, 0),  # one other class: `func.return` ends a block and is not dead unread
-        *(-1,),  # what the operations carry is not written
+        *(0,),  # of what the operations carry only what the twin can't do without is written
         *(3,),  # three blocks
         *(1, 0, 4),  # the first has one argument, of type 0, and four operations
-        *(flat.CONST, 0, 1, 0, 0, 5, 0),  # a constant: one result of type 0, and 5
-        *(ADD, 2, 0, 1, 1, 0, 0),  # the sum of values 0 and 1: one result of type 0
-        *(ADD, 2, 2, 2, 1, 0, 0),  # the sum of value 2 and itself
-        *(flat.BRANCH, 1, 2, 0, 1, 2),  # a branch that hands value 2 to block 2
+        # A constant: it carries a number of one word, 5, and has one result of type 0.
+        *(flat.CONST, 1, 1, flat.NUMBER, 1, 5, 0, 1, 0, 0),
+        *(ADD, 0, 2, 0, 1, 1, 0, 0),  # the sum of values 0 and 1: one result of type 0
+        *(ADD, 0, 2, 2, 2, 1, 0, 0),  # the sum of value 2 and itself
+        *(BRANCH, 0, 1, 2, 0, 1, 2),  # a branch that hands value 2 to block 2
         *(1, 0, 1),  # the second has one argument, of type 0, and one operation
-        *(flat.OTHER, 1, 4, 0, 0),  # the return, which reads value 4
+        *(flat.OTHER, 0, 1, 4, 0, 0),  # the return, which reads value 4
         *(1, 0, 1),  # the third has one argument too
-        *(flat.BRANCH, 1, 5, 0, 1, 1),  # and hands it to block 1
+        *(BRANCH, 0, 1, 5, 0, 1, 1),  # and hands it to block 1
         *(1, 1, 0),  # the first block's argument is read by operation 1, as operand 0
         *(1, 1, 1),  # the constant by operation 1, as operand 1
         *(3, 3, 0, 2, 1, 2, 0),  # the sum by the branch, then as the doubling's second and first
@@ -159,16 +181,14 @@ def test_a_function_is_written_as_the_layout_says() -> None:
     ]
     assert [len(written.blocks), len(written.ops), len(written.values)] == [3, 6, 6]
     assert written.types == [int_type(4)]
-    # A number is written as signed 64-bit words, the lowest first: two of them,
-    wide = flat.write(a_block(ConstOp.of(WIDE, 16), func.ReturnOp())).numbers
-    # After it come the return (four numbers), nobody reading it, and nothing leading here.
-    assert wide[:3] == [4, 1, 128] and wide[-8:-6] == [*WIDE_HALVES]
-    assert len(wide) == len(flat.write(a_block(ConstOp.of(5, 1), func.ReturnOp())).numbers)
-    # and one more for each 64 bits its width goes beyond 128.
-    wider = flat.write(a_block(ConstOp.of(WIDER, 32), func.ReturnOp())).numbers
-    assert wider[:3] == [4, 1, 256] and wider[-10:-6] == [*WIDER_WORDS]
-    assert len(wider) == len(wide) + 2
-    assert [flat.words_of(width) for width in (8, 128, 136, 192, 200, 512)] == [2, 2, 3, 3, 4, 8]
+    # A number is written as signed 64-bit words, the lowest first,
+    assert words_written(WIDE, 16) == [*WIDE_HALVES]
+    assert words_written(WIDER, 32) == [*WIDER_WORDS]
+    # and as many of them as it takes, whatever its width.
+    assert words_written(5, 1) == words_written(5, 64) == [5] and words_written(0, 16) == []
+    assert words_written((1 << 64) - 1, 8) == words_written((1 << 64) - 1, 16) == [-1]
+    longest = {bit: len(words_written(1 << bit, 64)) for bit in (0, 63, 64, 127, 128, 192, 511)}
+    assert longest == {0: 1, 63: 1, 64: 2, 127: 2, 128: 3, 192: 4, 511: 8}
 
 
 def test_a_wide_constant_an_answer_makes_is_put_with_every_word() -> None:
@@ -177,8 +197,8 @@ def test_a_wide_constant_an_answer_makes_is_put_with_every_word() -> None:
     answer = [
         *(1, 0),
         *(1, 256),  # one new type, 256 bits wide
-        *(1, flat.CONST, 0, *WIDER_WORDS),  # operation 1, a constant of it, in four words
-        *(1, 0, 1),  # value 0 is its result
+        *(1, flat.CONST, *carries(*WIDER_WORDS), 1, 0),  # operation 1, a constant of it
+        *(1, 0, 1, 0),  # value 0 is its result
         *(1, 0, 0, 2, 1, 0),  # the block: no arguments, the constant and then the return
         *(0, 0),
         *(0, 0),
@@ -190,7 +210,7 @@ def test_a_wide_constant_an_answer_makes_is_put_with_every_word() -> None:
     assert isinstance(made, ConstOp) and made.result.type == int_type(32)
     assert made.number == WIDER
     # Written again, it is the words the answer had.
-    assert flat.write(region).numbers[-10:-6] == [*WIDER_WORDS]
+    assert words_written(made.number, 32) == [*WIDER_WORDS]
 
 
 def test_an_unchanged_answer_moves_no_link_of_a_small_function() -> None:
@@ -219,9 +239,9 @@ def test_a_changed_answer_leaves_what_the_same_change_made_through_xdsl_leaves()
         *(1, 0),
         *(2, 8, 128),  # new types 1 and 2: eight bits and 128
         # Operations 6 to 9: a 7, a narrow 9, a wide number, and a sum.
-        *(4, flat.CONST, 0, 7, 0, flat.CONST, 1, 9, 0),
-        *(flat.CONST, 2, *WIDE_HALVES, ADD, 0),
-        *(5, 0, 6, 0, 7, 0, 8, 0, 9),  # values 6 to 9 are theirs,
+        *(4, flat.CONST, *carries(7), 1, 0, flat.CONST, *carries(9), 1, 1),
+        *(flat.CONST, *carries(*WIDE_HALVES), 1, 2, ADD, 0, 1, 0),
+        *(5, 0, 6, 0, 0, 7, 0, 0, 8, 0, 0, 9, 0),  # values 6 to 9 are theirs,
         *(1, 0),  # and value 10 is a new argument of type 0
         *(2,),
         *(0, 1, 0, 6, 6, 7, 8, 1, 9, 3),  # the first block: the constants, two sums, the branch
@@ -286,8 +306,7 @@ def test_what_the_twin_cannot_hold_is_not_written(monkeypatch: pytest.MonkeyPatc
     inner = func.FuncOp("g", ((), ()), a_block(func.ReturnOp()))
     assert "a region of its own" in refusal(a_block(inner, func.ReturnOp()))
     # The widest register there is has 512 bits, and a constant of that many is written.
-    widest = flat.write(a_block(ConstOp.of(1, 64), func.ReturnOp())).numbers
-    assert widest[:3] == [4, 1, 512] and widest[-14:-6] == [1, 0, 0, 0, 0, 0, 0, 0]
+    assert words_written(1 << 511 | 1, 64) == [1, 0, 0, 0, 0, 0, 0, -(1 << 63)]
     assert "520 bits wide" in refusal(a_block(ConstOp.of(1, 65), func.ReturnOp()))
 
     named = ConstOp.of(5, 4)
@@ -389,6 +408,12 @@ def test_what_an_operation_carries_besides_has_a_number() -> None:
     assert [extras(at) for at in range(3)] == [0, 0, 0]
 
 
+def a_new_op(op: Operation, kind: int) -> list[int]:
+    """An operation an answer makes: its class, what it carries, and the type it gives."""
+    held = flat._held_anyway(op) if isinstance(op, ConstOp) else [0]
+    return [flat._NAMED[type(op)], *held, 1, kind]
+
+
 def describe(written: flat.Written, region: Region, rested: bool) -> list[int]:
     """The answer that says how `region` stands now, in the numbers it was written with.
 
@@ -400,8 +425,8 @@ def describe(written: flat.Written, region: Region, rested: bool) -> list[int]:
     block_id = {block: at for at, block in enumerate(written.blocks)}
     type_id = {kind: at for at, kind in enumerate(written.types)}
     new_types: list[int] = []
-    new_ops: list[int] = []
-    new_values: list[int] = []
+    new_ops: list[list[int]] = []
+    new_values: list[list[int]] = []
 
     def type_of(kind: Any) -> int:
         if kind not in type_id:
@@ -414,26 +439,24 @@ def describe(written: flat.Written, region: Region, rested: bool) -> list[int]:
         for argument in block.args:
             if argument not in value_id:
                 value_id[argument] = len(value_id)
-                new_values += [1, type_of(argument.type)]
+                new_values.append([1, type_of(argument.type)])
         for op in block.ops:
             if op in op_id:
                 continue
             op_id[op] = len(op_id)
             (result,) = op.results
-            new_ops += [flat._NAMED[type(op)], type_of(result.type)]
-            if isinstance(op, ConstOp):
-                words = range(flat.words_of(8 * size_of(result)))
-                new_ops += [as_signed(op.number >> 64 * at & flat._WORD, 64) for at in words]
+            new_ops.append(a_new_op(op, type_of(result.type)))
             value_id[result] = len(value_id)
-            new_values += [0, op_id[op]]
+            new_values.append([0, op_id[op], 0])
 
     def readers(read: Any) -> list[int]:
         found = [number for use in read.uses for number in (op_id[use.operation], use.index)]
         return [len(found) // 2, *found]
 
     answer = [1, int(rested), len(new_types), *new_types]
-    answer += [len(new_values) // 2 - len(blocks_new_arguments(new_values)), *new_ops]
-    answer += [len(new_values) // 2, *new_values, len(blocks)]
+    for new in (new_ops, new_values):
+        answer += [len(new), *(number for one in new for number in one)]
+    answer.append(len(blocks))
     for block in blocks:
         ops = list(block.ops)
         answer += [block_id[block], len(block.args), *(value_id[a] for a in block.args)]
@@ -448,11 +471,6 @@ def describe(written: flat.Written, region: Region, rested: bool) -> list[int]:
     for block in blocks:
         answer += readers(block)
     return answer
-
-
-def blocks_new_arguments(new_values: Sequence[int]) -> list[int]:
-    """The types of the new values that are arguments of a block."""
-    return [new_values[at + 1] for at in range(0, len(new_values), 2) if new_values[at] == 1]
 
 
 def test_an_unchanged_answer_moves_no_link_of_real_functions(
@@ -504,16 +522,20 @@ def test_what_simplify_made_of_a_function_is_put_onto_its_copy(
     assert met["changed"] >= 20 and met["as it was"] >= 20, met
 
 
-def records_of(numbers: Sequence[int]) -> list[tuple[int, ...]]:
-    """The records of a function written whole, each without the count before it."""
-    at = 2 + numbers[1]
-    assert numbers[at] == 0
-    count, at = numbers[at + 1], at + 2
+def carried_in(numbers: Sequence[int]) -> list[tuple[int, ...]]:
+    """What each operation of a function written whole carries, without how many it is."""
+    take = iter(numbers).__next__
+    assert take() == flat.VERSION
+    listed(take)
+    # No class is known only by its facts, and all that the operations carry is written.
+    assert (take(), take()) == (0, 1)
     found = []
-    for _ in range(count):
-        stop = at + 1 + numbers[at]
-        found.append(tuple(numbers[at + 1 : stop]))
-        at = stop
+    for _ in range(take()):
+        listed(take)
+        for _ in range(take()):
+            take()
+            found.append(tuple(carried_by(take)))
+            listed(take), listed(take), listed(take)
     return found
 
 
@@ -537,20 +559,20 @@ def test_a_decoded_function_is_written_whole_as_the_layout_says() -> None:
     old = Block(ops)
     region = Region([old])
     module = ModuleOp([func.FuncOp("f", ((), ()), region)])
+    kinds = [flat._NAMED[type(op)] for op in ops]
     numbers = [
-        *(4,),  # the version
+        *(5,),  # the version
         *(1, 64),  # one type, 64 bits wide
         *(0,),  # no class known only by its facts
-        *(3,),  # three records of what the operations carry
-        *(6, 1, 0x1000, 1, 2, 8, 8),  # an address, and a place: in space 2, at 8, 8 bytes
-        *(4, 1, 0x1004, 2, 0x2000),  # an address, and where a call goes
-        *(3, 1, 0x1009, 0),  # an address and nothing more
+        *(1,),  # all that the operations carry is written
         *(1,),  # one block
         *(0, 4),  # of no arguments and four operations
-        *(flat.READ, 1, 0, 1, 0, 0),  # the read carries record 1 and makes value 0
-        *(flat.WRITE, 1, 1, 0, 0, 0),  # the write carries the same, and reads value 0
-        *(flat.CALL, 2, 0, 0, 0),
-        *(flat.RETURN, 3, 0, 0, 0),
+        # The read carries an address and a place, in space 2, at 8, 8 bytes. It makes value 0.
+        *(kinds[0], 2, *CAME_FROM, 0x1000, 1, flat.PLACE, 2, 8, 8, 0, 1, 0, 0),
+        # The write carries the same, and reads value 0.
+        *(kinds[1], 2, *CAME_FROM, 0x1000, 1, flat.PLACE, 2, 8, 8, 1, 0, 0, 0),
+        *(kinds[2], 2, *CAME_FROM, 0x1004, 1, flat.ADDRESS, 0x2000, 0, 0, 0),  # where it goes
+        *(kinds[3], 1, *CAME_FROM, 0x1009, 0, 0, 0),
         *(1, 1, 0),  # the value is read by the write
         *(0,),  # nothing leads to the block
     ]
@@ -562,46 +584,91 @@ def test_a_decoded_function_is_written_whole_as_the_layout_says() -> None:
     assert [use.operation for use in held.result.uses] == [ops[1]]
 
 
-def test_every_form_of_record_is_written_and_made_anew() -> None:
+# What each operation of `every_form` carries: for each thing its place in the table and
+# what it holds. The address of the instruction it came from has place 0.
+CAME_FROM = (0, flat.ADDRESS)
+REGISTER = (flat.PLACE, 2, 0, 8)
+EVERY_FORM = [
+    (*CAME_FROM, 0x1000, 1, flat.PLACE, 3, -8, 8),  # a place in space 3
+    # A call in SSA form: where it goes, one register in and two out.
+    (
+        *(*CAME_FROM, 0x1000, 1, flat.ADDRESS, 0x2000),
+        *(2, flat.LIST, 1, *REGISTER, 3, flat.LIST, 2, *REGISTER, flat.PLACE, 2, 64, 16),
+    ),
+    # A computed one, which no address was noted for.
+    (1, flat.LIST, 1, *REGISTER, 2, flat.LIST, 0),
+    (*CAME_FROM, 0x1008, 1, flat.TEXT, 7, *b"made_up"),
+    # Two constants with an address and one without.
+    (*CAME_FROM, 0x1008, *carries(7)[1:]),
+    (*CAME_FROM, 0x1008, *carries(9)[1:]),
+    carries(7)[1:],
+    (1, flat.PLACE, 2, 8, 8),
+    (*CAME_FROM, 0x100C, 1, flat.INTS, 2, 0x1010, 0x1020),
+    (),
+    # The branch two ways: the one flag, and nothing for either way.
+    (*CAME_FROM, 0x1010, 1, flat.COUNTS, 3, 1, 0, 0),
+    *((), (), ()),
+    # A call cut down to its arguments: where it goes, and one register out.
+    (*CAME_FROM, 0x1020, 1, flat.ADDRESS, 0x2000, 3, flat.LIST, 1, *REGISTER),
+    (*CAME_FROM, 0x1020, 1, flat.TEXT, 7, *b"by_name"),  # a call by name
+    (2, flat.LIST, 0),  # a computed call cut down, with no register out
+    (1, flat.INT, -24, 2, flat.INT, 16),  # an object in the stack frame: start and size
+    # Slots of the stack frame, below the stack pointer on entry and above it.
+    (1, flat.PLACE, -1, -8, 8),
+    (1, flat.PLACE, -1, 16, 8),
+    # A string, in the bytes UTF-8 has for it, and an address inside a global.
+    (
+        *(1, flat.ADDRESS, 0x3000, 2, flat.TEXT, 8, *b"greeting"),
+        *(3, flat.TEXT, 6, *b"na\xc3\xafve"),
+    ),
+    (1, flat.ADDRESS, -16, 2, flat.TEXT, 5, *b"table", 4, flat.INT, 8, 5, flat.INT, 64),
+    # A field that is a floating-point number, whose reading has no name of its own.
+    (
+        *(1, flat.TEXT, 5, *b"angle", 2, flat.INT, 8),
+        *(3, flat.TEXT, 0, 4, flat.TEXT, 5, *b"shape", 5, flat.UNIT),
+    ),
+    # Calls that take two such numbers and give one, and the return of one.
+    (1, flat.ADDRESS, 0x2000, 3, flat.LIST, 0, 4, flat.COUNTS, 2, 1, 3, 5, flat.UNIT),
+    (1, flat.TEXT, 3, *b"pow", 2, flat.COUNTS, 2, 1, 3, 3, flat.UNIT),
+    (1, flat.UNIT),
+]
+
+
+def test_every_form_of_what_is_carried_is_written() -> None:
+    numbers = anew(*every_form())
+    assert numbers[:5] == [5, 3, 64, 128, 1]
+    assert carried_in(numbers) == EVERY_FORM
+
+
+def test_every_form_of_what_is_carried_is_made_anew() -> None:
     module, region = every_form()
-    numbers = anew(module, region)
-    assert numbers[:5] == [4, 3, 64, 128, 1]
-    assert records_of(numbers) == [
-        (1, 0x1000, 1, 3, -8, 8),  # a place in space 3
-        # A call in SSA form: where it goes, one register in and two out.
-        (1, 0x1000, 3, 1, 0x2000, *(1, 2, 0, 8), *(2, 2, 0, 8, 2, 64, 16)),
-        (0, 0, 3, 0, 0, *(1, 2, 0, 8), *(0,)),  # a computed one, which no address was noted for
-        (1, 0x1008, 4, flat.text_number("made_up")),
-        (1, 0x1008, 0),  # two constants share this one, and a third carries nothing
-        (0, 0, 1, 2, 8, 8),
-        (1, 0x100C, 5, 2, 0x1010, 0x1020),
-        (1, 0x1010, 0),  # the branch two ways: what it hands on is not in a record
-        # A call cut down to its arguments: where it goes, and one register out.
-        (1, 0x1020, 8, 1, 0x2000, *(1, 2, 0, 8)),
-        (1, 0x1020, 6, flat.text_number("by_name")),  # a call by name
-        (0, 0, 8, 0, 0, *(0,)),  # a computed call cut down, with no register out
-        (0, 0, 7, -24, 16),  # an object in the stack frame: where it starts, and its bytes
-        # Slots of the stack frame, below the stack pointer on entry and above it.
-        (0, 0, 1, -1, -8, 8),
-        (0, 0, 1, -1, 16, 8),
-    ]
+    anew(module, region)
     built = [op for block in region.blocks for op in block.ops]
     assert [op.attributes.get(AT) for op in built[:3]] == [IntAttr(0x1000), IntAttr(0x1000), None]
     assert list(built[1].properties) == ["target", "inputs", "outputs"]
     assert list(built[2].properties) == ["inputs", "outputs"]
-    made = {op.name: op for op in region.blocks[2].ops}
-    assert list(made["pcode.call"].properties) == ["target", "outputs"]
-    assert list(made["pcode.callind"].properties) == ["outputs"]
-    assert made["high.call"].properties == {"callee": StringAttr("by_name")}
-    assert list(made["high.var"].properties.items()) == [
-        ("offset", IntAttr(-24)),
-        ("size", IntAttr(16)),
+    made: dict[str, list[dict[str, Any]]] = {}
+    for op in region.blocks[2].ops:
+        made.setdefault(op.name, []).append(op.properties)
+    # A call cut down to its arguments, and one that says which of them are real numbers.
+    assert [list(held) for held in made["pcode.call"]] == [
+        ["target", "outputs"],
+        ["target", "outputs", "reals", "returns_real"],
     ]
-    assert made["pcode.read"].properties["varnode"].key == ("stack", -8, 8)
-    assert made["pcode.write"].properties["varnode"].key == ("stack", 16, 8)
-    # A name is written as its place among the names met, and is the same name when read.
-    assert flat.text_number("made_up") == flat.text_number("made_up")
-    assert flat.text_number("made_up") != flat.text_number("another")
+    assert [list(held) for held in made["pcode.callind"]] == [["outputs"]]
+    by_name, power = made["high.call"]
+    assert by_name == {"callee": StringAttr("by_name")}
+    assert power["reals"] == ArrayAttr([IntAttr(1), IntAttr(3)])
+    assert [list(held.items()) for held in made["high.var"]] == [
+        [("offset", IntAttr(-24)), ("size", IntAttr(16))]
+    ]
+    assert [held["varnode"].key for held in made["pcode.read"]] == [("stack", -8, 8)]
+    assert [held["varnode"].key for held in made["pcode.write"]] == [("stack", 16, 8)]
+    string, inside = made["high.symbol"]
+    assert string["text"] == StringAttr("na\u00efve")
+    assert inside["address"] == IntAttr((1 << 64) - 16)
+    assert [list(held)[-1] for held in made["high.member"]] == ["real"]
+    assert made["pcode.return"] == [{"returns_real": UnitAttr()}]
 
 
 def test_an_operation_made_bare_is_the_one_xdsl_makes() -> None:
@@ -609,8 +676,9 @@ def test_an_operation_made_bare_is_the_one_xdsl_makes() -> None:
     types = (int_type(8), int_type(1))
     properties: dict[str, Attribute] = {"value": IntAttr(7)}
     attributes: dict[str, Attribute] = {AT: IntAttr(0x1000)}
-    assert len(flat._CLASS_OF) > 70
-    for made in flat._CLASS_OF.values():
+    assert len(flat._NAMED) > 70
+    for made in map(flat.CLASS_OF.get, flat._NAMED.values()):
+        assert made is not None
         for carried in ((types, properties, attributes), ((), {}, {})):
             ours = rebuild.bare(made, *carried)
             theirs = made.create(
@@ -646,10 +714,10 @@ def test_a_function_made_anew_goes_on_as_the_one_it_was_made_from(tmp_path: Path
             module.verify()
             assert shape_of(module) == shape_of(kept)
             met["made anew"] += 1
-            met["records"] += len(records_of(numbers))
+            met["carry something"] += sum(map(bool, carried_in(numbers)))
         for name in {type(op).name for op in region.walk()}:
             met[name] += 1
-    assert met["made anew"] >= 80 and met["records"] >= 2000, met
+    assert met["made anew"] >= 80 and met["carry something"] >= 2000, met
     assert all(met[name] for name in ("cf.br", "cf.cond_br", "pcode.input", "pcode.call")), met
 
 
@@ -657,6 +725,17 @@ def refusal_whole(*ops: Operation) -> str:
     with pytest.raises(flat.NotWritten) as caught:
         flat.write(a_block(*ops, leave()), SPACES)
     return str(caught.value)
+
+
+def test_a_call_may_say_only_which_registers_its_arguments_are_in() -> None:
+    module, region = every_form()
+    call, computed = (op for op in region.walk() if op.properties.get("inputs") is not None)
+    for op in (call, computed):
+        del op.properties["outputs"]
+    call.properties.pop("reals", None)
+    anew(module, region)
+    built = [op for op in region.walk() if op.properties.get("inputs") is not None]
+    assert [list(op.properties) for op in built] == [["target", "inputs"], ["inputs"]]
 
 
 def test_what_cannot_be_made_anew_is_not_written_whole() -> None:
@@ -728,17 +807,17 @@ def test_what_cannot_be_made_anew_is_not_written_whole() -> None:
     # written with no space's number.
     def slot(offset: int) -> list[int]:
         numbers = flat.write(a_block(read_of(VarnodeAttr.of("stack", offset, 8)), leave()), SPACES)
-        return list(records_of(numbers.numbers)[0])
+        return list(carried_in(numbers.numbers)[0])
 
-    assert slot(-(1 << 63)) == [0, 0, 1, -1, -(1 << 63), 8]
-    assert slot((1 << 63) - 1) == [0, 0, 1, -1, (1 << 63) - 1, 8]
+    assert slot(-(1 << 63)) == [1, flat.PLACE, -1, -(1 << 63), 8]
+    assert slot((1 << 63) - 1) == [1, flat.PLACE, -1, (1 << 63) - 1, 8]
     uncounted = "a slot of the stack frame that 64 bits do not count to"
     assert uncounted in refusal_whole(read_of(VarnodeAttr.of("stack", 1 << 63, 8)))
     assert uncounted in refusal_whole(read_of(VarnodeAttr.of("stack", -(1 << 63) - 1, 8)))
     # A language's own space of that name is a space like its others.
     own = (*SPACES, "stack")
     in_a_space = flat.write(a_block(read_of(VarnodeAttr.of("stack", 16, 8)), leave()), own)
-    assert records_of(in_a_space.numbers) == [(0, 0, 1, 4, 16, 8)]
+    assert carried_in(in_a_space.numbers) == [(1, flat.PLACE, 4, 16, 8), ()]
     with pytest.raises(flat.NotWritten, match=beyond):
         flat.write(a_block(read_of(VarnodeAttr.of("stack", -8, 8)), leave()), own)
 
@@ -772,11 +851,9 @@ def test_what_cannot_be_made_anew_is_not_written_whole() -> None:
         reading(BranchIndOp),
         [call(inputs=none, outputs=none, target=IntAttr(1))],
         [call(target=IntAttr(1), outputs=none, inputs=none)],
-        [call(target=IntAttr(1), inputs=none)],
         [call(target=a)],
         [call(target=a, inputs=none, outputs=none)],
         reading(CallIndOp, outputs=none, inputs=none),
-        reading(CallIndOp, inputs=none),
         [CallOtherOp.create(properties={"userop": IntAttr(1)})],
         [CallOtherOp.create(properties={"userop": a, "note": a})],
         reading(BranchIndOp, targets=IntAttr(1)),

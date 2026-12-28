@@ -11,8 +11,11 @@
 //! |----------------|-----------------------------------------------------|
 //! | `wire`         | the layout of `flat.py`                             |
 //! | `function`     | the lists xDSL keeps (`xdsl/ir/core.py`)            |
-//! | `carried`      | an operation's attributes and properties            |
-//! | `dialect`      | the operations `dialects/pcode.py` makes            |
+//! | `dialects`     | every operation there is, declared once             |
+//! | `kinds`        | what an operation is: one of those, or an open one  |
+//! | `attribute`    | what an operation carries, as it looks from outside |
+//! | `place`        | a run of bytes in a register, a temporary, the stack |
+//! | `make`         | the operations the steps make often                 |
 //! | `lift`         | `lift.py`: one function as decoded                  |
 //! | `ssa`          | the steps of `ssa.py`, which `heritage.py` runs     |
 //! | `prototype`    | `prototype.py`: what calls pass and a function takes |
@@ -69,11 +72,13 @@
 
 #![forbid(unsafe_code)]
 
-mod carried;
+use ouro_core::Opcode;
+
+mod attribute;
 mod cfg_to_scf;
 mod cleanups;
 mod constants;
-mod dialect;
+mod dialects;
 mod dominance;
 mod double_prec;
 mod folds;
@@ -86,10 +91,12 @@ mod known_bits;
 mod lift;
 mod liveness;
 mod loop_guards;
+mod make;
 mod mba;
 mod merge_blocks;
 mod nested;
 mod number;
+mod place;
 mod prototype;
 mod reals;
 mod regions;
@@ -102,12 +109,13 @@ mod tidy_scf;
 mod wire;
 mod worklist;
 
-pub use carried::Place;
+pub use attribute::{Attr, Attributes, Name};
 pub use constants::Seen;
 pub use folds::FOLDS;
 pub use heritage::{Done, Upto};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use number::Number;
+pub use place::Place;
 pub use prototype::{Called, Calls, Count, Gives, Signature};
 pub use rules::Rule;
 pub use ssa::{Conventions, Runs};
@@ -135,16 +143,16 @@ pub trait Host {
     /// When the Python fails, or answers with what is no [`Number`].
     fn evaluate(
         &mut self,
-        opcode: u32,
+        opcode: Opcode,
         values: &[Number],
         sizes: &[u32],
         size: u32,
     ) -> Result<Option<Number>, Stop>;
 
-    /// A number that two written operations share exactly when their
-    /// attributes and properties are equal, but for the ones this crate
-    /// holds itself: a constant's number and what a branch hands on. Zero
-    /// means an operation has none, as one made here never has.
+    /// A number that two operations of the Python's own tree share exactly
+    /// when what they carry is equal, but for what this crate holds itself:
+    /// a constant's number and what a branch hands on. Zero means an
+    /// operation carries nothing, as one made here never does.
     ///
     /// # Errors
     ///
@@ -221,17 +229,17 @@ impl Group {
         })
     }
 
-    /// The rules the group has for a kind of operation, in the order they are
+    /// The rules the group has for a computation, in the order they are
     /// asked: what `rules._GROUPS` holds for the group once its module is
     /// loaded. A test on the Python side holds the two against each other by
     /// name.
     #[must_use]
-    pub fn rules(self, kind: kinds::Kind) -> &'static [Rule] {
+    pub fn rules(self, opcode: Opcode) -> &'static [Rule] {
         match self {
-            Self::Simplify => rules::of(kind),
-            Self::KnownBits => known_bits::of(kind),
-            Self::Mba { .. } => mba::of(kind),
-            Self::DoublePrec => double_prec::of(kind),
+            Self::Simplify => rules::of(opcode),
+            Self::KnownBits => known_bits::of(opcode),
+            Self::Mba { .. } => mba::of(opcode),
+            Self::DoublePrec => double_prec::of(opcode),
         }
     }
 }
@@ -438,9 +446,9 @@ pub fn lift(
 /// What the tests of more than one module share.
 #[cfg(test)]
 pub(crate) mod testing {
+    use ouro_core::Opcode;
     use rustc_hash::FxHashMap;
 
-    use crate::kinds::opcode::{INT_ADD, INT_MULT, INT_SUB};
     use crate::number::{Number, mask};
     use crate::{Called, Calls, Conventions, Count, Gives, Host, Place, Runs, Stop};
 
@@ -448,14 +456,11 @@ pub(crate) mod testing {
     pub(crate) const TEMPORARY: u32 = 1;
     pub(crate) const REGISTER: u32 = 2;
     pub(crate) const MEMORY: u32 = 3;
-    /// The number the name of the function that reports an overwritten
-    /// stack guard is written as.
-    pub(crate) const GUARD: u32 = 9;
-    /// The name of a function that writes where its first argument says as
-    /// many bytes as its second says.
-    pub(crate) const WRITER: u32 = 11;
-    /// The number the name of an instruction with no p-code is written as.
-    pub(crate) const UNIMPLEMENTED: u32 = 8;
+    /// The function that reports an overwritten stack guard.
+    pub(crate) const GUARD: &str = "__stack_chk_fail";
+    /// A function that writes where its first argument says as many bytes as
+    /// its second says.
+    pub(crate) const WRITER: &str = "snprintf";
 
     pub(crate) const fn register(offset: u64, size: u32) -> Place {
         Place {
@@ -482,11 +487,10 @@ pub(crate) mod testing {
             integers: vec![register(0, 8), register(8, 8)],
             integer_result: Some(register(0, 8)),
             reals: vec![register(64, 16)],
-            guards: vec![GUARD],
-            writes: vec![(WRITER, 0, 1)],
+            guards: vec![GUARD.into()],
+            writes: vec![(WRITER.into(), 0, 1)],
             memory_bigendian: false,
             entered: vec![],
-            unimplemented: UNIMPLEMENTED,
         }
     }
 
@@ -525,12 +529,12 @@ pub(crate) mod testing {
     impl Calls for Callees {
         fn at(&mut self, target: u64) -> Result<Called, Stop> {
             self.asked.push(Question::At(target));
-            Ok(self.at.get(&target).copied().unwrap_or(NOBODY))
+            Ok(self.at.get(&target).cloned().unwrap_or(NOBODY))
         }
 
         fn through(&mut self, slot: u64) -> Result<Called, Stop> {
             self.asked.push(Question::Through(slot));
-            Ok(self.through.get(&slot).copied().unwrap_or(NOBODY))
+            Ok(self.through.get(&slot).cloned().unwrap_or(NOBODY))
         }
 
         fn nobody(&mut self) -> Result<Called, Stop> {
@@ -562,16 +566,16 @@ pub(crate) mod testing {
     impl Host for Arithmetic {
         fn evaluate(
             &mut self,
-            opcode: u32,
+            opcode: Opcode,
             values: &[Number],
             _: &[u32],
             size: u32,
         ) -> Result<Option<Number>, Stop> {
             let mask = mask(size).ok_or(Stop::NotRepeated("too wide for this test"))?;
             let operate: fn(Number, Number) -> Number = match opcode {
-                INT_ADD => Number::wrapping_add,
-                INT_SUB => Number::wrapping_sub,
-                INT_MULT => Number::wrapping_mul,
+                Opcode::IntAdd => Number::wrapping_add,
+                Opcode::IntSub => Number::wrapping_sub,
+                Opcode::IntMult => Number::wrapping_mul,
                 _ => return Ok(None),
             };
             Ok(values

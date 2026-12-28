@@ -7,9 +7,9 @@ use smallvec::SmallVec;
 use crate::Stop;
 use crate::dominance::DominatorTree;
 use crate::function::{BlockId, Function, OpId, Operands, TypeId, Use, ValueId};
-use crate::kinds::opcode::SUBPIECE;
-use crate::kinds::{BOOL, CONST, Kind, LOAD, is_commutative, is_computation};
-use crate::number::{Number, ZERO};
+use crate::kinds::{Kind, Pcode, is_commutative};
+use crate::number::ZERO;
+use ouro_core::Opcode::SubPiece;
 
 /// `narrow_arguments`: make a block's argument as narrow as the widest part
 /// of it anyone reads. True if one was narrowed.
@@ -49,7 +49,7 @@ fn widest_part_read(function: &Function, argument: ValueId) -> Result<Option<u32
             all_take_low_bytes = false;
             continue;
         }
-        let is_low_part = user.kind == SUBPIECE && reader.index == 0 && {
+        let is_low_part = user.kind == SubPiece && reader.index == 0 && {
             let skip = user.operands.get(1).ok_or(Stop::NotRepeated(
                 "a part is taken without saying from where",
             ))?;
@@ -85,7 +85,7 @@ fn narrow(
         let wide = *values.get(index).ok_or(Stop::NotRepeated(
             "an edge hands on fewer values than its block takes",
         ))?;
-        let cut = function.make(SUBPIECE, &[wide, function.result(zero)], narrow_type);
+        let cut = function.make(SubPiece, &[wide, function.result(zero)], narrow_type);
         let last = function[edge.source]
             .last_op
             .ok_or(Stop::NotRepeated("an edge out of an empty block"))?;
@@ -122,11 +122,10 @@ fn narrow(
 /// What two operations share when the second is a repeat of the first: `_key`.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
+    /// What it is. That of a constant holds its number.
     kind: Kind,
     /// The type of the result. A flag is one bit whatever it is asked of.
     ty: Option<TypeId>,
-    /// For a constant, its number.
-    number: Number,
     /// What is read. Where the inputs may change places they are put in one
     /// order, so that both ways round are one key.
     inputs: Operands,
@@ -134,35 +133,23 @@ struct Key {
 
 fn key_of(function: &Function, op: OpId) -> Option<Key> {
     let held = &function[op];
-    // Asked only of what makes a value: an ending has no result to ask.
-    let ty = || Some(function[function.result(op)].ty);
-    match held.kind {
-        CONST => Some(Key {
-            kind: CONST,
-            ty: ty(),
-            number: held.number,
-            inputs: Operands::new(),
-        }),
-        BOOL => Some(Key {
-            kind: BOOL,
-            ty: None,
-            number: ZERO,
-            inputs: held.operands.clone(),
-        }),
-        kind if is_computation(kind) => {
-            let mut inputs = held.operands.clone();
-            if is_commutative(kind) {
+    let mut inputs = held.operands.clone();
+    let is_flag = match held.kind {
+        Kind::Pcode(Pcode::Const { .. }) => false,
+        Kind::Pcode(Pcode::Bool) => true,
+        Kind::Compute(opcode) => {
+            if is_commutative(opcode) {
                 inputs.sort_unstable();
             }
-            Some(Key {
-                kind,
-                ty: ty(),
-                number: ZERO,
-                inputs,
-            })
+            false
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(Key {
+        kind: held.kind.clone(),
+        ty: (!is_flag).then(|| function[function.result(op)].ty),
+        inputs,
+    })
 }
 
 /// One step of the walk `merge_repeats` takes over the dominator tree.
@@ -232,7 +219,7 @@ pub(crate) fn drop_unused_loads(function: &mut Function) -> Result<bool, Stop> {
         loads.extend(
             function
                 .ops_of(block)
-                .filter(|op| function[*op].kind == LOAD),
+                .filter(|op| function[*op].kind == Pcode::Load),
         );
     }
     let mut changed = false;
@@ -251,7 +238,7 @@ pub(crate) fn drop_unused_loads(function: &mut Function) -> Result<bool, Stop> {
 mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
-    use crate::kinds::opcode::{INT_ADD, INT_SUB};
+    use ouro_core::Opcode::{IntAdd, IntSub};
 
     #[test]
     fn a_repeat_gives_way_to_the_first_in_reach() {
@@ -260,13 +247,13 @@ mod tests {
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
         let next = build.block(&[]);
         let side = build.block(&[]);
-        let first = build.op(entry, INT_ADD, &[x, y], 0);
+        let first = build.op(entry, IntAdd, &[x, y], 0);
         build.branch(entry, next, &[]);
         // The same sum with its inputs the other way round, and a difference,
         // where the two ways round are not the same.
-        let again = build.op(next, INT_ADD, &[y, x], 0);
-        let other = build.op(next, INT_SUB, &[y, x], 0);
-        let used = build.op(next, INT_ADD, &[again, other], 0);
+        let again = build.op(next, IntAdd, &[y, x], 0);
+        let other = build.op(next, IntSub, &[y, x], 0);
+        let used = build.op(next, IntAdd, &[again, other], 0);
         build.other(next, &[used], &[side]);
         build.other(side, &[first], &[]);
         let mut function = build.done();
@@ -291,9 +278,9 @@ mod tests {
         let left = build.block(&[]);
         let right = build.block(&[]);
         build.split(entry, flag, (left, &[]), (right, &[]));
-        let one = build.op(left, INT_ADD, &[x, x], 0);
+        let one = build.op(left, IntAdd, &[x, x], 0);
         build.other(left, &[one], &[]);
-        let two = build.op(right, INT_ADD, &[x, x], 0);
+        let two = build.op(right, IntAdd, &[x, x], 0);
         build.other(right, &[two], &[]);
         let mut function = build.done();
 
@@ -305,8 +292,8 @@ mod tests {
         let mut build = Build::new(&[64]);
         let entry = build.block(&[0]);
         let pointer = build.argument(entry, 0);
-        let first = build.op(entry, LOAD, &[pointer], 0);
-        build.op(entry, LOAD, &[first], 0);
+        let first = build.op(entry, Pcode::Load, &[pointer], 0);
+        build.op(entry, Pcode::Load, &[first], 0);
         build.other(entry, &[], &[]);
         let mut function = build.done();
 
@@ -327,7 +314,7 @@ mod tests {
         let taken = build.argument(join, 0);
         build.branch(entry, join, &[wide]);
         let zero = build.constant(join, 0, 1);
-        let low = build.op(join, SUBPIECE, &[taken, zero], 1);
+        let low = build.op(join, SubPiece, &[taken, zero], 1);
         build.other(join, &[low], &[]);
         let mut function = build.done();
 
@@ -351,7 +338,7 @@ mod tests {
         let taken = build.argument(join, 0);
         build.branch(entry, join, &[wide]);
         let zero = build.constant(join, 0, 1);
-        let low = build.op(join, SUBPIECE, &[taken, zero], 1);
+        let low = build.op(join, SubPiece, &[taken, zero], 1);
         build.other(join, &[low, taken], &[]);
         let mut function = build.done();
 

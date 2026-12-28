@@ -8,8 +8,8 @@
 use smallvec::SmallVec;
 
 use crate::function::ValueId;
-use crate::function::{BlockId, Def, Function, NewOp, OpId, Operands, RegionId, TypeId, Use};
-use crate::kinds::{CONDITION, CONST, IF, INDEX_SWITCH, POISON, TRUNCI, WHILE, XORI, YIELD};
+use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, TypeId, Use};
+use crate::kinds::{Kind, Pcode, Scf, Upstream};
 use crate::nested::{Flag, arith_flag, delete_dead, walk};
 use crate::{Host, Stop};
 
@@ -27,8 +27,10 @@ pub(crate) fn tidy(function: &mut Function, host: &mut dyn Host) -> Result<(), S
                 continue;
             }
             changed |= match function[op].kind {
-                IF | INDEX_SWITCH => tidy_branch(function, op)?,
-                WHILE => tidy_while(function, op)? || forward_loop_values(function, host, op)?,
+                Kind::Scf(Scf::If | Scf::IndexSwitch { .. }) => tidy_branch(function, op)?,
+                Kind::Scf(Scf::While) => {
+                    tidy_while(function, op)? || forward_loop_values(function, host, op)?
+                }
                 _ => false,
             };
         }
@@ -45,7 +47,7 @@ fn yield_of(function: &Function, region: RegionId) -> Result<OpId, Stop> {
     function[region]
         .last_block
         .and_then(|block| function[block].last_op)
-        .filter(|last| function[*last].kind == YIELD)
+        .filter(|last| function[*last].kind == Scf::Yield)
         .ok_or(Stop::NotRepeated("a region that does not end in a yield"))
 }
 
@@ -71,7 +73,7 @@ fn loop_blocks(function: &Function, op: OpId) -> Result<(BlockId, BlockId), Stop
 fn is_poison(function: &Function, value: ValueId) -> bool {
     function
         .maker(value)
-        .is_some_and(|maker| function[maker].kind == POISON)
+        .is_some_and(|maker| function[maker].kind == Upstream::Poison)
 }
 
 /// `_only_yields`: whether a region is one block that only ends.
@@ -108,12 +110,12 @@ fn keep_results(function: &mut Function, op: OpId, keep: &[usize]) -> Result<OpI
         for index in keep {
             kept.push(function.operand_of(old, *index)?);
         }
-        let forward = function.create(NewOp::reading(YIELD, &kept));
+        let forward = function.create(NewOp::reading(Scf::Yield, &kept));
         function.insert_before(forward, old)?;
         function.erase_op(old, true)?;
     }
-    let kind = function[op].kind;
-    if kind == IF && regions.len() != 2 {
+    let kind = function[op].kind.clone();
+    if kind == Scf::If && regions.len() != 2 {
         return Err(Stop::NotRepeated("an `scf.if` without its two regions"));
     }
     let reads = [decides(function, op)?];
@@ -122,10 +124,6 @@ fn keep_results(function: &mut Function, op: OpId, keep: &[usize]) -> Result<OpI
             .making(&kinds)
             .holding(&regions),
     );
-    // The cases of a switch are the new one's.
-    if let Some(switch) = function.switches.remove(&op) {
-        function.switches.insert(made, switch);
-    }
     replace(function, op, made, keep)?;
     Ok(made)
 }
@@ -173,7 +171,7 @@ fn tidy_branch(function: &mut Function, op: OpId) -> Result<bool, Stop> {
             _ => {}
         }
     }
-    if function[op].kind == IF {
+    if function[op].kind == Scf::If {
         changed |= flags(function, op, &yields)?;
     }
     let keep: Vec<usize> = (0..results.len())
@@ -221,7 +219,9 @@ fn flags(function: &mut Function, op: OpId, yields: &[OpId]) -> Result<bool, Sto
         for reader in readers {
             let user = reader.op;
             let cut = function.result(user);
-            if function[user].kind != TRUNCI || function.widths[function[cut].ty.index()] != 1 {
+            if function[user].kind != Upstream::TruncI
+                || function.widths[function[cut].ty.index()] != 1
+            {
                 continue;
             }
             if !function.is_in_a_block(op) {
@@ -232,7 +232,7 @@ fn flags(function: &mut Function, op: OpId, yields: &[OpId]) -> Result<bool, Sto
             if inverted {
                 let truth = function.make_true();
                 let reads = [condition, function.result(truth)];
-                let inverse = function.make(XORI, &reads, function[condition].ty);
+                let inverse = function.make(Upstream::XOrI, &reads, function[condition].ty);
                 function.insert_all_before(&[truth, inverse], op)?;
                 flag = function.result(inverse);
             }
@@ -249,11 +249,11 @@ fn tidy_while(function: &mut Function, op: OpId) -> Result<bool, Stop> {
     let (before, after) = loop_blocks(function, op)?;
     let condition = function[before]
         .last_op
-        .filter(|last| function[*last].kind == CONDITION)
+        .filter(|last| function[*last].kind == Scf::Condition)
         .ok_or(Stop::NotRepeated("a loop whose test does not end in one"))?;
     let forward = function[after]
         .last_op
-        .filter(|last| function[*last].kind == YIELD)
+        .filter(|last| function[*last].kind == Scf::Yield)
         .ok_or(Stop::NotRepeated(
             "a loop whose body does not end in a yield",
         ))?;
@@ -327,14 +327,14 @@ fn tidy_while(function: &mut Function, op: OpId) -> Result<bool, Stop> {
 
     let mut closes: Operands = SmallVec::from_slice(&[decides(function, condition)?]);
     closes.extend(keep.iter().map(|index| passed[*index]));
-    let closing = function.create(NewOp::reading(CONDITION, &closes));
+    let closing = function.create(NewOp::reading(Scf::Condition, &closes));
     function.insert_before(closing, condition)?;
     function.erase_op(condition, true)?;
     let handed: Operands = keep
         .iter()
         .map(|index| function[forward].operands[*index])
         .collect();
-    let yielding = function.create(NewOp::reading(YIELD, &handed));
+    let yielding = function.create(NewOp::reading(Scf::Yield, &handed));
     function.insert_before(yielding, forward)?;
     function.erase_op(forward, true)?;
     for index in drop.iter().rev() {
@@ -351,7 +351,7 @@ fn tidy_while(function: &mut Function, op: OpId) -> Result<bool, Stop> {
         .map(|index| function[results[*index]].ty)
         .collect();
     let made = function.create(
-        NewOp::reading(WHILE, &arguments)
+        NewOp::reading(Scf::While, &arguments)
             .making(&kinds)
             .holding(&regions),
     );
@@ -361,14 +361,15 @@ fn tidy_while(function: &mut Function, op: OpId) -> Result<bool, Stop> {
 
 /// `owner.clone()`, for a `pcode.const`: a constant of the same number.
 ///
-/// One the Python wrote may carry more than its number, which a copy made
-/// here cannot. The Python is asked, and a constant that does is a stop.
+/// One of the Python's own tree may carry more than its number, which a copy
+/// made here cannot. The Python is asked, and a constant that does is a stop.
 fn copy_of_constant(
     function: &mut Function,
     host: &mut dyn Host,
     constant: OpId,
 ) -> Result<OpId, Stop> {
-    if constant.index() < function.written.ops && host.extras(constant.0)? != 0 {
+    let theirs = function.asks && constant.index() < function.written.ops;
+    if theirs && host.extras(constant.0)? != 0 {
         return Err(Stop::NotRepeated(
             "a constant that carries more than its number is copied",
         ));
@@ -378,7 +379,14 @@ fn copy_of_constant(
     if function.widths[ty.index()] <= 0 || function.widths[ty.index()] % 8 != 0 {
         return Err(Stop::NotRepeated("a constant of no whole bytes is copied"));
     }
-    Ok(function.make_constant(ty, function[constant].number))
+    let (kind, at) = (function[constant].kind.clone(), function[constant].at);
+    Ok(function.create(NewOp::reading(kind, &[]).making(&[ty]).from(at)))
+}
+
+/// The `pcode.const` that makes a value, when one does.
+fn constant_that_makes(function: &Function, value: ValueId) -> Option<OpId> {
+    let maker = function.maker(value)?;
+    matches!(function[maker].kind, Kind::Pcode(Pcode::Const { .. })).then_some(maker)
 }
 
 /// `forward_loop_values`: let the work of a loop, and what follows it, read
@@ -392,7 +400,7 @@ fn forward_loop_values(
     let (before, after) = loop_blocks(function, op)?;
     let closing = function[before]
         .last_op
-        .filter(|last| function[*last].kind == CONDITION);
+        .filter(|last| function[*last].kind == Scf::Condition);
     let Some(closing) = closing else {
         return Ok(false);
     };
@@ -409,11 +417,7 @@ fn forward_loop_values(
         if targets.is_empty() {
             continue;
         }
-        let constant = match function[handed].def {
-            Def::Result { op: maker, .. } if function[maker].kind == CONST => Some(maker),
-            _ => None,
-        };
-        if let Some(constant) = constant {
+        if let Some(constant) = constant_that_makes(function, handed) {
             for target in targets {
                 let copy = copy_of_constant(function, host, constant)?;
                 if target == result {
@@ -440,12 +444,10 @@ fn forward_loop_values(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::function::Switch;
-    use crate::function::testing::{Build, text};
-    use crate::kinds::opcode::INT_ADD;
-    use crate::kinds::{ARITH_CONSTANT, BOOL, OTHER, STORE};
-    use crate::nested::testing::{add, number, region, value};
+    use crate::function::testing::{Build, OTHER, text};
+    use crate::nested::testing::{add, number, plain, region, structured, value};
     use crate::testing::Arithmetic;
+    use ouro_core::Opcode::{self, IntAdd};
 
     const WORD: TypeId = TypeId(0);
     const BIT: TypeId = TypeId(1);
@@ -455,7 +457,7 @@ mod tests {
         let mut build = Build::new(&[32, 1]);
         let entry = build.block(&[0]);
         let given = build.argument(entry, 0);
-        let flag = build.op(entry, BOOL, &[given], 1);
+        let flag = build.op(entry, Pcode::Bool, &[given], 1);
         (build.done(), entry, given, flag)
     }
 
@@ -472,10 +474,10 @@ mod tests {
         for then in [true, false] {
             let (arm, inside) = region(function, &[]);
             let yielded = arms(function, inside, then);
-            add(function, inside, YIELD, &yielded, &[], &[]);
+            add(function, inside, Scf::Yield, &yielded, &[], &[]);
             regions.push(arm);
         }
-        add(function, block, IF, &[flag], makes, &regions)
+        add(function, block, Scf::If, &[flag], makes, &regions)
     }
 
     /// What `tidy` leaves of a function that is ended here.
@@ -488,14 +490,14 @@ mod tests {
     #[test]
     fn the_one_value_every_arm_gives_is_read_directly() {
         let (mut function, entry, given, flag) = begun();
-        let poison = value(&mut function, entry, POISON, &[], WORD);
+        let poison = value(&mut function, entry, Upstream::Poison, &[], WORD);
         let held = branch(&mut function, entry, flag, &[WORD, WORD], |_, _, then| {
             // The first result is the number given, whichever arm ran. The
             // second is that number in one arm and nothing in the other.
             vec![given, if then { given } else { poison }]
         });
         let results: Vec<ValueId> = function.results(held).collect();
-        add(&mut function, entry, STORE, &results, &[], &[]);
+        add(&mut function, entry, Pcode::Store, &results, &[], &[]);
         assert_eq!(tidied(function, entry), ["^0(v0): store(v0, v0); other0()"]);
     }
 
@@ -508,12 +510,12 @@ mod tests {
             flag,
             &[WORD, WORD],
             |function, inside, _| {
-                let sum = value(function, inside, INT_ADD, &[given, given], WORD);
+                let sum = value(function, inside, IntAdd, &[given, given], WORD);
                 vec![sum, given]
             },
         );
         let results: Vec<ValueId> = function.results(held).collect();
-        add(&mut function, entry, STORE, &results, &[], &[]);
+        add(&mut function, entry, Pcode::Store, &results, &[], &[]);
         // The second result is the number given and goes. The first is a sum
         // of either arm, and stays the one result of a branch made anew.
         assert_eq!(
@@ -528,21 +530,21 @@ mod tests {
     fn a_flag_of_one_and_zero_is_the_condition() {
         for inverted in [false, true] {
             let (mut function, entry, given, flag) = begun();
-            let one = number(&mut function, entry, ARITH_CONSTANT, 1, WORD);
-            let zero = number(&mut function, entry, ARITH_CONSTANT, 0, WORD);
+            let one = number(&mut function, entry, structured, 1, WORD);
+            let zero = number(&mut function, entry, structured, 0, WORD);
             let held = branch(
                 &mut function,
                 entry,
                 flag,
                 &[WORD],
                 |function, inside, then| {
-                    add(function, inside, STORE, &[given, given], &[], &[]);
+                    add(function, inside, Pcode::Store, &[given, given], &[], &[]);
                     vec![if then == inverted { zero } else { one }]
                 },
             );
             let result = function.result(held);
-            let cut = value(&mut function, entry, TRUNCI, &[result], BIT);
-            add(&mut function, entry, STORE, &[given, cut], &[], &[]);
+            let cut = value(&mut function, entry, Upstream::TruncI, &[result], BIT);
+            add(&mut function, entry, Pcode::Store, &[given, cut], &[], &[]);
             let arms = "scf.if(v1) { ^1(): store(v0, v0); scf.yield() } \
                         { ^2(): store(v0, v0); scf.yield() }";
             let expected = if inverted {
@@ -573,17 +575,17 @@ mod tests {
         let taken = function[before].args.clone();
         let mut closes = vec![flag];
         closes.extend(passes(function, before, &taken));
-        add(function, before, CONDITION, &closes, &[], &[]);
+        add(function, before, Scf::Condition, &closes, &[], &[]);
         let (body, after) = region(function, &kinds);
         let back = function[after].args.clone();
-        add(function, after, YIELD, &back, &[], &[]);
-        add(function, block, WHILE, initial, &kinds, &[test, body])
+        add(function, after, Scf::Yield, &back, &[], &[]);
+        add(function, block, Scf::While, initial, &kinds, &[test, body])
     }
 
     #[test]
     fn a_value_that_only_goes_round_is_dropped() {
         let (mut function, entry, given, flag) = begun();
-        let sum = value(&mut function, entry, INT_ADD, &[given, given], WORD);
+        let sum = value(&mut function, entry, IntAdd, &[given, given], WORD);
         // The first place is stored in the test, so it stays. The second only
         // goes round, and nothing reads what the loop gives back for it.
         let held = carrying(
@@ -592,7 +594,14 @@ mod tests {
             flag,
             &[given, sum],
             |function, before, taken| {
-                add(function, before, STORE, &[taken[0], taken[0]], &[], &[]);
+                add(
+                    function,
+                    before,
+                    Pcode::Store,
+                    &[taken[0], taken[0]],
+                    &[],
+                    &[],
+                );
                 taken.to_vec()
             },
         );
@@ -608,7 +617,7 @@ mod tests {
     #[test]
     fn what_a_test_only_hands_on_is_read_directly() {
         let (mut function, entry, given, flag) = begun();
-        let five = number(&mut function, entry, CONST, 5, WORD);
+        let five = number(&mut function, entry, plain, 5, WORD);
         // The test hands on a constant and a value from outside the loop,
         // whatever it was given. The body stores both, and so does what
         // follows the loop.
@@ -618,10 +627,10 @@ mod tests {
         let after = function.only_block(function[held].regions[1]).unwrap();
         let back = function[after].args.clone();
         let ending = function[after].last_op.unwrap();
-        let stored = function.create(NewOp::reading(STORE, &back));
+        let stored = function.create(NewOp::reading(Pcode::Store, &back));
         function.insert_before(stored, ending).unwrap();
         let results: Vec<ValueId> = function.results(held).collect();
-        add(&mut function, entry, STORE, &results, &[], &[]);
+        add(&mut function, entry, Pcode::Store, &results, &[], &[]);
         // Each reader of the constant gets a copy of its own. With nothing
         // read of what the loop carries, it carries nothing.
         assert_eq!(
@@ -633,13 +642,25 @@ mod tests {
         );
     }
 
+    /// A loop that hands `five` on, and a store of what it hands on.
+    fn stored_after_a_loop(
+        function: &mut Function,
+        entry: BlockId,
+        [given, flag, five]: [ValueId; 3],
+    ) {
+        let held = carrying(function, entry, flag, &[given], |_, _, _| vec![five]);
+        let reads = [given, function.result(held)];
+        add(function, entry, Pcode::Store, &reads, &[], &[]);
+        add(function, entry, OTHER, &[], &[], &[]);
+    }
+
     #[test]
     fn a_constant_that_carries_more_is_not_copied() {
         struct Carrying;
         impl Host for Carrying {
             fn evaluate(
                 &mut self,
-                _: u32,
+                _: Opcode,
                 _: &[crate::Number],
                 _: &[u32],
                 _: u32,
@@ -654,21 +675,17 @@ mod tests {
         let mut build = Build::new(&[32, 1]);
         let entry = build.block(&[0]);
         let given = build.argument(entry, 0);
-        let flag = build.op(entry, BOOL, &[given], 1);
+        let flag = build.op(entry, Pcode::Bool, &[given], 1);
         let five = build.constant(entry, 5, 0);
         let mut function = build.done();
-        let held = carrying(&mut function, entry, flag, &[given], |_, _, _| vec![five]);
-        let result = function.result(held);
-        add(&mut function, entry, STORE, &[given, result], &[], &[]);
-        add(&mut function, entry, OTHER, &[], &[], &[]);
+        function.asks = true;
+        stored_after_a_loop(&mut function, entry, [given, flag, five]);
         assert!(tidy(&mut function, &mut Carrying).is_err());
         // One that was made here carries nothing, and nobody is asked.
         let (mut function, entry, given, flag) = begun();
-        let five = number(&mut function, entry, CONST, 5, WORD);
-        let held = carrying(&mut function, entry, flag, &[given], |_, _, _| vec![five]);
-        let result = function.result(held);
-        add(&mut function, entry, STORE, &[given, result], &[], &[]);
-        add(&mut function, entry, OTHER, &[], &[], &[]);
+        function.asks = true;
+        let five = number(&mut function, entry, plain, 5, WORD);
+        stored_after_a_loop(&mut function, entry, [given, flag, five]);
         assert_eq!(tidy(&mut function, &mut Carrying), Ok(()));
     }
 
@@ -686,31 +703,35 @@ mod tests {
         let index = value(
             &mut function,
             entry,
-            crate::kinds::INDEX_CAST,
+            Upstream::IndexCast,
             &[given],
             index_type,
         );
         let mut regions = Vec::new();
         for _ in 0..2 {
             let (arm, inside) = region(&mut function, &[]);
-            let sum = value(&mut function, inside, INT_ADD, &[given, given], WORD);
-            add(&mut function, inside, STORE, &[given, sum], &[], &[]);
-            add(&mut function, inside, YIELD, &[sum, sum], &[], &[]);
+            let sum = value(&mut function, inside, IntAdd, &[given, given], WORD);
+            add(&mut function, inside, Pcode::Store, &[given, sum], &[], &[]);
+            add(&mut function, inside, Scf::Yield, &[sum, sum], &[], &[]);
             regions.push(arm);
         }
         let held = add(
             &mut function,
             entry,
-            INDEX_SWITCH,
+            Scf::IndexSwitch { cases: vec![7] },
             &[index],
             &[WORD, WORD],
             &regions,
         );
-        let cases = SmallVec::from_slice(&[7]);
-        let handed = SmallVec::new();
-        function.switches.insert(held, Switch { cases, handed });
         let first = function.result(held);
-        add(&mut function, entry, STORE, &[given, first], &[], &[]);
+        add(
+            &mut function,
+            entry,
+            Pcode::Store,
+            &[given, first],
+            &[],
+            &[],
+        );
         let left = tidied(function, entry);
         assert!(left[0].contains("= scf.index_switch[7](v2)"), "{left:?}");
         assert!(left[0].contains("scf.yield(v3) }"), "{left:?}");

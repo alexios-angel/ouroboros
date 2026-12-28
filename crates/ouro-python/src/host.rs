@@ -1,6 +1,7 @@
 //! The Python, as a twin of the decompiler asks it while it works.
 
 use num_bigint::BigUint;
+use ouro_core::Opcode;
 use ouro_ir::{Host, Number, Stop};
 use pyo3::call::PyCallArgs;
 use pyo3::exceptions::PyException;
@@ -68,7 +69,7 @@ impl<'a, 'py> Asked<'a, 'py> {
 impl Host for Asked<'_, '_> {
     fn evaluate(
         &mut self,
-        opcode: u32,
+        opcode: Opcode,
         values: &[Number],
         sizes: &[u32],
         size: u32,
@@ -76,7 +77,7 @@ impl Host for Asked<'_, '_> {
         let values: Vec<BigUint> = values.iter().map(to_python).collect();
         let known = self
             .evaluate
-            .call1((opcode, values, sizes.to_vec(), size))
+            .call1((opcode.number(), values, sizes.to_vec(), size))
             .map_err(|raised| self.raised(raised))?;
         let no_number = Stop::NotRepeated("a computation comes to no number that 512 bits hold");
         match known.extract::<Option<BigUint>>() {

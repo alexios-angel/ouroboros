@@ -14,15 +14,15 @@ use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
 
 use crate::function::{Function, OpId, ValueId};
-use crate::kinds::opcode::{
-    COPY, INT_ADD, INT_AND, INT_EQUAL, INT_LEFT, INT_MULT, INT_NEGATE, INT_NOTEQUAL, INT_OR,
-    INT_RIGHT, INT_SEXT, INT_SUB, INT_XOR, INT_ZEXT, PIECE, SUBPIECE,
-};
-use crate::kinds::{CONST, Kind, is_computation, is_truth};
+use crate::kinds::{Kind, Pcode, is_truth};
 use crate::number::{Number, ONE, WIDEST, ZERO, below, low_ones, mask};
 use crate::rewrite::Builder;
 use crate::rules::{Answer, Rule, at, inputs_of, rule};
 use crate::{Host, Stop};
+use ouro_core::Opcode::{
+    self, Copy, IntAdd, IntAnd, IntEqual, IntLeft, IntMult, IntNot, IntNotEqual, IntOr, IntRight,
+    IntSExt, IntSub, IntXor, IntZExt, Piece, SubPiece,
+};
 
 /// How far back through the computations of a value its bits are followed:
 /// `DEPTH`.
@@ -69,33 +69,32 @@ const EVERY: Rule = rule!(every_bit_is_known);
 
 /// The rules of a kind of operation, in the order they are asked: what
 /// `rules._GROUPS["known_bits"]` holds once `passes/pcode/known_bits.py` is loaded.
-pub(crate) fn of(kind: Kind) -> &'static [Rule] {
-    match kind {
-        INT_AND => &[EVERY, rule!(mask_that_clears_nothing)],
-        INT_EQUAL | INT_NOTEQUAL => &[EVERY, rule!(equal_to_what_it_cannot_be)],
-        _ if is_computation(kind) => &[EVERY],
-        _ => &[],
+pub(crate) fn of(opcode: Opcode) -> &'static [Rule] {
+    match opcode {
+        IntAnd => &[EVERY, rule!(mask_that_clears_nothing)],
+        IntEqual | IntNotEqual => &[EVERY, rule!(equal_to_what_it_cannot_be)],
+        _ => &[EVERY],
     }
 }
 
 /// `FOLLOWED`: the computations whose bits are followed back through their
 /// inputs.
-const fn is_followed(kind: Kind) -> bool {
+const fn is_followed(opcode: Opcode) -> bool {
     matches!(
-        kind,
-        COPY | INT_AND
-            | INT_OR
-            | INT_XOR
-            | INT_NEGATE
-            | INT_ZEXT
-            | INT_SEXT
-            | SUBPIECE
-            | PIECE
-            | INT_LEFT
-            | INT_RIGHT
-            | INT_ADD
-            | INT_SUB
-            | INT_MULT
+        opcode,
+        Copy | IntAnd
+            | IntOr
+            | IntXor
+            | IntNot
+            | IntZExt
+            | IntSExt
+            | SubPiece
+            | Piece
+            | IntLeft
+            | IntRight
+            | IntAdd
+            | IntSub
+            | IntMult
     )
 }
 
@@ -118,11 +117,11 @@ fn trailing(known: Number) -> u32 {
 /// number added to it or taken from it.
 fn apart_by_odd(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
     for (one, other) in [(a, b), (b, a)] {
-        // `match(one, "INT_ADD") or match(one, "INT_SUB")`: a sum of no
+        // `match(one, "IntAdd") or match(one, "IntSub")`: a sum of no
         // inputs counts as no sum there, and a difference is looked for.
-        let sides = match inputs_of(function, one, INT_ADD) {
+        let sides = match inputs_of(function, one, IntAdd) {
             Some(sides) if !sides.is_empty() => Some(sides),
-            _ => inputs_of(function, one, INT_SUB),
+            _ => inputs_of(function, one, IntSub),
         };
         let Some(sides) = sides else {
             continue;
@@ -165,21 +164,24 @@ fn by_depth(
     let mask = low_ones(width_of(function, value)?);
     let mut found = flat(NOTHING);
     if let Some(maker) = function.maker(value) {
-        let kind = function[maker].kind;
-        if kind == CONST {
-            let number = function[maker].number;
-            found = flat(Bits {
-                zeros: !number & mask,
-                ones: number,
-            });
-        } else if is_truth(kind) {
-            found = flat(Bits {
-                zeros: mask & !ONE,
-                ones: ZERO,
-            });
-            found[0] = NOTHING;
-        } else if is_followed(kind) {
-            found = row(function, host, kept, maker, mask, depth)?;
+        match function[maker].kind {
+            Kind::Pcode(Pcode::Const { value: number }) => {
+                found = flat(Bits {
+                    zeros: !number & mask,
+                    ones: number,
+                });
+            }
+            Kind::Compute(opcode) if is_truth(opcode) => {
+                found = flat(Bits {
+                    zeros: mask & !ONE,
+                    ones: ZERO,
+                });
+                found[0] = NOTHING;
+            }
+            Kind::Compute(opcode) if is_followed(opcode) => {
+                found = row(function, host, kept, maker, mask, depth)?;
+            }
+            _ => {}
         }
     }
     kept.rows.insert(value, found);
@@ -225,6 +227,9 @@ fn row(
     Ok(row)
 }
 
+/// What `through` is asked of an operation that works out no value.
+const NO_COMPUTATION: Stop = Stop::NotRepeated("the bits of what no computation makes");
+
 /// `_through`: what a computation makes known of its result, from what is
 /// known of its inputs. `mask` is all ones as wide as the result.
 fn through(
@@ -235,37 +240,37 @@ fn through(
     first: Bits,
     second: Bits,
 ) -> Result<Bits, Stop> {
-    let kind = function[maker].kind;
+    let opcode = function[maker].kind.opcode().ok_or(NO_COMPUTATION)?;
     let inputs = &function[maker].operands;
     let (za, oa) = (first.zeros, first.ones);
     let (zb, ob) = (second.zeros, second.ones);
     let width = width_of(function, at(inputs, 0)?)?;
-    Ok(match kind {
-        COPY => first,
-        INT_AND => Bits {
+    Ok(match opcode {
+        Copy => first,
+        IntAnd => Bits {
             zeros: za | zb,
             ones: oa & ob,
         },
-        INT_OR => Bits {
+        IntOr => Bits {
             zeros: za & zb,
             ones: oa | ob,
         },
-        INT_XOR => {
+        IntXor => {
             let known = (za | oa) & (zb | ob);
             Bits {
                 zeros: !(oa ^ ob) & known,
                 ones: (oa ^ ob) & known,
             }
         }
-        INT_NEGATE => Bits {
+        IntNot => Bits {
             zeros: oa,
             ones: za,
         },
-        INT_ZEXT => Bits {
+        IntZExt => Bits {
             zeros: za | (mask & !low_ones(width)),
             ones: oa,
         },
-        INT_SEXT => {
+        IntSExt => {
             // The bits above the input are copies of its highest.
             let high = mask & !low_ones(width);
             let sign = width as usize - 1;
@@ -274,7 +279,7 @@ fn through(
                 ones: if oa.bit(sign) { oa | high } else { oa },
             }
         }
-        SUBPIECE => {
+        SubPiece => {
             let skipped = function.constant(at(inputs, 1)?).unwrap_or(ZERO);
             match below(skipped, WIDEST / 8) {
                 Some(bytes) => {
@@ -288,7 +293,7 @@ fn through(
                 None => NOTHING,
             }
         }
-        PIECE => {
+        Piece => {
             let low = width_of(function, at(inputs, 1)?)? as usize;
             let joined = |high: Number, low_part: Number| {
                 high.checked_shl(low)
@@ -302,12 +307,12 @@ fn through(
                 ones: joined(oa, ob)?,
             }
         }
-        INT_LEFT | INT_RIGHT => {
+        IntLeft | IntRight => {
             let by = function.constant(at(inputs, 1)?);
             let Some(shift) = by.and_then(|by| below(by, width)) else {
                 return Ok(NOTHING);
             };
-            if kind == INT_LEFT {
+            if opcode == IntLeft {
                 Bits {
                     zeros: ((za << shift as usize) | low_ones(shift)) & mask,
                     ones: (oa << shift as usize) & mask,
@@ -319,7 +324,7 @@ fn through(
                 }
             }
         }
-        INT_ADD | INT_SUB | INT_MULT => low_bits(function, host, maker, width, first, second)?,
+        IntAdd | IntSub | IntMult => low_bits(function, host, maker, width, first, second)?,
         _ => NOTHING,
     })
 }
@@ -335,7 +340,7 @@ fn low_bits(
     first: Bits,
     second: Bits,
 ) -> Result<Bits, Stop> {
-    let kind = function[maker].kind;
+    let opcode = function[maker].kind.opcode().ok_or(NO_COMPUTATION)?;
     let (za, oa) = (first.zeros, first.ones);
     let (zb, ob) = (second.zeros, second.ones);
     let settled = low_ones(trailing(za | oa).min(trailing(zb | ob)));
@@ -346,11 +351,11 @@ fn low_bits(
     } else {
         let size = width / 8;
         let low = host
-            .evaluate(kind, &[oa & settled, ob & settled], &[size, size], size)?
+            .evaluate(opcode, &[oa & settled, ob & settled], &[size, size], size)?
             .ok_or(Stop::NotRepeated("a sum the Python does not work out"))?;
         (!low & settled, low & settled)
     };
-    if kind == INT_MULT {
+    if opcode == IntMult {
         zeros |= low_ones(width.min(trailing(za) + trailing(zb)));
         let inputs = &function[maker].operands;
         let (x, y) = (at(inputs, 0)?, at(inputs, 1)?);
@@ -400,7 +405,7 @@ fn equal_to_what_it_cannot_be(b: &mut Builder<'_>, op: OpId) -> Answer {
     if (wanted & known.zeros).is_zero() && (!wanted & known.ones).is_zero() {
         return Ok(None);
     }
-    let differs = b.function[op].kind == INT_NOTEQUAL;
+    let differs = b.opcode == IntNotEqual;
     b.constant(Number::from(differs)).map(Some)
 }
 
@@ -409,13 +414,12 @@ mod tests {
     use super::*;
     use crate::Group;
     use crate::function::testing::{Build, text};
-    use crate::kinds::opcode::{INT_LESS, INT_SLESS};
-    use crate::kinds::{BRANCH, LOAD, OTHER};
     use crate::rewrite::{Apply, run_rules};
     use crate::testing::Arithmetic;
+    use ouro_core::Opcode::{IntLess, IntSLess};
 
-    fn names(kind: Kind) -> Vec<&'static str> {
-        of(kind).iter().map(|rule| rule.name).collect()
+    fn names(opcode: Opcode) -> Vec<&'static str> {
+        of(opcode).iter().map(|rule| rule.name).collect()
     }
 
     fn number(value: u64) -> Number {
@@ -447,20 +451,22 @@ mod tests {
 
     #[test]
     fn every_computation_is_asked_whether_all_its_bits_are_known() {
-        assert_eq!(names(INT_ADD), ["every_bit_is_known"]);
+        assert_eq!(names(IntAdd), ["every_bit_is_known"]);
         assert_eq!(
-            names(INT_AND),
+            names(IntAnd),
             ["every_bit_is_known", "mask_that_clears_nothing"]
         );
-        for kind in [INT_EQUAL, INT_NOTEQUAL] {
+        for opcode in [IntEqual, IntNotEqual] {
             assert_eq!(
-                names(kind),
+                names(opcode),
                 ["every_bit_is_known", "equal_to_what_it_cannot_be"]
             );
         }
-        for kind in [CONST, LOAD, BRANCH, OTHER] {
-            assert!(of(kind).is_empty());
-        }
+        assert!(
+            Opcode::ALL
+                .iter()
+                .all(|opcode| names(*opcode)[0] == "every_bit_is_known")
+        );
     }
 
     #[test]
@@ -481,7 +487,7 @@ mod tests {
         let mut build = Build::new(&[32, 8]);
         let entry = build.block(&[0]);
         let x = build.argument(entry, 0);
-        let less = build.op(entry, INT_LESS, &[x, x], 1);
+        let less = build.op(entry, IntLess, &[x, x], 1);
         build.other(entry, &[less], &[]);
         let function = build.done();
 
@@ -499,8 +505,8 @@ mod tests {
         let entry = build.block(&[0]);
         let x = build.argument(entry, 0);
         let low = build.constant(entry, 0xff, 0);
-        let masked = build.op(entry, INT_AND, &[x, low], 0);
-        let copy = build.op(entry, COPY, &[masked], 0);
+        let masked = build.op(entry, IntAnd, &[x, low], 0);
+        let copy = build.op(entry, Copy, &[masked], 0);
         build.other(entry, &[copy], &[]);
         let function = build.done();
 
@@ -524,11 +530,11 @@ mod tests {
     /// known as `first` and the second as `second`. Types 0, 1 and 2 are 32,
     /// 8 and 64 bits wide; the inputs are of type `input` and the result of
     /// type `result`.
-    fn one(kind: Kind, (input, result): (usize, usize), first: Bits, second: Bits) -> Bits {
+    fn one(opcode: Opcode, (input, result): (usize, usize), first: Bits, second: Bits) -> Bits {
         let mut build = Build::new(&[32, 8, 64]);
         let entry = build.block(&[input, input]);
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
-        let made = build.op(entry, kind, &[x, y], result);
+        let made = build.op(entry, opcode, &[x, y], result);
         build.other(entry, &[made], &[]);
         let function = build.done();
         let maker = function.maker(made).unwrap();
@@ -539,39 +545,36 @@ mod tests {
     #[test]
     fn bitwise_computations_keep_what_both_sides_settle() {
         let (a, b) = (bits(0xf0, 0x03), bits(0x0c, 0x30));
-        assert_eq!(one(COPY, (0, 0), a, b), a);
-        assert_eq!(one(INT_AND, (0, 0), a, b), bits(0xfc, 0));
-        assert_eq!(one(INT_OR, (0, 0), a, b), bits(0, 0x33));
+        assert_eq!(one(Copy, (0, 0), a, b), a);
+        assert_eq!(one(IntAnd, (0, 0), a, b), bits(0xfc, 0));
+        assert_eq!(one(IntOr, (0, 0), a, b), bits(0, 0x33));
         // Bits 4 and 5 are known on both sides: clear on the first, set on the second.
-        assert_eq!(one(INT_XOR, (0, 0), a, b), bits(0, 0x30));
-        assert_eq!(one(INT_NEGATE, (0, 0), a, b), bits(0x03, 0xf0));
+        assert_eq!(one(IntXor, (0, 0), a, b), bits(0, 0x30));
+        assert_eq!(one(IntNot, (0, 0), a, b), bits(0x03, 0xf0));
     }
 
     #[test]
     fn widening_knows_the_bits_it_adds() {
         // A byte with its top bit clear, made 32 bits wide either way.
         let low = bits(0x80, 0x01);
-        assert_eq!(one(INT_ZEXT, (1, 0), low, NOTHING), bits(0xffff_ff80, 1));
-        assert_eq!(one(INT_SEXT, (1, 0), low, NOTHING), bits(0xffff_ff80, 1));
+        assert_eq!(one(IntZExt, (1, 0), low, NOTHING), bits(0xffff_ff80, 1));
+        assert_eq!(one(IntSExt, (1, 0), low, NOTHING), bits(0xffff_ff80, 1));
         // With its top bit set, the sign fills the rest; with it unknown, nothing does.
         let high = bits(0x01, 0x80);
-        assert_eq!(
-            one(INT_ZEXT, (1, 0), high, NOTHING),
-            bits(0xffff_ff01, 0x80)
-        );
-        assert_eq!(one(INT_SEXT, (1, 0), high, NOTHING), bits(1, 0xffff_ff80));
-        assert_eq!(one(INT_SEXT, (1, 0), bits(1, 0), NOTHING), bits(1, 0));
+        assert_eq!(one(IntZExt, (1, 0), high, NOTHING), bits(0xffff_ff01, 0x80));
+        assert_eq!(one(IntSExt, (1, 0), high, NOTHING), bits(1, 0xffff_ff80));
+        assert_eq!(one(IntSExt, (1, 0), bits(1, 0), NOTHING), bits(1, 0));
     }
 
     /// What a computation makes known whose second input is the constant
     /// `by`, 32 bits wide, the first being a value of type `input` known as
     /// `first`.
-    fn one_by(kind: Kind, (input, result): (usize, usize), first: Bits, by: u64) -> Bits {
+    fn one_by(opcode: Opcode, (input, result): (usize, usize), first: Bits, by: u64) -> Bits {
         let mut build = Build::new(&[32, 8, 64]);
         let entry = build.block(&[input]);
         let x = build.argument(entry, 0);
         let by = build.constant(entry, by, 0);
-        let made = build.op(entry, kind, &[x, by], result);
+        let made = build.op(entry, opcode, &[x, by], result);
         build.other(entry, &[made], &[]);
         let function = build.done();
         let maker = function.maker(made).unwrap();
@@ -582,24 +585,24 @@ mod tests {
     #[test]
     fn shifts_move_what_is_known_and_know_what_they_shift_in() {
         let known = bits(0xff00_0000, 0x0000_00f0);
-        assert_eq!(one_by(INT_LEFT, (0, 0), known, 4), bits(0xf000_000f, 0xf00));
-        assert_eq!(one_by(INT_RIGHT, (0, 0), known, 4), bits(0xfff0_0000, 0x0f));
+        assert_eq!(one_by(IntLeft, (0, 0), known, 4), bits(0xf000_000f, 0xf00));
+        assert_eq!(one_by(IntRight, (0, 0), known, 4), bits(0xfff0_0000, 0x0f));
         // A shift by the width or more is not followed.
-        assert_eq!(one_by(INT_LEFT, (0, 0), known, 32), NOTHING);
-        assert_eq!(one_by(INT_RIGHT, (0, 0), known, 33), NOTHING);
+        assert_eq!(one_by(IntLeft, (0, 0), known, 32), NOTHING);
+        assert_eq!(one_by(IntRight, (0, 0), known, 33), NOTHING);
         // The second byte of a value, and a part from beyond every bit there is.
         assert_eq!(
-            one_by(SUBPIECE, (0, 1), bits(0xf000, 0x0f00), 1),
+            one_by(SubPiece, (0, 1), bits(0xf000, 0x0f00), 1),
             bits(0xf0, 0x0f)
         );
-        assert_eq!(one_by(SUBPIECE, (0, 1), known, 64), NOTHING);
+        assert_eq!(one_by(SubPiece, (0, 1), known, 64), NOTHING);
     }
 
     #[test]
     fn two_parts_joined_know_what_each_knew() {
         // The high part goes above the eight bits of the low one.
         assert_eq!(
-            one(PIECE, (1, 0), bits(0xf0, 0x01), bits(0x0f, 0x80)),
+            one(Piece, (1, 0), bits(0xf0, 0x01), bits(0x0f, 0x80)),
             bits(0xf00f, 0x0180)
         );
     }
@@ -609,7 +612,7 @@ mod tests {
         let mut build = Build::new(&[512]);
         let entry = build.block(&[0, 0]);
         let (x, y) = (build.argument(entry, 0), build.argument(entry, 1));
-        let made = build.op(entry, PIECE, &[x, y], 0);
+        let made = build.op(entry, Piece, &[x, y], 0);
         build.other(entry, &[made], &[]);
         let function = build.done();
         let maker = function.maker(made).unwrap();
@@ -629,14 +632,11 @@ mod tests {
     fn a_sum_knows_the_low_bits_its_inputs_settle() {
         // Both inputs end in two known bits, 01 and 10: the sum ends in 11.
         let (a, b) = (bits(0x2, 0x1), bits(0x1, 0x2));
-        assert_eq!(one(INT_ADD, (0, 0), a, b), bits(0, 3));
+        assert_eq!(one(IntAdd, (0, 0), a, b), bits(0, 3));
         // With the lowest bit of one input unknown, nothing is.
-        assert_eq!(one(INT_ADD, (0, 0), bits(0x2, 0), b), NOTHING);
+        assert_eq!(one(IntAdd, (0, 0), bits(0x2, 0), b), NOTHING);
         // A product has as many low zeros as its inputs have together.
-        assert_eq!(
-            one(INT_MULT, (0, 0), bits(0x3, 0), bits(0x1, 0)),
-            bits(7, 0)
-        );
+        assert_eq!(one(IntMult, (0, 0), bits(0x3, 0), bits(0x1, 0)), bits(7, 0));
     }
 
     #[test]
@@ -645,12 +645,12 @@ mod tests {
         let entry = build.block(&[0]);
         let x = build.argument(entry, 0);
         let step = build.constant(entry, 3, 0);
-        let next = build.op(entry, INT_ADD, &[x, step], 0);
+        let next = build.op(entry, IntAdd, &[x, step], 0);
         let even = build.constant(entry, 2, 0);
-        let other = build.op(entry, INT_SUB, &[x, even], 0);
-        let square = build.op(entry, INT_MULT, &[x, x], 0);
-        let neighbours = build.op(entry, INT_MULT, &[next, x], 0);
-        let apart_by_even = build.op(entry, INT_MULT, &[x, other], 0);
+        let other = build.op(entry, IntSub, &[x, even], 0);
+        let square = build.op(entry, IntMult, &[x, x], 0);
+        let neighbours = build.op(entry, IntMult, &[next, x], 0);
+        let apart_by_even = build.op(entry, IntMult, &[x, other], 0);
         build.other(entry, &[square, neighbours, apart_by_even], &[]);
         let function = build.done();
 
@@ -668,9 +668,9 @@ mod tests {
         let entry = build.block(&[0]);
         let x = build.argument(entry, 0);
         let one = build.constant(entry, 1, 0);
-        let next = build.op(entry, INT_ADD, &[x, one], 0);
-        let product = build.op(entry, INT_MULT, &[x, next], 0);
-        let lowest = build.op(entry, INT_AND, &[product, one], 0);
+        let next = build.op(entry, IntAdd, &[x, one], 0);
+        let product = build.op(entry, IntMult, &[x, next], 0);
+        let lowest = build.op(entry, IntAnd, &[product, one], 0);
         build.other(entry, &[lowest], &[]);
         let mut function = build.done();
 
@@ -689,11 +689,11 @@ mod tests {
         let mut build = Build::new(&[32, 8]);
         let entry = build.block(&[1]);
         let x = build.argument(entry, 0);
-        let wide = build.op(entry, INT_ZEXT, &[x], 0);
+        let wide = build.op(entry, IntZExt, &[x], 0);
         let low = build.constant(entry, 0xff, 0);
-        let masked = build.op(entry, INT_AND, &[wide, low], 0);
+        let masked = build.op(entry, IntAnd, &[wide, low], 0);
         let lower = build.constant(entry, 0x7f, 0);
-        let cut = build.op(entry, INT_AND, &[wide, lower], 0);
+        let cut = build.op(entry, IntAnd, &[wide, lower], 0);
         build.other(entry, &[masked, cut], &[]);
         let mut function = build.done();
 
@@ -714,13 +714,13 @@ mod tests {
         let entry = build.block(&[0]);
         let x = build.argument(entry, 0);
         let four = build.constant(entry, 4, 0);
-        let times_four = build.op(entry, INT_MULT, &[x, four], 0);
+        let times_four = build.op(entry, IntMult, &[x, four], 0);
         let odd = build.constant(entry, 7, 0);
-        let same = build.op(entry, INT_EQUAL, &[times_four, odd], 1);
-        let differs = build.op(entry, INT_NOTEQUAL, &[times_four, odd], 1);
+        let same = build.op(entry, IntEqual, &[times_four, odd], 1);
+        let differs = build.op(entry, IntNotEqual, &[times_four, odd], 1);
         let eight = build.constant(entry, 8, 0);
-        let may_be = build.op(entry, INT_EQUAL, &[times_four, eight], 1);
-        let signed = build.op(entry, INT_SLESS, &[x, four], 1);
+        let may_be = build.op(entry, IntEqual, &[times_four, eight], 1);
+        let signed = build.op(entry, IntSLess, &[x, four], 1);
         build.other(entry, &[same, differs, may_be, signed], &[]);
         let mut function = build.done();
 
@@ -748,17 +748,17 @@ mod tests {
         let early = build.block(&[]);
         let x = build.argument(entry, 0);
         build.branch(entry, early, &[]);
-        let wide = build.op(early, INT_ZEXT, &[x], 0);
+        let wide = build.op(early, IntZExt, &[x], 0);
         let all = build.constant(early, 0xffff_ffff, 0);
-        let masked = build.op(early, INT_AND, &[wide, all], 0);
+        let masked = build.op(early, IntAnd, &[wide, all], 0);
         build.branch(early, late, &[]);
         let zero = build.constant(late, 0, 0);
         let mut chain = masked;
         for _ in 0..6 {
-            chain = build.op(late, INT_OR, &[chain, zero], 0);
+            chain = build.op(late, IntOr, &[chain, zero], 0);
         }
         let high = build.constant(late, 0xff00, 0);
-        let none = build.op(late, INT_AND, &[chain, high], 0);
+        let none = build.op(late, IntAnd, &[chain, high], 0);
         build.other(late, &[none], &[]);
         let mut function = build.done();
 

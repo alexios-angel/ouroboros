@@ -15,18 +15,18 @@ use std::collections::BTreeSet;
 use rustc_hash::FxHashMap;
 
 use crate::Stop;
-use crate::carried::{Carried, More, Place};
-use crate::dialect::{compute, constant_of, write_of};
 use crate::frame_sums::{
     Steps, begun, both, filled, gather_constants, is_walked_down, steps_from, walked_from,
 };
-use crate::function::{Function, NewOp, Use, ValueId};
-use crate::kinds::opcode::{INT_ADD, INT_EQUAL, INT_LESS, INT_LESSEQUAL, INT_NOTEQUAL};
-use crate::kinds::{HIGH_VAR, INPUT, LOAD, READ, STORE};
+use crate::function::{Function, Use, ValueId};
+use crate::kinds::{High, Kind, Pcode};
+use crate::make::{compute, constant_of, write_of};
 use crate::number::{Number, mask};
+use crate::place::Place;
 use crate::prototype::Calls;
 use crate::rules::at;
 use crate::ssa::{Conventions, Variables, cover, promote};
+use ouro_core::Opcode::{IntAdd, IntEqual, IntLess, IntLessEqual, IntNotEqual};
 
 /// Where an object above the return address is taken to end: `FAR`. Such an
 /// object has no known end.
@@ -107,14 +107,14 @@ fn stack_addresses(function: &Function, conventions: &Conventions) -> Result<Add
     let mut addresses = Addresses::new();
     for block in function.blocks_in_order() {
         for op in function.ops_of(block) {
-            if function[op].kind != INPUT || function.carried(op)?.more != More::Place(pointer) {
+            if function[op].kind != (Pcode::Input { varnode: pointer }) {
                 continue;
             }
             let entry = function.result(op);
             addresses.set(entry, 0);
             for reader in function.readers(entry) {
                 let sum = &function[reader.op];
-                if sum.kind != INT_ADD || sum.operands.first() != Some(&entry) {
+                if sum.kind != IntAdd || sum.operands.first() != Some(&entry) {
                     continue;
                 }
                 let step = sum
@@ -132,53 +132,42 @@ fn stack_addresses(function: &Function, conventions: &Conventions) -> Result<Add
 
 /// `_is_kept`: whether a stored value is a register as the caller left it, or
 /// the stack guard.
-fn is_kept(function: &Function, value: ValueId, conventions: &Conventions) -> Result<bool, Stop> {
+fn is_kept(function: &Function, value: ValueId, conventions: &Conventions) -> bool {
     let Some(maker) = function.maker(value) else {
-        return Ok(false);
+        return false;
     };
-    Ok(match function[maker].kind {
-        INPUT => match function.carried(maker)?.more {
-            More::Place(place) => {
-                Some(place.space) == conventions.register && place != conventions.pointer
-            }
-            _ => return Err(Stop::Malformed("an input that names no place")),
-        },
+    match function[maker].kind {
+        Kind::Pcode(Pcode::Input { varnode }) => {
+            Some(varnode.space) == conventions.register && varnode != conventions.pointer
+        }
         // The guard is read through the thread pointer, as on x86 Linux: a
         // load from a register as the caller left it, plus something. What
         // another slot of the frame holds is no guard.
-        LOAD => {
+        Kind::Pcode(Pcode::Load) => {
             let address = function[maker].operands.first();
             let sum = address
                 .and_then(|address| function.maker(*address))
-                .filter(|sum| function[*sum].kind == INT_ADD);
+                .filter(|sum| function[*sum].kind == IntAdd);
             let base = sum
                 .and_then(|sum| function[sum].operands.first())
                 .and_then(|base| function.maker(*base))
-                .filter(|base| function[*base].kind == INPUT);
-            match base {
-                Some(base) => function.carried(base)?.more != More::Place(conventions.pointer),
-                None => false,
-            }
+                .map(|base| &function[base].kind);
+            let pointer = conventions.pointer;
+            matches!(base, Some(Kind::Pcode(Pcode::Input { varnode })) if *varnode != pointer)
         }
         _ => false,
-    })
+    }
 }
 
 /// `_keeps`: whether what the caller left in a register, or the stack guard,
 /// is kept at an address.
-pub(crate) fn keeps(
-    function: &Function,
-    address: ValueId,
-    conventions: &Conventions,
-) -> Result<bool, Stop> {
-    for reader in function.readers(address) {
+pub(crate) fn keeps(function: &Function, address: ValueId, conventions: &Conventions) -> bool {
+    function.readers(address).any(|reader| {
         let op = &function[reader.op];
-        if op.kind == STORE && reader.index == 0 && is_kept(function, op.operands[1], conventions)?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+        op.kind == Pcode::Store
+            && reader.index == 0
+            && is_kept(function, op.operands[1], conventions)
+    })
 }
 
 /// How many bytes a reader of a stack address loads from it or stores to it.
@@ -190,8 +179,8 @@ fn direct_access(function: &Function, reader: Use) -> Result<Option<u32>, Stop> 
     }
     let op = &function[reader.op];
     match op.kind {
-        LOAD => function.size_of(function.result(reader.op)).map(Some),
-        STORE => function.size_of(op.operands[1]).map(Some),
+        Kind::Pcode(Pcode::Load) => function.size_of(function.result(reader.op)).map(Some),
+        Kind::Pcode(Pcode::Store) => function.size_of(op.operands[1]).map(Some),
         _ => Ok(None),
     }
 }
@@ -257,7 +246,7 @@ impl Slots {
         };
         let mut taken = Vec::new();
         for (value, offset) in &addresses.found {
-            if keeps(function, *value, conventions)? {
+            if keeps(function, *value, conventions) {
                 slots.known.kept.insert(*offset);
             }
             for reader in function.readers(*value) {
@@ -450,7 +439,7 @@ impl Slots {
 fn loads(function: &Function, addresses: &Addresses) -> Result<Vec<(i64, i64)>, Stop> {
     let mut found = Vec::new();
     for (value, offset) in &addresses.found {
-        let loads = |reader: &Use| function[reader.op].kind == LOAD;
+        let loads = |reader: &Use| function[reader.op].kind == Pcode::Load;
         for reader in function.readers(*value).filter(loads) {
             let size = function.size_of(function.result(reader.op))?;
             found.push((*offset, offset.saturating_add(i64::from(size))));
@@ -469,7 +458,10 @@ fn ended(
     offset: i64,
 ) -> Result<Option<i64>, Stop> {
     let op = &function[reader.op];
-    if !matches!(op.kind, INT_EQUAL | INT_NOTEQUAL | INT_LESS | INT_LESSEQUAL) {
+    if !matches!(
+        op.kind,
+        Kind::Compute(IntEqual | IntNotEqual | IntLess | IntLessEqual)
+    ) {
         return Ok(None);
     }
     let other = at(&op.operands, usize::from(reader.index == 0))?;
@@ -497,10 +489,10 @@ fn written_from(
         let least = filled(function, *value)?.max(begun(function, *value)?);
         found.insert(*offset, least.max(known(&found, *offset)));
         for reader in function.readers(*value) {
-            let More::Named(name) = function.carried(reader.op)?.more else {
+            let Kind::High(High::Call { callee, .. }) = &function[reader.op].kind else {
                 continue;
             };
-            let Some((_, address, size)) = conventions.writes.iter().find(|one| one.0 == name)
+            let Some((_, address, size)) = conventions.writes.iter().find(|one| one.0 == *callee)
             else {
                 continue;
             };
@@ -532,7 +524,7 @@ fn cleared_on(
     for (value, offset) in &addresses.found {
         let zeros = function.readers(*value).any(|reader| {
             let op = &function[reader.op];
-            op.kind == STORE
+            op.kind == Pcode::Store
                 && reader.index == 0
                 && function.constant(op.operands[1]) == Some(Number::ZERO)
         });
@@ -573,16 +565,11 @@ fn into_variables(
                 continue;
             }
             let place = Place::stack(*offset, size);
-            if function[op].kind == LOAD {
+            if function[op].kind == Pcode::Load {
                 // The read makes a value of the type the load made.
                 let loaded = function.result(op);
-                let carried = function.records.id_of(Carried {
-                    at: None,
-                    more: More::Place(place),
-                });
                 let ty = function[loaded].ty;
-                let read = NewOp::reading(READ, &[]).carrying(carried);
-                let read = function.create(read.making(&[ty]));
+                let read = function.make(Pcode::Read { varnode: place }, &[], ty);
                 function.insert_before(read, op)?;
                 function.replace_all_uses_with(loaded, function.result(read));
             } else {
@@ -614,7 +601,7 @@ fn added(
     // One below zero is written as its own width writes it.
     let offset = constant_of(function, Number::from(delta as u64), size)?;
     let inputs = [object, function.result(offset)];
-    let total = compute(function, INT_ADD, &inputs, u64::from(size))?;
+    let total = compute(function, IntAdd, &inputs, u64::from(size))?;
     function.insert_all_before(&[offset, total], maker)?;
     Ok(function.result(total))
 }
@@ -687,12 +674,7 @@ fn variables_of(
             .first()
             .ok_or(Stop::Malformed("an object in a frame with no address"))?;
         let ty = function[*address].ty;
-        let carried = function.records.id_of(Carried {
-            at: None,
-            more: More::Variable { offset, size },
-        });
-        let made = NewOp::reading(HIGH_VAR, &[]).carrying(carried);
-        let made = function.create(made.making(&[ty]));
+        let made = function.make(High::Var { offset, size }, &[], ty);
         let first = function[entry].first_op.ok_or(nothing_first.clone())?;
         function.insert_before(made, first)?;
         named.push(function.result(made));
@@ -789,11 +771,10 @@ pub(crate) fn recover_frame(
 mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
-    use crate::function::{BlockId, OpId};
-    use crate::kinds::opcode::INT_SUB;
-    use crate::kinds::{HIGH_CALL, RETURN};
+    use crate::function::{BlockId, NewOp, OpId};
     use crate::number::ONE;
     use crate::testing::{Callees, WRITER, conventions, register};
+    use ouro_core::Opcode::{self, IntSub};
 
     /// The types these functions have, each by its place: 64 bits and 32.
     const WIDTHS: &[i32] = &[64, 32];
@@ -830,13 +811,8 @@ mod tests {
     }
 
     /// What a register held when the function was entered.
-    fn input(build: &mut Build, block: BlockId, place: Place) -> ValueId {
-        let carried = Carried {
-            at: None,
-            more: More::Place(place),
-        };
-        let op = build.carrying(block, INPUT, carried, &[], &[QUAD], &[]);
-        build.result(op)
+    fn input(build: &mut Build, block: BlockId, varnode: Place) -> ValueId {
+        build.op(block, Pcode::Input { varnode }, &[], QUAD)
     }
 
     /// A function of one block that starts by reading the stack pointer.
@@ -851,22 +827,15 @@ mod tests {
     /// the sum.
     fn slot(build: &mut Build, block: BlockId, pointer: ValueId, offset: i64) -> ValueId {
         let step = build.constant(block, offset as u64, QUAD);
-        build.op(block, INT_ADD, &[pointer, step], QUAD)
+        build.op(block, IntAdd, &[pointer, step], QUAD)
     }
 
     fn store(build: &mut Build, block: BlockId, address: ValueId, value: ValueId) -> OpId {
-        build.carrying(
-            block,
-            STORE,
-            Carried::default(),
-            &[address, value],
-            &[],
-            &[],
-        )
+        build.append(block, NewOp::reading(Pcode::Store, &[address, value]))
     }
 
     fn ret(build: &mut Build, block: BlockId, values: &[ValueId]) {
-        build.carrying(block, RETURN, Carried::default(), values, &[], &[]);
+        build.append(block, NewOp::reading(Pcode::RETURN, values));
     }
 
     #[test]
@@ -906,11 +875,11 @@ mod tests {
         let down = slot(&mut build, block, pointer, -8);
         let sixteen = build.constant(block, 16, QUAD);
         // The pointer must come first, be added to, and by a constant.
-        build.op(block, INT_ADD, &[sixteen, pointer], QUAD);
-        build.op(block, INT_SUB, &[pointer, sixteen], QUAD);
-        build.op(block, INT_ADD, &[pointer, other], QUAD);
+        build.op(block, IntAdd, &[sixteen, pointer], QUAD);
+        build.op(block, IntSub, &[pointer, sixteen], QUAD);
+        build.op(block, IntAdd, &[pointer, other], QUAD);
         // Another register plus a constant is no stack address.
-        build.op(block, INT_ADD, &[other, sixteen], QUAD);
+        build.op(block, IntAdd, &[other, sixteen], QUAD);
         let up = slot(&mut build, block, pointer, 24);
         ret(&mut build, block, &[]);
         let addresses = stack_addresses(&build.done(), &conventions()).unwrap();
@@ -934,35 +903,35 @@ mod tests {
         let (mut build, block, pointer) = entered();
         let register_kept = input(&mut build, block, register(16, 8));
         let eight = build.constant(block, 8, QUAD);
-        let through = build.op(block, INT_ADD, &[register_kept, eight], QUAD);
-        let guard = build.op(block, LOAD, &[through], QUAD);
-        let swapped = build.op(block, INT_ADD, &[eight, register_kept], QUAD);
-        let not_through = build.op(block, LOAD, &[swapped], QUAD);
-        let plain = build.op(block, LOAD, &[eight], QUAD);
+        let through = build.op(block, IntAdd, &[register_kept, eight], QUAD);
+        let guard = build.op(block, Pcode::Load, &[through], QUAD);
+        let swapped = build.op(block, IntAdd, &[eight, register_kept], QUAD);
+        let not_through = build.op(block, Pcode::Load, &[swapped], QUAD);
+        let plain = build.op(block, Pcode::Load, &[eight], QUAD);
         let elsewhere = Place {
             space: 3,
             ..register(16, 8)
         };
         let in_memory = input(&mut build, block, elsewhere);
         let another = slot(&mut build, block, pointer, -8);
-        let from_a_slot = build.op(block, LOAD, &[another], QUAD);
+        let from_a_slot = build.op(block, Pcode::Load, &[another], QUAD);
         ret(&mut build, block, &[]);
         let function = build.done();
         let conventions = conventions();
         let kept = |value| is_kept(&function, value, &conventions);
 
-        assert_eq!(kept(register_kept), Ok(true));
+        assert!(kept(register_kept));
         // The stack pointer is no register kept for the caller, and neither
         // is what was in memory.
-        assert_eq!(kept(pointer), Ok(false));
-        assert_eq!(kept(in_memory), Ok(false));
+        assert!(!kept(pointer));
+        assert!(!kept(in_memory));
         // The guard is loaded from a register as it was plus something.
-        assert_eq!(kept(guard), Ok(true));
-        assert_eq!(kept(not_through), Ok(false));
-        assert_eq!(kept(plain), Ok(false));
+        assert!(kept(guard));
+        assert!(!kept(not_through));
+        assert!(!kept(plain));
         // What another slot of the frame holds is not the guard.
-        assert_eq!(kept(from_a_slot), Ok(false));
-        assert_eq!(kept(through), Ok(false));
+        assert!(!kept(from_a_slot));
+        assert!(!kept(through));
     }
 
     #[test]
@@ -1035,21 +1004,17 @@ mod tests {
 
     #[test]
     fn a_call_that_says_how_much_it_writes_says_what_is_one_object() {
-        let objects = |size: u64, swapped: bool, name: u32| {
+        let objects = |size: u64, swapped: bool, name: &str| {
             let (mut build, block, pointer) = entered();
             let line = slot(&mut build, block, pointer, -96);
             let other = slot(&mut build, block, pointer, -64);
             let saved = slot(&mut build, block, pointer, -16);
             let kept = input(&mut build, block, register(16, 8));
             store(&mut build, block, saved, kept);
-            build.op(block, INT_ADD, &[other, kept], QUAD);
+            build.op(block, IntAdd, &[other, kept], QUAD);
             let size = build.constant(block, size, QUAD);
-            let named = Carried {
-                at: None,
-                more: More::Named(name),
-            };
             let handed = if swapped { [size, line] } else { [line, size] };
-            build.carrying(block, HIGH_CALL, named, &handed, &[], &[]);
+            build.append(block, NewOp::reading(High::call(name.into()), &handed));
             ret(&mut build, block, &[kept]);
             recovered(&mut build.done(), &conventions()).unwrap()
         };
@@ -1060,7 +1025,7 @@ mod tests {
         assert_eq!(objects(u64::MAX, false, WRITER), whole);
         // The address is no place to write to, or nothing says how much.
         assert_eq!(objects(40, true, WRITER), apart);
-        assert_eq!(objects(40, false, WRITER + 1), apart);
+        assert_eq!(objects(40, false, "puts"), apart);
     }
 
     #[test]
@@ -1071,8 +1036,8 @@ mod tests {
                 [-96, -88, -80, -48, -16].map(|at| slot(&mut build, block, pointer, at));
             let kept = input(&mut build, block, register(16, 8));
             store(&mut build, block, saved, kept);
-            build.op(block, INT_ADD, &[line, kept], QUAD);
-            build.op(block, INT_ADD, &[other, kept], QUAD);
+            build.op(block, IntAdd, &[line, kept], QUAD);
+            build.op(block, IntAdd, &[other, kept], QUAD);
             let stored = build.constant(block, stored, QUAD);
             store(&mut build, block, last, stored);
             let (times, eight) = (
@@ -1084,8 +1049,8 @@ mod tests {
             build.branch(block, head, &[rest, times]);
             let (walk, count) = (build.argument(head, 0), build.argument(head, 1));
             store(&mut build, head, walk, kept);
-            let next = build.op(head, INT_ADD, &[walk, eight], QUAD);
-            let left = build.op(head, INT_ADD, &[count, down], QUAD);
+            let next = build.op(head, IntAdd, &[walk, eight], QUAD);
+            let left = build.op(head, IntAdd, &[count, down], QUAD);
             build.split(head, left, (head, &[next, left]), (done, &[]));
             ret(&mut build, done, &[kept]);
             recovered(&mut build.done(), &conventions()).unwrap()
@@ -1108,8 +1073,8 @@ mod tests {
         let kept = input(&mut build, block, register(16, 8));
         store(&mut build, block, saved, kept);
         // The buffer's address is worked with, so the buffer stays in memory.
-        build.op(block, INT_ADD, &[buffer, kept], QUAD);
-        let back = build.op(block, LOAD, &[saved], QUAD);
+        build.op(block, IntAdd, &[buffer, kept], QUAD);
+        let back = build.op(block, Pcode::Load, &[saved], QUAD);
         ret(&mut build, block, &[back]);
         let mut function = build.done();
 
@@ -1131,7 +1096,7 @@ mod tests {
         let upper = slot(&mut build, block, pointer, -4);
         let seven = build.constant(block, 7, QUAD);
         store(&mut build, block, whole, seven);
-        let half = build.op(block, LOAD, &[upper], HALF);
+        let half = build.op(block, Pcode::Load, &[upper], HALF);
         ret(&mut build, block, &[half]);
         build.done()
     }
@@ -1168,7 +1133,7 @@ mod tests {
     fn a_slot_read_before_it_is_written_holds_what_it_held_on_entry() {
         let (mut build, block, pointer) = entered();
         let local = slot(&mut build, block, pointer, -8);
-        let back = build.op(block, LOAD, &[local], QUAD);
+        let back = build.op(block, Pcode::Load, &[local], QUAD);
         ret(&mut build, block, &[back]);
         let mut function = build.done();
         assert_eq!(recovered(&mut function, &conventions()), Ok(Vec::new()));
@@ -1187,8 +1152,8 @@ mod tests {
         let seven = build.constant(block, 7, QUAD);
         store(&mut build, block, low, seven);
         store(&mut build, block, middle, seven);
-        let first = build.op(block, INT_ADD, &[object, seven], QUAD);
-        let second = build.op(block, INT_ADD, &[above, seven], QUAD);
+        let first = build.op(block, IntAdd, &[object, seven], QUAD);
+        let second = build.op(block, IntAdd, &[above, seven], QUAD);
         ret(&mut build, block, &[first, second]);
         let mut function = build.done();
 
@@ -1217,7 +1182,7 @@ mod tests {
         let (mut build, block, pointer) = entered();
         let far = slot(&mut build, block, pointer, FAR);
         let seven = build.constant(block, 7, QUAD);
-        build.op(block, INT_ADD, &[far, seven], QUAD);
+        build.op(block, IntAdd, &[far, seven], QUAD);
         ret(&mut build, block, &[]);
         let mut function = build.done();
         assert_eq!(recovered(&mut function, &conventions()), Ok(vec![(FAR, 1)]));
@@ -1240,12 +1205,12 @@ mod tests {
 
     /// A loop that moves on by 8 from `begun` and asks by `kind` whether it
     /// is at `end` yet, with its question.
-    fn walking(kind: crate::kinds::Kind, begun: i64, end: i64) -> (Function, OpId) {
+    fn walking(opcode: Opcode, begun: i64, end: i64) -> (Function, OpId) {
         let (mut build, block, pointer) = entered();
         let line = slot(&mut build, block, pointer, begun);
         let past = slot(&mut build, block, pointer, end);
         let (head, next) = moving(&mut build, block, line, 8);
-        let asked = build.op(head, kind, &[next, past], HALF);
+        let asked = build.op(head, opcode, &[next, past], HALF);
         build.branch(head, head, &[next]);
         let function = build.done();
         let asked = function.maker(asked).unwrap();
@@ -1259,15 +1224,15 @@ mod tests {
         let head = build.block(&[QUAD]);
         build.branch(block, head, &[begun]);
         let walk = build.argument(head, 0);
-        let next = build.op(head, INT_ADD, &[walk, step], QUAD);
+        let next = build.op(head, IntAdd, &[walk, step], QUAD);
         store(build, head, next, step);
         (head, next)
     }
 
     #[test]
     fn a_loop_ends_at_an_address_of_the_object_it_goes_along() {
-        for kind in [INT_EQUAL, INT_NOTEQUAL, INT_LESS, INT_LESSEQUAL] {
-            let (mut function, asked) = walking(kind, -48, -16);
+        for opcode in [IntEqual, IntNotEqual, IntLess, IntLessEqual] {
+            let (mut function, asked) = walking(opcode, -48, -16);
             // The object is as long as the loop goes, and no other begins
             // where it ends.
             let frame = recovered(&mut function, &conventions());
@@ -1277,11 +1242,14 @@ mod tests {
                 panic!("no sum");
             };
             let object = function.maker(object).unwrap();
-            assert_eq!(function[object].kind, HIGH_VAR);
+            assert!(matches!(
+                function[object].kind,
+                Kind::High(High::Var { .. })
+            ));
             assert_eq!(function.constant(step), Some(Number::from(32u64)));
         }
         // A pointer that began after the address does not end there.
-        let (mut function, _) = walking(INT_EQUAL, -16, -48);
+        let (mut function, _) = walking(IntEqual, -16, -48);
         let frame = recovered(&mut function, &conventions());
         assert_eq!(frame, Ok(vec![(-48, 32), (-16, 16)]));
     }
@@ -1291,7 +1259,7 @@ mod tests {
         let (mut build, block, pointer) = entered();
         let end = slot(&mut build, block, pointer, -8);
         let seven = build.constant(block, 7, QUAD);
-        build.op(block, INT_EQUAL, &[seven, end], HALF);
+        build.op(block, IntEqual, &[seven, end], HALF);
         ret(&mut build, block, &[]);
         let frame = recovered(&mut build.done(), &conventions());
         assert_eq!(frame, Ok(vec![(-8, 8)]));
@@ -1302,7 +1270,7 @@ mod tests {
         let taken_at = |offset, after| {
             let (mut build, block, pointer) = entered();
             let number = slot(&mut build, block, pointer, -16);
-            let read = build.op(block, LOAD, &[number], QUAD);
+            let read = build.op(block, Pcode::Load, &[number], QUAD);
             for one in [offset, after] {
                 let address = slot(&mut build, block, pointer, one);
                 store(&mut build, block, read, address);
@@ -1323,11 +1291,11 @@ mod tests {
     fn the_address_right_before_an_object_is_counted_back_from_it() {
         let (mut build, block, pointer) = entered();
         let number = slot(&mut build, block, pointer, -16);
-        let read = build.op(block, LOAD, &[number], QUAD);
+        let read = build.op(block, Pcode::Load, &[number], QUAD);
         let before = slot(&mut build, block, pointer, -9);
         let object = slot(&mut build, block, pointer, -8);
-        let sum = build.op(block, INT_ADD, &[before, read], QUAD);
-        build.op(block, INT_ADD, &[object, read], QUAD);
+        let sum = build.op(block, IntAdd, &[before, read], QUAD);
+        build.op(block, IntAdd, &[object, read], QUAD);
         ret(&mut build, block, &[sum]);
         let mut function = build.done();
         recovered(&mut function, &conventions()).unwrap();

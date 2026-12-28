@@ -74,8 +74,8 @@ name some 150 crates that are never built.
   whatever order the rules are asked in, and the twin asks them block
   after block.
 - `heritage` is given a decoded function written whole: the same numbers,
-  and with them a record of all an operation carries (the address it came
-  from, the place it reads or writes, where a call goes). It answers with
+  and with each operation all that it carries (the address it came from,
+  the place it reads or writes, where a call goes). It answers with
   the function as the pass leaves it (in SSA form, each call cut down to
   the arguments it passes, the stack frame recovered), written the same
   way, and with the signature and the frame it found. `flat.build` makes
@@ -115,6 +115,14 @@ name some 150 crates that are never built.
 
 A crate that computes knows nothing of Python; `ouro-python` only
 translates. Keep modules small, say in each what it repeats, and leave a
-unit test beside any rule that is easy to get wrong. `unsafe` is denied
+unit test beside any rule that is easy to get wrong.
+
+An operation is declared once, in the table of its dialect in
+`crates/ouro-ir/src/dialects.rs`: its name, what it carries, reads and makes,
+and what it does besides. To add one, add an entry. The compiler then names
+every `match` that has to say what it does with it, and the Python writes and
+reads it by the same table (`_ouro.OPERATIONS`).
+
+`unsafe` is denied
 across the workspace; a crate that needs it must allow it and say why, as
 `ouro-solver` does for the one module Python calls into.

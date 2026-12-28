@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable
 from functools import partial
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -1298,7 +1299,7 @@ def test_a_function_of_wide_constants_is_run_by_the_twin() -> None:
 
 def test_the_twin_takes_each_operation_for_what_the_python_does() -> None:
     compiled = twin()
-    assert all(OPCODE_NUMBERS[name] == number for name, number in compiled.OPCODE_NAMES)
+    assert dict(compiled.OPCODES) == OPCODE_NUMBERS
     twinned = simplify_module._TWINNED
     groups = {simplify_module.GROUP, known_bits.GROUP, mba.GROUP, double_prec.GROUP}
     assert set(twinned) == groups
@@ -1314,9 +1315,12 @@ def test_the_twin_takes_each_operation_for_what_the_python_does() -> None:
             )
             assert commutative == (number in rules.COMMUTATIVE), number
             assert truth == (number in rules.TRUTH), number
-        # What is no computation has no rules.
-        for kind in (flat.CONST, flat.BOOL, flat.LOAD, flat.BRANCH, flat.SPLIT, flat.OTHER):
-            assert compiled.simplify_knows(kind, group.number) == ([], False, False), kind
+    # What is no computation has no rules.
+    others = (*set(range(80)) - set(COMPUTE), flat.CONST, flat.SPLIT, flat.OTHER)
+    for number, group in product(others, twinned.values()):
+        assert number not in group.rules
+        with pytest.raises(ValueError, match="no such computation"):
+            compiled.simplify_knows(number, group.number)
     with pytest.raises(ValueError, match="no such group"):
         compiled.simplify_knows(ADD, 4)
     with pytest.raises(ValueError, match="no such group"):

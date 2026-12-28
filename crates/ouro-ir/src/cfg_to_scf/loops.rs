@@ -10,7 +10,7 @@ use super::multiplexer::make_switch;
 use super::{Lifting, add_arguments_from, splice};
 use crate::Stop;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, RegionId, Use, ValueId};
-use crate::kinds::{CONDITION, FUNC_RETURN, TRUNCI, WHILE, YIELD};
+use crate::kinds::{Scf, Upstream};
 
 /// The blocks of a cycle, in the order they were found and then added.
 type Cycle = IndexSet<BlockId, FxBuildHasher>;
@@ -221,7 +221,7 @@ impl Lifting<'_> {
                     "not structurable: no-unreachable-terminator",
                 ));
             }
-            let returned = self.function.create(NewOp::reading(FUNC_RETURN, &[]));
+            let returned = self.function.create(NewOp::reading(Upstream::Return, &[]));
             self.function.add_last(leave, returned);
             self.combine(returned)?;
             return Ok(latched);
@@ -419,12 +419,12 @@ fn make_while(
         function.add_arg(after, *kind);
     }
     let handed_on = function[after].args.clone();
-    let forward = function.create(NewOp::reading(YIELD, &handed_on));
+    let forward = function.create(NewOp::reading(Scf::Yield, &handed_on));
     function.add_last(after, forward);
     let does_nothing = function.new_region();
     function.add_block(does_nothing, after);
     let made = function.create(
-        NewOp::reading(WHILE, initial)
+        NewOp::reading(Scf::While, initial)
             .making(&kinds)
             .holding(&[body, does_nothing]),
     );
@@ -432,10 +432,10 @@ fn make_while(
         .last_block
         .ok_or(Stop::NotRepeated("a loop with no blocks"))?;
     let bit = function.type_of_width(1);
-    let truncated = function.make(TRUNCI, &[condition], bit);
+    let truncated = function.make(Upstream::TruncI, &[condition], bit);
     let mut closes = vec![function.result(truncated)];
     closes.extend_from_slice(next_iteration);
-    let closing = function.create(NewOp::reading(CONDITION, &closes));
+    let closing = function.create(NewOp::reading(Scf::Condition, &closes));
     function.add_last(latch, truncated);
     function.add_last(latch, closing);
     Ok(made)
