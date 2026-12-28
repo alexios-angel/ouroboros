@@ -91,7 +91,7 @@ impl Kind {
     }
 
     /// Its name in the text form, when it has an entry in a table.
-    const fn name(&self) -> Option<&'static str> {
+    pub(crate) const fn name(&self) -> Option<&'static str> {
         match self {
             Self::Pcode(held) => Some(held.name()),
             Self::High(held) => Some(held.name()),

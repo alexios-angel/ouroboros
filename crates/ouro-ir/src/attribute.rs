@@ -21,8 +21,14 @@ pub type Attributes = Vec<(Name, Attr)>;
 pub enum Attr {
     /// It is there, which is all it says.
     Unit,
-    /// A number as wide as what the operation makes.
-    Number(Number),
+    /// A number. One that says nothing of its width is as wide as what the
+    /// operation makes.
+    Number {
+        /// The number, from zero up.
+        value: Number,
+        /// How many bits it has.
+        bits: Option<u32>,
+    },
     /// A whole number with a sign, such as an offset.
     Int(i64),
     /// An address.
@@ -78,7 +84,26 @@ macro_rules! held_as {
     )*};
 }
 
-held_as!(Number: Number "number", Name: Text "text", Place: Place "place");
+held_as!(Name: Text "text", Place: Place "place");
+
+impl Property for Number {
+    const HOLDS: &'static str = "number";
+
+    fn to_attr(&self) -> Option<Attr> {
+        let (value, bits) = (*self, None);
+        Some(Attr::Number { value, bits })
+    }
+
+    fn from_attr(attr: Option<Attr>) -> Option<Self> {
+        match attr? {
+            Attr::Number { value, .. } => Some(value),
+            // One of 64 bits is read as the number it is with a sign.
+            Attr::Int(held) => Some(Self::from(held as u64)),
+            Attr::Address(held) => Some(Self::from(held)),
+            _ => None,
+        }
+    }
+}
 
 /// A field that is a whole number, and one that is several. The Python tells
 /// an address from an offset only by the field it is in, so either is read
@@ -211,6 +236,7 @@ mod tests {
     #[test]
     fn a_field_is_what_its_attribute_says() {
         comes_back(-8_i64);
+        comes_back(Number::MAX);
         comes_back(u64::MAX);
         comes_back(Name::from("printf"));
         comes_back(true);
@@ -226,6 +252,8 @@ mod tests {
     fn a_number_is_read_wherever_it_fits() {
         assert_eq!(i64::from_attr(Some(Attr::Address(3))), Some(3));
         assert_eq!(u64::from_attr(Some(Attr::Int(3))), Some(3));
+        let below_zero = Number::from_attr(Some(Attr::Int(-1)));
+        assert_eq!(below_zero, Some(Number::from(u64::MAX)));
         let several = Attr::List(vec![Attr::Int(3), Attr::Address(u64::MAX)]);
         assert_eq!(
             Vec::from_attr(Some(several.clone())),

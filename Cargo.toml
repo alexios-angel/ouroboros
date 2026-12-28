@@ -32,6 +32,8 @@ indexmap = "2.15"
 # division `num-integer` gives it that rounds down as Python's does.
 num-bigint = "0.4"
 num-integer = "0.1"
+# Tries what must always hold on made-up functions. Only the tests use it.
+proptest = { version = "1.9", default-features = false, features = ["std"] }
 # One wheel for each system serves every Python from 3.12 on.
 pyo3 = { version = "0.30", features = ["abi3-py312", "num-bigint"] }
 # Without its default features: they would name some 150 crates in

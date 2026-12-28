@@ -277,7 +277,10 @@ fn read_single(form: i64, numbers: &mut Numbers<'_>) -> Result<Attr, Stop> {
             let held = 0..numbers.count()?;
             Attr::Ints(held.map(|_| numbers.next()).collect::<Result<_, _>>()?)
         }
-        form::NUMBER => Attr::Number(read_number(numbers)?),
+        form::NUMBER => {
+            let (value, bits) = (read_number(numbers)?, None);
+            Attr::Number { value, bits }
+        }
         _ => return Err(Stop::Malformed("an attribute of no form there is")),
     })
 }
@@ -329,7 +332,7 @@ fn read_place(numbers: &mut Numbers<'_>) -> Result<Place, Stop> {
 /// An operation that is in a table has the shape the table gives it, which
 /// the Python leans on when it reads one: `op.result`, `op.input`,
 /// `op.callee` of a computed call.
-fn check_shape(function: &Function, op: &NewOp<'_>) -> Result<(), Stop> {
+pub(crate) fn check_shape(function: &Function, op: &NewOp<'_>) -> Result<(), Stop> {
     let (reads, makes) = (op.operands.len(), op.result_types.len());
     let leads = op.successors.len();
     let shape = Described::of(&op.kind).is_none_or(|(_, held)| held.takes(reads, makes));
@@ -775,7 +778,7 @@ fn write_attr(attr: &Attr, out: &mut Vec<i64>) -> Result<(), Stop> {
             out.extend([form::INTS, numbers.len() as i64]);
             out.extend(numbers);
         }
-        Attr::Number(number) => {
+        Attr::Number { value: number, .. } => {
             let words = number.as_limbs();
             let held = words
                 .iter()

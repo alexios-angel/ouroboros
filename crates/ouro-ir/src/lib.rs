@@ -105,6 +105,8 @@ mod rules;
 mod simplify;
 mod ssa;
 mod structuring;
+#[cfg(test)]
+mod text;
 mod tidy_scf;
 mod wire;
 mod worklist;
@@ -461,6 +463,11 @@ pub(crate) mod testing {
     /// A function that writes where its first argument says as many bytes as
     /// its second says.
     pub(crate) const WRITER: &str = "snprintf";
+
+    /// The names of the spaces, by their numbers.
+    pub(crate) fn spaces() -> [crate::Name; 4] {
+        ["const", "unique", "register", "ram"].map(Into::into)
+    }
 
     pub(crate) const fn register(offset: u64, size: u32) -> Place {
         Place {
