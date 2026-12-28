@@ -9,7 +9,7 @@ gives both the same questions and requires the same answers.
 | --- | --- | --- |
 | `crates/ouro-core` | the operations of p-code, by number and by name (`sleigh/types.py`): one enum that the other crates share. What a computation makes of known numbers is worked out here alone, for the Python too | `evaluate` |
 | `crates/ouro-sleigh` | `sleigh/decoder.py`: instruction bytes to p-code | (nothing; it knows no Python) |
-| `crates/ouro-ir` | alone: `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`), and a function read from its text and written as text. It repeats `simplify_regions.py`; `passes/pcode/heritage.py` with what it runs: the steps of `passes/pcode/ssa.py` that put a decoded function into SSA form, `passes/pcode/prototype.py`, the taking out of the stack guard's check and `passes/pcode/frame.py`, with the `simplify` after each; `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; what the constant propagation of `passes/pcode/dataflow.py` finds in a function; and `passes/pcode/structuring.py`: its clean-ups, `lift` of `passes/graph/cfg_to_scf.py`, which raises blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`, `recover_loop_guards` of `passes/graph/loop_guards.py` and `tidy` of `passes/pcode/tidy_scf.py` | `simplify`, `Held` |
+| `crates/ouro-ir` | alone: `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`); `settle`, which runs that and folds what is settled (loads of memory that cannot change, jumps through a table, branches on what is known, and values that are one number on every way that can run); and a function read from its text and written as text. It repeats `simplify_regions.py`; `passes/pcode/heritage.py` with what it runs: the steps of `passes/pcode/ssa.py` that put a decoded function into SSA form, `passes/pcode/prototype.py`, the taking out of the stack guard's check and `passes/pcode/frame.py`, with the `simplify` after each; `passes/pcode/lift.py`: one function made from the p-code of its instructions, which `ouro-sleigh` decodes for it; and `passes/pcode/structuring.py`: its clean-ups, `lift` of `passes/graph/cfg_to_scf.py`, which raises blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`, `recover_loop_guards` of `passes/graph/loop_guards.py` and `tidy` of `passes/pcode/tidy_scf.py` | `simplify`, `settle`, `Held` |
 | `crates/ouro-analysis` | `analysis/vsa.py`: the value sets of one function, with the worklist engine of `analysis/dataflow/engine.py` and the order `analysis/dataflow/graph.py` gives a function's nodes | (nothing; it knows no Python) |
 | `crates/ouro-python` | (bindings only) | the extension module `_ouro` |
 | `crates/ouro-solver` | alone: bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn). `solver/expr.py` is made from it | `Expr`, `Exprs` |
@@ -66,10 +66,9 @@ name some 150 crates that are never built.
   the function is still what it was.
 - A function may stay here from one pass to the next, as `Held`: the numbers it is
   written whole in. No Python object is made for it until a pass needs one.
-- After a `simplify` that `settle` of `passes/pcode/known_bits.py` asks for, the answer
-  says which of the four folds `settle` runs next would find nothing in the function
-  as it was left, and `settle` leaves those out. It says so only where that is sure;
-  where it is not, the fold looks for itself.
+- `settle` asks the Python what the program has stored at an address, and only where
+  the program cannot change it. What the Python raises then is raised again once the
+  pass has ended, and the function is still what it was.
 
 What took the place of Python is held to what that Python answered:
 `tests/recorded/` has its answers, for every function of the corpus and for those the
@@ -82,12 +81,6 @@ are meant to change.
   stops (`Stop::Unsupported` in the decoder, `Stop::NotRepeated` in the others)
   and the Python does that one piece of work: one instruction, or one function. A
   panic is caught and treated the same way, and counted.
-- The constant propagation of `passes/pcode/dataflow.py` asks the twin which
-  blocks can run and which values are one number, in place of xDSL's
-  solver, and writes what was found itself. Every rule of that analysis
-  only ever lets more run or says less of a value, so there is one answer
-  whatever order the rules are asked in, and the twin asks them block
-  after block.
 - `heritage` is given a decoded function written whole: the same numbers,
   and with each operation all that it carries (the address it came from,
   the place it reads or writes, where a call goes). It answers with

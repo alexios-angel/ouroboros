@@ -48,6 +48,7 @@ from ouroboros.loaders.common import load_binary
 from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.pcode import flat, rebuild
 from ouroboros.passes.pcode import heritage as heritage_module
+from ouroboros.passes.pcode import known_bits as known_bits_module
 from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pcode.frame import recover_frame
 from ouroboros.passes.pcode.lanes import take_from_lanes
@@ -1057,35 +1058,33 @@ def through_the_pipeline(
     call that runs that `simplify`, whichever pass asked. The functions are those
     `corpus_functions` gives.
 
-    The `simplify` that `settle` asks for also says what is left for its folds. `around`
-    is told of that run as of any other, and `settle` still gets all that was said.
+    `settle` begins with a `simplify` that is compiled into it. `around` is told of one
+    that runs right before, and leaves that one nothing to do.
     """
     for name in DEFAULT_PASSES:
         registry.get("passes", name)
-    whole, and_look = simplify_module.simplify, simplify_module.simplify_and_look
+    whole, settle = simplify_module.simplify, known_bits_module.settle
     now: list[ModuleOp] = []
 
     def watched(region: Region, groups: tuple[str, ...] = (simplify_module.GROUP,)) -> bool:
         return around(now[-1], region, groups, lambda: whole(region, groups))
 
-    def watched_look(region: Region, groups: tuple[str, ...], variables: int = 0) -> int:
-        said: list[int] = []
-
+    def watched_settle(
+        region: Region, context: FunctionContext, groups: tuple[str, ...], variables: int = 0
+    ) -> bool:
         def run() -> bool:
-            said.append(and_look(region, groups, variables))
-            return bool(said[-1] & simplify_module.RESTED)
+            return bool(simplify_module.run_step(region, 0, groups, variables))
 
         around(now[-1], region, groups, run)
-        (seen,) = said
-        return seen
+        return settle(region, context, groups, variables)
 
     for name, held in list(sys.modules.items()):
         if not name.startswith("ouroboros."):
             continue
         if getattr(held, "simplify", None) is whole:
             monkeypatch.setattr(held, "simplify", watched)
-        if getattr(held, "simplify_and_look", None) is and_look:
-            monkeypatch.setattr(held, "simplify_and_look", watched_look)
+        if getattr(held, "settle", None) is settle:
+            monkeypatch.setattr(held, "settle", watched_settle)
     # The compiled `heritage` runs every `simplify` of the pass itself, where `around`
     # would not be asked. Here the Python does the pass, so every run is seen.
     monkeypatch.setattr(heritage_module, "_by_twin", lambda *_: False)

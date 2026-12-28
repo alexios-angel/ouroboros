@@ -19,7 +19,6 @@
 //! and is counted, so that a test can require that there were none.
 
 mod calls;
-mod constants;
 mod decoder;
 mod errors;
 mod exprs;
@@ -42,8 +41,6 @@ mod module {
     use pyo3::prelude::*;
 
     #[pymodule_export]
-    use crate::constants::constants;
-    #[pymodule_export]
     use crate::decoder::{Decoded, Decoder, Image};
     #[pymodule_export]
     use crate::errors::IrError;
@@ -58,14 +55,13 @@ mod module {
     #[pymodule_export]
     use crate::numbers::evaluate;
     #[pymodule_export]
-    use crate::simplify::simplify;
+    use crate::simplify::{settle, simplify};
     #[pymodule_export]
     use crate::structure::{structure, structure_counts};
     #[pymodule_export]
     use crate::valuesets::{value_sets, value_sets_counts};
 
-    /// Tell the Python which layout of a language image this build reads, the
-    /// folds of `settle` it can say would find nothing, each with its bit, and
+    /// Tell the Python which layout of a language image this build reads, and
     /// the operations of p-code, each with its number.
     ///
     /// And the operations of every dialect, in the order of their tables: the
@@ -75,7 +71,6 @@ mod module {
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add("IMAGE_FORMAT", ouro_sleigh::image::FORMAT)?;
-        module.add("SETTLE_FOLDS", ouro_ir::FOLDS.to_vec())?;
         let opcodes = Opcode::ALL.iter();
         let opcodes = opcodes.map(|opcode| (opcode.name(), opcode.number()));
         module.add("OPCODES", opcodes.collect::<Vec<_>>())?;

@@ -35,8 +35,8 @@ from ouroboros.core.bits import as_signed, mask
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects.pcode import BoolOp, Compute, ConstOp, constant, size_of
 from ouroboros.passes.context import FunctionContext, body_of
+from ouroboros.passes.graph.edges import Edge
 from ouroboros.passes.graph.simplify_regions import erase_unreachable_blocks
-from ouroboros.passes.pcode.dataflow import branch_operands
 from ouroboros.passes.pcode.known_bits import GROUP, SIMPLIFY, settle
 from ouroboros.passes.pcode.rules import name_of
 
@@ -128,8 +128,12 @@ def _only_tests(op: Operation) -> bool:
 
 
 def _successor_args(term: Operation, index: int) -> Sequence[SSAValue]:
-    """The operands a branch passes to its `index`-th successor block."""
-    return branch_operands(term, index) or ()
+    """The operands a branch passes to its `index`-th successor block. No other jump passes
+    any."""
+    block = term.parent
+    if block is None or not isinstance(term, cf.BranchOp | cf.ConditionalBranchOp | cf.SwitchOp):
+        return ()
+    return Edge(block, index).operands
 
 
 def _edges_into(block: Block) -> list[tuple[Operation, int]]:

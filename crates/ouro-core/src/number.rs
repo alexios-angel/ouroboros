@@ -35,6 +35,22 @@ pub fn as_bits(number: i64) -> Number {
     }
 }
 
+/// A number `size` bytes wide, read with its sign: the top bit of the width
+/// says that it is below zero. None when 64 bits do not hold it then, and when
+/// the width does not hold the number.
+#[must_use]
+pub fn signed(number: Number, size: u32) -> Option<i64> {
+    // All ones, as wide as the number.
+    let ones = mask(size).filter(|ones| size > 0 && number <= *ones)?;
+    if number > ones >> 1 {
+        // It is then as far below zero as it is from all ones, and one more.
+        let below = i64::try_from(ones - number).ok()?;
+        Some(-1 - below)
+    } else {
+        i64::try_from(number).ok()
+    }
+}
+
 /// The lowest `bits` bits, set. Every bit, when a number has no more than
 /// that.
 #[must_use]
@@ -93,5 +109,34 @@ mod tests {
         assert_eq!(as_bits(5), Number::from(5));
         assert_eq!(as_bits(-1), Number::MAX);
         assert_eq!(as_bits(i64::MIN) & low_ones(64), ONE << 63);
+    }
+
+    #[test]
+    fn a_number_may_be_below_zero_by_its_width() {
+        let read = |number: u64, size| signed(Number::from(number), size);
+        assert_eq!(read(8, 8), Some(8));
+        assert_eq!(read(u64::MAX - 7, 8), Some(-8));
+        assert_eq!(read(1 << 63, 8), Some(i64::MIN));
+        assert_eq!(read(0xffff_fff8, 4), Some(-8));
+        assert_eq!(read(0x7fff_ffff, 4), Some(0x7fff_ffff));
+        assert_eq!(read(0x80, 1), Some(-128));
+        assert_eq!(read(0x7f, 1), Some(127));
+        // A number its own width does not hold.
+        assert_eq!(read(0x1_0000_0000, 4), None);
+        assert_eq!(signed(ONE << 64, 8), None);
+        // One of no bytes, or of more than there are.
+        assert_eq!(read(0, 0), None);
+        assert_eq!(read(1, 65), None);
+        // One wider than a word is cut to 64 bits only where it is that near
+        // zero.
+        let ones = mask(32).expect("a number holds 32 bytes");
+        assert_eq!(read(1, 9), Some(1));
+        assert_eq!(signed(ones - Number::from(7), 32), Some(-8));
+        assert_eq!(signed(ones, 32), Some(-1));
+        assert_eq!(read(i64::MAX as u64, 32), Some(i64::MAX));
+        assert_eq!(signed(ONE << 63, 32), None);
+        let lowest = ones - Number::from(i64::MAX as u64);
+        assert_eq!(signed(lowest, 32), Some(i64::MIN));
+        assert_eq!(signed(lowest - ONE, 32), None);
     }
 }

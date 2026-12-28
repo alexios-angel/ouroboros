@@ -17,9 +17,12 @@ from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.dialects.pcode import BoolOp, ConstOp, constant, size_of
 from ouroboros.passes.graph.edges import successor_edges
-from ouroboros.passes.pcode.known_bits import fold_branches
 from ouroboros.passes.pcode.rules import match, name_of
+from ouroboros.passes.pcode.simplify import run_step
 from ouroboros.passes.pcode.unthread import known_in
+
+# The number of the compiled step that has each branch on a constant go one way.
+_FOLD_BRANCHES = 6
 
 # Ranges of numbers in their order, each by its first and by the one after its last.
 type Ranges = list[tuple[int, int]]
@@ -44,7 +47,7 @@ def answer_tests(region: Region) -> bool:
         Rewriter.insert_op(made, InsertPoint.before(test.owner))
         test.replace_all_uses_with(made.result)
     if answers:
-        fold_branches(region)
+        run_step(region, _FOLD_BRANCHES, ())
     return bool(answers)
 
 

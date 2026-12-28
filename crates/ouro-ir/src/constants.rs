@@ -1,40 +1,43 @@
-//! Which blocks of a function can run, and which of its values are one
-//! number whichever way they are reached: the two analyses of
-//! `passes/pcode/dataflow.py`.
+//! Which blocks of a function can run, and which of its values are one number
+//! whichever way they are reached. What is found is written into the function.
 //!
-//! The Python asks xDSL's solver two things that feed each other: which
-//! blocks and edges can run, and which values are one number over the edges
-//! that can. The solver keeps a list of what to ask again, and what it ends
-//! with does not hang on the order of that list: a rule only ever lets more
-//! run, or takes a value from nothing known to one number to no constant, so
-//! there is one answer that every order comes to. Here the rules are asked
-//! block after block, until a whole round changes nothing.
+//! The two questions feed each other. A block runs only if an edge into it can
+//! be taken, and an argument is one number only over the edges that can be. So
+//! a value that looks changeable on a way that never runs still comes out as
+//! one number. This is what MLIR calls sparse conditional constant
+//! propagation, and its rules are those of MLIR's two analyses.
 //!
-//! Nothing is written into the function here. `propagate_constants` of the
-//! Python does that, from what [`Constants::of`] found.
+//! What this ends with does not hang on the order in which the rules are
+//! asked: a rule only ever lets more run, or takes a value from nothing known
+//! to one number to no constant, so there is one answer that every order comes
+//! to. Here they are asked block after block, until a whole round changes
+//! nothing.
 
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
 use crate::Stop;
+use crate::folds::{fork_of, go_one_way};
 use crate::function::{BlockId, Function, OpId, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
+use crate::regions::erase_unreachable_blocks;
+use crate::rules::at;
 use ouro_core::evaluate;
 use ouro_core::number::{Number, ONE, ZERO, as_bits, low_ones};
 
-/// What is known of a value: `Constant.value` of `passes/pcode/dataflow.py`.
+/// What is known of a value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Seen {
-    /// Nothing: no way that can run has given it anything (`UNSEEN`).
+enum Seen {
+    /// Nothing: no way that can run has given it anything.
     Nothing,
     /// One number, on every way that can run.
     One(Number),
-    /// No constant (`None`).
+    /// No constant.
     Many,
 }
 
 impl Seen {
-    /// `Constant.join`: take in what one more way gives. True if this changed.
+    /// Take in what one more way gives. True if this changed.
     fn join(&mut self, given: Self) -> bool {
         let joined = match (*self, given) {
             (Self::Nothing, other) | (other, Self::Nothing) => other,
@@ -47,27 +50,20 @@ impl Seen {
     }
 }
 
-/// What the dead-code analysis and the constant propagation of
-/// `passes/pcode/dataflow.py` end with for one function.
-pub(crate) struct Constants<'a> {
+/// What is known of one function.
+struct Constants<'a> {
     function: &'a Function,
     /// What is known of each value, by the value's number.
-    pub seen: Vec<Seen>,
+    seen: Vec<Seen>,
     /// Whether a block can run, by the block's number.
-    pub runs: Vec<bool>,
+    runs: Vec<bool>,
     /// The edges that can be taken, each as the block it leaves and the
-    /// block it enters. Two ways from one block to another are one edge, as
-    /// they are one `CFGEdge` to the Python.
+    /// block it enters. Two ways from one block to another are one edge.
     taken: FxHashSet<(BlockId, BlockId)>,
 }
 
 impl<'a> Constants<'a> {
-    /// `run` of `passes/pcode/dataflow.py`.
-    ///
-    /// Stops where the Python would go by something this crate does not
-    /// know: a block left by an operation of a class nothing more is known
-    /// of, a computation whose answer the Python does not give.
-    pub(crate) fn of(function: &'a Function) -> Result<Self, Stop> {
+    fn of(function: &'a Function) -> Result<Self, Stop> {
         let mut found = Self {
             function,
             seen: vec![Seen::Nothing; function.values.len()],
@@ -109,9 +105,8 @@ impl<'a> Constants<'a> {
         Ok(changed)
     }
 
-    /// `ConstantPropagation._visit_block`: a block's arguments are what the
-    /// edges that can be taken hand it. The first block has no such edge to
-    /// go by.
+    /// A block's arguments are what the edges that can be taken hand it. The
+    /// first block has no such edge to go by.
     fn enter(&mut self, block: BlockId) -> Result<bool, Stop> {
         let function = self.function;
         let arguments = &function[block].args;
@@ -126,8 +121,7 @@ impl<'a> Constants<'a> {
             if !self.taken.contains(&(from, block)) {
                 continue;
             }
-            // The Python goes by the last operation of the block the branch
-            // is in, and by every way it has into this block.
+            // One edge is every way its block has into this one.
             let last = function[from]
                 .last_op
                 .ok_or(Stop::NotRepeated("an edge out of an empty block"))?;
@@ -161,8 +155,7 @@ impl<'a> Constants<'a> {
         Ok(changed)
     }
 
-    /// `ConstantPropagation._unknown`: none of `values` is a constant. True
-    /// if that is news of one of them.
+    /// None of `values` is a constant. True if that is news of one of them.
     fn know_no_constant(&mut self, values: &[ValueId]) -> bool {
         let mut changed = false;
         for value in values {
@@ -185,8 +178,8 @@ impl<'a> Constants<'a> {
         Some(numbers)
     }
 
-    /// `ConstantPropagation._visit_operation`: what an operation makes of
-    /// what it reads, once all it reads was given something.
+    /// What an operation makes of what it reads, once all it reads was given
+    /// something.
     fn compute(&mut self, op: OpId) -> Result<bool, Stop> {
         let function = self.function;
         let held = &function[op];
@@ -201,29 +194,16 @@ impl<'a> Constants<'a> {
         let Some(numbers) = self.numbers_among(&held.operands) else {
             return Ok(false);
         };
-        let folded = match held.kind {
-            Kind::Pcode(Pcode::Const { value }) => Some(value),
-            _ if numbers.len() < held.operands.len() => None,
-            Kind::Pcode(Pcode::Bool) => {
-                let flag = numbers
-                    .first()
-                    .ok_or(Stop::NotRepeated("a flag of nothing"))?;
-                Some(if *flag == ZERO { ZERO } else { ONE })
-            }
-            Kind::Compute(opcode) => {
-                if matches!(self.seen[results[0].index()], Seen::One(_)) {
-                    // It was worked out from these same numbers before: one
-                    // that is read has not changed while it is still one number.
-                    return Ok(false);
-                }
-                let sizes = held
-                    .operands
-                    .iter()
-                    .map(|operand| function.size_of(*operand))
-                    .collect::<Result<SmallVec<[u32; 2]>, Stop>>()?;
-                evaluate(opcode, &numbers, &sizes, function.size_of(results[0])?)
-            }
-            _ => None,
+        let folded = if numbers.len() < held.operands.len() {
+            None
+        } else if held.kind.opcode().is_some()
+            && matches!(self.seen[results[0].index()], Seen::One(_))
+        {
+            // It was worked out from these same numbers before: one that is
+            // read has not changed while it is still one number.
+            return Ok(false);
+        } else {
+            made_of(function, op, &numbers)?
         };
         Ok(match folded {
             Some(number) => self.seen[results[0].index()].join(Seen::One(number)),
@@ -231,9 +211,9 @@ impl<'a> Constants<'a> {
         })
     }
 
-    /// `DeadCode.visit`: the blocks that a block's last operation can lead
-    /// to run, and the edges to them can be taken. Nothing is said until all
-    /// that the operation reads was given something.
+    /// The blocks that a block's last operation can lead to run, and the
+    /// edges to them can be taken. Nothing is said until all that the
+    /// operation reads was given something.
     fn leave(&mut self, block: BlockId) -> Result<bool, Stop> {
         let Some(last) = self.function[block].last_op else {
             return Ok(false);
@@ -251,9 +231,9 @@ impl<'a> Constants<'a> {
         Ok(changed)
     }
 
-    /// `taken_successors`: where an operation can lead. A branch that goes by
-    /// one number has one way: that of the number's lowest bit, or of the
-    /// case that has it.
+    /// Where an operation can lead. A branch that goes by one number has one
+    /// way: that of the number's lowest bit, or of the case that has it. Of
+    /// anything else nobody knows but that it leads on.
     fn ways_from(&self, op: OpId) -> Result<&'a [BlockId], Stop> {
         let function = self.function;
         let held = &function[op];
@@ -269,64 +249,105 @@ impl<'a> Constants<'a> {
             (Kind::Cf(Cf::Switch { cases, .. }), Some((by, number))) => {
                 case_of(cases, number, 8 * function.size_of(by)?)
             }
-            (
-                Kind::Cf(_) | Kind::Pcode(Pcode::Branch | Pcode::CBranch | Pcode::BranchInd { .. }),
-                _,
-            ) => return Ok(&held.successors),
-            _ => {
-                return Err(Stop::NotRepeated(
-                    "where an operation of a class nothing more is known of leads",
-                ));
-            }
+            _ => return Ok(&held.successors),
         };
         held.successors
             .get(way..=way)
             .ok_or(Stop::NotRepeated("a branch that has not the way it takes"))
     }
+}
 
-    /// Whether `propagate_constants` would write anything: a constant in
-    /// place of a value, or a jump in place of a branch whose way is settled.
-    pub(crate) fn would_be_written(&self) -> bool {
-        let function = self.function;
-        function
-            .blocks_in_order()
-            .filter(|block| self.runs[block.index()])
-            .any(|block| {
-                let arguments = function[block].args.iter().copied();
-                let results = function.ops_of(block).flat_map(|op| function.results(op));
-                arguments
-                    .chain(results)
-                    .any(|value| self.is_a_constant_to_write(value))
-                    || self.settles_its_branch(block)
-            })
-    }
-
-    /// Whether a value is one number that the Python would write as a
-    /// constant: one that is read, is not a constant already, and is whole
-    /// bytes wide. A type that is no plain integer may still be an integer
-    /// to the Python, so it is taken for one that would be written.
-    fn is_a_constant_to_write(&self, value: ValueId) -> bool {
-        let function = self.function;
-        let width = function.widths[function[value].ty.index()];
-        matches!(self.seen[value.index()], Seen::One(_))
-            && function.constant(value).is_none()
-            && (width < 0 || width % 8 == 0)
-            && function.is_read(value)
-    }
-
-    /// Whether a block ends in a branch two ways whose condition is one
-    /// number, and whose ways are not one block.
-    fn settles_its_branch(&self, block: BlockId) -> bool {
-        let function = self.function;
-        function[block].last_op.is_some_and(|last| {
-            let held = &function[last];
-            let settled = held
-                .operands
+/// What an operation makes of the numbers it reads, when it is one that is
+/// worked out from them alone.
+pub(crate) fn made_of(
+    function: &Function,
+    op: OpId,
+    numbers: &[Number],
+) -> Result<Option<Number>, Stop> {
+    let held = &function[op];
+    Ok(match held.kind {
+        Kind::Pcode(Pcode::Const { value }) => Some(value),
+        Kind::Pcode(Pcode::Bool) => {
+            let flag = numbers
                 .first()
-                .is_some_and(|condition| matches!(self.seen[condition.index()], Seen::One(_)));
-            let one_way = held.successors.len() == 2 && held.successors[0] == held.successors[1];
-            matches!(held.kind, Kind::Cf(Cf::CondBranch { .. })) && settled && !one_way
-        })
+                .ok_or(Stop::NotRepeated("a flag of nothing"))?;
+            Some(if *flag == ZERO { ZERO } else { ONE })
+        }
+        Kind::Compute(opcode) => {
+            let sizes = held.operands.iter().map(|value| function.size_of(*value));
+            let sizes = sizes.collect::<Result<SmallVec<[u32; 2]>, Stop>>()?;
+            evaluate(
+                opcode,
+                numbers,
+                &sizes,
+                function.size_of(function.result(op))?,
+            )
+        }
+        _ => None,
+    })
+}
+
+/// Write a constant in the place of every value that is one number, have each
+/// branch that goes by one take its way, and drop what cannot run. True if
+/// anything changed.
+pub(crate) fn propagate_constants(function: &mut Function) -> Result<bool, Stop> {
+    let Constants { seen, runs, .. } = Constants::of(function)?;
+    let mut blocks: Vec<BlockId> = function.blocks_in_order().collect();
+    blocks.retain(|block| runs[block.index()]);
+    let mut changed = false;
+    for block in blocks {
+        changed |= write_numbers(function, block, &seen)?;
+        changed |= settle_branch(function, block, &seen)?;
+    }
+    if changed {
+        erase_unreachable_blocks(function)?;
+    }
+    Ok(changed)
+}
+
+/// Do it for the values a block is handed and makes. True if there was one.
+fn write_numbers(function: &mut Function, block: BlockId, seen: &[Seen]) -> Result<bool, Stop> {
+    let mut values = function[block].args.clone();
+    values.extend(function.ops_of(block).flat_map(|op| function.results(op)));
+    values.retain(|value| is_to_be_written(function, *value));
+    let mut changed = false;
+    for value in values {
+        let Seen::One(number) = seen[value.index()] else {
+            continue;
+        };
+        let made = function.make_constant(function[value].ty, number);
+        match function.maker(value) {
+            Some(maker) => function.insert_before(made, maker)?,
+            None => function.add_first(block, made),
+        }
+        function.replace_all_uses_with(value, function.result(made));
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// Whether a value would be better a constant, if it is one number: one that
+/// is read, is no constant already, and is whole bytes wide.
+fn is_to_be_written(function: &Function, value: ValueId) -> bool {
+    let width = function.widths[function[value].ty.index()];
+    width > 0 && width % 8 == 0 && function.is_read(value) && function.constant(value).is_none()
+}
+
+/// Do it for the branch two ways at the end of a block, if there is one and
+/// its ways are not to one block. True if there was.
+fn settle_branch(function: &mut Function, block: BlockId, seen: &[Seen]) -> Result<bool, Stop> {
+    let Some(branch) = fork_of(function, block) else {
+        return Ok(false);
+    };
+    let held = &function[branch];
+    let differ = held.successors.first() != held.successors.last();
+    // Nothing was seen of a constant that was made since.
+    match seen.get(at(&held.operands, 0)?.index()) {
+        Some(Seen::One(number)) if differ => {
+            go_one_way(function, block, (*number & ONE) != ZERO)?;
+            Ok(true)
+        }
+        _ => Ok(false),
     }
 }
 
@@ -343,7 +364,7 @@ fn case_of(cases: &[i64], number: Number, bits: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::function::testing::Build;
+    use crate::function::testing::{Build, text};
     use crate::testing::register;
     use ouro_core::Opcode::{IntAdd, IntDiv};
 
@@ -358,9 +379,12 @@ mod tests {
         Constants::of(function).unwrap()
     }
 
-    /// Whether constant propagation would write nothing into a function.
-    fn writes_nothing(function: &Function) -> bool {
-        !found(function).would_be_written()
+    /// Whether nothing of what is found is written into a function.
+    fn writes_nothing(mut function: Function) -> bool {
+        let before = text(&function);
+        let changed = propagate_constants(&mut function).unwrap();
+        assert_eq!(changed, text(&function) != before);
+        !changed
     }
 
     fn five() -> Seen {
@@ -376,7 +400,7 @@ mod tests {
         let flag = build.op(entry, Pcode::Bool, &[one], FLAG);
         build.split(entry, flag, (end, &[]), (end, &[]));
         build.other(end, &[], &[]);
-        assert!(writes_nothing(&build.done()));
+        assert!(writes_nothing(build.done()));
     }
 
     /// Two blocks hand `first` and `second` to a third, which stores what it
@@ -464,11 +488,11 @@ mod tests {
     fn an_argument_handed_one_number_on_every_way_is_that_number() {
         let (function, _, met) = joined(None, 5, 5);
         assert_eq!(found(&function).seen[met.index()], five());
-        assert!(!writes_nothing(&function));
+        assert!(!writes_nothing(function));
 
         let (function, _, met) = joined(None, 5, 6);
         assert_eq!(found(&function).seen[met.index()], Seen::Many);
-        assert!(writes_nothing(&function));
+        assert!(writes_nothing(function));
     }
 
     #[test]
@@ -568,7 +592,7 @@ mod tests {
         build.other(after, &[], &[]);
         let function = build.done();
         assert_eq!(found(&function).seen[sum.index()], five());
-        assert!(!writes_nothing(&function));
+        assert!(!writes_nothing(function));
     }
 
     /// A block handed a constant of type `ty` on its one way in, which reads
@@ -590,12 +614,12 @@ mod tests {
 
     #[test]
     fn only_a_constant_that_is_read_and_whole_bytes_wide_is_written() {
-        assert!(!writes_nothing(&handed_on(WORD, true)));
-        assert!(writes_nothing(&handed_on(WORD, false)));
+        assert!(!writes_nothing(handed_on(WORD, true)));
+        assert!(writes_nothing(handed_on(WORD, false)));
         // A flag is one bit, and no constant is written for it.
-        assert!(writes_nothing(&handed_on(FLAG, true)));
-        // A type that is no plain integer may be one the Python writes.
-        assert!(!writes_nothing(&handed_on(NO_INTEGER, true)));
+        assert!(writes_nothing(handed_on(FLAG, true)));
+        // What is no plain integer has no width to write one at.
+        assert!(writes_nothing(handed_on(NO_INTEGER, true)));
     }
 
     #[test]
@@ -611,7 +635,7 @@ mod tests {
             found(&function).seen[one.index()],
             Seen::One(Number::from(1_u32))
         );
-        assert!(writes_nothing(&function));
+        assert!(writes_nothing(function));
     }
 
     #[test]
@@ -628,7 +652,7 @@ mod tests {
         build.other(entry, &[], &[]);
         let function = build.done();
         assert_eq!(found(&function).seen[parts.index()], Seen::Many);
-        assert!(writes_nothing(&function));
+        assert!(writes_nothing(function));
     }
 
     #[test]
@@ -671,6 +695,20 @@ mod tests {
     }
 
     #[test]
+    fn a_block_that_cannot_run_is_left_as_it_is() {
+        // Nothing leads to the second block, whose branch goes by a number
+        // the first makes. Were it taken to run, it would go one way.
+        let mut build = Build::new(WIDTHS);
+        let [entry, never, left, right] = [(); 4].map(|()| build.block(&[]));
+        let one = build.constant(entry, 1, FLAG);
+        build.other(entry, &[], &[]);
+        build.split(never, one, (left, &[]), (right, &[]));
+        build.other(left, &[], &[]);
+        build.other(right, &[], &[]);
+        assert!(writes_nothing(build.done()));
+    }
+
+    #[test]
     fn a_jump_that_waits_for_what_it_hands_on_leads_nowhere_yet() {
         // The entry hands on the result of an operation that reads an
         // argument of a block that never runs: nothing is known of it.
@@ -684,7 +722,7 @@ mod tests {
         build.other(after, &[], &[]);
         let function = build.done();
         assert_eq!(found(&function).runs, [true, false, false]);
-        assert!(writes_nothing(&function));
+        assert!(writes_nothing(function));
     }
 
     #[test]
@@ -705,17 +743,27 @@ mod tests {
         let found = found(&function);
         assert_eq!(found.runs, [true, true, false]);
         assert_eq!(found.seen[handed.index()], Seen::Many);
-        assert!(!found.would_be_written());
+        assert!(writes_nothing(function));
     }
 
     #[test]
-    fn a_block_left_in_a_way_nothing_more_is_known_of_stops_the_asking() {
+    fn what_nothing_more_is_known_of_may_lead_any_way_and_hand_on_anything() {
         let mut build = Build::new(WIDTHS);
         let entry = build.block(&[]);
-        let after = build.block(&[]);
-        build.other(entry, &[], &[after]);
-        build.other(after, &[], &[]);
-        assert!(Constants::of(&build.done()).is_err());
+        let ways = [(); 2].map(|()| build.block(&[WORD]));
+        let one = build.constant(entry, 1, WORD);
+        build.other(entry, &[one], &ways);
+        for way in ways {
+            let handed = build.argument(way, 0);
+            build.other(way, &[handed], &[]);
+        }
+        let function = build.done();
+        let found = found(&function);
+        assert_eq!(found.runs, [true; 3]);
+        for way in ways {
+            assert_eq!(found.seen[function[way].args[0].index()], Seen::Many);
+        }
+        assert!(writes_nothing(function));
     }
 
     #[test]
@@ -748,7 +796,7 @@ mod tests {
         let found = found(&function);
         assert_eq!(found.seen[read.index()], Seen::Many);
         assert_eq!(found.seen[sum.index()], Seen::Many);
-        assert!(!found.would_be_written());
+        assert!(writes_nothing(function));
     }
 
     #[test]

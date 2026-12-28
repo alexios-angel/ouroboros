@@ -62,9 +62,7 @@ What comes back, when the twin did the work (when it did not, it gives its reaso
 words and no numbers):
 
     1
-    what the step answered: for `simplify`, 1 when the function came to rest; where
-        it also looked at what is left for the folds of `known_bits.settle`, the
-        bit of each fold that would find nothing is added
+    what the step answered: for `simplify` and `settle`, 1 when the function came to rest
     how many new types, then the width of each
     how many new operations, then for each: its class and what it carries, as they are
         written, then how many results it has and the type of each

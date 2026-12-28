@@ -1,6 +1,6 @@
 """The compiled module: the crates of `crates/`, as `crates/ouro-python` shows them."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Literal, final
 
 @final
@@ -45,19 +45,26 @@ class Exprs:
 
 class IrError(Exception): ...
 
+# What is stored at an address, so many bytes of it, where the program cannot change it.
+type Stored = Callable[[int, int], int | None]
+
 @final
 class Held:
     def __new__(cls, numbers: Sequence[int]) -> Held: ...
     def numbers(self) -> list[int]: ...
     def fits(self, groups: Sequence[str], variables: int = 0) -> bool: ...
-    def simplified(
-        self, groups: Sequence[str], look: bool = False, variables: int = 0
-    ) -> tuple[int, Held]: ...
+    def simplified(self, groups: Sequence[str], variables: int = 0) -> tuple[bool, Held]: ...
+    def settled(
+        self, groups: Sequence[str], stored: Stored, variables: int = 0
+    ) -> tuple[bool, Held]: ...
 
 OPCODES: Sequence[tuple[str, int]]
 
 def simplify(
     written: Sequence[int], step: int, groups: Sequence[str], variables: int = 0
+) -> list[int]: ...
+def settle(
+    written: Sequence[int], groups: Sequence[str], stored: Stored, variables: int = 0
 ) -> list[int]: ...
 def evaluate(code: int, values: Sequence[int], sizes: Sequence[int], size: int) -> int | None: ...
 def __getattr__(name: str) -> Any: ...

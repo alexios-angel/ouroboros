@@ -100,7 +100,7 @@ pub(crate) fn inputs_of(function: &Function, value: ValueId, opcode: Opcode) -> 
 }
 
 /// The two inputs of the computation that made `value`, if it is of this kind.
-fn sides(
+pub(crate) fn sides(
     function: &Function,
     value: ValueId,
     opcode: Opcode,
@@ -148,7 +148,7 @@ fn sum(a: Number, b: Number, size: u32) -> Option<Number> {
 }
 
 /// A value as another one and the constant added to it.
-fn apart(function: &Function, value: ValueId) -> Result<(ValueId, Number), Stop> {
+pub(crate) fn apart(function: &Function, value: ValueId) -> Result<(ValueId, Number), Stop> {
     if let Some((base, added)) = sides(function, value, IntAdd)?
         && let Some(number) = function.constant(added)
     {

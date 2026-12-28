@@ -40,7 +40,7 @@ from ouroboros.dialects.pcode import (
 from ouroboros.passes.c.lower import ARGUMENTS, ROOM, LowerC, Lowering
 from ouroboros.passes.c.source import Unsupported, types_of
 from ouroboros.passes.context import FunctionContext
-from ouroboros.passes.pcode.dataflow import branch_operands
+from ouroboros.passes.graph.edges import Edge
 from ouroboros.sleigh.types import OPCODES
 
 
@@ -93,7 +93,7 @@ class Runner:
             if isinstance(last, ReturnOp):
                 return at[last.values[0]] if last.values else None
             index = way(last, at)
-            taken = [at[one] for one in branch_operands(last, index) or ()]
+            taken = [at[one] for one in Edge(block, index).operands]
             block = last.successors[index]
             at.update(zip(block.args, taken, strict=True))
         raise RuntimeError("it does not end")

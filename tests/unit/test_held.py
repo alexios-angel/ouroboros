@@ -38,13 +38,12 @@ SIMPLIFY = simplify_module.GROUP
 # function is promoted, its calls are cut down, its stack guard's check is taken out,
 # and its frame is recovered. `heritage_steps` of `tests/support.py` lists the steps.
 BEFORE_A_SIMPLIFY = (5, 7, 10, 12)
-# What is asked of a function that is held: the rule groups, and whether `simplify`
-# also looks at what is left for the folds. Those of `heritage`, of `double_prec` and of
-# `mba` are among them.
+# The rule groups a function that is held is asked: those of `heritage`, of `double_prec`
+# and of `mba`.
 ASKED = (
-    ((SIMPLIFY,), False),
-    ((SIMPLIFY, double_prec.GROUP), False),
-    ((SIMPLIFY, known_bits.GROUP, mba.GROUP), True),
+    (SIMPLIFY,),
+    (SIMPLIFY, double_prec.GROUP),
+    (SIMPLIFY, known_bits.GROUP, mba.GROUP),
 )
 
 
@@ -141,29 +140,14 @@ def test_each_pass_leaves_of_a_held_function_what_it_leaves_of_one_laid_out(
 ) -> None:
     """Every function of the corpus, after each of the passes that go on from a held one."""
     fits: Counter[bool] = Counter()
-    # How often `settle` had the function simplified and looked at, by the door it asked.
-    looks: Counter[str] = Counter()
-    asked, simplified = _ouro.Held.fits, _ouro.Held.simplified
-    written_out = known_bits.simplify_and_look
+    asked = _ouro.Held.fits
 
     def counted(held: _ouro.Held, groups: tuple[str, ...]) -> bool:
         answer = asked(held, groups)
         fits[answer] += 1
         return answer
 
-    def looked(region: Region, groups: tuple[str, ...], variables: int = 0) -> int:
-        looks["written out"] += 1
-        return written_out(region, groups, variables)
-
-    def looked_at_held(
-        held: _ouro.Held, groups: tuple[str, ...], look: bool = False, variables: int = 0
-    ) -> tuple[int, _ouro.Held]:
-        looks["held"] += look
-        return simplified(held, groups, look, variables)
-
     monkeypatch.setattr(_ouro.Held, "fits", counted)
-    monkeypatch.setattr(_ouro.Held, "simplified", looked_at_held)
-    monkeypatch.setattr(known_bits, "simplify_and_look", looked)
     met = 0
     still_held: Counter[str] = Counter()
     for analysis, entry in functions(tmp_path, whole_corpus=True):
@@ -172,24 +156,15 @@ def test_each_pass_leaves_of_a_held_function_what_it_leaves_of_one_laid_out(
             # The pass that looks comes last, and sees how the passes before it left it.
             passes = (*HOLDING[:upto], "takes")
             seen.clear()
-            looks.clear()
             laid = left_by(analysis, entry, passes, hold=False)
-            assert seen == [False] and not looks["held"]
-            by_the_other_door = looks["written out"]
-            looks.clear()
+            assert seen == [False]
             held = left_by(analysis, entry, passes, hold=True)
             assert held == laid, (analysis.program.path.parent.name, hex(entry), last)
-            # What was seen of the function while it was held is not looked for again
-            # once it is laid out.
-            assert looks["written out"] + looks["held"] == by_the_other_door, hex(entry)
             still_held[last] += seen[-1]
-    # Every function is held once it is lifted; few have a rule of `double_prec` that
-    # fits, and `simplify` is then asked of what is held; and `mba` lays a function
-    # out where a fold has something to look at, and leaves it held where none has.
-    assert still_held["heritage"] == still_held["double_prec"] == met > 580, still_held
+    # Every function stays held, whichever of them has run. Few have a rule of
+    # `double_prec` that fits, and `simplify` is then asked of what is held.
+    assert met > 580 and still_held == dict.fromkeys(HOLDING, met), still_held
     assert fits[True] and fits[False] > 580, fits
-    assert 0 < still_held["mba"] < met, still_held
-    assert still_held["known_bits"] == still_held["mba"], still_held
 
 
 def held_with_much_to_do(scratch: Path) -> Iterator[tuple[Analysis, int, _ouro.Held]]:
@@ -204,7 +179,7 @@ def held_with_much_to_do(scratch: Path) -> Iterator[tuple[Analysis, int, _ouro.H
 def test_a_rule_fits_a_held_function_where_the_rules_change_it(tmp_path: Path) -> None:
     met: Counter[bool] = Counter()
     for analysis, entry, held in held_with_much_to_do(tmp_path):
-        for groups, _ in ASKED:
+        for groups in ASKED:
             fits = held.fits(groups, mba.VARIABLES)
             region = body_of(laid_out(analysis, entry, held))
             changed = simplify_module.run_step(region, 1, groups, mba.VARIABLES)
@@ -214,39 +189,50 @@ def test_a_rule_fits_a_held_function_where_the_rules_change_it(tmp_path: Path) -
     assert met[True] > 100 and met[False] > 100, met
 
 
-# The steps that do all of `simplify`, and all of it and look for what is left to fold.
-STEPS = (simplify_module._WHOLE, simplify_module._AND_LOOK)
+def left_both_ways(
+    module: ModuleOp, context: FunctionContext, groups: tuple[str, ...], folds: bool
+) -> _ouro.Held | None:
+    """Run `simplify`, or `settle` where it is to fold as well, on `module` and on the same
+    function as it is held. Both come to rest or neither does. Gives what is held then."""
+    if folds:
+        rested = known_bits.settle(body_of(module), context, groups, mba.VARIABLES)
+        assert known_bits.settle_held(module, context, groups, mba.VARIABLES) is rested
+        return context.held
+    assert context.held is not None
+    rested = bool(simplify_module.run_step(body_of(module), 0, groups, mba.VARIABLES))
+    answered, left = context.held.simplified(groups, mba.VARIABLES)
+    assert answered is rested
+    return left
 
 
-def test_simplify_leaves_of_a_held_function_what_it_leaves_of_one_laid_out(tmp_path: Path) -> None:
-    """What it leaves of one laid out is held to what is recorded, by the tests of `simplify`."""
-    met: Counter[str] = Counter()
+@pytest.mark.parametrize("folds", [False, True], ids=["simplify", "settle"])
+def test_a_held_function_is_left_as_one_laid_out_is(folds: bool, tmp_path: Path) -> None:
+    """What is left of one laid out is held to what is recorded, by the tests of `simplify`
+    and of `settle`."""
+    met: Counter[bool] = Counter()
     for analysis, entry, held in held_with_much_to_do(tmp_path):
-        for groups, look in ASKED:
+        for groups in ASKED:
             module = laid_out(analysis, entry, held)
             before = shape_of(module)
-            answered, left = held.simplified(groups, look, mba.VARIABLES)
-            assert answered == simplify_module.run_step(
-                body_of(module), STEPS[look], groups, mba.VARIABLES
-            ), (hex(entry), groups)
+            context = FunctionContext(analysis, entry, held=held)
+            left = left_both_ways(module, context, groups, folds)
             assert shape_of(laid_out(analysis, entry, left)) == shape_of(module), hex(entry)
-            met["left as it was" if shape_of(module) == before else "changed"] += 1
-            met["something left to fold"] += look and answered < known_bits.NOTHING_TO_FOLD
-    assert met["changed"] > 100 and met["left as it was"] > 100, met
-    assert met["something left to fold"] > 10, met
+            met[shape_of(module) != before] += 1
+    # Of the functions some are changed by it, and some left as they were.
+    assert met[True] > 100 and met[False] > 100, met
 
 
 def test_the_pipeline_lays_a_held_function_out_for_whoever_needs_the_objects(
     tmp_path: Path, seen: list[bool], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked: list[_ouro.Held] = []
-    simplified = _ouro.Held.simplified
+    settled = _ouro.Held.settled
 
-    def counted(held: _ouro.Held, *given: Any, **named: Any) -> tuple[int, _ouro.Held]:
+    def counted(held: _ouro.Held, *given: Any, **named: Any) -> tuple[bool, _ouro.Held]:
         asked.append(held)
-        return simplified(held, *given, **named)
+        return settled(held, *given, **named)
 
-    monkeypatch.setattr(_ouro.Held, "simplified", counted)
+    monkeypatch.setattr(_ouro.Held, "settled", counted)
 
     def held_when(*passes: str, debug: bool = False) -> list[bool]:
         """Whether each pass that looks found the function held, in the order they ran."""
@@ -290,9 +276,9 @@ def test_the_pipeline_lays_a_held_function_out_for_whoever_needs_the_objects(
     [
         ("fits", "double_prec", (SIMPLIFY,)),
         ("simplified", "double_prec", ()),
-        ("simplified", "mba", ()),
+        ("settled", "mba", ()),
     ],
-    ids=["whether a rule fits", "simplify for double_prec", "simplify for settle"],
+    ids=["whether a rule fits", "simplify for double_prec", "settle for mba"],
 )
 def test_a_held_function_is_as_it_was_where_a_pass_cannot_go_on(
     name: str, asks: str, at_rest: tuple[str, ...], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -318,26 +304,25 @@ def test_a_held_function_is_as_it_was_where_a_pass_cannot_go_on(
 
 
 class Answers:
-    """What stands for a function that is held, of which `simplify` answers as it is told."""
+    """What stands for a function that is held, of which `settle` answers as it is told."""
 
-    def __init__(self, answer: int) -> None:
-        self.answer = answer
+    def __init__(self, rested: bool) -> None:
+        self.rested = rested
         self.asked = 0
 
-    def simplified(self, groups: Any, look: bool, variables: int) -> tuple[int, Answers]:
+    def settled(self, groups: Any, stored: Any, variables: int) -> tuple[bool, Answers]:
         self.asked += 1
-        return self.answer, self
+        return self.rested, self
 
 
-@pytest.mark.parametrize("rested", [0, simplify_module.RESTED])
-def test_a_held_function_is_said_to_be_at_rest_only_when_simplify_came_to_rest(
-    rested: int,
+@pytest.mark.parametrize("rested", [False, True])
+def test_a_held_function_is_said_to_be_at_rest_only_when_settle_came_to_rest(
+    rested: bool,
 ) -> None:
-    """No fold has anything to look at, so the function stays held either way."""
-    held = Answers(known_bits.NOTHING_TO_FOLD | rested)
+    held = Answers(rested)
     context = FunctionContext(cast("Any", None), 0, held=held)
     module = ModuleOp([])
-    assert known_bits.settle_held(module, context, (SIMPLIFY,)) is bool(rested)
+    assert known_bits.settle_held(module, context, (SIMPLIFY,)) is rested
     settled = frozenset((SIMPLIFY, known_bits.GROUP, mba.GROUP, known_bits.FOLDS))
     registry.get("passes", "mba").apply(module, context)
     assert context.left_at_rest == (settled if rested else frozenset())
@@ -346,7 +331,7 @@ def test_a_held_function_is_said_to_be_at_rest_only_when_simplify_came_to_rest(
     context.found_at_rest = settled
     registry.get("passes", "known_bits").apply(module, context)
     assert context.left_at_rest == settled and context.held is held and held.asked == 2
-    # Told less, it has `simplify` look again.
+    # Told less, it settles again.
     context.found_at_rest = settled - {known_bits.FOLDS}
     registry.get("passes", "known_bits").apply(module, context)
     assert context.held is held and held.asked == 3

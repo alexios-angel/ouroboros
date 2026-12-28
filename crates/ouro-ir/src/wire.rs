@@ -596,15 +596,6 @@ pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop
     out.push(new_widths.len() as i64);
     out.extend(new_widths.iter().map(|width| i64::from(*width)));
 
-    let made_there = |op: &OpId| {
-        let kind = &function[*op].kind;
-        matches!(kind, Kind::Compute(_) | Kind::Pcode(Pcode::Const { .. }))
-    };
-    if !kept.new_ops.iter().all(made_there) {
-        return Err(Stop::NotRepeated(
-            "an operation was made that the Python cannot make",
-        ));
-    }
     write_new(function, &kept, &mut out)?;
 
     out.push(kept.blocks.len() as i64);

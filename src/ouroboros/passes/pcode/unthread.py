@@ -20,7 +20,17 @@ from xdsl.dialects import cf
 from xdsl.ir import Block, BlockArgument, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
-from ouroboros.dialects.pcode import BoolOp, ConstOp, LoadOp, ReturnOp, constant, size_of
+from ouroboros._ouro import evaluate
+from ouroboros.dialects.pcode import (
+    BoolOp,
+    Compute,
+    ConstOp,
+    LoadOp,
+    ReturnOp,
+    constant,
+    opcode_of,
+    size_of,
+)
 from ouroboros.passes.graph.dominance import DominatorTree
 from ouroboros.passes.graph.edges import Edge, handed_on, predecessors, successor_edges
 from ouroboros.passes.graph.joined import Joined
@@ -29,7 +39,6 @@ from ouroboros.passes.graph.simplify_regions import (
     erase_argument,
     run_region_dce,
 )
-from ouroboros.passes.pcode.dataflow import fold
 from ouroboros.passes.pcode.loop_tests import (
     Gate,
     Loop,
@@ -392,3 +401,17 @@ def outcome(
         inputs = [known.get(taken, constant(taken)) for taken in op.operands]
         known[op.results[0]] = fold(op, inputs)
     return known.get(value)
+
+
+def fold(op: Operation, inputs: Sequence[int | None]) -> int | None:
+    """What an operation makes of what it reads, where that is known numbers."""
+    if isinstance(op, ConstOp):
+        return op.number
+    numbers = [number for number in inputs if number is not None]
+    if len(numbers) < len(inputs):
+        return None
+    if isinstance(op, BoolOp):
+        return int(numbers[0] != 0)
+    if isinstance(op, Compute) and (code := opcode_of(op)) is not None:
+        return evaluate(code, numbers, [size_of(v) for v in op.inputs], size_of(op.result))
+    return None

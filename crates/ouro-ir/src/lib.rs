@@ -36,8 +36,9 @@
 //! | `regions`      | `clean_regions` of `simplify_regions.py`            |
 //! | `liveness`     | what is live there, and the deleting of the rest    |
 //! | `merge_blocks` | the merging of blocks that do the same, there       |
-//! | `constants`    | `dataflow.py`: what can run, and what is one number |
-//! | `folds`        | what `settle` of `known_bits.py` would still find   |
+//! | `folds`        | what is settled put in its place, with the rules    |
+//! | `switches`     | jumps through a table made switches                 |
+//! | `constants`    | what can run, and what is one number wherever it does |
 //! | `cfg_to_scf`   | `cfg_to_scf.py`: branches made `scf` operations     |
 //! | `structuring`  | `Structuring.apply` of `structuring.py`             |
 //! | `nested`       | what xDSL tells of operations that hold regions     |
@@ -64,9 +65,10 @@
 //! then runs on the function it still has. Where it is not, the function is
 //! not decompiled, and the reason is told.
 //!
-//! Lifting asks a [`Program`] what the program holds, and `heritage` asks
-//! [`Calls`] where each call goes. Nothing else is asked of the Python while
-//! this crate works.
+//! Lifting asks a [`Program`] what the program holds, `heritage` asks
+//! [`Calls`] where each call goes, and [`settle`] asks a [`Memory`] what is
+//! stored where the program cannot change it. Nothing else is asked of the
+//! Python while this crate works.
 
 #![forbid(unsafe_code)]
 
@@ -106,6 +108,7 @@ mod rules;
 mod simplify;
 mod ssa;
 mod structuring;
+mod switches;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
@@ -116,8 +119,7 @@ mod worklist;
 
 pub use attribute::{Attr, Attributes, Name};
 pub use calls::{Called, Calls, Count, REAL};
-pub use constants::Seen;
-pub use folds::FOLDS;
+pub use folds::Memory;
 pub use heritage::{Done, Upto};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use ouro_core::Number;
@@ -155,9 +157,9 @@ pub enum Step {
     DropUnusedLoads,
     /// What is dead taken out, and blocks merged.
     CleanRegions,
-    /// `simplify`, and then a look at what is left in the function for the
-    /// folds that `settle` of `passes/pcode/known_bits.py` runs after it.
-    SimplifyAndLook,
+    /// Branches on what is known gone one way: one of the folds of [`settle`],
+    /// which a pass of the Python's asks for alone.
+    FoldBranches,
 }
 
 impl Step {
@@ -171,7 +173,7 @@ impl Step {
             3 => Self::MergeRepeats,
             4 => Self::DropUnusedLoads,
             5 => Self::CleanRegions,
-            6 => Self::SimplifyAndLook,
+            6 => Self::FoldBranches,
             _ => return None,
         })
     }
@@ -224,9 +226,6 @@ impl Group {
 /// [`Step::Simplify`] it is 1 when the function came to rest. For the others
 /// it is 1 when the step changed something; [`Step::CleanRegions`] adds 2
 /// when an argument went that did not count as a change.
-/// [`Step::SimplifyAndLook`] answers as [`Step::Simplify`] does, and adds the
-/// bit of each of the [`FOLDS`] that would find nothing in the function as
-/// it is left.
 ///
 /// # Errors
 ///
@@ -235,8 +234,7 @@ pub fn run(written: &[i64], step: Step, groups: &[Group]) -> Result<Vec<i64>, St
     let mut function = wire::read(written)?;
     let mut apply = rewrite::Apply::new(groups);
     let answered = match step {
-        Step::Simplify => simplified(&mut function, &mut apply, false)?,
-        Step::SimplifyAndLook => simplified(&mut function, &mut apply, true)?,
+        Step::Simplify => i64::from(simplify::simplify(&mut function, &mut apply)?),
         Step::Rules => i64::from(rewrite::run_rules(&mut function, &mut apply)?),
         Step::NarrowArguments => i64::from(cleanups::narrow_arguments(&mut function)?),
         Step::MergeRepeats => i64::from(cleanups::merge_repeats(&mut function)?),
@@ -245,43 +243,58 @@ pub fn run(written: &[i64], step: Step, groups: &[Group]) -> Result<Vec<i64>, St
             let cleaned = regions::clean_regions(&mut function)?;
             i64::from(cleaned.changed) | (i64::from(cleaned.uncounted) << 1)
         }
+        Step::FoldBranches => i64::from(folds::fold_branches(&mut function)?),
     };
     wire::write(&function, answered)
 }
 
-/// `simplify` of a function, and what [`run`] answers for it: 1 when the
-/// function came to rest and, after a `look`, the bit of each of the
-/// [`FOLDS`] that would find nothing in the function as it is left.
-fn simplified(
-    function: &mut function::Function,
-    apply: &mut rewrite::Apply,
-    look: bool,
-) -> Result<i64, Stop> {
-    let rested = i64::from(simplify::simplify(function, apply)?);
-    Ok(if look {
-        rested | folds::nothing_for(function)
-    } else {
-        rested
-    })
-}
-
 /// `simplify` of a function written whole, for one that is kept as its
-/// numbers from one pass to the next: [`Step::Simplify`], or with `look`
-/// [`Step::SimplifyAndLook`]. Gives what [`run`] answers for that step as its
-/// second number, and the function as it then is, written whole.
+/// numbers from one pass to the next. Gives whether it came to rest, and the
+/// function as it then is, written whole.
 ///
 /// # Errors
 ///
 /// A [`Stop`], when the numbers are no function or a step cannot go on.
-pub fn simplify_whole(
+pub fn simplify_whole(written: &[i64], groups: &[Group]) -> Result<(bool, Vec<i64>), Stop> {
+    let mut function = wire::read(written)?;
+    let rested = simplify::simplify(&mut function, &mut rewrite::Apply::new(groups))?;
+    Ok((rested, wire::write_whole(&function)?))
+}
+
+/// Fold everything that is settled in a written function until nothing more
+/// is, and describe what is left of it: `simplify` with the rules of `groups`,
+/// loads of what `memory` says is stored for good, jumps through a table made
+/// switches, and what is one number on every way that can run. The second
+/// number of the answer is 1 when the function came to rest. Run again on it
+/// then, with the same groups or fewer, this would change nothing.
+///
+/// # Errors
+///
+/// A [`Stop`], when the numbers are no function or a step cannot go on.
+pub fn settle(
     written: &[i64],
     groups: &[Group],
-    look: bool,
-) -> Result<(i64, Vec<i64>), Stop> {
+    memory: &mut Memory<'_>,
+) -> Result<Vec<i64>, Stop> {
     let mut function = wire::read(written)?;
-    let mut apply = rewrite::Apply::new(groups);
-    let answered = simplified(&mut function, &mut apply, look)?;
-    Ok((answered, wire::write_whole(&function)?))
+    let rested = folds::settle(&mut function, &mut rewrite::Apply::new(groups), memory)?;
+    wire::write(&function, i64::from(rested))
+}
+
+/// [`settle`] for a function written whole, as [`simplify_whole`] is
+/// `simplify` for one.
+///
+/// # Errors
+///
+/// A [`Stop`], when the numbers are no function or a step cannot go on.
+pub fn settle_whole(
+    written: &[i64],
+    groups: &[Group],
+    memory: &mut Memory<'_>,
+) -> Result<(bool, Vec<i64>), Stop> {
+    let mut function = wire::read(written)?;
+    let rested = folds::settle(&mut function, &mut rewrite::Apply::new(groups), memory)?;
+    Ok((rested, wire::write_whole(&function)?))
 }
 
 /// Whether a rule of `groups` has an answer for some computation of a
@@ -293,32 +306,6 @@ pub fn simplify_whole(
 pub fn fits(written: &[i64], groups: &[Group]) -> Result<bool, Stop> {
     let mut function = wire::read(written)?;
     rewrite::any_fits(&mut function, groups)
-}
-
-/// What [`constants`] found of a written function.
-#[derive(Debug)]
-pub struct Found {
-    /// Whether each block can run, the blocks in the order they were written.
-    pub runs: Vec<bool>,
-    /// What is known of each value, the values in the order they were written.
-    pub seen: Vec<Seen>,
-}
-
-/// Which blocks of a written function can run, and which of its values are
-/// one number whichever way they are reached: `run` of `passes/pcode/dataflow.py`.
-/// Nothing is changed; `propagate_constants` of the Python writes what this
-/// finds.
-///
-/// # Errors
-///
-/// A [`Stop`], when this crate cannot say what the Python would find.
-pub fn constants(written: &[i64]) -> Result<Found, Stop> {
-    let function = wire::read(written)?;
-    let found = constants::Constants::of(&function)?;
-    Ok(Found {
-        runs: found.runs,
-        seen: found.seen,
-    })
 }
 
 /// Take a function as decoded through `Heritage.apply` of
@@ -419,12 +406,13 @@ mod tests {
         let numbers = wire::write_whole(&build.done()).unwrap();
         let groups = [Group::Simplify];
 
-        let (rested, left) = simplify_whole(&numbers, &groups, false).unwrap();
-        assert_eq!(rested, 1);
-        assert_eq!(
-            shown(&left),
-            ["^0(): v0 = const 5; store(v0, v0); return()"]
-        );
+        let (rested, left) = simplify_whole(&numbers, &groups).unwrap();
+        assert!(rested);
+        let five = ["^0(): v0 = const 5; store(v0, v0); return()"];
+        assert_eq!(shown(&left), five);
+        let (rested, left) = settle_whole(&numbers, &groups, &mut |_, _| None).unwrap();
+        assert!(rested);
+        assert_eq!(shown(&left), five);
         // The other door gives a list of what changed, with the answer second.
         let answer = run(&numbers, Step::Simplify, &groups).unwrap();
         assert_eq!(answer[..2], [1, 1]);

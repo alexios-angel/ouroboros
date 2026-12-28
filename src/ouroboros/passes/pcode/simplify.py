@@ -17,11 +17,8 @@ from ouroboros.passes.context import FunctionContext, body_of
 from ouroboros.passes.pcode import flat, rebuild
 
 GROUP = "simplify"
-# The bit of what `simplify_and_look` answers that says the function came to rest.
-RESTED = 1
-# The numbers of the compiled steps that are all of `simplify`, and that with a look at
-# what is left afterwards.
-_WHOLE, _AND_LOOK = 0, 6
+# The number of the compiled step that is all of `simplify`.
+_WHOLE = 0
 
 
 def simplify(region: Region, groups: tuple[str, ...] = (GROUP,)) -> bool:
@@ -33,18 +30,7 @@ def simplify(region: Region, groups: tuple[str, ...] = (GROUP,)) -> bool:
     this would change nothing, so a caller that knows nothing changed since may leave
     the second run out.
     """
-    return bool(run_step(region, _WHOLE, groups) & RESTED)
-
-
-def simplify_and_look(region: Region, groups: tuple[str, ...], variables: int = 0) -> int:
-    """`simplify`, and what it saw of the function as it left it.
-
-    The bit `RESTED` of the answer is what `simplify` returns. Each of the other bits
-    says that one fold of `known_bits.settle` would look the function over and find
-    nothing; that module says which bit is whose. `variables` is what the rule of the
-    group `mba` goes by.
-    """
-    return run_step(region, _AND_LOOK, groups, variables)
+    return bool(run_step(region, _WHOLE, groups))
 
 
 def run_step(region: Region, step: int, groups: tuple[str, ...], variables: int = 0) -> int:

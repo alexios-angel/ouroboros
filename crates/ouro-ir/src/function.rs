@@ -805,6 +805,31 @@ impl Function {
         self[block].last_op = Some(op);
     }
 
+    /// An operation in no block becomes the block's first:
+    /// `InsertPoint.at_start(block)`.
+    pub(crate) fn add_first(&mut self, block: BlockId, op: OpId) {
+        let after = self[block].first_op;
+        self[op].block = Some(block);
+        self[op].prev = None;
+        self[op].next = after;
+        match after {
+            Some(after) => self[after].prev = Some(op),
+            None => self[block].last_op = Some(op),
+        }
+        self[block].first_op = Some(op);
+    }
+
+    /// `Rewriter.replace_op(old, new)`: an operation in no block takes the
+    /// place of one that is in one, and what read the old results reads the
+    /// new ones, the first for the first.
+    pub(crate) fn replace_op(&mut self, old: OpId, new: OpId) -> Result<(), Stop> {
+        self.insert_before(new, old)?;
+        for (was, is) in self.results(old).zip(self.results(new)) {
+            self.replace_all_uses_with(was, is);
+        }
+        self.erase_op(old, true)
+    }
+
     /// `Block()`: a block with no arguments, in no function yet.
     pub(crate) fn new_block(&mut self) -> BlockId {
         let block = BlockId::new(self.blocks.len());

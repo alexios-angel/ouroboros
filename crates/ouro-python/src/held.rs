@@ -13,7 +13,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyList;
 
 use crate::errors;
-use crate::simplify::groups_of;
+use crate::simplify::{groups_of, with_memory};
 
 /// A function that is held: written whole, as `flat.write` writes one with the
 /// language's spaces.
@@ -54,22 +54,30 @@ impl Held {
         errors::run(|| ouro_ir::fits(&self.numbers, &groups))
     }
 
-    /// `simplify` of the function with the rules of `groups` and, with `look`,
-    /// the look at what is left for the folds of `settle`.
+    /// `simplify` of the function with the rules of `groups`.
     ///
-    /// Gives what the step answers, as the function `simplify` of this module
-    /// does, and the function as it then is. This one stays as it was, also
-    /// where `IrError` is raised.
-    #[pyo3(signature = (groups, look = false, variables = 0))]
-    fn simplified(
+    /// Gives whether the function came to rest, and the function as it then
+    /// is. This one stays as it was, also where `IrError` is raised.
+    #[pyo3(signature = (groups, variables = 0))]
+    fn simplified(&self, groups: Vec<String>, variables: usize) -> PyResult<(bool, Self)> {
+        let groups = groups_of(&groups, variables)?;
+        let (rested, numbers) = errors::run(|| ouro_ir::simplify_whole(&self.numbers, &groups))?;
+        Ok((rested, Self::of(numbers)))
+    }
+
+    /// `settle` of the function, as the function of this name in this module
+    /// does it. Gives what `simplified` gives.
+    #[pyo3(signature = (groups, stored, variables = 0))]
+    fn settled(
         &self,
         groups: Vec<String>,
-        look: bool,
+        stored: &Bound<'_, PyAny>,
         variables: usize,
-    ) -> PyResult<(i64, Self)> {
+    ) -> PyResult<(bool, Self)> {
         let groups = groups_of(&groups, variables)?;
-        let (answered, numbers) =
-            errors::run(|| ouro_ir::simplify_whole(&self.numbers, &groups, look))?;
-        Ok((answered, Self::of(numbers)))
+        let (rested, numbers) = with_memory(stored, |memory| {
+            ouro_ir::settle_whole(&self.numbers, &groups, memory)
+        })?;
+        Ok((rested, Self::of(numbers)))
     }
 }

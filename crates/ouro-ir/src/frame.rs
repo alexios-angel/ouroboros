@@ -26,7 +26,7 @@ use crate::place::Place;
 use crate::rules::at;
 use crate::ssa::{Conventions, Variables, cover, promote};
 use ouro_core::Opcode::{IntAdd, IntEqual, IntLess, IntLessEqual, IntNotEqual};
-use ouro_core::number::{Number, mask};
+use ouro_core::number::{self, Number};
 
 /// Where an object above the return address is taken to end: `FAR`. Such an
 /// object has no known end.
@@ -81,23 +81,10 @@ impl Addresses {
 }
 
 /// `_signed`: a constant added to the stack pointer, which is `size` bytes
-/// wide, read as a number that may be below zero. One that 64 bits do not
-/// hold is left to the Python, and so is one the pointer's own width does
-/// not hold.
+/// wide, read as a number that may be below zero.
 pub(crate) fn signed(step: Number, size: u32) -> Result<i64, Stop> {
     let stop = Stop::NotRepeated("a stack offset that 64 bits do not hold");
-    // All ones, as wide as the pointer.
-    let ones = mask(size)
-        .filter(|ones| size > 0 && step <= *ones)
-        .ok_or(stop.clone())?;
-    // The top bit of the pointer's width says the step is below zero.
-    if step > ones >> 1 {
-        // It is then as far below zero as it is from all ones, and one more.
-        let below = i64::try_from(ones - step).map_err(|_| stop)?;
-        Ok(-1 - below)
-    } else {
-        i64::try_from(step).map_err(|_| stop)
-    }
+    number::signed(step, size).ok_or(stop)
 }
 
 /// `stack_addresses`: every value that is the entry stack pointer plus a
@@ -774,7 +761,6 @@ mod tests {
     use crate::function::{BlockId, NewOp, OpId};
     use crate::testing::{Callees, WRITER, conventions, register};
     use ouro_core::Opcode::{self, IntSub};
-    use ouro_core::number::ONE;
 
     /// The types these functions have, each by its place: 64 bits and 32.
     const WIDTHS: &[i32] = &[64, 32];
@@ -836,36 +822,6 @@ mod tests {
 
     fn ret(build: &mut Build, block: BlockId, values: &[ValueId]) {
         build.append(block, NewOp::reading(Pcode::RETURN, values));
-    }
-
-    #[test]
-    fn a_step_from_the_stack_pointer_may_be_below_zero() {
-        let stop = Stop::NotRepeated("a stack offset that 64 bits do not hold");
-        let step = |step: u64, size| signed(Number::from(step), size);
-        assert_eq!(step(8, 8), Ok(8));
-        assert_eq!(step(u64::MAX - 7, 8), Ok(-8));
-        assert_eq!(step(1 << 63, 8), Ok(i64::MIN));
-        assert_eq!(step(0xffff_fff8, 4), Ok(-8));
-        assert_eq!(step(0x7fff_ffff, 4), Ok(0x7fff_ffff));
-        assert_eq!(step(0x80, 1), Ok(-128));
-        assert_eq!(step(0x7f, 1), Ok(127));
-        // A step the pointer's own width does not hold.
-        assert_eq!(step(0x1_0000_0000, 4), Err(stop.clone()));
-        assert_eq!(signed(ONE << 64, 8), Err(stop.clone()));
-        // A pointer of no bytes, or of more than a number holds.
-        assert_eq!(step(0, 0), Err(stop.clone()));
-        assert_eq!(step(1, 65), Err(stop.clone()));
-        // A pointer wider than a word: the step is cut to 64 bits only where
-        // it is that near zero.
-        let ones = mask(32).expect("a number holds 32 bytes");
-        assert_eq!(step(1, 9), Ok(1));
-        assert_eq!(signed(ones - Number::from(7), 32), Ok(-8));
-        assert_eq!(signed(ones, 32), Ok(-1));
-        assert_eq!(step(i64::MAX as u64, 32), Ok(i64::MAX));
-        assert_eq!(signed(ONE << 63, 32), Err(stop.clone()));
-        let lowest = ones - Number::from(i64::MAX as u64);
-        assert_eq!(signed(lowest, 32), Ok(i64::MIN));
-        assert_eq!(signed(lowest - ONE, 32), Err(stop));
     }
 
     #[test]
