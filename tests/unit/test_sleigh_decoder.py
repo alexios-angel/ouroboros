@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 
 import pytest
+from tests.support import written_language
 
 from ouroboros.core.registry import registry
 from ouroboros.sleigh.context import ContextDatabase
@@ -69,6 +70,65 @@ def test_context_changes_the_decoding(x86: tuple[Decoder, int]) -> None:
     assert decoder.decode(bytes.fromhex("40") + bytes(16), 0x1000, compat).text() == "INC EAX"
     # In 64 bit mode the same byte is a prefix of the instruction after it.
     assert decoder.decode(bytes.fromhex("4090") + bytes(16), 0x1000, context).length == 2
+
+
+@pytest.fixture(scope="module")
+def modes(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Decoder]:
+    """A decoder of `tests/corpus/sleigh/modes.slaspec`."""
+    language = written_language("modes", tmp_path_factory.mktemp("modes"))
+    yield Decoder(language)
+    language.close()
+
+
+def with_fields(language: Language, **fields: int) -> int:
+    """The context in which the named fields have these values, and all others are 0."""
+    return sum(language.context_mask(name, value)[1] for name, value in fields.items())
+
+
+@pytest.mark.parametrize(
+    ("code", "fields", "text"),
+    [
+        ("00", {}, "nop"),
+        ("00", {"first": 1}, "halt"),
+        ("05", {"first": 2}, "trap 0x5"),
+        ("10", {}, "show plain"),
+        ("10", {"last": 1}, "show marked"),
+        ("10", {"last": 9}, "show other.0x9"),
+        ("20", {"second": 0x89ABCDEF, "third": 0x7654321}, "numbers 0x89abcdef, 0x7654321"),
+        ("30", {"second": 0xA, "third": 0x5000000}, "middle"),
+        ("30", {"second": 0xB, "third": 0x5000000}, "middle 0xb5"),
+    ],
+)
+def test_the_whole_context_decides_how_code_is_read(
+    modes: Decoder, code: str, fields: dict[str, int], text: str
+) -> None:
+    context = with_fields(modes.language, **fields)
+    decoded = modes.decode(bytes.fromhex(code) + bytes(4), 0x1000, context)
+    assert (decoded.text(), decoded.context, decoded.commits) == (text, context, [])
+
+
+@pytest.mark.parametrize(
+    ("code", "text", "reached"),
+    [
+        ("45", "mark 0x5", [(0x1001, "last", 5)]),
+        ("50", "count", [(0x1001, "last", 4)]),
+        ("6010", "jump 0x1012", [(0x1012, "first", 1)]),
+        ("60f0", "jump 0xff2", [(0xFF2, "first", 1)]),
+        ("7008", "point 0x1008", [(0x1008, "first", 2)]),
+        ("87", "self 0x7", [(0x1000, "first", 7)]),
+        ("92", "number r2", [(8, "second", 0x12345678)]),
+        ("a0", "fixed", [(12, "third", 0x9ABCDEF)]),
+        ("b010", "both 0x1012", [(0x1012, "third", 7), (0x1002, "lower", 9)]),
+    ],
+)
+def test_an_instruction_changes_the_context_of_other_code(
+    modes: Decoder, code: str, text: str, reached: list[tuple[int, str, int]]
+) -> None:
+    language = modes.language
+    context = with_fields(language, last=3)
+    decoded = modes.decode(bytes.fromhex(code) + bytes(4), 0x1000, context)
+    changes = [(at, *language.context_mask(name, value)) for at, name, value in reached]
+    assert (decoded.text(), decoded.commits) == (text, changes)
 
 
 def test_context_database_holds_from_an_address_on() -> None:

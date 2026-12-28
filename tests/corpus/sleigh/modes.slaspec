@@ -1,0 +1,56 @@
+# A processor whose instructions say how other code is read. Its context register is 128
+# bits wide. An instruction changes the context of the code after it, of the code a jump
+# goes to, of the code at an address it computes, or of the code at a register's number.
+define endian=big;
+define space ram type=ram_space size=4 default;
+define space register type=register_space size=4;
+define register offset=0 size=4 [ r0 r1 r2 r3 ];
+define register offset=0x20 size=16 [ mode ];
+
+define token instr(8)
+  op=(4,7)
+  low=(0,3)
+  rd=(0,1)
+;
+define token distance(8)
+  by=(0,7) signed
+;
+
+# `first` has the register's highest bits and `last` its lowest; `across` lies over its
+# middle. The compiler starts fields that overlap at a new word of 32 bits when they do not
+# fit in one, so nothing is declared between `first` and `second`. A change of `last` holds
+# at one address and not after it.
+define context mode
+  first=(0,3)
+  second=(32,63)
+  across=(60,67)
+  third=(64,91)
+  lower=(96,123)
+  last=(124,127) noflow
+;
+
+attach variables [ rd ] [ r0 r1 r2 r3 ];
+
+there: at is by [ at = inst_next + by; ] { export *[ram]:4 at; }
+
+kind: "plain" is last=0 { export 0:4; }
+kind: "marked" is last=1 { export 1:4; }
+kind: "other."^last is last { export 2:4; }
+
+:nop is first=0 & op=0 & low=0 { }
+:halt is first=1 & op=0 & low=0 { goto inst_start; }
+:trap low is first=2 & op=0 & low { r0 = low; }
+
+:show kind is op=1 & kind { r0 = kind; }
+:numbers second, third is op=2 & second & third { r0 = second; r1 = third; }
+:middle is op=3 & across=0xA5 { r0 = 1; }
+:middle across is op=3 & across { r0 = across; }
+
+:mark low is op=4 & low [ last = low; globalset(inst_next, last); ] { }
+:count is op=5 [ last = last + 1; globalset(inst_next, last); last = 0; ] { }
+:jump there is op=6; there [ first = 1; globalset(there, first); first = 0; ] { goto there; }
+:point far is op=7; by [ far = inst_start + by; first = 2; globalset(far, first); ] { r0 = far; }
+:self low is op=8 & low [ first = low; globalset(inst_start, first); ] { }
+:number rd is op=9 & rd [ second = 0x12345678; globalset(rd, second); ] { }
+:fixed is op=10 [ third = 0x9ABCDEF; globalset(r3, third); ] { }
+:both there is op=11; there [ third = 7; globalset(there, third); lower = 9; globalset(inst_next, lower); ] { goto there; }

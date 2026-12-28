@@ -53,6 +53,8 @@ from ouroboros.passes.pcode import known_bits as known_bits_module
 from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.passes.roads import DEFAULT_PASSES
+from ouroboros.sleigh.compile_sla import compile_language
+from ouroboros.sleigh.language import Language
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD = OPCODE_NUMBERS["INT_ADD"]
@@ -137,11 +139,26 @@ SLEIGH_CASES = (
     ("tiny.slaspec", ("-DEXTRA=1",), "tiny-extra.sla", 1),
     ("nops.slaspec", (), "nops.sla", 2),
     ("big.slaspec", (), "big.sla", 1),
+    ("modes.slaspec", (), "modes.sla", 6),
 )
 
 
 def golden_sla(name: str) -> Path:
     return CORPUS / "golden" / "sleigh" / name
+
+
+def written_language(name: str, scratch: Path) -> Language:
+    """The language of the SLEIGH source `name`, by the `.sla` file Ghidra's compiler made of
+    it. Its database, and the two small files that go with one, are written in `scratch`."""
+    shutil.copy(golden_sla(f"{name}.sla"), scratch)
+    scratch.joinpath("one.ldefs").write_text(
+        f"<language_definitions><language id='{name}' slafile='{name}.sla'"
+        " processorspec='one.pspec'/></language_definitions>",
+        encoding="utf-8",
+    )
+    scratch.joinpath("one.pspec").write_text("<processor_spec/>", encoding="utf-8")
+    compile_language(scratch, "one.ldefs", name, scratch / "one.psla")
+    return Language(name, scratch / "one.psla")
 
 
 def strings_sample() -> bytes:

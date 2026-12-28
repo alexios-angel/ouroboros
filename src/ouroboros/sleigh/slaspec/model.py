@@ -96,7 +96,8 @@ class Constructor:
     pieces: list[str | Operand] = field(default_factory=list)
     first_space: int = 0
     pattern: Pattern = field(default_factory=Pattern)
-    # (context field, expression) pairs, applied in order.
+    # (context field, expression) pairs, applied in order. The expression ("commit", place)
+    # hands the field as it is then to the code at that place, a symbol or an operand.
     changes: list[tuple[Symbol, Expression]] = field(default_factory=list)
     # The semantic section as parsed; None for `unimpl`.
     body: Any = None

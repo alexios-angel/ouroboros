@@ -1,6 +1,7 @@
 #!/usr/bin/env -S uv run
 """Write `sleigh/slatypes.py`: the type Ghidra's compiler gives each attribute of a `.sla` file,
-by the element it is in, read from the `.sla` files under `src/ouroboros/_specs`.
+by the element it is in, read from the `.sla` files it made: those under
+`src/ouroboros/_specs` and the goldens in `tests/corpus/golden/sleigh`.
 
 The packed format says an attribute's type with each value, and reading needs no table; writing
 a file Ghidra reads does, since Ghidra asks for each attribute as the type it wrote. Every
@@ -73,7 +74,11 @@ def main() -> int:
     if OUTPUT.exists():
         raise SystemExit(f"{OUTPUT.relative_to(ROOT)} exists; delete it first to make it again")
     found: dict[tuple[str, str], str] = {}
-    for path in sorted((ROOT / "src" / "ouroboros" / "_specs").rglob("*.sla")):
+    folders = (
+        ROOT / "src" / "ouroboros" / "_specs",
+        ROOT / "tests" / "corpus" / "golden" / "sleigh",
+    )
+    for path in sorted(path for folder in folders for path in folder.rglob("*.sla")):
         for key, name in types(zlib.decompress(path.read_bytes()[4:])).items():
             if found.setdefault(key, name) != name:
                 raise SystemExit(f"{key} is written as {found[key]} and as {name}")

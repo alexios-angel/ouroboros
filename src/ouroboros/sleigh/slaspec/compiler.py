@@ -268,18 +268,31 @@ class Compiler:
             key=lambda f: (f[0].register.name if f[0].register else "", f[0].low),
         )
         self.context_fields = []
-        packed = 0
-        start = 0
-        top = -1
+        groups: list[list[tuple[Symbol, Token]]] = []
+        register, top = None, -1
         for symbol, at in fields:
-            if symbol.low > top:
-                # A new group begins where the last one ended.
-                packed += top - start + 1 if top >= 0 else 0
-                start = symbol.low
+            if symbol.register is not register or symbol.low > top:
+                groups.append([])
+                register, top = symbol.register, -1
+            groups[-1].append((symbol, at))
             top = max(top, symbol.high)
+        end = 0
+        for group in groups:
+            end = self.lay_out_group(group, end)
+
+    def lay_out_group(self, group: list[tuple[Symbol, Token]], end: int) -> int:
+        """Name context fields that overlap, after the `end` bits in use. Gives the new end."""
+        low = group[0][0].low
+        width = max(symbol.high for symbol, _ in group) - low + 1
+        last_word = (end + width - 1) // 32
+        if end // 32 != last_word:
+            # They would lie over the border of a word, so they start at the word they end in.
+            end = 32 * last_word
+        for symbol, at in group:
             symbol.declared = (symbol.low, symbol.high)
-            symbol.low, symbol.high = symbol.low - start + packed, symbol.high - start + packed
+            symbol.low, symbol.high = symbol.low - low + end, symbol.high - low + end
             self.define(symbol, at)
+        return end + width
 
     def do_pcodeop(self, item: Any) -> None:
         for name in self.names(item):
@@ -586,18 +599,24 @@ class Compiler:
         raise SleighError(f"{self.where(tree)}: unknown expression form {kind}")
 
     def change(self, made: Constructor, change: Any, operands: dict[str, Operand]) -> None:
-        if change.data != "set_context":
-            raise SleighError(f"{self.where(change)}: globalset is not supported")
+        if change.data == "globalset":
+            _, _, at, _, name, *_ = change.children
+            target = operands.get(str(at)) or self.lookup(at, *FIXED_KINDS, *FIELD_KINDS, *ATTACHED)
+            made.changes.append((self.context_field(name), ("commit", target)))
+            return
         name = change.children[0]
         expression = self.expression(change.children[2], operands)
         operand = operands.get(str(name))
         if operand is not None and operand.symbol is None:
             operand.defined_by = expression
             return
+        made.changes.append((self.context_field(name), expression))
+
+    def context_field(self, name: Token) -> Symbol:
         symbol = self.lookup(name)
         if not symbol.on_context:
             raise SleighError(f"{self.where(name)}: {name} is not a context field")
-        made.changes.append((symbol, expression))
+        return symbol
 
     def order(self, equation: Equation, found: list[Operand]) -> None:
         if equation.operand is not None and equation.operand not in found:

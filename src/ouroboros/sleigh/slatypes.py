@@ -7,6 +7,10 @@ not edited by hand.
 BOOLEAN, SIGNED, UNSIGNED, SPACE, SPECIAL, STRING = 1, 2, 4, 5, 6, 7
 
 TYPES: dict[tuple[str, str], int] = {
+    ("commit", "flow"): BOOLEAN,
+    ("commit", "id"): UNSIGNED,
+    ("commit", "mask"): UNSIGNED,
+    ("commit", "number"): SIGNED,
     ("const_handle", "plus"): UNSIGNED,
     ("const_handle", "s"): SIGNED,
     ("const_handle", "val"): SIGNED,

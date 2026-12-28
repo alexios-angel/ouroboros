@@ -146,6 +146,19 @@ def _template(template: Any) -> Iterator[Event]:
     return element("construct_tpl", {"labels": labels} if labels else None, inner)
 
 
+def _change(made: Constructor, symbol: Symbol, expression: Expression) -> Iterator[Event]:
+    """A change of the context field `symbol`, or the handing of it to code elsewhere."""
+    width = symbol.high - symbol.low + 1
+    shift = 31 - symbol.high % 32
+    word, mask = symbol.low // 32, ((1 << width) - 1) << shift
+    if expression[0] == "commit":
+        target = expression[1].ident
+        attrs = {"id": target, "number": word, "mask": mask, "flow": symbol.flow}
+        return element("commit", attrs)
+    attrs = {"i": word, "shift": shift, "mask": mask}
+    return element("context_op", attrs, _expression(expression, made))
+
+
 def _constructor(made: Constructor) -> Iterator[Event]:
     attrs = {
         "parent": made.table.ident, "first": made.first_space, "length": made.pattern.length,
@@ -160,10 +173,7 @@ def _constructor(made: Constructor) -> Iterator[Event]:
         else:
             inner += element("opprint", {"id": piece.index})
     for symbol, expression in made.changes:
-        width = symbol.high - symbol.low + 1
-        shift = 31 - symbol.high % 32
-        attrs_op = {"i": symbol.low // 32, "shift": shift, "mask": ((1 << width) - 1) << shift}
-        inner += element("context_op", attrs_op, _expression(expression, made))
+        inner += _change(made, symbol, expression)
     if made.body is not None or made.template is not None:
         inner += _template(made.template)
     return element("constructor", attrs, inner)
