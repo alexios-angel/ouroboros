@@ -198,7 +198,7 @@ impl<'a> Slice<'a> {
             if !leads && op.opcode != Opcode::CBranch && !self.makes(op, false) {
                 continue;
             }
-            let made = op.output.filter(|_| is_whole);
+            let made = self.ground.target.made_by(op).filter(|_| is_whole);
             self.taken.trade(op, made);
             if leads {
                 self.leading.trade(op, made);
@@ -223,7 +223,7 @@ impl<'a> Slice<'a> {
             return later.any(|step| step.op.opcode == Opcode::Load);
         }
         let wanted = if leads { &self.leading } else { &self.taken };
-        let made = op.output;
+        let made = target.made_by(op);
         made.is_some_and(|made| made.space != target.machine.ram && wanted.has(&made))
     }
 
@@ -253,7 +253,7 @@ impl<'a> Slice<'a> {
 
     /// The places that the register is made from, those nearest the end first.
     pub fn places(&self) -> Vec<Given> {
-        let makes = |step: &Step<'_>| step.leads && step.op.output.is_some();
+        let makes = |step: &Step<'_>| step.leads && self.ground.target.made_by(step.op).is_some();
         let made = (0..self.steps.len()).rev();
         let made = made.filter(|index| makes(&self.steps[*index]));
         let before = self.leading.0.iter().copied();
@@ -288,7 +288,7 @@ impl<'a> Slice<'a> {
             Given::Before(place) => (Some(place), 0),
             Given::Made(index) => {
                 run.go(0..index + 1);
-                (self.steps[index].op.output, index + 1)
+                (self.ground.target.made_by(self.steps[index].op), index + 1)
             }
         };
         Halted { run, place, next }
@@ -435,7 +435,7 @@ impl<'a> Run<'a> {
     fn written(&mut self, op: &PcodeOp) -> Option<Varnode> {
         let target = self.slice.ground.target;
         if op.opcode != Opcode::Store {
-            return op.output;
+            return target.made_by(op);
         }
         let address = self.read(&op.inputs[1]);
         let place = address.and_then(|address| self.memory(address.number, op.inputs[2].size));

@@ -11,6 +11,7 @@
 //! | `code`     | what a register holds at a place in a function            |
 //! | `tables`   | whether a jump can be one through a table                 |
 //! | `switches` | where the jump of a `switch` goes                         |
+//! | `kernel`   | the services that a program asks the kernel for           |
 //! | `around`   | what the steps on one function ask about the program      |
 //! | `maker`    | one function, from its bytes to its C                     |
 //! | `survey`   | the first look at all functions                           |
@@ -22,6 +23,7 @@ mod body;
 mod code;
 mod flow;
 mod ground;
+mod kernel;
 mod maker;
 mod order;
 mod slice;

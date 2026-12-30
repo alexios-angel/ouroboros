@@ -113,7 +113,10 @@ impl<'a> Ways<'a> {
     }
 
     fn writes(&self, row: usize, register: &Varnode) -> bool {
-        let made = self.ops(row).iter().filter_map(|op| op.output);
+        let made = self
+            .ops(row)
+            .iter()
+            .filter_map(|op| self.target.made_by(op));
         made.into_iter().any(|made| made.overlaps(register))
     }
 

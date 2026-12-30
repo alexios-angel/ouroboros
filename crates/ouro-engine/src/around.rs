@@ -2,14 +2,17 @@
 
 use std::fmt::Write;
 
+use ouro_core::Opcode;
+use ouro_core::number::Number;
 use ouro_ir::{Called, Callee, Calls, Count, Gives, Name, Place, Program, Runs, Second, Stop};
 use ouro_ir::{Signature, Userop};
 use ouro_print::Names;
 use ouro_program::{Format, Sources};
-use ouro_sleigh::pcode::PcodeOp;
+use ouro_sleigh::pcode::{PcodeOp, Varnode};
 use ouro_tree::{Around, Widths};
 
 use crate::body::Body;
+use crate::code::Code;
 use crate::ground::{Ground, Job};
 
 /// The instructions of a function, as the lifter asks for them.
@@ -48,10 +51,29 @@ impl Program for Decoded<'_> {
         Ok(self.job.jumps.get(&address).cloned().unwrap_or_default())
     }
 
-    fn userop(&mut self, _address: u64, index: u64, _has_output: bool) -> Result<Userop, Stop> {
+    fn userop(&mut self, address: u64, index: u64, _has_output: bool) -> Result<Userop, Stop> {
+        let kernel = self.job.ground.target.kernel.as_ref();
+        if let Some(kernel) = kernel.filter(|kernel| kernel.is_entered_by(index)) {
+            return Ok(kernel.service(self.number_at(address, index, kernel.number())));
+        }
         let unknown = Stop::NotRepeated("an operation has a number the language has no name for");
         let name = self.job.ground.target.userops.get(index as usize);
         Ok(Userop::Named(name.ok_or(unknown)?.clone()))
+    }
+}
+
+impl Decoded<'_> {
+    /// The number that a register holds, if that is known, before the
+    /// operation of a number that only the language knows.
+    fn number_at(&self, address: u64, operation: u64, register: Varnode) -> Option<Number> {
+        let row = self.body.index_of(address)?;
+        let mut ops = self.body.ops_of(&self.body.rows[row]).iter();
+        let is_it = |op: &PcodeOp| {
+            op.opcode == Opcode::CallOther
+                && op.inputs.first().is_some_and(|by| by.offset == operation)
+        };
+        let index = ops.position(is_it)?;
+        Code::new(self.job, self.body).number((row, index), register)
     }
 }
 

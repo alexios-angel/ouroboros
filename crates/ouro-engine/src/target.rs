@@ -1,14 +1,15 @@
 //! What is known of a processor and its calling convention before any program
 //! is looked at.
 
+use ouro_core::Opcode;
 use ouro_ir::{Conventions, Machine, Name, Place, StackArguments};
 use ouro_sleigh::context::Context;
 use ouro_sleigh::image::{Image, ImageError};
-#[cfg(test)]
-use ouro_sleigh::pcode::PcodeOp;
-use ouro_sleigh::pcode::Varnode;
+use ouro_sleigh::pcode::{PcodeOp, Varnode};
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
+
+use crate::kernel::Kernel;
 
 /// A processor and how its functions call one another.
 pub struct Target {
@@ -22,6 +23,8 @@ pub struct Target {
     /// What the language calls the operations that only it knows, by their
     /// numbers.
     pub(crate) userops: Vec<Name>,
+    /// How a program asks the kernel for something, where that is told.
+    pub(crate) kernel: Option<Kernel>,
     /// The instructions of a test, which stand for what would be decoded: how
     /// many bytes each has, and its p-code.
     #[cfg(test)]
@@ -40,7 +43,7 @@ pub enum Untold {
 }
 
 /// A place as it is written down: its space, its offset, its size.
-type Written = (u32, u64, u32);
+pub(crate) type Written = (u32, u64, u32);
 
 /// What is told of a processor and its calling convention, as it is written
 /// down. The names are those of [`Conventions`] and [`Machine`], where each is
@@ -72,6 +75,7 @@ struct Told {
     entered: Vec<(Written, u64)>,
     registers: Vec<(u32, u64, u32, String)>,
     userops: Vec<String>,
+    kernel: Option<Kernel>,
 }
 
 const fn place((space, offset, size): Written) -> Place {
@@ -110,6 +114,7 @@ impl Target {
             conventions: told.conventions(),
             registers: told.registers(),
             userops: names(&told.userops),
+            kernel: told.kernel,
             #[cfg(test)]
             code: std::sync::OnceLock::new(),
         })
@@ -127,6 +132,17 @@ impl Target {
             }
             .covers(register)
         })
+    }
+
+    /// The place that an operation writes. An operation that enters the kernel
+    /// does not say itself that the answer comes back in a register.
+    pub(crate) fn made_by(&self, op: &PcodeOp) -> Option<Varnode> {
+        if op.opcode != Opcode::CallOther || op.output.is_some() {
+            return op.output;
+        }
+        let kernel = self.kernel.as_ref()?;
+        let is_entry = kernel.is_entered_by(op.inputs.first()?.offset);
+        is_entry.then(|| kernel.result())
     }
 }
 

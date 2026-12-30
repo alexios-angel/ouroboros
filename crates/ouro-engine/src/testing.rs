@@ -155,7 +155,11 @@ fn target() -> Target {
         "unaffected": [[4, 0x18, 8], [4, 0x20, 8]], "pointer": [4, 0x20, 8], "extra_pop": 8,
         "integers": [[4, 0x38, 8], [4, 0x30, 8]], "integer_result": [4, 0, 8],
         "reals": [], "by_place": false, "stack": null, "guards": [], "writes": [],
-        "memory_bigendian": false, "entered": [], "registers": [], "userops": [],
+        "memory_bigendian": false, "entered": [], "registers": [], "userops": ["cpuid", "syscall"],
+        "kernel": {
+            "entries": [1], "number": [4, 0, 8], "arguments": [[4, 0x38, 8], [4, 0x30, 8]],
+            "result": [4, 0, 8], "services": {"60": ["exit", 1]},
+        },
     });
     Target::read(&image, told.to_string().as_bytes()).unwrap()
 }
