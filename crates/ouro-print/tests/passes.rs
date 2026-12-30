@@ -75,6 +75,11 @@ fn check(pass: &str, run: impl Fn(&mut Tree, &Around)) {
 }
 
 #[test]
+fn coalesce() {
+    check("coalesce", |tree, _| passes::coalesce(tree));
+}
+
+#[test]
 fn narrow() {
     check("narrow", |tree, _| passes::narrow(tree));
 }

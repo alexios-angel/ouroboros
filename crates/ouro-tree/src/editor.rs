@@ -1,5 +1,7 @@
 //! A tree while a pass changes it.
 
+use rustc_hash::FxHashSet;
+
 use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
 use crate::uses::{Above, Uses};
 
@@ -56,31 +58,42 @@ impl<'t> Editor<'t> {
         (is_set && stands_alone).then_some(assign)
     }
 
-    /// Take a statement out of the block it stands in.
-    pub fn take_out(&mut self, stmt: StmtId) {
-        if let Some(block) = self.uses.block_of(stmt) {
-            self.tree[block].retain(|each| *each != stmt);
+    /// Have one variable stand wherever another does.
+    pub fn rename(&mut self, var: VarId, to: VarId) {
+        for place in self.uses.of_var(var) {
+            self.tree[*place].kind = ExprKind::Var(to);
         }
+        self.uses.rename(var, to);
     }
 
     /// Take out each statement that only copies a variable to itself.
     pub fn drop_own_copies(&mut self, var: VarId) {
-        for at in 0..self.uses.of_var(var).len() {
-            let place = self.uses.of_var(var)[at];
-            let assign = self.set_alone(place);
-            let own = assign.filter(|assign| self.tree.copied(*assign) == Some(var));
-            if let Some(stmt) = own.and_then(|assign| self.uses.stmt_of(assign)) {
-                self.take_out(stmt);
-                self.tidy_after(stmt);
-            }
-        }
+        let places = self.uses.of_var(var).iter();
+        let sets = places.filter_map(|place| self.set_alone(*place));
+        let own = sets.filter(|assign| self.tree.copied(*assign) == Some(var));
+        let out: Vec<_> = own.filter_map(|own| self.uses.stmt_of(own)).collect();
+        self.take_out(&out);
     }
 
-    /// Tidy the block that a statement was taken out of.
-    fn tidy_after(&mut self, stmt: StmtId) {
-        let block = self.uses.block_of(stmt);
-        if let Some(holder) = block.and_then(|block| self.uses.holder_of(block)) {
-            self.tidy_branch(holder);
+    /// Take statements out of the blocks they stand in, and tidy each `if`
+    /// that has nothing left on a side. What stood right under one stands
+    /// under nothing from then on.
+    pub fn take_out(&mut self, stmts: &[StmtId]) {
+        for expr in stmts.iter().flat_map(|stmt| self.tree.exprs_of(*stmt)) {
+            self.uses.set_above(expr, Above::Nothing);
+        }
+        let blocks = stmts.iter().filter_map(|stmt| self.uses.block_of(*stmt));
+        let mut blocks: Vec<_> = blocks.collect();
+        blocks.sort_unstable();
+        blocks.dedup();
+        let out: FxHashSet<_> = stmts.iter().collect();
+        for block in &blocks {
+            self.tree[*block].retain(|stmt| !out.contains(stmt));
+        }
+        for block in blocks {
+            if let Some(holder) = self.uses.holder_of(block) {
+                self.tidy_branch(holder);
+            }
         }
     }
 
@@ -96,11 +109,61 @@ impl<'t> Editor<'t> {
                 let test = self.tree.negated(test);
                 self.tree[branch].kind = StmtKind::If(test, other, then);
             }
-            (true, true) if self.tree.is_idle(test) => {
-                self.take_out(branch);
-                self.tidy_after(branch);
-            }
+            (true, true) if self.tree.is_idle(test) => self.take_out(&[branch]),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::small::Small;
+    use StmtKind::{Expr, If};
+
+    #[test]
+    fn a_renamed_variable_leaves_no_use_behind() {
+        let mut small = Small::new(2);
+        let stmts = [small.read(0), small.read(1)].map(Expr);
+        small.run(stmts);
+        let mut edit = Editor::new(&mut small.tree);
+        edit.rename(small.vars[0], small.vars[1]);
+        let used = small.vars.iter().map(|var| edit.uses.of_var(*var).len());
+        assert_eq!(used.collect::<Vec<_>>(), [0, 2]);
+        let places = edit.uses.places().iter();
+        let vars = places.filter_map(|place| edit.tree.var_of(*place));
+        assert_eq!(vars.collect::<Vec<_>>(), [small.vars[1]; 2]);
+    }
+
+    #[test]
+    fn an_if_with_nothing_left_in_it_goes() {
+        // `if (0 = 1) { if (0) { 1; } }`: the outer one does something still.
+        let mut small = Small::new(2);
+        let held = Expr(small.read(1));
+        let (then, other) = (small.block([held]), small.block([]));
+        let inner = If(small.read(0), then, other);
+        let (outer, other) = (small.block([inner]), small.block([]));
+        let branch = If(small.set(0, 1), outer, other);
+        small.run([branch]);
+        let held = small.tree[then][0];
+        Editor::new(&mut small.tree).take_out(&[held]);
+        assert!(small.tree[outer].is_empty());
+        let last = small.tree.all_stmts().pop();
+        assert_eq!(last.map(|last| small.tree[last].kind), Some(branch));
+    }
+
+    #[test]
+    fn an_if_with_only_an_else_is_turned_round() {
+        // `if (0) { 1; } else { 0; }`
+        let mut small = Small::new(2);
+        let (one, two) = (Expr(small.read(1)), Expr(small.read(0)));
+        let (then, other) = (small.block([one]), small.block([two]));
+        let branch = If(small.read(0), then, other);
+        let block = small.block([branch]);
+        small.tree.body = Some(block);
+        let held = small.tree[then][0];
+        Editor::new(&mut small.tree).take_out(&[held]);
+        let branch = small.tree[small.tree[block][0]].kind;
+        assert!(matches!(branch, If(_, first, second) if (first, second) == (other, then)));
     }
 }

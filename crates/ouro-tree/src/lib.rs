@@ -4,26 +4,30 @@
 //! What reads a program ends in this tree, and what writes C, C++ or another
 //! such language starts from it, so the passes between are shared.
 //!
-//! | Module  | What it is                                                     |
-//! |---------|----------------------------------------------------------------|
-//! | `text`  | names, strings and comments, each kept once                    |
-//! | `ty`    | types                                                          |
-//! | `tree`  | variables, statements and expressions, in lists                |
-//! | `walk`  | going through them                                             |
-//! | `uses`  | where each part stands, and where each variable is used        |
-//! | `exprs` | what several passes ask of an expression                       |
-//! | `editor`| a tree while a pass changes it                                 |
-//! | `raise` | a function in SSA form made a tree                             |
-//! | `shape` | its blocks and branches as loops, `if` and `switch`            |
-//! | `passes`| what makes a tree read better, one file for each pass          |
+//! | Module     | What it is                                              |
+//! |------------|---------------------------------------------------------|
+//! | `text`     | names, strings and comments, each kept once             |
+//! | `ty`       | types                                                   |
+//! | `tree`     | variables, statements and expressions, in lists         |
+//! | `walk`     | going through them                                      |
+//! | `uses`     | where each part stands, and where each variable is used |
+//! | `exprs`    | what several passes ask of an expression                |
+//! | `editor`   | a tree while a pass changes it                          |
+//! | `liveness` | which variables are read later than one is set          |
+//! | `raise`    | a function in SSA form made a tree                      |
+//! | `shape`    | its blocks and branches as loops, `if` and `switch`     |
+//! | `passes`   | what makes a tree read better, one file for each pass   |
 
 #![forbid(unsafe_code)]
 
 mod editor;
 mod exprs;
+mod liveness;
 pub mod passes;
 mod raise;
 mod shape;
+#[cfg(test)]
+mod small;
 mod text;
 mod tree;
 mod ty;

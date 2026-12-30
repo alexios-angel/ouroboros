@@ -23,10 +23,12 @@ pub enum Above {
 #[derive(Default, Debug)]
 pub struct Uses {
     above: Vec<Above>,
+    places: Vec<ExprId>,
     of_var: Vec<SmallVec<[ExprId; 4]>>,
     block_of: Vec<Option<BlockId>>,
     holder_of: Vec<Option<StmtId>>,
     declared: Vec<VarId>,
+    declared_by: Vec<Option<StmtId>>,
 }
 
 impl Uses {
@@ -35,10 +37,12 @@ impl Uses {
     pub fn of(tree: &Tree) -> Self {
         let mut found = Self {
             above: vec![Above::Nothing; tree.expr_count()],
+            places: Vec::with_capacity(tree.expr_count() / 4),
             of_var: vec![SmallVec::new(); tree.var_count()],
             block_of: vec![None; tree.stmt_count()],
             holder_of: vec![None; tree.block_count()],
             declared: tree.params.clone(),
+            declared_by: vec![None; tree.var_count()],
         };
         if let Some(body) = tree.body {
             found.add_block(tree, body);
@@ -56,6 +60,7 @@ impl Uses {
     fn add_stmt(&mut self, tree: &Tree, stmt: StmtId) {
         if let StmtKind::Local(var) = tree[stmt].kind {
             self.declared.push(var);
+            self.declared_by[var.index()] = Some(stmt);
         }
         tree.each_below(stmt, |below| match below {
             Below::Expr(expr) => self.add_expr(tree, expr, Above::Stmt(stmt)),
@@ -70,6 +75,7 @@ impl Uses {
     fn add_expr(&mut self, tree: &Tree, expr: ExprId, above: Above) {
         self.above[expr.index()] = above;
         if let ExprKind::Var(var) = tree[expr].kind {
+            self.places.push(expr);
             self.of_var[var.index()].push(expr);
         }
         tree.each_part(expr, |part| self.add_expr(tree, part, Above::Expr(expr)));
@@ -90,11 +96,24 @@ impl Uses {
         self.above[expr.index()] = above;
     }
 
-    /// The expressions that are a variable as a place, in the order they are
+    /// Every expression that is a variable as a place, in the order they are
+    /// worked out.
+    #[must_use]
+    pub fn places(&self) -> &[ExprId] {
+        &self.places
+    }
+
+    /// The expressions that are one variable as a place, in the order they are
     /// worked out.
     #[must_use]
     pub fn of_var(&self, var: VarId) -> &[ExprId] {
         self.of_var.get(var.index()).map_or(&[], |all| all)
+    }
+
+    /// Say that each use of one variable is one of another from now on.
+    pub fn rename(&mut self, var: VarId, to: VarId) {
+        let moved = std::mem::take(&mut self.of_var[var.index()]);
+        self.of_var[to.index()].extend(moved);
     }
 
     /// The variables of the function: its parameters, and the others in the
@@ -102,6 +121,12 @@ impl Uses {
     #[must_use]
     pub fn declared(&self) -> &[VarId] {
         &self.declared
+    }
+
+    /// The statement that declares a variable. None for a parameter.
+    #[must_use]
+    pub fn declared_by(&self, var: VarId) -> Option<StmtId> {
+        *self.declared_by.get(var.index())?
     }
 
     /// The statement an expression is part of.

@@ -264,39 +264,19 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::{Arm, VarId, VarName};
-    use crate::ty::Ty;
+    use crate::small::Small;
+    use crate::tree::Arm;
 
-    /// A tree with some variables, and with no statement in its body yet.
-    fn with_vars(count: u32) -> (Tree, Vec<VarId>, BlockId) {
-        let mut tree = Tree::default();
-        let vars = (0..count).map(|at| tree.declare(VarName::Local(at), Ty::INT));
-        let vars = vars.collect();
-        let body = tree.block();
-        tree.body = Some(body);
-        (tree, vars, body)
+    /// A block with a statement that reads a variable.
+    fn reading(small: &mut Small, var: usize) -> BlockId {
+        let read = small.read(var);
+        small.block([StmtKind::Expr(read)])
     }
 
-    /// Put a statement at the end of a block.
-    fn add(tree: &mut Tree, block: BlockId, kind: StmtKind) {
-        let stmt = tree.stmt(kind);
-        tree[block].push(stmt);
-    }
-
-    /// A block with a statement for each variable, which reads it.
-    fn reading(tree: &mut Tree, vars: &[VarId]) -> BlockId {
-        let block = tree.block();
-        for var in vars {
-            let read = tree.read_var(*var);
-            add(tree, block, StmtKind::Expr(read));
-        }
-        block
-    }
-
-    /// The variables of a tree by their numbers, in the order they are used.
-    fn used(tree: &Tree) -> Vec<usize> {
-        let exprs = tree.all_exprs().into_iter();
-        let vars = exprs.filter_map(|expr| match tree[expr].kind {
+    /// The variables of a function, in the order they are used.
+    fn used(small: &Small) -> Vec<usize> {
+        let exprs = small.tree.all_exprs().into_iter();
+        let vars = exprs.filter_map(|expr| match small.tree[expr].kind {
             ExprKind::Var(var) => Some(var.index()),
             _ => None,
         });
@@ -305,34 +285,29 @@ mod tests {
 
     #[test]
     fn statements_come_in_the_order_they_run() {
-        let (mut tree, vars, body) = with_vars(5);
-        let turns = reading(&mut tree, &vars[..1]);
-        let looped = StmtKind::Do(turns, tree.read_var(vars[1]));
+        let mut small = Small::new(5);
+        let turns = reading(&mut small, 0);
+        let looped = StmtKind::Do(turns, small.read(1));
         // The default first, as `each_below` says.
-        let default = reading(&mut tree, &vars[3..4]);
+        let default = reading(&mut small, 3);
         let arm = Arm {
             numbers: smallvec::smallvec![7],
-            body: reading(&mut tree, &vars[4..]),
+            body: reading(&mut small, 4),
         };
-        let ways = tree.switch(vec![arm], default);
-        let chosen = StmtKind::Switch(tree.read_var(vars[2]), ways);
-        for kind in [looped, chosen] {
-            add(&mut tree, body, kind);
-        }
-        assert_eq!(used(&tree), [0, 1, 2, 3, 4]);
+        let ways = small.tree.switch(vec![arm], default);
+        let chosen = StmtKind::Switch(small.read(2), ways);
+        small.run([looped, chosen]);
+        assert_eq!(used(&small), [0, 1, 2, 3, 4]);
     }
 
     #[test]
     fn a_variable_is_used_when_it_is_set() {
-        let (mut tree, vars, body) = with_vars(4);
-        let (place, value) = (tree.var(vars[1]), tree.read_var(vars[0]));
-        let plain = tree.assign(place, value);
-        let address = tree.read_var(vars[2]);
-        let (place, value) = (tree.deref(address), tree.read_var(vars[3]));
-        let through = tree.assign(place, value);
-        for set in [plain, through] {
-            add(&mut tree, body, StmtKind::Expr(set));
-        }
-        assert_eq!(used(&tree), [0, 1, 2, 3]);
+        let mut small = Small::new(4);
+        let plain = small.set(1, 0);
+        let address = small.read(2);
+        let (place, value) = (small.tree.deref(address), small.read(3));
+        let through = small.tree.assign(place, value);
+        small.run([plain, through].map(StmtKind::Expr));
+        assert_eq!(used(&small), [0, 1, 2, 3]);
     }
 }
