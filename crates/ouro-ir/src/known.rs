@@ -22,16 +22,25 @@ pub struct Context<'a> {
 /// answer is looked up in a table, and borrowed from it.
 pub trait Known {
     /// The name of the function entered at `address`, when the program has
-    /// one there.
+    /// one there. It is empty where nobody gave it a name.
     fn function_at(&self, address: u64) -> Option<&str>;
 
     /// Where the program's function of this name is entered. None for a
     /// function of a library.
     fn function_named(&self, name: &str) -> Option<u64>;
 
+    /// What the function entered at `entry` was found to take and give. None
+    /// where nobody looked yet.
+    fn signature_at(&self, _entry: u64) -> Option<&Signature> {
+        None
+    }
+
     /// Whether the function entered at `entry` was found to give no result:
     /// [`Signature::gives_nothing`](crate::Signature::gives_nothing).
-    fn gives_nothing(&self, entry: u64) -> bool;
+    fn gives_nothing(&self, entry: u64) -> bool {
+        let found = self.signature_at(entry);
+        found.is_some_and(|signature| signature.gives_nothing)
+    }
 
     /// Whether some caller was seen to read the result of the function entered
     /// at `entry`.

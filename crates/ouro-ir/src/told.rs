@@ -25,6 +25,8 @@ pub(crate) struct Told<'a> {
     /// The functions, and where each is entered.
     pub functions: Vec<(u64, &'a str)>,
     pub gives_nothing: Vec<u64>,
+    /// What some of them were found to take and give.
+    pub found: Vec<(u64, Signature)>,
     pub is_result_read: bool,
     pub is_only_called: bool,
     pub objects: Objects<'a>,
@@ -50,6 +52,11 @@ impl Known for Told<'_> {
     fn function_named(&self, name: &str) -> Option<u64> {
         let mut functions = self.functions.iter();
         functions.find(|one| one.1 == name).map(|one| one.0)
+    }
+
+    fn signature_at(&self, entry: u64) -> Option<&Signature> {
+        let mut found = self.found.iter();
+        found.find(|one| one.0 == entry).map(|one| &one.1)
     }
 
     fn gives_nothing(&self, entry: u64) -> bool {
@@ -235,6 +242,15 @@ pub(crate) fn field(name: &str, base: &str, offset: u64) -> String {
 /// `%name = callee(argument)`.
 pub(crate) fn call(name: &str, callee: &str, argument: &str) -> String {
     format!("%{name} = \"high.call\"(%{argument}) <{{callee = \"{callee}\"}}> : (i64) -> i64\n")
+}
+
+/// `%c = target(argument)`, where the argument has so many bits.
+pub(crate) fn call_at(target: u64, argument: &str, bits: u32) -> String {
+    let place = "[#pcode.varnode<\"register\", 56, 8>]";
+    format!(
+        "%c = \"pcode.call\"(%{argument}) <{{target = {target} : ui64, inputs = {place}, \
+         outputs = {place}, reals = array<i32: 0>, returns_real}}> : (i{bits}) -> i64\n"
+    )
 }
 
 /// What is said of a function that gives a result, and nothing more.

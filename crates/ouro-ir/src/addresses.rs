@@ -195,6 +195,7 @@ impl<'a> Addresses<'a> {
     /// What an address is called, or what it is and where.
     fn called(&self, address: u64, kind: &str) -> Name {
         match self.name_at(address) {
+            Some("") => format!("FUN_{address:08x}").into(),
             Some(name) => name.into(),
             None => format!("{kind}_{address:08x}").into(),
         }
@@ -359,9 +360,11 @@ mod tests {
     #[test]
     fn a_function_among_the_data_has_its_own_name() {
         let mut known = program(&[]);
-        known.functions = vec![(TABLE + 8, "f"), (LIMIT, "$x")];
+        known.functions = vec![(TABLE, ""), (TABLE + 8, "f"), (LIMIT, "$x")];
         let named = |name: &str| Some((name.to_owned(), None));
         assert_eq!(called(&known, TABLE + 8, Role::Address), named("f"));
+        let nameless = called(&known, TABLE, Role::Value);
+        assert_eq!(nameless, named(&format!("FUN_{TABLE:08x}")));
         // That is a mark the assembler left.
         let limit = called(&known, LIMIT, Role::Address);
         assert_eq!(limit, named(&format!("DAT_{LIMIT:08x}")));

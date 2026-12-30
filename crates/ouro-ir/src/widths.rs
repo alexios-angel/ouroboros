@@ -78,10 +78,12 @@ impl Naming<'_, '_> {
         let mut changed = false;
         let mut walk = Walk::over(self.function);
         while let Some(op) = walk.next(self.function) {
-            let Kind::High(High::Call { callee, .. }) = &self.function[op].kind else {
-                continue;
+            let signature = match &self.function[op].kind {
+                Kind::High(High::Call { callee, .. }) => known.signature_of(callee),
+                Kind::Pcode(Pcode::Call { target, .. }) => known.signature_at(*target),
+                _ => None,
             };
-            let Some(signature) = known.signature_of(callee) else {
+            let Some(signature) = signature else {
                 continue;
             };
             changed |= self.narrow_arguments(op, &signature.reals)?;
@@ -303,7 +305,8 @@ mod tests {
     use crate::Signature;
     use crate::testing::{back, x86_function};
     use crate::told::{
-        assert_named, call, carried_by_call, cut, name_in, named, number, program, store, untold,
+        TABLE, assert_named, call, call_at, carried_by_call, cut, name_in, named, number, program,
+        store, untold,
     };
 
     /// `%name`: so many of the low bits of a value.
@@ -467,5 +470,21 @@ mod tests {
         // Nothing reads the first.
         let unread = [&[call("%c, %e", "i64")], &rest[1..]].concat();
         assert_named(&known, &unread, &unread);
+    }
+
+    #[test]
+    fn a_call_of_a_function_by_its_address_hands_over_what_that_uses() {
+        let mut known = program(&[]);
+        let callee = Signature {
+            widths: vec![(0, 4)],
+            ..Signature::default()
+        };
+        known.functions = vec![(TABLE, "")];
+        let rest = [store("rsi", "c", 64), back(&["rdi"])];
+        let given = [&[call_at(TABLE, "rdi", 64)], &rest[..]].concat();
+        assert_named(&known, &given, &given);
+        known.found = vec![(TABLE, callee)];
+        let wanted = [low("a", "rdi", 32), call_at(TABLE, "a", 32)];
+        assert_named(&known, &given, &[&wanted, &rest[..]].concat());
     }
 }

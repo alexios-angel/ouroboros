@@ -131,6 +131,9 @@ impl Naming<'_, '_> {
             else {
                 continue;
             };
+            if self.known.known.function_at(target).is_some() {
+                continue;
+            }
             let through = Pcode::CallInd {
                 inputs: inputs.clone(),
                 outputs: outputs.clone(),
@@ -291,8 +294,8 @@ impl Function {
 mod tests {
     use crate::testing::{back, printed, x86_function};
     use crate::told::{
-        TABLE, TEXTS, assert_named, call, carried_by_call, cut, field, item, load, name_in, number,
-        part, program, store, sum, text, untold,
+        TABLE, TEXTS, assert_named, call, call_at, carried_by_call, cut, field, item, load,
+        name_in, number, part, program, store, sum, text, untold,
     };
 
     /// Read so many bits at `rdi + (rsi opcode by)`, and keep them.
@@ -399,11 +402,15 @@ mod tests {
                  reals = array<i32: 0>, returns_real}}> : ("
             )
         };
-        let direct = call(&format!("\"(%rdi) <{{target = {TABLE} : ui64, ")) + "i64) -> i64\n";
+        let direct = call_at(TABLE, "rdi", 64);
         let through = call("ind\"(%to, %rdi) <{") + "i64, i64) -> i64\n";
         let wanted = [part("to", TABLE, ("table", 64)), through, back(&["c"])];
         let given = [direct, back(&["c"])];
         assert_named(&program(&[]), &given, &wanted);
         assert_eq!(carried_by_call(&program(&[]), &given), 7);
+        // A function may stand among the data.
+        let mut known = program(&[]);
+        known.functions = vec![(TABLE, "")];
+        assert_named(&known, &given, &given);
     }
 }
