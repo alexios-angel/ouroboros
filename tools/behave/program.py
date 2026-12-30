@@ -123,6 +123,11 @@ class Program:
         self.places = dict(named) | places
         # Where several functions have one name, C cannot say which it means: all are the first.
         self.first = {address: self.places[name] for name, address in named}
+        # The slot that each stub jumps through to what is chosen when the program starts.
+        self.stubs: dict[int, int] = {}
+        for name, stub, slot in self._chosen():
+            self.places[fitting(name)] = stub
+            self.stubs[stub] = slot
         # What the program has no code for and the C may call all the same.
         self.known = {self.plain_name(name) for name in self.imports}
         self.known |= {SERVICE, *ANOTHER, *DONE_HERE}
@@ -137,6 +142,18 @@ class Program:
         # about.
         self.harmless: dict[str | int, bool] = {}
         self.silent: dict[str | int, bool] = {}
+
+    def _chosen(self) -> Iterator[tuple[str, int, int]]:
+        """The names of what is chosen when the program starts, with the stub that jumps there
+        and its slot. A linker gives these names the place of the function that chooses, which
+        has one of its own."""
+        query = (
+            "SELECT name, function, target FROM symbols, xrefs JOIN blocks"
+            " ON xrefs.source >= start AND xrefs.source < stop"
+            " WHERE address = ? AND symbols.kind = 'label' AND target = ? AND xrefs.kind = 'slot'"
+        )
+        rows = (self.db.execute(query, (whom, slot)) for slot, whom in self.choosers())
+        return chain.from_iterable(rows)
 
     def choosers(self) -> Iterator[tuple[int, int]]:
         """The slots that the program has to fill itself when it starts, as it has no libraries

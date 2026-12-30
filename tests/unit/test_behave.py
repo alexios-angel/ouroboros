@@ -688,9 +688,10 @@ def test_a_function_that_the_program_chooses_is_known(told_bare: Told, program: 
     entry = program.places["measures"]
     query = "SELECT target FROM xrefs WHERE source BETWEEN ? AND ? AND kind IN ('call', 'jump')"
     ((stub,),) = program.db.execute(query, (entry, entry + 32)).fetchall()
-    text = "uint64_t FUN_{{measures}}(uint8_t *param_1)\n{{\n    return FUN_{:08x}({});\n}}"
-    said = [told_bare(text.format(stub, passed)) for passed in ("param_1 + 1", "")]
-    assert [one.said for one in said] == [pair.SAME, pair.DIFFERENT], said
+    text = "uint64_t FUN_{{measures}}(uint8_t *param_1)\n{{\n    return {}({});\n}}"
+    for name in (f"FUN_{stub:08x}", "length"):
+        said = [told_bare(text.format(name, passed)) for passed in ("param_1 + 1", "")]
+        assert [one.said for one in said] == [pair.SAME, pair.DIFFERENT], said
 
 
 def test_the_c_of_a_real_program_is_the_same(tmp_path: Path) -> None:
