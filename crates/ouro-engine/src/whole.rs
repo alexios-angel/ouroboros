@@ -88,9 +88,9 @@ impl Whole<'_> {
     ///
     /// When the system gives no threads.
     pub fn decompile(&self, take: Taker<'_>) -> Result<Report, rayon::ThreadPoolBuildError> {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(self.threads);
-        let pool = pool.stack_size(STACK).build()?;
-        Ok(pool.install(|| self.run(take)))
+        Ok(self
+            .pool()?
+            .install(|| self.look(|looked| looked.make(take))))
     }
 
     /// Decompile the functions into a folder of source files with their
@@ -100,43 +100,69 @@ impl Whole<'_> {
     ///
     /// When the system gives no threads, or when something cannot be written.
     pub fn write_project(&self, folder: &Path, take: Taker<'_>) -> io::Result<(Report, Written)> {
+        let pool = self.pool().map_err(io::Error::other)?;
+        pool.install(|| self.look(|looked| looked.write(folder, take)))
+    }
+
+    /// The threads, each with room for the deepest function.
+    fn pool(&self) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(self.threads);
-        let pool = pool.stack_size(STACK).build().map_err(io::Error::other)?;
-        pool.install(|| {
-            let began = Instant::now();
-            let (ground, looks) = survey(self.program, self.target, self.only);
-            let project = Project::new(folder, &ground, &looks)?;
-            let keep = |made: Made<'_>| {
-                project.keep(&made);
-                take(made);
-            };
-            let make = || Self::make(began, &ground, looks, &keep);
-            let (files, report) = rayon::join(|| project.files(), make);
-            Ok((report, project.write(files)?))
+        pool.stack_size(STACK).build()
+    }
+
+    /// Look at the program, and hand on what that found.
+    fn look<Given>(&self, then: impl FnOnce(Looked<'_>) -> Given) -> Given {
+        let began = Instant::now();
+        let (ground, looks) = survey(self.program, self.target, self.only);
+        Looked::of(&ground, looks, |looked| then(Looked { began, ..looked }))
+    }
+}
+
+/// A program that was looked at, and what that found.
+pub(crate) struct Looked<'a> {
+    /// When that began.
+    began: Instant,
+    known: &'a Surveyed<'a>,
+    order: Order,
+    looks: Looks,
+}
+
+impl Looked<'_> {
+    /// Hand on what these looks at a program found.
+    pub fn of<Given>(
+        ground: &Ground<'_>,
+        looks: Looks,
+        then: impl FnOnce(Looked<'_>) -> Given,
+    ) -> Given {
+        let (calls, memory) = (Calls::of(ground, &looks), Memory::of(ground));
+        let order = Order::of(&calls.lists);
+        then(Looked {
+            began: Instant::now(),
+            known: &Surveyed::of(ground, &memory, &calls, &order),
+            order,
+            looks,
         })
     }
 
-    fn run(&self, take: Taker<'_>) -> Report {
-        let began = Instant::now();
-        let (ground, looks) = survey(self.program, self.target, self.only);
-        Self::make(began, &ground, looks, take)
+    /// Decompile the functions into a folder of source files.
+    fn write(self, folder: &Path, take: Taker<'_>) -> io::Result<(Report, Written)> {
+        let project = Project::new(folder, self.known.ground, &self.looks)?;
+        let keep = |made: Made<'_>| {
+            project.keep(&made);
+            take(made);
+        };
+        let (files, report) = rayon::join(|| project.files(), || self.make(&keep));
+        Ok((report, project.write(files)?))
     }
 
-    /// Decompile the functions of a program that was looked at since `began`.
-    pub(crate) fn make(
-        began: Instant,
-        ground: &Ground<'_>,
-        looks: Looks,
-        take: Taker<'_>,
-    ) -> Report {
-        let calls = Calls::of(ground, &looks);
-        let order = Order::of(&calls.lists);
-        let memory = Memory::of(ground);
-        let looking = began.elapsed();
+    /// Decompile the functions.
+    pub fn make(self, take: Taker<'_>) -> Report {
+        let looking = self.began.elapsed();
+        let looks = self.looks.into_iter();
         let work = Work {
-            known: &Surveyed::of(ground, &memory, &calls, &order),
-            jumps: looks.into_iter().map(|look| Some(look?.jumps)).collect(),
-            order,
+            known: self.known,
+            jumps: looks.map(|look| Some(look?.jumps)).collect(),
+            order: self.order,
             take,
         };
         work.make_all();
@@ -144,7 +170,7 @@ impl Whole<'_> {
             functions: work.jumps.iter().flatten().count(),
             cut: work.order.cut.len(),
             looking,
-            making: began.elapsed().saturating_sub(looking),
+            making: self.began.elapsed().saturating_sub(looking),
         }
     }
 }

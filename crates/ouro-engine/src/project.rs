@@ -204,8 +204,6 @@ fn put(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
-
     use ouro_core::Opcode::{Call, Copy, Load, Return, Store};
     use ouro_ir::objects::Reference;
     use ouro_program::Program;
@@ -218,7 +216,7 @@ mod tests {
     use crate::reach::{Passed, Use};
     use crate::survey::survey;
     use crate::testing::{CODE, Folder, corpus, ground, op, put as put_code};
-    use crate::whole::Whole;
+    use crate::whole::Looked;
 
     /// The files of a program with two functions, the second of which starts at
     /// 1800. Each function is of the source file that has its number.
@@ -237,7 +235,9 @@ mod tests {
         let folder = Folder::new(name);
         let (ground, looks) = survey(given.program, given.target, &[]);
         let project = Project::new(folder.path(), &ground, &looks).unwrap();
-        Whole::make(Instant::now(), &ground, looks, &|made| project.keep(&made));
+        Looked::of(&ground, looks, |looked| {
+            looked.make(&|made| project.keep(&made))
+        });
         let written = project.write(files).unwrap();
         let files = found(&folder);
         assert_eq!(written.sources + written.headers, files.len() + 1);
