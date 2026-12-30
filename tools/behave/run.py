@@ -14,32 +14,62 @@ from typing import Any
 import unicorn  # ty: ignore[import-not-found]
 from unicorn import x86_const as x86  # ty: ignore[import-not-found]
 
-from .listing import ANOTHER, WORD, Another, Kind, Site, shared
-from .program import CALLED, DIVISIONS, DONE_HERE, PAGE, STRIDE, Built, Program
-from .start import Start, filled, made_up, places
+from ouroboros.abi.syscalls import LINUX_X86_64
 
-STEPS = 100_000
-CALLS = 1000
-# Below this an address leads to nothing, as in any program.
-LOWEST = 0x10000
-# What belongs to the thread, and the stack.
+from .listing import (
+    ANOTHER,
+    HOLLOW,
+    STACKED,
+    UNSET,
+    WORD,
+    Another,
+    Kind,
+    Site,
+    given_back,
+    shared,
+)
+from .program import CALLED, DIVISIONS, DONE_HERE, PAGE, SERVICE, STRIDE, Built, Program
+from .start import STACK, STACK_END, TOP, Start, filled, made_up, places
+
+# How long a code may run, how many calls it may make, and how many pages it may need.
+STEPS, CALLS, ROOM = 100_000, 1000, 512
+# Below this an address leads to nothing, as in any program, and neither does the highest
+# page. The emulator knows no more than the lower 52 bits of an address.
+LOWEST, ALL_THERE_IS = 0x10000, 1 << 52
+# What belongs to the thread.
 THREAD = 0x6300_0000_0000
-STACK, TOP, STACK_END = 0x7000_0000_0000, 0x7000_0080_0000, 0x7000_0081_0000
 CALLED_SIZE = 0x40_0000
 RETURN = CALLED + CALLED_SIZE - PAGE
 # The calls in the C, by their number.
 SITES = CALLED + CALLED_SIZE // 2
+# What the registers held at the start, for C that asks for it.
+HELD = RETURN - PAGE
 # How a run ends: by going back to who called, or with a call that nobody comes back from.
 RETURNS, STAYS = "returns", "ends in a call"
 # How many bytes are copied at most.
 MOST = 1 << 20
 
+RSP = x86.UC_X86_REG_RSP
 INTEGER = [x86.UC_X86_REG_RDI, x86.UC_X86_REG_RSI, x86.UC_X86_REG_RDX,
            x86.UC_X86_REG_RCX, x86.UC_X86_REG_R8, x86.UC_X86_REG_R9]  # fmt: skip
 REAL = [x86.UC_X86_REG_XMM0 + number for number in range(8)]
 OTHER = [x86.UC_X86_REG_RAX, x86.UC_X86_REG_RBX, x86.UC_X86_REG_RBP, x86.UC_X86_REG_R10,
          x86.UC_X86_REG_R11, x86.UC_X86_REG_R12, x86.UC_X86_REG_R13, x86.UC_X86_REG_R14,
          x86.UC_X86_REG_R15]  # fmt: skip
+# Where the system finds which service is wanted, and what is passed to it.
+ASKED = [x86.UC_X86_REG_RAX, x86.UC_X86_REG_RDI, x86.UC_X86_REG_RSI, x86.UC_X86_REG_RDX,
+         x86.UC_X86_REG_R10, x86.UC_X86_REG_R8, x86.UC_X86_REG_R9]  # fmt: skip
+# The registers that C may ask for, by the names it has for them.
+REGISTERS = {
+    "FS_OFFSET": x86.UC_X86_REG_FS_BASE, "GS_OFFSET": x86.UC_X86_REG_GS_BASE,
+    "FPUControlWord": x86.UC_X86_REG_FPCW, "MXCSR": x86.UC_X86_REG_MXCSR,
+    "RAX": x86.UC_X86_REG_RAX, "RBX": x86.UC_X86_REG_RBX, "RCX": x86.UC_X86_REG_RCX,
+    "RDX": x86.UC_X86_REG_RDX, "RSI": x86.UC_X86_REG_RSI, "RDI": x86.UC_X86_REG_RDI,
+    "RBP": x86.UC_X86_REG_RBP, "R8": x86.UC_X86_REG_R8, "R9": x86.UC_X86_REG_R9,
+    "R10": x86.UC_X86_REG_R10, "R11": x86.UC_X86_REG_R11, "R12": x86.UC_X86_REG_R12,
+    "R13": x86.UC_X86_REG_R13, "R14": x86.UC_X86_REG_R14, "R15": x86.UC_X86_REG_R15,
+    **{f"XMM{number}": x86.UC_X86_REG_XMM0 + number for number in range(16)},
+}  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +81,10 @@ class Passed:
     real: tuple[int, ...]
     above: tuple[int, ...]
 
+    @property
+    def words(self) -> tuple[int, ...]:
+        return *self.whole, *self.real, *self.above
+
     def value(self, place: tuple[str, int], kind: Kind | None) -> int:
         where, at = place
         held = getattr(self, where)
@@ -60,6 +94,12 @@ class Passed:
         if kind.bits == 128:
             number |= held[at + 1] << 64
         return same_number(kind.cut(number), kind)
+
+
+def held_at(name: str) -> int | None:
+    """Where the C finds what a register held at the start, or None if there is no such."""
+    names = [*REGISTERS, STACKED, UNSET, HOLLOW]
+    return HELD + STRIDE * names.index(name) if name in names else None
 
 
 def same_number(number: int, kind: Kind) -> int:
@@ -78,8 +118,11 @@ class Call:
 
     who: str | int
     passed: Passed
-    # The pages that did not hold what they held at the start.
+    # The pages that did not hold what they held at the start, but for the stack's, and those.
     memory: dict[int, bytes]
+    stack: dict[int, bytes] = field(default_factory=dict)
+    # Where the stack was.
+    top: int = TOP
     # The call in the C that it is of, for the new code.
     site: Site | None = None
 
@@ -96,10 +139,16 @@ class Code:
     start: int
     own: list[tuple[int, int]]
     steps: int = STEPS
+    room: int = ROOM
     # The memory it brings with it.
     parts: dict[int, bytearray] = field(default_factory=dict)
-    # The functions of the program that may run in it, in place of a call of them.
-    in_place: frozenset[int] = frozenset()
+    # The functions of the program that are in it.
+    holds: frozenset[int] = frozenset()
+
+    @classmethod
+    def of(cls, program: Program, who: int) -> Code:
+        """The code that a function of the program has."""
+        return cls(who, program.own(who), holds=frozenset({who}))
 
     def has(self, address: int) -> bool:
         return any(start <= address < stop for start, stop in self.own)
@@ -113,6 +162,10 @@ class Setting:
     takes: Sequence[Kind]
     sites: Sequence[Site] = ()
     built: Built | None = None
+    # Whether the C passes whatever is in a register, and says nothing of what is an argument.
+    bare: bool = False
+    # Who gives nothing back, and leaves alone what a result would be in.
+    silent: frozenset[str | int] = frozenset()
 
     def site_at(self, address: int) -> Site | None:
         at = (address - SITES) // STRIDE
@@ -170,20 +223,18 @@ def written(value: object) -> str:
 class Run:
     """A code, running once from a start."""
 
-    def __init__(self, setting: Setting, code: Code, start: Start, old: Run | None = None) -> None:
+    def __init__(self, setting: Setting, code: Code, start: Start, last: int = CALLS) -> None:
         self.setting, self.code, self.start = setting, code, start
-        self.calls: list[Call] = []
-        # The calls as they are written down, those that the original makes and this code has
-        # yet to make, and those it makes beside them, which run in place.
-        self.met = Counter[str]()
-        self.awaited = Counter(old.met) if old else None
-        self.inside: list[Call] = []
         # After how many calls nothing comes any more.
-        self.last = len(old.calls) if old and old.end == STAYS else CALLS
+        self.last = last
+        self.calls: list[Call] = []
+        # How often each call was made, by how it is written down.
+        self.met = Counter[str]()
         # Where the stack was when the code of a function was entered.
-        self.entered = {code.start: TOP}
-        # What each page of memory held at first.
+        self.entered = {code.start: start.top}
+        # What each page of memory held at first, and what it held when it was last looked at.
         self.pages: dict[int, bytes] = {}
+        self.latest: dict[int, bytes] = {}
         # Where the calls of an address in the C go, by the number of the call.
         self.targets: dict[int, int] = {}
         # The code that was run, by the pieces the emulator takes it in.
@@ -194,8 +245,15 @@ class Run:
         self.uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_64)
         self._watch()
         self._lay_out()
+        read = self.uc.reg_read
+        # What was where a result is expected, before anything ran.
+        self.first = read(x86.UC_X86_REG_RAX)
         self._go()
-        self.memory = self._changed()
+        self.memory, _stack = self._changed()
+        self.left = read(x86.UC_X86_REG_RAX) | read(x86.UC_X86_REG_RDX) << 64
+        self.left_real = read(REAL[0])
+        # An emulator takes much memory, and it holds this object as this one holds it.
+        del self.uc
 
     def _go(self) -> None:
         """Run the code to its end, and note what that was."""
@@ -220,18 +278,27 @@ class Run:
             self.uc.reg_write(register, dice.getrandbits(64))
         self.uc.reg_write(x86.UC_X86_REG_FS_BASE, THREAD)
         self.uc.reg_write(x86.UC_X86_REG_GS_BASE, THREAD)
-        self.uc.reg_write(x86.UC_X86_REG_RSP, TOP)
-        self._put(TOP, RETURN.to_bytes(8, "little"))
+        self.uc.reg_write(RSP, self.start.top)
+        self._put(self.start.top, RETURN.to_bytes(8, "little"))
         takes = self.setting.takes
         for place, kind, number in zip(places(takes), takes, self.start.given, strict=True):
             self._give_argument(place, kind, number)
+        for name, register in REGISTERS.items():
+            self.uc.mem_write(held_at(name), self.uc.reg_read(register).to_bytes(STRIDE, "little"))
+        for name in (STACKED, UNSET, HOLLOW):
+            self.uc.mem_write(held_at(name), self._unwritten(name) * STRIDE)
+
+    def _unwritten(self, name: str) -> bytes:
+        """The byte that is everywhere where nobody has written. Where a compiler puts things
+        on the stack is its own affair, and what is there has to be the same for both."""
+        return bytes([random.Random(f"{name} {self.start.seed}").randrange(1, 256)])
 
     def _give_argument(self, place: tuple[str, int], kind: Kind, number: int) -> None:
         where, at = place
         words = [number & (1 << 64) - 1, number >> 64][: 2 if kind.bits == 128 else 1]
         for more, one in enumerate(words):
             if where == "above":
-                self._put(TOP + 8 + 8 * (at + more), one.to_bytes(8, "little"))
+                self._put(self.start.top + 8 + 8 * (at + more), one.to_bytes(8, "little"))
             else:
                 self.uc.reg_write((REAL if where == "real" else INTEGER)[at + more], one)
 
@@ -246,11 +313,12 @@ class Run:
             if low < start:
                 self.uc.hook_add(unicorn.UC_HOOK_CODE, self._leaves, begin=low, end=start - 1)
             low = max(low, stop)
-        for start in (self.code.start, *self.code.in_place):
+        for start in self.code.holds:
             self.uc.hook_add(unicorn.UC_HOOK_CODE, self._enters, begin=start, end=start)
-        # The first piece is no way from one to another, and is told of in this way alone.
-        first = self.code.start
-        self.uc.hook_add(unicorn.UC_HOOK_BLOCK, self._begins, begin=first, end=first)
+            # The first piece is no way from one to another, and is told of in this way alone.
+            self.uc.hook_add(unicorn.UC_HOOK_BLOCK, self._begins, begin=start, end=start)
+        asks = {"begin": 1, "end": 0, "aux1": x86.UC_X86_INS_SYSCALL}
+        self.uc.hook_add(unicorn.UC_HOOK_INSN, self._asks, **asks)
 
     def _begins(self, _uc: Any, address: int, size: int, *_more: Any) -> None:
         self.seen.add((address, size))
@@ -265,12 +333,18 @@ class Run:
     # Memory
 
     def _missing(self, _uc: Any, _access: int, address: int, size: int, *_more: Any) -> bool:
-        """Give an address memory at the moment it is needed. The lowest ones get none."""
-        last = address + size - 1
-        if address < LOWEST or last >= (1 << 64) - PAGE:
+        """Give an address memory at the moment the code needs it, but not without end."""
+        if len(self.pages) >= self.code.room:
+            self._stop(f"needs more than {self.code.room * PAGE >> 20} MiB of memory")
+            return False
+        return self._is_there(address, size)
+
+    def _is_there(self, address: int, size: int) -> bool:
+        """See to it that there is memory at an address. The lowest and highest have none."""
+        if not LOWEST <= address <= ALL_THERE_IS - PAGE - size:
             return False
         try:
-            for page in {address & -PAGE, last & -PAGE}:
+            for page in {address & -PAGE, address + size - 1 & -PAGE}:
                 self._bring(page)
         except Exception as wrong:
             self.wrong = wrong
@@ -282,22 +356,23 @@ class Run:
             return
         seed = self.start.seed
         if STACK <= page < STACK_END:
-            # One byte everywhere: where a compiler puts things on the stack is its own
-            # affair, and what nobody has written has to be the same for both.
-            data = bytes([random.Random(f"stack {seed}").randrange(256)]) * PAGE
+            data = self._unwritten(STACKED) * PAGE
         else:
             other = filled(seed, page, self.start.hints)
             data = self.setting.program.page(page, other if seed % 2 else bytes(PAGE)) or other
         if page == THREAD:
             # The first word of what a thread has of its own is where that is.
             data = THREAD.to_bytes(8, "little") + data[8:]
+        data = self.start.memory.get(page, data)
         self.uc.mem_map(page, PAGE)
         self.uc.mem_write(page, data)
         self.pages[page] = data
+        self.latest[page] = data
 
     def _get(self, address: int, size: int) -> bytes:
         """What is in memory, or nothing if there is none: then the run is over."""
-        if not self._missing(None, 0, address, size):
+        address %= ALL_THERE_IS
+        if not self._is_there(address, size):
             self._stop("stops: it copies from where no memory is")
             return b""
         for page in range(address & -PAGE, address + size, PAGE):
@@ -306,20 +381,26 @@ class Run:
 
     def _put(self, address: int, data: bytes) -> None:
         if self._get(address, len(data)) or not data:
-            self.uc.mem_write(address, data)
+            self.uc.mem_write(address % ALL_THERE_IS, data)
 
-    def _changed(self) -> dict[int, bytes]:
-        """The pages that do not hold what they held at first, but for the stack."""
-        others = [page for page in self.pages if not STACK <= page < STACK_END]
-        now = {page: bytes(self.uc.mem_read(page, PAGE)) for page in others}
-        return {page: data for page, data in now.items() if data != self.pages[page]}
+    def _changed(self) -> tuple[dict[int, bytes], dict[int, bytes]]:
+        """The pages that do not hold what they were made up to hold, those of the stack
+        among them by themselves."""
+        for page, last in self.latest.items():
+            now = bytes(self.uc.mem_read(page, PAGE))
+            # What did not change is kept once, however many calls there are.
+            self.latest[page] = last if now == last else now
+        held = {page: data for page, data in self.latest.items() if data != self.pages[page]}
+        held = {**self.start.memory, **held}
+        stack = {page: data for page, data in held.items() if STACK <= page < STACK_END}
+        return {page: data for page, data in held.items() if page not in stack}, stack
 
     # Calls
 
     def _enters(self, uc: Any, address: int, *more: Any) -> None:
         """The code has come to the start of a function that is part of it. That is a call if
         the stack is not where it was when that was entered."""
-        if self.entered.get(address) != self.uc.reg_read(x86.UC_X86_REG_RSP):
+        if self.entered.get(address) != self.uc.reg_read(RSP):
             self._leaves(uc, address, *more)
 
     def _leaves(self, _uc: Any, address: int, *_more: Any) -> None:
@@ -334,7 +415,8 @@ class Run:
         elif (address - SITES) % STRIDE == 0:
             # The new code asks for the way to an address it is about to call.
             self.targets[address] = self.uc.reg_read(INTEGER[0])
-            self._return(address + STRIDE // 2)
+            self._give(address + STRIDE // 2)
+            self._return()
             return
         else:
             who = program.who(self.targets[address - STRIDE // 2])
@@ -342,36 +424,53 @@ class Run:
         if name in DONE_HERE:
             self._do(name)
         else:
-            self._called(Call(who, self._passed(), self._changed(), site))
+            self._called(self._call(who, self._passed(), site))
+
+    def _call(self, who: str | int, passed: Passed, site: Site | None = None) -> Call:
+        return Call(who, passed, *self._changed(), self.uc.reg_read(RSP), site)
 
     def _passed(self) -> Passed:
         read = self.uc.reg_read
-        above = self._get(read(x86.UC_X86_REG_RSP) + 8, 256)
+        above = self._get(read(RSP) + 8, 256) or bytes(256)
         real = tuple(read(one) & (1 << 64) - 1 for one in REAL)
         return Passed(tuple(map(read, INTEGER)), real, struct.unpack("<32Q", above))
 
+    def _asks(self, _uc: Any, _more: Any) -> None:
+        """The code asks the system for a service. That is a call of it if the C has one by
+        its name, else one that passes the number of the service first."""
+        number, *passed = map(self.uc.reg_read, ASKED)
+        name = LINUX_X86_64.get(number, "")
+        if not any(site.name == name for site in self.setting.sites):
+            name, passed = SERVICE, [number, *passed]
+        call = self._call(name, Passed(tuple(passed[:6]), (), tuple(passed[6:])))
+        self._note(call)
+        if len(self.calls) == self.last:
+            self._stop(STAYS)
+
     def _called(self, call: Call) -> None:
+        self._note(call)
+        if self._goes_on(call):
+            self._return()
+
+    def _key(self, call: Call) -> str:
+        """What tells a call from others: two codes that make the same get the same back."""
         sites = self.setting.sites_of(call.plain)
-        site = call.site or (sites[0] if sites else None)
-        key = f"{self.start.seed} {self.setting.shown(call, shared(sites))}"
-        if self.awaited is not None:
-            if not self.awaited[key] and call.who in self.code.in_place:
-                self.inside.append(call)
-                self.entered[int(call.who)] = self.uc.reg_read(x86.UC_X86_REG_RSP)
-                self.uc.reg_write(x86.UC_X86_REG_RIP, call.who)
-                return
-            self.awaited[key] -= 1
+        return f"{self.start.seed} {self.setting.shown(call, shared(sites))}"
+
+    def _note(self, call: Call) -> None:
+        """Keep a call, and make up what it gives back."""
+        key = self._key(call)
         self.calls.append(call)
         self.met[key] += 1
-        gives = site.gives if site else WORD
-        value = made_up(random.Random(f"{key} {self.met[key]}"), gives, self.start.hints)
-        if self._goes_on(call):
-            self._return(value, gives)
+        silent = call.who in self.setting.silent
+        for kind in () if silent else given_back(self.setting.sites_of(call.plain)):
+            dice = random.Random(f"{key} {self.met[key]} {kind.real}")
+            self._give(made_up(dice, kind, self.start.hints), kind)
 
     def _goes_on(self, call: Call) -> bool:
         """Whether something comes after a call. What follows one that never returns is no
         code of the function."""
-        back = int.from_bytes(self._get(self.uc.reg_read(x86.UC_X86_REG_RSP), 8), "little")
+        back = int.from_bytes(self._get(self.uc.reg_read(RSP), 8), "little")
         inside = back == RETURN or self.code.has(back)
         if len(self.calls) == CALLS:
             self._stop(f"makes {CALLS:,} calls")
@@ -381,17 +480,20 @@ class Run:
             self._stop(STAYS)
         return inside
 
-    def _return(self, value: int, kind: Kind = WORD) -> None:
-        """Go back to who called, with what is given back."""
-        if kind.real:
-            self.uc.reg_write(REAL[0], value)
-        elif kind.bits:
-            self.uc.reg_write(x86.UC_X86_REG_RAX, value & (1 << 64) - 1)
+    def _give(self, value: int, kind: Kind = WORD) -> None:
+        """Put what is given back where who called looks for it."""
+        self.uc.reg_write(REAL[0] if kind.real else x86.UC_X86_REG_RAX, value & (1 << 64) - 1)
         if kind.bits == 128:
             self.uc.reg_write(x86.UC_X86_REG_RDX, value >> 64)
-        top = self.uc.reg_read(x86.UC_X86_REG_RSP)
-        self.uc.reg_write(x86.UC_X86_REG_RSP, top + 8)
-        self.uc.reg_write(x86.UC_X86_REG_RIP, int.from_bytes(self._get(top, 8), "little"))
+
+    def _return(self) -> None:
+        """Go back to who called."""
+        top = self.uc.reg_read(RSP)
+        self.uc.reg_write(RSP, top + 8)
+        self._go_to(int.from_bytes(self._get(top, 8), "little"))
+
+    def _go_to(self, address: int) -> None:
+        self.uc.reg_write(x86.UC_X86_REG_RIP, address)
 
     def _do(self, name: str) -> None:
         """Do what the function of a name would do."""
@@ -401,7 +503,8 @@ class Run:
             if not by:
                 self._stop("stops: it divides by zero")
                 return
-            self._return(DIVISIONS[name](first | second << 64, by), Kind(128))
+            self._give(DIVISIONS[name](first | second << 64, by), Kind(128))
+            self._return()
             return
         if third > MOST:
             self._stop(f"copies more than {MOST:,} bytes")
@@ -409,14 +512,12 @@ class Run:
         self._put(
             first, bytes([second & 0xFF]) * third if name == "memset" else self._get(second, third)
         )
-        self._return(first)
+        self._give(first)
+        self._return()
 
     def result(self, kind: Kind) -> int:
         """What is given back at the end."""
-        if kind.real:
-            return same_number(kind.cut(self.uc.reg_read(REAL[0])), kind)
-        whole = self.uc.reg_read(x86.UC_X86_REG_RAX)
-        return kind.cut(whole | self.uc.reg_read(x86.UC_X86_REG_RDX) << 64)
+        return same_number(kind.cut(self.left_real), kind) if kind.real else kind.cut(self.left)
 
 
 class Careful(Run):
@@ -425,7 +526,7 @@ class Careful(Run):
 
     def __init__(self, setting: Setting, code: Code, start: Start) -> None:
         self.blind = False
-        self.written = bytearray(TOP - STACK)
+        self.written: set[int] = set()
         self.passed = TOP
         super().__init__(setting, code, start)
 
@@ -435,13 +536,13 @@ class Careful(Run):
         self.uc.hook_add(unicorn.UC_HOOK_MEM_READ, self._reads, begin=STACK, end=TOP - 1)
 
     def _writes(self, _uc: Any, _access: int, address: int, size: int, *_more: Any) -> None:
-        self.written[address - STACK : address - STACK + size] = b"\1" * size
+        self.written.update(range(address, address + size))
 
     def _reads(self, _uc: Any, _access: int, address: int, size: int, *_more: Any) -> None:
         if address < self.passed:
-            self.blind |= 0 in self.written[address - STACK : address - STACK + size]
+            self.blind |= not self.written.issuperset(range(address, address + size))
 
-    def _called(self, call: Call) -> None:
+    def _note(self, call: Call) -> None:
         handed = [one for one in call.passed.whole if STACK <= one < TOP]
         self.passed = min(self.passed, *handed, TOP)
-        super()._called(call)
+        super()._note(call)

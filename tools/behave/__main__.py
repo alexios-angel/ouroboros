@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -14,12 +15,15 @@ from .jobs import Job, pool, verdicts
 from .listing import Listing
 from .pair import DIFFERENT, NOT_TOLD, SAME, TRIES, Verdict
 
+# What else is said of a function.
+UNSET = "reads a variable nobody set"
+
 
 def asked() -> argparse.Namespace:
     """What the command was given."""
     parser = argparse.ArgumentParser(prog="tools.behave", description=__doc__)
     parser.add_argument("program", type=Path, nargs="+")
-    parser.add_argument("--c", type=Path, help="the C, if it is there already")
+    parser.add_argument("--c", type=Path, help="the C, if it is there: a file, or a folder of them")
     parser.add_argument("--project", type=Path, help="the project file the C was made with")
     parser.add_argument("--function", action="append", help="look at this one only")
     parser.add_argument("--tries", type=int, default=TRIES)
@@ -40,37 +44,37 @@ def job_of(program: Path, options: argparse.Namespace, scratch: Path) -> Job:
 
 def line(name: str, verdict: Verdict) -> str:
     """What is printed of one function."""
+    where = f"  {name}" if verdict.place is None else f"  {name} at {verdict.place:#x}"
+    more = f"; {UNSET}" if verdict.unset else ""
     if verdict.said != SAME:
-        return f"  {name}: {verdict.said}: {verdict.why}"
-    return f"  {name}: same in {verdict.tries} tries, {verdict.seen:.0%} of its code run"
+        return f"{where}: {verdict.said}: {verdict.why}{more}"
+    return f"{where}: same in {verdict.tries} tries, {verdict.share:.0%} of its code run{more}"
 
 
 def report(
     program: Path, options: argparse.Namespace, workers: ProcessPoolExecutor
-) -> Counter[str]:
-    """Print what is said of each function of a program, and give how often each was said."""
-    counts = Counter[str]()
+) -> Iterator[Verdict]:
+    """Print what is said of each function of a program, and give it."""
     print(program)
     with tempfile.TemporaryDirectory() as scratch:
         job = job_of(program, options, Path(scratch))
-        listing = Listing.read(job.listing.read_text(encoding="utf-8"))
-        names = options.function or [*listing.functions]
+        names = options.function or [*Listing.of(job.listing).functions]
         for name, verdict in verdicts(job, names, workers):
-            counts[verdict.said] += 1
             print(line(name, verdict), flush=True)
-    return counts
+            yield verdict
 
 
 def main() -> int:
     """Fail if a function is different."""
     options = asked()
-    counts = Counter[str]()
     with pool(options.jobs) as workers:
-        for program in options.program:
-            counts += report(program, options, workers)
-    every = max(counts.total(), 1)
+        found = [one for program in options.program for one in report(program, options, workers)]
+    counts = Counter(one.said for one in found)
     for said in (SAME, DIFFERENT, NOT_TOLD):
-        print(f"{said:>9} {counts[said]:5,} {counts[said] / every:6.1%}")
+        print(f"{said:>9} {counts[said]:5,} {counts[said] / max(len(found), 1):6.1%}")
+    size = max(sum(one.size for one in found), 1)
+    print(f"{sum(one.ran for one in found) / size:.1%} of the code of the first two was run")
+    print(f"{UNSET}: {sum(one.unset for one in found):,} functions")
     return 1 if counts[DIFFERENT] else 0
 
 

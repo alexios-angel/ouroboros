@@ -6,12 +6,40 @@ import json
 import struct
 import tempfile
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from itertools import chain
 from pathlib import Path
 
-from .listing import SITE, TESTED, WORD, Listing, NotToldError, clang, numbers_in, understood
+from .follow import Follower
+from .listing import (
+    REGISTER,
+    SITE,
+    TESTED,
+    UNSET,
+    WORD,
+    Listing,
+    NotToldError,
+    clang,
+    numbers_in,
+    understood,
+)
 from .program import DONE_HERE, NEW, STRIDE, Built, Program
-from .run import INTEGER, RETURNS, SITES, STAYS, STEPS, Call, Careful, Code, Run, Setting, written
+from .run import (
+    INTEGER,
+    RETURNS,
+    ROOM,
+    SITES,
+    STAYS,
+    STEPS,
+    Call,
+    Careful,
+    Code,
+    Run,
+    Setting,
+    held_at,
+    written,
+)
 from .start import Start, packed
 
 TRIES = 20
@@ -36,18 +64,37 @@ def is_harmless(program: Program, who: str | int) -> bool:
 
 
 def _claims_no_change(program: Program, who: int) -> bool:
-    function = program.db.function_at(who) if who < 1 << 63 else None
+    function = program.db.function_at(who)
     told = json.loads(function.signature) if function and function.signature else {}
     return told.get("changes") is False
 
 
 def _changes_nothing(program: Program, who: int) -> bool:
+    return not any(
+        run.memory or not all(is_harmless(program, call.who) for call in run.calls)
+        for run in _runs(program, who)
+    )
+
+
+def _runs(program: Program, who: int) -> Iterator[Run]:
+    """A function of the program, run by itself from one start after the other."""
     setting = Setting(program, [WORD] * len(INTEGER))
     for seed in range(TRIES):
-        run = Run(setting, Code(who, program.own(who)), Start.of(seed, setting.takes))
-        if run.memory or not all(is_harmless(program, call.who) for call in run.calls):
-            return False
-    return True
+        yield Run(setting, Code.of(program, who), Start.of(seed, setting.takes))
+
+
+def is_silent(program: Program, who: str | int) -> bool:
+    """Whether a function gives nothing back: it always leaves alone what a result would be
+    in, and who calls it may still have something there."""
+    if isinstance(who, str) or not program.own(who):
+        return False
+    if who not in program.silent:
+        ended = (run for run in _runs(program, who) if run.end == RETURNS)
+        kept = next(ended, None)
+        program.silent[who] = kept is not None and all(
+            run.left & WORD.cut(-1) == run.first for run in chain([kept], ended)
+        )
+    return program.silent[who]
 
 
 class WorthlessError(Exception):
@@ -58,9 +105,19 @@ class WorthlessError(Exception):
 class Verdict:
     said: str
     why: str = ""
-    # From how many starts the two were compared, and how much of the original's code ran.
+    # From how many starts the two were compared.
     tries: int = 0
-    seen: float = 0.0
+    # How many bytes the original's code has, and how many of them were run.
+    size: int = 0
+    ran: int = 0
+    # Where the program has the function.
+    place: int | None = None
+    # Whether the C has a variable that it may read before anybody has set it.
+    unset: bool = False
+
+    @property
+    def share(self) -> float:
+        return self.ran / max(self.size, 1)
 
 
 class Pair:
@@ -69,42 +126,58 @@ class Pair:
     def __init__(self, program: Program, listing: Listing, name: str, scratch: Path) -> None:
         self.program = program
         entry = program.place_of(name)
-        if entry is None:
+        if entry is None or not program.own(entry):
             raise NotToldError("the program has no function of this name")
-        tested = understood(listing.alone(name), listing.helpers, scratch)
+        self.unset = False
+        alone = listing.alone(name)
+        tested = understood(alone, scratch)
         self.source = scratch / "tested.c"
         self.source.write_bytes(tested.rewritten())
+        for site in tested.sites:
+            if site.name and not program.knows(site.name):
+                raise NotToldError(f"uses `{site.name}`, and nobody says what that does")
+        self.options = alone.options
         built = self._built()
         self.names, self.gives = tuple(tested.takes), tested.gives
-        self.setting = Setting(program, tuple(tested.takes.values()), tested.sites, built)
-        self.old = Code(entry, program.own(entry))
+        takes = tuple(tested.takes.values())
+        self.setting = Setting(program, takes, tested.sites, built, alone.bare)
+        self.old = Code.of(program, entry)
         called = {program.who_is(site.name) for site in tested.sites if site.name}
         known = frozenset(who for who in called if isinstance(who, int) and program.db.spans(who))
         own = sorted([(NEW, built.stop), *(one for who in known for one in program.own(who))])
-        self.new = Code(built.start, own, MORE_STEPS, built.parts, known)
+        self.new = Code(built.start, own, MORE_STEPS, 2 * ROOM, built.parts, known)
         self.guarded: Code | None = None
         self.hints = tuple(sorted(numbers_in(listing.functions[name])))
-        # The bytes of the original that were run at some start.
+        # The bytes of the original that were run at some start, and who it called there.
         self.seen: set[int] = set()
+        self.called: set[str | int] = set()
 
     def _built(self, *options: str) -> Built:
         made = self.source.with_suffix(".o")
-        clang(*options, "-c", "-o", str(made), str(self.source))
+        clang(*self.options, *options, "-c", "-o", str(made), str(self.source))
         return Built(made, self._place)
 
-    def _steps_out(self, start: Start, old: Run) -> bool:
+    def _steps_out(self, setting: Setting, start: Start, old: Run) -> bool:
         """Whether the C reaches beyond an array of its own from this start. It is compiled
         once more to know, so that it stops where it does."""
         if self.guarded is None:
             built = self._built("-fsanitize=bounds", "-fsanitize-trap=bounds")
             own = [(NEW, built.stop), *(one for one in self.new.own if one[0] < NEW)]
             self.guarded = replace(self.new, start=built.start, own=sorted(own), parts=built.parts)
-        return Run(self.setting, self.guarded, start, old).end == TRAPPED
+        return Follower(setting, self.guarded, start, old).end == TRAPPED
 
     def _place(self, name: str) -> int | None:
         """The address of what the new code names, None for what is its own."""
         if name.startswith(SITE):
             return SITES + STRIDE * int(name.removeprefix(SITE))
+        if name.startswith(REGISTER):
+            held = name.removeprefix(REGISTER)
+            # The compiler left this in, so there is a way on which it is read.
+            self.unset |= held == UNSET
+            place = held_at(held)
+            if place is None:
+                raise NotToldError(f"asks for the register `{held}`")
+            return place
         if name in DONE_HERE:
             return self.program.done_here(name)
         return None if name == TESTED else self.program.place_of(name)
@@ -113,19 +186,31 @@ class Pair:
 
     def compare(self, start: Start) -> str | None:
         """What the C does otherwise from a start, or None if nothing."""
-        old = Run(self.setting, self.old, start)
+        why = self._compared(self.setting, start)
+        silent = frozenset(who for who in self.called if why and is_silent(self.program, who))
+        if silent:
+            # The original can go by what these leave alone.
+            why = self._compared(replace(self.setting, silent=silent), start)
+        return why
+
+    def _compared(self, setting: Setting, start: Start) -> str | None:
+        old = Run(setting, self.old, start)
         if old.end not in (RETURNS, STAYS):
             raise WorthlessError(old.end)
         for place, size in old.seen:
             self.seen.update(range(place, place + size))
-        why = self._differs(old, Run(self.setting, self.new, start, old))
-        if why and Careful(self.setting, self.old, start).blind:
+        self.called |= {call.who for call in old.calls}
+        new = Follower(setting, self.new, start, old)
+        why = self._differs(old, new)
+        if new.doubt and not why:
+            raise WorthlessError(new.doubt)
+        if why and Careful(setting, self.old, start).blind:
             raise WorthlessError("reads from the stack what nobody has written")
-        if why and self._steps_out(start, old):
+        if why and self._steps_out(setting, start, old):
             raise WorthlessError("ends well, but the C steps out of an array of its own")
         return why
 
-    def _differs(self, old: Run, new: Run) -> str | None:
+    def _differs(self, old: Run, new: Follower) -> str | None:
         together = Together(self.setting, old, new)
         if why := together.calls_differ():
             return why
@@ -140,11 +225,12 @@ class Pair:
             return f"gives back {written(mine)}, and the C {written(its)}"
         return None
 
-    def share_seen(self) -> float:
-        """How much of the original's code was run at some start."""
+    def told(self, said: str, tries: int, why: str = "") -> Verdict:
+        """The verdict, with how much of the original's code was run at some start."""
         spans = self.program.db.spans(self.old.start)
         every = {at for start, stop in spans for at in range(start, stop)}
-        return len(every & self.seen) / max(len(every), 1)
+        ran = len(every & self.seen)
+        return Verdict(said, why, tries, len(every), ran, unset=self.unset)
 
     # The search
 
@@ -161,11 +247,12 @@ class Pair:
             told += 1
             if why:
                 start, why = self._smallest(start, why)
-                return Verdict(DIFFERENT, f"{self._told(start)}: {why}", told, self.share_seen())
+                return self.told(DIFFERENT, told, f"{self._start(start)}: {why}")
         if not told:
             ((reason, _),) = reasons.most_common(1)
-            return Verdict(NOT_TOLD, f"no start is worth anything: mostly the original {reason}")
-        return Verdict(SAME, tries=told, seen=self.share_seen())
+            why = f"no start is worth anything: mostly the original {reason}"
+            return Verdict(NOT_TOLD, why, unset=self.unset)
+        return self.told(SAME, told)
 
     def _smallest(self, start: Start, why: str) -> tuple[Start, str]:
         """Make each number that is given as small as it can be while the two still differ."""
@@ -188,7 +275,7 @@ class Pair:
         except WorthlessError:
             return None
 
-    def _told(self, start: Start) -> str:
+    def _start(self, start: Start) -> str:
         takes = zip(self.names, self.setting.takes, start.given, strict=True)
         given = [f"{name} = {written(kind.cut(number))}" for name, kind, number in takes]
         return ", ".join([f"seed {start.seed}", *given])
@@ -200,7 +287,7 @@ class Together:
 
     setting: Setting
     old: Run
-    new: Run
+    new: Follower
 
     def calls_differ(self) -> str | None:
         """The first call that the two do not both make. Where they make the same in another
@@ -284,6 +371,7 @@ def verdict_on(program: Program, listing: Listing, name: str, tries: int = TRIES
     """What can be said of one function."""
     with tempfile.TemporaryDirectory() as scratch:
         try:
-            return Pair(program, listing, name, Path(scratch)).judge(tries)
+            verdict = Pair(program, listing, name, Path(scratch)).judge(tries)
         except NotToldError as reason:
-            return Verdict(NOT_TOLD, str(reason))
+            verdict = Verdict(NOT_TOLD, str(reason))
+    return replace(verdict, place=program.place_of(name))

@@ -2,6 +2,10 @@
 
     uv run --with unicorn -m tools.behave tests/corpus/elf-x86_64/basic.O2
 
+C that is there already, from `ouro` or from another program, is given with `--c`: a file, or a
+folder of them. It may say nothing but the functions, with what they call by the names that the
+program has for it, or as `FUN_` with its address.
+
 For each function of the C it says one of three things:
 
 - `same`: the two did the same in every try.
@@ -25,8 +29,21 @@ started: one function runs at a time, and what it calls never runs.
   compiler writes it out or calls for it, as it likes.
 - Where the C calls a function of the program and the original does not, that function's own
   code runs in place: a compiler may have written it out there.
-- A start at which the original touches the lowest addresses, divides by zero, or runs for
-  more than 100,000 steps says nothing, and the next one is taken. So it is where the two
-  differ but the original read something on its stack that nobody had written, or where the C
-  stepped out of an array of its own: no caller of the real program gives such a start.
+- C that says nothing but the functions may pass what was only left in a register. So where it
+  passes something else than the original, the own code of who is called is run with both, and
+  what that calls as well. If nobody can tell the difference, there is none. If that cannot be
+  known, because there is no such code, the start says nothing.
+- A function of the program that never touches the place of a result gives nothing back. The
+  original may still have its own result there, so the two are also compared that way.
+- Asking the system for a service is a call too, of the service by its name, or of `syscall`.
+- A start at which the original touches the lowest addresses, divides by zero, runs for more
+  than 100,000 steps, or needs more than 2 MiB says nothing, and the next one is taken. So it
+  is where the two differ but the original read something on its stack that nobody had written,
+  or where the C stepped out of an array of its own: no caller of the real program gives such a
+  start.
+
+A variable that the C never set would let the compiler leave out all that comes to where it is
+read. Here it begins with something that no code can count on: what the stack holds, if others
+are told where it is. One named `in_RAX` begins with what that register held. The C that may read
+a variable nobody has set is told of beside the verdict, and counted: it is no C one can rely on.
 """

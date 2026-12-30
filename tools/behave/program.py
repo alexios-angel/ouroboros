@@ -3,27 +3,38 @@
 from __future__ import annotations
 
 import operator
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 from ouroboros.abi.libraries import interfaces
+from ouroboros.abi.syscalls import LINUX_X86_64
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.languages import LANGUAGES
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.elf import Elf
 
-from .listing import TESTED, NotToldError
+from .listing import ANOTHER, TESTED, NotToldError
 
 PAGE = 0x1000
 # Where things are that the program does not have. It lies far below them.
 NEW = 0x6000_0000_0000
 CALLED = 0x6100_0000_0000
+# A database holds no number above this one, and no program an address.
+HIGHEST = (1 << 63) - 1
 # Each thing that is called has so many bytes in the place that `CALLED` starts.
 STRIDE = 16
 
+# Who is called where the code asks the system itself for something.
+SERVICE = "syscall"
 # What nobody comes back from.
-NEVER = {"abort", "exit", "_exit", "longjmp", "__stack_chk_fail", "__assert_fail"}
+NEVER = {"abort", "exit", "_exit", "longjmp", "__longjmp", "__stack_chk_fail", "__assert_fail"}
+# Where a block leads to, by a jump and by going on behind it.
+LEADS_TO = """
+SELECT target FROM xrefs WHERE source >= ?1 AND source < ?2 AND kind = 'jump'
+UNION SELECT ?2 FROM instructions
+WHERE address >= ?1 AND address < ?2 AND address + length = ?2 AND fallthrough"""
 # How much of a text is looked at.
 TEXT = 256
 # What the numbers in an ELF file stand for: kinds of sections, and what one is for.
@@ -69,9 +80,23 @@ class Program:
         fitting = LANGUAGES["c"].fitting
         symbols = self.db.execute("SELECT name, address FROM symbols")
         functions = self.db.execute("SELECT name, entry FROM functions WHERE name NOT LIKE 'FUN%'")
-        self.places = {fitting(name): address for name, address in [*symbols, *functions]} | places
-        # Which functions change nothing, for those that were asked about.
+        named = [(fitting(name), address) for name, address in [*symbols, *functions]]
+        self.places = dict(named) | places
+        # Where several functions have one name, C cannot say which it means: all are the first.
+        self.first = {address: self.places[name] for name, address in named}
+        # What the program has no code for and the C may call all the same.
+        self.known = {self.plain_name(name) for name in self.imports}
+        self.known |= {SERVICE, *ANOTHER, *DONE_HERE, *LINUX_X86_64.values()}
+        self.known |= {another.plain for another in ANOTHER.values()}
+        # How often a function did the same though something else was passed, by the function
+        # and by which places that was in.
+        self.ignored = Counter[tuple[int, tuple[int, ...]]]()
+        # Where the code of a function is, for those that were asked about.
+        self.owned: dict[int, list[tuple[int, int]]] = {}
+        # Which functions change nothing, and which give nothing back, for those that were asked
+        # about.
         self.harmless: dict[str | int, bool] = {}
+        self.silent: dict[str | int, bool] = {}
 
     def place_of(self, name: str) -> int | None:
         """The address of what a name in the C stands for."""
@@ -86,13 +111,14 @@ class Program:
         known = [*self.imports, *DONE_HERE]
         if CALLED <= address < CALLED + STRIDE * len(known):
             return self.plain_name(known[(address - CALLED) // STRIDE])
-        # A database holds no number above this one, and no program an address.
-        if address >= 1 << 63:
+        if address > HIGHEST:
             return address
         address = self.db.call_target(address)
         function = self.db.function_at(address)
         if function is None or not function.thunk:
-            return address
+            # A library's function of this name does no more than ask.
+            asks = function is not None and function.name == SERVICE
+            return SERVICE if asks else self.first.get(address, address)
         place = self.places.get(function.thunk, address)
         return address if place == address else self.who(place)
 
@@ -100,6 +126,12 @@ class Program:
         """Who has a name in the C."""
         place = self.place_of(name)
         return self.plain_name(name) if place is None else self.who(place)
+
+    def knows(self, name: str) -> bool:
+        """Whether there is somebody of a name in the C, or an operation of that name is meant
+        that nobody has written out."""
+        who = self.who_is(name)
+        return isinstance(who, int) or who in self.known
 
     def plain_name(self, name: str) -> str:
         """What a header calls a function that a linker knows by another name."""
@@ -113,19 +145,40 @@ class Program:
     def name_of(self, who: str | int) -> str:
         if isinstance(who, str):
             return who
-        function = self.db.function_at(who) if who < 1 << 63 else None
+        function = self.db.function_at(who)
         return function.name if function else f"what is at {who:#x}"
 
     def never_returns(self, who: str | int) -> bool:
         place = self.places.get(who) if isinstance(who, str) else who
-        function = None if place is None or place >= 1 << 63 else self.db.function_at(place)
-        return who in NEVER or (function is not None and function.noreturn)
+        function = None if place is None else self.db.function_at(place)
+        return self.name_of(who) in NEVER or (function is not None and function.noreturn)
+
+    def _pieces(self, entry: int) -> dict[int, int]:
+        """The blocks that can be reached from a function's start without a call, up to where
+        another function starts. Two functions may share some, and the project gives these to
+        one of them."""
+        found: dict[int, int] = {}
+        todo = [entry, *(start for start, _stop in self.db.spans(entry))]
+        while todo:
+            start = todo.pop()
+            row = self.db.execute("SELECT stop FROM blocks WHERE start = ?", (start,)).fetchone()
+            others = start != entry and self.db.function_at(start) is not None
+            if row is None or start in found or others:
+                continue
+            found[start] = row[0]
+            todo += [target for (target,) in self.db.execute(LEADS_TO, (start, *row))]
+        return found
 
     def own(self, entry: int) -> list[tuple[int, int]]:
         """Where the code of a function is. What fills the room between two pieces of it
         counts as part of it, but not another function."""
+        if entry not in self.owned:
+            self.owned[entry] = self._joined(entry) if entry <= HIGHEST else []
+        return self.owned[entry]
+
+    def _joined(self, entry: int) -> list[tuple[int, int]]:
         found: list[tuple[int, int]] = []
-        for start, stop in sorted(self.db.spans(entry)):
+        for start, stop in sorted(self._pieces(entry).items()):
             between = (found[-1][1], start - 1) if found else (0, start - 1)
             query = "SELECT count(*) FROM functions WHERE entry BETWEEN ? AND ?"
             if found and not self.db.execute(query, between).fetchone()[0]:
@@ -152,7 +205,7 @@ class Program:
 
     def text(self, address: int) -> bytes | None:
         """What is at an address that is only read, up to the first zero byte."""
-        segment = self.db.segment_at(address) if address < 1 << 63 else None
+        segment = self.db.segment_at(address) if address <= HIGHEST else None
         if segment is None or segment.writable or segment.executable:
             return None
         return self.db.read(address, TEXT).partition(b"\0")[0]

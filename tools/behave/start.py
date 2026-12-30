@@ -5,14 +5,20 @@ from __future__ import annotations
 import random
 import struct
 from collections import Counter
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import cache
 
 from .listing import Kind
 from .program import PAGE
 
+# How many words a page has.
+WORDS = PAGE // 8
 # Where the addresses that are made up lead to, and how much memory is there.
 FRESH, FRESH_SIZE = 0x6200_0000_0000, 64 * PAGE
+# The stack: its lowest address, where it is at the start, and where it ends. There is room
+# for C that has arrays of many GiB in its frame and uses little of them.
+STACK, TOP, STACK_END = 0x6F00_0000_0000, 0x7000_0080_0000, 0x7000_0081_0000
 # Numbers at which something often changes.
 ODD = (0x7F, 0x80, 0xFF, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF)
 
@@ -20,22 +26,42 @@ ODD = (0x7F, 0x80, 0xFF, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF)
 def word(dice: random.Random, hints: Sequence[int] = ()) -> int:
     """A number of 64 bits. Half of them are addresses, so that what is read can be followed.
     `hints` are numbers that the function compares something with, or so it seems."""
-    chance = dice.random()
     if hints and dice.random() < 0.2:
-        return (dice.choice(hints) + dice.choice((-1, 0, 0, 1))) & (1 << 64) - 1
+        return near(dice, hints)
+    chance = dice.random()
     if chance < 0.5:
         return FRESH + dice.randrange(FRESH_SIZE // 16) * 16
     if chance < 0.7:
         return dice.randrange(16)
     if chance < 0.8:
-        return dice.randrange(16) | dice.randrange(16) << 32
+        # Two of 32 bits, some of them below zero.
+        return dice.randrange(-8, 16) & 0xFFFF_FFFF | (dice.randrange(-8, 16) & 0xFFFF_FFFF) << 32
     return 0 if chance < 0.85 else dice.getrandbits(64)
 
 
+def near(dice: random.Random, hints: Sequence[int]) -> int:
+    """A number that the function knows, or one beside it."""
+    return (dice.choice(hints) + dice.choice((-1, 0, 0, 1))) & (1 << 64) - 1
+
+
+@cache
+def store(seed: int) -> list[bytes]:
+    """The pages that the memory of a start is put together from. To make up each word of
+    every page would take most of the time there is."""
+    dice = random.Random(f"memory {seed}")
+    return [struct.pack(f"<{WORDS}Q", *(word(dice) for _ in range(WORDS))) for _ in range(16)]
+
+
 def filled(seed: int, start: int, hints: Sequence[int] = ()) -> bytes:
-    """What a page holds that nobody has written to."""
+    """What a page holds that nobody has written to: one of the store, begun at some word of
+    it, and here and there a number that the function knows."""
     dice = random.Random(f"memory {seed} {start}")
-    return struct.pack(f"<{PAGE // 8}Q", *(word(dice, hints) for _ in range(PAGE // 8)))
+    page, turn = dice.choice(store(seed)), 8 * dice.randrange(WORDS)
+    data = bytearray(page[turn:] + page[:turn])
+    for _ in range(WORDS // 5 if hints else 0):
+        at = 8 * dice.randrange(WORDS)
+        data[at : at + 8] = near(dice, hints).to_bytes(8, "little")
+    return bytes(data)
 
 
 def packed(number: float, kind: Kind) -> int:
@@ -73,6 +99,9 @@ class Start:
     seed: int
     given: tuple[int, ...]
     hints: tuple[int, ...] = ()
+    # The pages that somebody has written to before, and where the stack is.
+    memory: Mapping[int, bytes] = field(default_factory=dict)
+    top: int = TOP
 
     @classmethod
     def of(cls, seed: int, takes: Sequence[Kind], hints: tuple[int, ...] = ()) -> Start:

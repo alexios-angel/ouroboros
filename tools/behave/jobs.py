@@ -45,7 +45,7 @@ def _end_with_parent() -> None:
 @cache
 def opened(job: Job) -> tuple[Program, Listing]:
     """What every function of a job needs, read once in each process."""
-    return Program(job.project), Listing.read(job.listing.read_text(encoding="utf-8"))
+    return Program(job.project), Listing.of(job.listing)
 
 
 def judged(job: Job, name: str) -> Verdict:

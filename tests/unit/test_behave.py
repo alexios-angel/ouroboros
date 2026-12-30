@@ -6,6 +6,7 @@ right in some cases and wrong in others, each wrong in one way only.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from tests.support import analysed
+from tests.support import CORPUS, analysed, golden_high
 
 pytest.importorskip("unicorn")
 pytestmark = pytest.mark.skipif(
@@ -40,6 +41,8 @@ CALLED uint32_t many(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e,
 CALLED double half(double a) { count++; return a / 2; }
 CALLED void say(const char *what, ...) { last = *what; }
 CALLED __attribute__((noreturn)) void stop(uint32_t a) { last = a; for (;;); }
+CALLED float third(float a) { count++; return a / 3; }
+CALLED void leaves_unset(uint32_t *a) { count++; }
 
 uint32_t twice(uint32_t a) { return a * 2; }
 uint32_t rare(uint32_t a) { return a == 0x12345 ? 7 : a; }
@@ -58,12 +61,40 @@ double real(double a, float b) { return half(a) + b; }
 double no_number(double a) { return (a - a) / (a - a); }
 void says(uint32_t a) { say(text); say("two", a, 5); }
 uint32_t through(uint32_t a) { hook(a); return a; }
+uint32_t tells(void (*whom)(uint32_t), uint32_t a) { whom(a); return a; }
 uint64_t wide(uint64_t a, uint64_t b, uint64_t c) { return (unsigned __int128)a * b / c; }
 uint32_t picks(int32_t a) { uint32_t of[3] = {5, 6, 7}; count = of[1]; return of[a % 3]; }
 uint32_t nowhere(uint32_t a) { return a + *(volatile uint32_t *)8; }
 uint32_t stops(uint32_t a) { if (a > 5) stop(a); return a; }
 void copies(uint64_t *to, const uint64_t *from) { for (int i = 0; i < 9; i++) to[i] = from[i]; }
-void _start(void) { }
+uint64_t asks(uint64_t a, uint64_t b)
+{
+    uint64_t said;
+    __asm__ volatile("syscall" : "=a"(said) : "a"(1), "D"(a), "S"(b) : "rcx", "r11", "memory");
+    return said;
+}
+uint64_t guard(void) { uint64_t a; __asm__("mov %%fs:40, %0" : "=r"(a)); return a; }
+__attribute__((naked)) void leaves_all(void) { __asm__("ret"); }
+CALLED unsigned __int128 both(uint64_t a) { count++; return (unsigned __int128)a << 60; }
+uint64_t takes_half(uint64_t a) { return both(a) >> 64; }
+float thirds(float a) { return third(a + 1); }
+uint32_t gets(void) { uint32_t a; leaves_unset(&a); return a; }
+void strides(uint8_t *to) { for (int i = 0; i < 600; i++) to[4096 * i] = 1; }
+uint32_t highest(void) { return *(volatile uint32_t *)-8; }
+/* Two functions that end in the same code, one that runs on into the next, and one that has
+   its result before it goes on to another, which leaves that alone. */
+uint32_t front(uint32_t), back(uint32_t), runs_on(uint32_t), behind(uint32_t), keeps(uint32_t);
+__asm__(
+    ".globl front, back, runs_on, behind, keeps\\n"
+    ".type front, @function\\n .type back, @function\\n .type keeps, @function\\n"
+    ".type runs_on, @function\\n .type behind, @function\\n"
+    "keeps: lea 3(%rdi), %eax\\n jmp leaves_all\\n .size keeps, . - keeps\\n"
+    "front: add $1, %edi\\n jmp shared\\n .size front, . - front\\n"
+    "back: add $2, %edi\\n shared: lea (%rdi, %rdi), %eax\\n ret\\n .size back, . - back\\n"
+    "runs_on: add $1, %edi\\n .size runs_on, . - runs_on\\n"
+    "behind: lea 7(%rdi), %eax\\n ret\\n .size behind, . - behind\\n"
+);
+void _start(void) { front(1); back(1); runs_on(1); behind(1); keeps(1); }
 """
 
 # What stands before the functions in each case, and which of these change nothing.
@@ -288,6 +319,14 @@ NOT_TOLD = {
     "a function that never ends well": (
         "uint32_t nowhere(uint32_t a)\n{\n    return a;\n}", "no start is worth anything",
     ),
+    "a function that reads at the highest address there is": (
+        "uint32_t highest(void)\n{\n    return 0;\n}",
+        "mostly the original stops: Invalid memory read",
+    ),
+    "a function that needs much memory": (
+        "void strides(uint8_t *to)\n{\n    to[0] = 1;\n}",
+        "mostly the original needs more than 2 MiB of memory",
+    ),
     "a function that is not there": (
         "uint32_t other(uint32_t a)\n{\n    return a;\n}",
         "the program has no function of this name",
@@ -300,11 +339,187 @@ NOT_TOLD = {
 }  # fmt: skip
 
 
+# C that says nothing but the functions, as other programs write it. `{name}` stands for the
+# address of a function. Of several functions the last one is looked at.
+BARE_RIGHT = {
+    "a call, with something nobody reads after what is passed": (
+        "uint64_t FUN_{calls}(uint32_t param_1)\n"
+        "{\n    uint64_t local_1;\n\n    return FUN_{note}(param_1 + 1, local_1, 7);\n}"
+    ),
+    "a service of the system": (
+        "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    return syscall(1, param_1, param_2);\n}"
+    ),
+    "a service that is given more than it takes": (
+        "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    uint64_t in_RDX;\n\n    return syscall(1, param_1, param_2, in_RDX, 5);\n}"
+    ),
+    "what nobody reads on the stack": (
+        "uint32_t FUN_{passes_many}(uint32_t param_1)\n"
+        "{\n    return FUN_{many}(1, 2, 3, 4, 5, 6, param_1, 8, 9);\n}"
+    ),
+    "a call of nobody knows whom": (
+        "uint32_t FUN_{tells}(code *param_1, uint32_t param_2)\n"
+        "{\n    (*param_1)(param_2);\n    return param_2;\n}"
+    ),
+    "two calls that pass what nobody reads": (
+        "uint32_t FUN_{two_notes}(uint32_t param_1, uint32_t param_2)\n"
+        "{\n    uint32_t local_1;\n\n    local_1 = FUN_{note}(param_1, 7);\n"
+        "    return local_1 + (uint32_t)FUN_{note}(param_2, 7);\n}"
+    ),
+    "a choice that nobody has made": (
+        "uint32_t FUN_{stops}(uint32_t param_1)\n"
+        "{\n    uint32_t local_1;\n    uint32_t local_2;\n\n    if (param_1 >= 6) {\n"
+        "        if (local_1 == 3) {\n            local_2 = 1;\n        } else {\n"
+        "            local_2 = 2;\n        }\n        FUN_{stop}(param_1, local_2);\n    }\n"
+        "    return param_1;\n}"
+    ),
+    "what somebody else was to fill in and did not": (
+        "uint32_t FUN_{gets}(void)\n"
+        "{\n    uint32_t frame_c;\n\n    FUN_{leaves_unset}(&frame_c);\n    return frame_c;\n}"
+    ),
+    "a real number of 32 bits that is passed": (
+        "float FUN_{third}(float param_1)\n{\n    return param_1 / 3;\n}\n\n"
+        "float FUN_{thirds}(float param_1)\n{\n    return FUN_{third}(param_1 + 1);\n}"
+    ),
+    "a result that a call leaves alone": (
+        "uint32_t FUN_{keeps}(uint32_t param_1)\n"
+        "{\n    FUN_{leaves_all}();\n    return param_1 + 3;\n}"
+    ),
+    "what a register held at the start": (
+        "uint64_t FUN_{leaves_all}(void)\n{\n    uint64_t in_RAX;\n\n    return in_RAX;\n}"
+    ),
+    "what a thread has of its own": (
+        "uint64_t FUN_{guard}(void)\n"
+        "{\n    uint64_t in_FS_OFFSET;\n\n    return *(uint64_t *)(in_FS_OFFSET + 40);\n}"
+    ),
+    "a number of 128 bits that is given back": (
+        "uint64_t FUN_{takes_half}(uint64_t param_1)\n"
+        "{\n    uint128_t local_1;\n\n    local_1 = FUN_{both}(param_1);\n"
+        "    return (uint64_t)(local_1 >> 64);\n}"
+    ),
+    "code that two functions share": (
+        "uint32_t FUN_{front}(uint32_t param_1)\n{\n    return (param_1 + 1) * 2;\n}"
+    ),
+    "code that runs on into the next function": (
+        "uint32_t FUN_{runs_on}(uint32_t param_1)\n{\n    return FUN_{behind}(param_1 + 1);\n}"
+    ),
+    "an operation, and a lock nobody waits for": (
+        "uint32_t FUN_{calls}(uint32_t param_1)\n"
+        "{\n    LOCK();\n    param_1 = param_1 + 1 + carry32(param_1, 0);\n    UNLOCK();\n"
+        "    return (uint32_t)FUN_{note}(param_1);\n}"
+    ),
+    "a number where an address belongs": (
+        "uint32_t FUN_{reads}(void)\n"
+        "{\n    uint32_t *local_1;\n\n    local_1 = 0x{count};\n"
+        "    return *local_1 == 0 ? 2 : 1;\n}"
+    ),
+}
+BARE_WRONG = {
+    "an argument that is read": (
+        "uint64_t FUN_{calls}(uint32_t param_1)\n{\n    return FUN_{note}(param_1 + 2, 7);\n}",
+        ", and the C note(2, 7)",
+    ),
+    "an argument on the stack": (
+        "uint32_t FUN_{passes_many}(uint32_t param_1)\n"
+        "{\n    return FUN_{many}(1, 2, 3, 4, 5, 6, param_1, 9);\n}",
+        ", and the C many(1, 2, 3, 4, 5, 6, 0, 9)",
+    ),
+    "one call twice": (
+        "uint32_t FUN_{two_notes}(uint32_t param_1, uint32_t param_2)\n"
+        "{\n    uint32_t local_1;\n\n    local_1 = FUN_{note}(param_1, 7);\n"
+        "    return local_1 + (uint32_t)FUN_{note}(param_1, 7);\n}",
+        "call 2: the original has note(",
+    ),
+    "calls in another order": (
+        "uint32_t FUN_{two_notes}(uint32_t param_1, uint32_t param_2)\n"
+        "{\n    uint32_t local_1;\n\n    local_1 = FUN_{note}(param_2, 7);\n"
+        "    return local_1 + (uint32_t)FUN_{note}(param_1, 7);\n}",
+        "call 1: the original has note(",
+    ),
+    "a result that a call leaves alone": (
+        "uint32_t FUN_{keeps}(uint32_t param_1)\n"
+        "{\n    FUN_{leaves_all}();\n    return param_1 + 4;\n}",
+        "param_1 = 0: gives back 3, and the C 4",
+    ),
+    "a register that the system reads": (
+        "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    return syscall(1, param_1, param_2, 5);\n}",
+        "the original has syscall(1, 0, 0, ",
+    ),
+    "what the system gives back is lost": (
+        "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    syscall();\n    return 1;\n}",
+        ", and the C 1",
+    ),
+    "what the system is given": (
+        "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    return syscall(1, param_2, param_1);\n}",
+        "the original has syscall(1, 0, ",
+    ),
+    "the end of code that runs on": (
+        "uint64_t FUN_{runs_on}(uint32_t param_1)\n"
+        "{\n    uint64_t in_RAX;\n\n    return in_RAX;\n}",
+        "only the original goes on to call behind(...)",
+    ),
+}  # fmt: skip
+BARE_NOT_TOLD = {
+    "an operation that nobody has written out": (
+        "uint32_t FUN_{twice}(uint32_t param_1)\n{\n    return vpaddd_avx2(param_1, param_1);\n}",
+        "uses `vpaddd_avx2`, and nobody says what that does",
+    ),
+    "a register the emulator does not have": (
+        "uint64_t FUN_{leaves_all}(void)\n{\n    uint64_t in_SSP;\n\n    return in_SSP;\n}",
+        "asks for the register `SSP`",
+    ),
+    "something else that is passed to nobody knows whom": (
+        "uint32_t FUN_{tells}(code *param_1, uint32_t param_2)\n"
+        "{\n    (*param_1)(param_2, 7);\n    return param_2;\n}",
+        "calls an address, the C passes something else, and nobody can say if that matters",
+    ),
+}
+# The C, and whether there is a way on which it reads a variable that nobody has set.
+UNSET = {
+    "never set": ("    return local_1 + param_1;\n", True),
+    "set on one of two ways": (
+        "    if (param_1 > 7) {\n        local_1 = 1;\n    }\n    return local_1;\n", True,
+    ),
+    "set on each way": (
+        "    if (param_1 > 7) {\n        local_1 = 1;\n    } else {\n        local_1 = 2;\n    }\n"
+        "    return local_1;\n",
+        False,
+    ),
+    "set but never read": ("    local_1 = 1;\n    return param_1;\n", False),
+    "filled in by somebody else": (
+        "    FUN_{leaves_unset}(&local_1);\n    return local_1;\n", False,
+    ),
+    "a register": ("    return in_RAX + param_1;\n", False),
+}  # fmt: skip
+
+
+@pytest.fixture
+def told_bare(program: Program, tmp_path: Path) -> Told:
+    """What the tool says of one function whose C is in a folder, with nothing before it."""
+
+    def tell(text: str) -> pair.Verdict:
+        places = {name: f"{address:08x}" for name, address in program.places.items()}
+        for name in re.findall(r"{(\w+)}", text):
+            text = text.replace(f"{{{name}}}", places[name])
+        (tmp_path / "part_1.c").write_text("void other(void)\n{\n    return;\n}\n")
+        (tmp_path / "part_2.c").write_text(text)
+        listing = Listing.of(tmp_path)
+        other, *_, name = listing.functions
+        assert other == "other"
+        return pair.verdict_on(program, listing, name)
+
+    return tell
+
+
 @pytest.mark.parametrize("case", RIGHT)
 def test_what_does_the_same_is_the_same(told: Told, case: str) -> None:
     verdict = told(RIGHT[case])
     assert (verdict.said, verdict.why) == (pair.SAME, "")
-    assert verdict.tries > 3 and verdict.seen > 0.9
+    assert verdict.tries > 3 and verdict.share > 0.9
 
 
 @pytest.mark.parametrize("case", WRONG)
@@ -323,24 +538,82 @@ def test_what_cannot_be_told_has_a_reason(told: Told, case: str) -> None:
     assert reason in verdict.why
 
 
+@pytest.mark.parametrize("case", BARE_RIGHT)
+def test_bare_c_that_does_the_same_is_the_same(told_bare: Told, case: str) -> None:
+    verdict = told_bare(BARE_RIGHT[case])
+    assert (verdict.said, verdict.why) == (pair.SAME, "")
+    assert verdict.tries > 3 and verdict.share > 0.9
+
+
+@pytest.mark.parametrize("case", BARE_WRONG)
+def test_bare_c_that_does_something_else_is_different(told_bare: Told, case: str) -> None:
+    text, reason = BARE_WRONG[case]
+    verdict = told_bare(text)
+    assert verdict.said == pair.DIFFERENT, verdict
+    assert reason in verdict.why
+
+
+@pytest.mark.parametrize("case", BARE_NOT_TOLD)
+def test_what_bare_c_does_not_say_is_not_told(told_bare: Told, case: str) -> None:
+    text, reason = BARE_NOT_TOLD[case]
+    verdict = told_bare(text)
+    assert verdict.said == pair.NOT_TOLD, verdict
+    assert reason in verdict.why
+
+
+@pytest.mark.parametrize("case", UNSET)
+def test_a_variable_that_nobody_has_set_is_told_of(told_bare: Told, case: str) -> None:
+    text, unset = UNSET[case]
+    told = "    uint32_t local_1;\n    uint64_t in_RAX;\n\n"
+    verdict = told_bare(f"uint32_t FUN_{{twice}}(uint32_t param_1)\n{{\n{told}{text}}}")
+    assert verdict.unset == unset, verdict
+
+
+def test_the_c_of_a_real_program_is_the_same(tmp_path: Path) -> None:
+    """It calls `__printf_chk` and `strtol` of its library, and the C `printf` and `atoi`."""
+    binary = CORPUS / "elf-x86_64" / "wide.O2"
+    with analysed(tmp_path, binary):
+        pass
+    listing = Listing.of(golden_high(binary))
+    verdict = pair.verdict_on(Program(tmp_path / "wide.O2.ouro"), listing, "main")
+    assert (verdict.said, verdict.why, verdict.unset) == (pair.SAME, "", False)
+    assert verdict.share > 0.9
+
+
 def test_a_verdict_is_the_same_each_time(told: Told) -> None:
     text, _reason = WRONG["what is passed"]
     assert told(text) == told(text)
 
 
-def test_the_command_tells_of_each_function(scratch: Path, program: Program) -> None:
-    listing = scratch / "both.c"
-    wrong, _reason = WRONG["a number of 128 bits"]
-    listing.write_text(f"{BEFORE}{RIGHT['a number']}\n\n{wrong}\n", encoding="utf-8")
+def printed(scratch: Path, text: str) -> list[str]:
+    """What the command prints of the functions in a file of C, which has to be wrong."""
+    listing = scratch / "some.c"
+    listing.write_text(f"{BEFORE}{text}\n", encoding="utf-8")
     given = ["--c", listing, "--project", scratch / "small.ouro", "--jobs", "2"]
     ran = subprocess.run(
         [sys.executable, "-m", "tools.behave", scratch / "small", *given],
         capture_output=True, text=True, check=False,
     )  # fmt: skip
-    said = ran.stdout.splitlines()
     assert ran.returncode == 1, ran.stderr
-    assert said[1] == "  twice: same in 20 tries, 100% of its code run"
-    assert said[2].startswith("  wide: different: seed ")
-    assert [line.split() for line in said[3:]] == [
-        ["same", "1", "50.0%"], ["different", "1", "50.0%"], ["not", "told", "0", "0.0%"],
+    return ran.stdout.splitlines()
+
+
+def test_the_command_tells_of_each_function(scratch: Path, program: Program) -> None:
+    wrong, _reason = WRONG["a number of 128 bits"]
+    unset = "uint32_t calls(uint32_t a)\n{\n    uint32_t b;\n    return note(b);\n}"
+    said = printed(scratch, "\n\n".join([RIGHT["a number"], wrong, unset]))
+    twice, wide, calls = (
+        f"  {name} at {program.places[name]:#x}: " for name in ("twice", "wide", "calls")
+    )
+    assert said[1] == f"{twice}same in 20 tries, 100% of its code run"
+    assert said[2].startswith(f"{wide}different: seed ")
+    assert said[3].startswith(f"{calls}different: seed ")
+    ending = "; reads a variable nobody set"
+    assert [line.endswith(ending) for line in said[1:4]] == [False, False, True]
+    assert [line.split() for line in said[4:7]] == [
+        ["same", "1", "33.3%"], ["different", "2", "66.7%"], ["not", "told", "0", "0.0%"],
     ]  # fmt: skip
+    assert said[7:] == [
+        "100.0% of the code of the first two was run",
+        "reads a variable nobody set: 1 functions",
+    ]
