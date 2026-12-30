@@ -175,6 +175,24 @@ fn a_run_goes_on_after_a_test_that_nobody_knows() {
     assert!(!is_passed(|tree, x| asking(tree, x, true)));
 }
 
+/// `if (x) { return 7; }`
+fn leaving(tree: &mut Tree, x: VarId) -> StmtKind {
+    let seven = tree.number(7, Ty::INT);
+    let gives = tree.stmt(StmtKind::Return(Some(seven)));
+    let (then, other) = (tree.block(), tree.block());
+    tree[then].push(gives);
+    StmtKind::If(tree.read_var(x), then, other)
+}
+
+/// Where one way of such an `if` leaves, what the function gives is known if
+/// both ways give that.
+#[test]
+fn a_run_takes_both_ways_where_one_leaves() {
+    let plain = |number| giving(number, |tree, x| asking(tree, x, false));
+    assert!(!are_told_apart(&plain(7), &giving(7, leaving)));
+    assert!(are_told_apart(&plain(8), &giving(8, leaving)));
+}
+
 /// To divide by what nobody knows may end the run.
 #[test]
 fn a_run_may_end_at_a_division_by_an_unknown_number() {

@@ -6,7 +6,8 @@
 //!
 //! Of a variable that nothing has set nothing is known, and so of what is
 //! worked out of it. A pass may work such a thing out where the function did
-//! not. The run ends only where others could tell what it is.
+//! not. The run ends only where others could tell what it is. Where a test asks
+//! for it, what counts is what both ways have in common.
 
 mod numbers;
 
@@ -23,6 +24,9 @@ use ouro_tree::{
 const RUNS: u64 = 24;
 /// How many turns of loops a run may have, and jumps.
 const TURNS: usize = 300;
+/// The most tests of a run that are taken both ways, as it is not known how they
+/// come out.
+const OPEN: usize = 5;
 /// Where the function's own variables are, those that have an address.
 const FRAME: u64 = 0x7000_0000;
 /// Numbers as programs have them.
@@ -33,7 +37,7 @@ const SMALL: [u64; 12] = [0, 0, 1, 1, 2, 3, 4, 7, 8, 255, 256, u64::MAX];
 pub struct Halt;
 
 /// What others can tell of a run.
-#[derive(PartialEq, Debug)]
+#[derive(PartialEq, Clone, Debug)]
 enum Told {
     /// What is called, with what, and what memory holds then.
     Call(String, Vec<u64>, u64),
@@ -109,7 +113,7 @@ pub fn difference(before: &Tree, after: &Tree, around: &dyn Around) -> Option<St
         // What a run would tell past where it had to halt is not known.
         let is_told = match both {
             [Some(_), Some(_)] => true,
-            [Some(_), None] => one.has_ended() && two.left > 0,
+            [Some(_), None] => one.has_ended() && two.left > 0 && !two.is_open,
             _ => false,
         };
         let is_told = is_told || one.outlasts(&two) || two.outlasts(&one);
@@ -162,6 +166,7 @@ fn hash(what: impl Hash) -> u64 {
     hasher.finish()
 }
 
+#[derive(Clone)]
 struct Run<'t> {
     tree: &'t Tree,
     around: &'t dyn Around,
@@ -176,6 +181,10 @@ struct Run<'t> {
     told: Vec<Told>,
     /// How many turns and jumps it may still have.
     left: usize,
+    /// How each test comes out of which that is not known, the next one last.
+    ways: Vec<bool>,
+    /// Whether there was one more, and the run had to halt after it.
+    is_open: bool,
 }
 
 impl<'t> Run<'t> {
@@ -186,7 +195,7 @@ impl<'t> Run<'t> {
         in_memory: &'t HashSet<VarId>,
         seed: u64,
     ) -> Self {
-        let mut run = Self {
+        let start = Self {
             tree,
             around,
             numbers: Numbers(&tree.types),
@@ -196,10 +205,30 @@ impl<'t> Run<'t> {
             vars: HashMap::new(),
             told: Vec::new(),
             left: TURNS,
+            ways: Vec::new(),
+            is_open: false,
         };
+        start.by(&[])
+    }
+
+    /// Run the function, where some tests of which nothing is known come out as
+    /// told. If it has to halt after one more, that one is taken both ways.
+    fn by(&self, ways: &[bool]) -> Self {
+        let mut run = self.clone();
+        run.ways = ways.iter().rev().copied().collect();
         // A run that halts has told what it did until then.
         let _ = run.whole();
-        run
+        run.is_open &= !run.has_ended();
+        if !run.is_open || ways.len() == OPEN {
+            return run;
+        }
+        let [mut one, two] = [true, false].map(|way| self.by(&[ways, &[way]].concat()));
+        let pairs = one.told.iter().zip(&two.told);
+        let same = pairs.take_while(|(one, two)| one == two).count();
+        one.told.truncate(same);
+        one.left = one.left.min(two.left);
+        one.is_open |= two.is_open;
+        one
     }
 
     fn has_ended(&self) -> bool {
@@ -318,7 +347,10 @@ impl<'t> Run<'t> {
     /// Whether an expression holds. None where that is not known.
     fn truth(&mut self, expr: ExprId) -> Result<Option<bool>, Halt> {
         let (value, ty) = (self.value(expr)?, self.tree[expr].ty);
-        Ok(value.map(|value| self.numbers.is_true(value, ty)))
+        let known = value.map(|value| self.numbers.is_true(value, ty));
+        let told = known.or_else(|| self.ways.pop());
+        self.is_open |= told.is_none();
+        Ok(told)
     }
 
     fn place(&mut self, place: ExprId) -> Result<Place, Halt> {
