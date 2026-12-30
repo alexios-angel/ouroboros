@@ -1,14 +1,23 @@
 //! Going through a tree.
 
-use std::iter;
-
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
 use crate::tree::{BlockId, Callee, ExprId, ExprKind, StmtId, StmtKind, Tree};
 
 /// What stands right under an expression or a statement. Nearly nothing has
 /// more than three such parts.
 pub type Parts<T> = SmallVec<[T; 4]>;
+
+/// What stands right under a statement.
+#[derive(Clone, Copy)]
+pub(crate) enum Below {
+    /// An expression that it works out.
+    Expr(ExprId),
+    /// What a `for` does first.
+    First(StmtId),
+    /// Statements that it runs.
+    Block(BlockId),
+}
 
 impl Tree {
     /// The expressions right under one, in the order they are worked out.
@@ -43,9 +52,20 @@ impl Tree {
             | ExprKind::Deref(one)
             | ExprKind::Member(one, _)
             | ExprKind::Compound(one) => visit(one),
-            ExprKind::Binary(_, one, two)
-            | ExprKind::Assign(_, one, two)
-            | ExprKind::Element(one, two) => [one, two].into_iter().for_each(visit),
+            ExprKind::Binary(_, one, two) | ExprKind::Element(one, two) => {
+                [one, two].into_iter().for_each(visit);
+            }
+            ExprKind::Assign(_, place, value) => {
+                // A variable has nothing to work out and is used when it is
+                // set: in `x = y` first `y` is read.
+                let is_var = matches!(self[place].kind, ExprKind::Var(_));
+                let (one, two) = if is_var {
+                    (value, place)
+                } else {
+                    (place, value)
+                };
+                [one, two].into_iter().for_each(visit);
+            }
             ExprKind::Choose(one, two, three) => [one, two, three].into_iter().for_each(visit),
             ExprKind::List(list) | ExprKind::Intrinsic(_, list) => {
                 self.listed(list).iter().copied().for_each(visit);
@@ -73,54 +93,91 @@ impl Tree {
         found
     }
 
-    /// The expressions right under a statement, in the order they are worked
-    /// out where that has one. What a declared variable starts as is one.
-    #[must_use]
-    pub fn exprs_of(&self, stmt: StmtId) -> Parts<ExprId> {
+    /// Hand out what stands right under a statement, in the order it is worked
+    /// out where it has one.
+    ///
+    /// What a `switch` does for every other number comes before its arms,
+    /// though it is written after them: the Python passes meet the two in that
+    /// order, and which of two equal choices is taken and which number a
+    /// variable gets follow from it.
+    #[inline]
+    pub(crate) fn each_below(&self, stmt: StmtId, mut visit: impl FnMut(Below)) {
         match self[stmt].kind {
-            StmtKind::Local(var) => self[var].first.into_iter().collect(),
-            StmtKind::Expr(one)
-            | StmtKind::If(one, ..)
-            | StmtKind::While(one, _)
-            | StmtKind::Do(_, one)
-            | StmtKind::Switch(one, _)
-            | StmtKind::Jump(one) => smallvec![one],
-            StmtKind::Return(value) => value.into_iter().collect(),
-            StmtKind::For { test, step, .. } => test.into_iter().chain(step).collect(),
+            StmtKind::Local(var) => self[var].first.map(Below::Expr).into_iter().for_each(visit),
+            StmtKind::Return(value) => value.map(Below::Expr).into_iter().for_each(visit),
+            StmtKind::Expr(one) | StmtKind::Jump(one) => visit(Below::Expr(one)),
+            StmtKind::If(test, then, other) => {
+                visit(Below::Expr(test));
+                [then, other].map(Below::Block).into_iter().for_each(visit);
+            }
+            StmtKind::While(..) | StmtKind::Do(..) | StmtKind::For { .. } => {
+                self.each_of_loop(stmt, visit);
+            }
+            StmtKind::Switch(by, ways) => {
+                let ways = &self[ways];
+                visit(Below::Expr(by));
+                visit(Below::Block(ways.default));
+                let arms = ways.arms.iter().map(|arm| Below::Block(arm.body));
+                arms.for_each(visit);
+            }
             StmtKind::Break
             | StmtKind::Continue
             | StmtKind::Goto(_)
             | StmtKind::Label(_)
-            | StmtKind::Comment(_) => smallvec![],
+            | StmtKind::Comment(_) => {}
         }
     }
 
-    /// The blocks a statement holds. What a `switch` does for every other
-    /// number comes before its arms, though it is written after them: the
-    /// Python passes meet the two in that order, and which of two equal
-    /// choices is taken and which number a variable gets follow from it.
+    /// What stands right under a loop.
+    #[inline]
+    fn each_of_loop(&self, stmt: StmtId, mut visit: impl FnMut(Below)) {
+        match self[stmt].kind {
+            StmtKind::While(test, body) => {
+                visit(Below::Expr(test));
+                visit(Below::Block(body));
+            }
+            StmtKind::Do(body, test) => {
+                visit(Below::Block(body));
+                visit(Below::Expr(test));
+            }
+            StmtKind::For {
+                first,
+                test,
+                step,
+                body,
+            } => {
+                first.map(Below::First).into_iter().for_each(&mut visit);
+                let exprs = test.into_iter().chain(step);
+                exprs.map(Below::Expr).for_each(&mut visit);
+                visit(Below::Block(body));
+            }
+            _ => {}
+        }
+    }
+
+    /// The expressions right under a statement, in the order they are worked
+    /// out where that has one. What a declared variable starts as is one.
+    #[must_use]
+    pub fn exprs_of(&self, stmt: StmtId) -> Parts<ExprId> {
+        let mut found = Parts::new();
+        self.each_below(stmt, |below| {
+            if let Below::Expr(expr) = below {
+                found.push(expr);
+            }
+        });
+        found
+    }
+
+    /// The blocks a statement holds. The default of a `switch` comes first.
     #[must_use]
     pub fn blocks_of(&self, stmt: StmtId) -> Parts<BlockId> {
-        match self[stmt].kind {
-            StmtKind::If(_, then, other) => smallvec![then, other],
-            StmtKind::While(_, body) | StmtKind::Do(body, _) | StmtKind::For { body, .. } => {
-                smallvec![body]
+        let mut found = Parts::new();
+        self.each_below(stmt, |below| {
+            if let Below::Block(block) = below {
+                found.push(block);
             }
-            StmtKind::Switch(_, ways) => {
-                let ways = &self[ways];
-                let arms = ways.arms.iter().map(|arm| arm.body);
-                iter::once(ways.default).chain(arms).collect()
-            }
-            StmtKind::Local(_)
-            | StmtKind::Expr(_)
-            | StmtKind::Return(_)
-            | StmtKind::Break
-            | StmtKind::Continue
-            | StmtKind::Goto(_)
-            | StmtKind::Jump(_)
-            | StmtKind::Label(_)
-            | StmtKind::Comment(_) => smallvec![],
-        }
+        });
+        found
     }
 
     /// The statements of a block and all under them, each before what it
@@ -135,12 +192,11 @@ impl Tree {
     fn find_stmts(&self, block: BlockId, found: &mut Vec<StmtId>) {
         for stmt in &self[block] {
             found.push(*stmt);
-            if let StmtKind::For { first, .. } = self[*stmt].kind {
-                found.extend(first);
-            }
-            for inner in self.blocks_of(*stmt) {
-                self.find_stmts(inner, found);
-            }
+            self.each_below(*stmt, |below| match below {
+                Below::First(first) => found.push(first),
+                Below::Block(inner) => self.find_stmts(inner, found),
+                Below::Expr(_) => {}
+            });
         }
     }
 
@@ -179,15 +235,104 @@ impl Tree {
             .map_or_else(Vec::new, |body| self.stmts_under(body))
     }
 
-    /// Every expression of the function, each after its parts.
+    /// Every expression of the function, each after its parts, in the order
+    /// they are worked out where they have one.
     #[must_use]
     pub fn all_exprs(&self) -> Vec<ExprId> {
         let mut found = Vec::with_capacity(self.expr_count());
-        for stmt in self.all_stmts() {
-            for expr in self.exprs_of(stmt) {
-                self.each_under(expr, &mut |each| found.push(each));
-            }
+        if let Some(body) = self.body {
+            self.find_exprs(body, &mut found);
         }
         found
+    }
+
+    fn find_exprs(&self, block: BlockId, found: &mut Vec<ExprId>) {
+        for stmt in &self[block] {
+            self.find_exprs_of(*stmt, found);
+        }
+    }
+
+    fn find_exprs_of(&self, stmt: StmtId, found: &mut Vec<ExprId>) {
+        self.each_below(stmt, |below| match below {
+            Below::Expr(expr) => self.each_under(expr, &mut |each| found.push(each)),
+            Below::First(first) => self.find_exprs_of(first, found),
+            Below::Block(inner) => self.find_exprs(inner, found),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::{Arm, VarId, VarName};
+    use crate::ty::Ty;
+
+    /// A tree with some variables, and with no statement in its body yet.
+    fn with_vars(count: u32) -> (Tree, Vec<VarId>, BlockId) {
+        let mut tree = Tree::default();
+        let vars = (0..count).map(|at| tree.declare(VarName::Local(at), Ty::INT));
+        let vars = vars.collect();
+        let body = tree.block();
+        tree.body = Some(body);
+        (tree, vars, body)
+    }
+
+    /// Put a statement at the end of a block.
+    fn add(tree: &mut Tree, block: BlockId, kind: StmtKind) {
+        let stmt = tree.stmt(kind);
+        tree[block].push(stmt);
+    }
+
+    /// A block with a statement for each variable, which reads it.
+    fn reading(tree: &mut Tree, vars: &[VarId]) -> BlockId {
+        let block = tree.block();
+        for var in vars {
+            let read = tree.read_var(*var);
+            add(tree, block, StmtKind::Expr(read));
+        }
+        block
+    }
+
+    /// The variables of a tree by their numbers, in the order they are used.
+    fn used(tree: &Tree) -> Vec<usize> {
+        let exprs = tree.all_exprs().into_iter();
+        let vars = exprs.filter_map(|expr| match tree[expr].kind {
+            ExprKind::Var(var) => Some(var.index()),
+            _ => None,
+        });
+        vars.collect()
+    }
+
+    #[test]
+    fn statements_come_in_the_order_they_run() {
+        let (mut tree, vars, body) = with_vars(5);
+        let turns = reading(&mut tree, &vars[..1]);
+        let looped = StmtKind::Do(turns, tree.read_var(vars[1]));
+        // The default first, as `each_below` says.
+        let default = reading(&mut tree, &vars[3..4]);
+        let arm = Arm {
+            numbers: smallvec::smallvec![7],
+            body: reading(&mut tree, &vars[4..]),
+        };
+        let ways = tree.switch(vec![arm], default);
+        let chosen = StmtKind::Switch(tree.read_var(vars[2]), ways);
+        for kind in [looped, chosen] {
+            add(&mut tree, body, kind);
+        }
+        assert_eq!(used(&tree), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_variable_is_used_when_it_is_set() {
+        let (mut tree, vars, body) = with_vars(4);
+        let (place, value) = (tree.var(vars[1]), tree.read_var(vars[0]));
+        let plain = tree.assign(place, value);
+        let address = tree.read_var(vars[2]);
+        let (place, value) = (tree.deref(address), tree.read_var(vars[3]));
+        let through = tree.assign(place, value);
+        for set in [plain, through] {
+            add(&mut tree, body, StmtKind::Expr(set));
+        }
+        assert_eq!(used(&tree), [0, 1, 2, 3]);
     }
 }

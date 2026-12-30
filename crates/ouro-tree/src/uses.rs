@@ -3,6 +3,7 @@
 use smallvec::SmallVec;
 
 use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
+use crate::walk::Below;
 
 /// What an expression stands right under.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -53,20 +54,17 @@ impl Uses {
     }
 
     fn add_stmt(&mut self, tree: &Tree, stmt: StmtId) {
-        match tree[stmt].kind {
-            StmtKind::Local(var) => self.declared.push(var),
-            StmtKind::For {
-                first: Some(first), ..
-            } => self.add_stmt(tree, first),
-            _ => {}
+        if let StmtKind::Local(var) = tree[stmt].kind {
+            self.declared.push(var);
         }
-        for expr in tree.exprs_of(stmt) {
-            self.add_expr(tree, expr, Above::Stmt(stmt));
-        }
-        for block in tree.blocks_of(stmt) {
-            self.holder_of[block.index()] = Some(stmt);
-            self.add_block(tree, block);
-        }
+        tree.each_below(stmt, |below| match below {
+            Below::Expr(expr) => self.add_expr(tree, expr, Above::Stmt(stmt)),
+            Below::First(first) => self.add_stmt(tree, first),
+            Below::Block(block) => {
+                self.holder_of[block.index()] = Some(stmt);
+                self.add_block(tree, block);
+            }
+        });
     }
 
     fn add_expr(&mut self, tree: &Tree, expr: ExprId, above: Above) {
@@ -93,7 +91,7 @@ impl Uses {
     }
 
     /// The expressions that are a variable as a place, in the order they are
-    /// written.
+    /// worked out.
     #[must_use]
     pub fn of_var(&self, var: VarId) -> &[ExprId] {
         self.of_var.get(var.index()).map_or(&[], |all| all)
