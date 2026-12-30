@@ -25,6 +25,7 @@ use crate::pairs::{
 use crate::place::{Place, Runs};
 use crate::reals::{cut, passed_width, with_real_result};
 use crate::stack_parameters::LONG;
+use crate::web::Stored;
 use ouro_core::number::as_bits;
 
 /// How the number of arguments a call passes is found.
@@ -379,6 +380,7 @@ struct Trimmer<'a> {
     function: &'a mut Function,
     conventions: &'a Conventions,
     calls: &'a mut dyn Calls,
+    stored: Stored,
 }
 
 impl Trimmer<'_> {
@@ -508,8 +510,7 @@ impl Trimmer<'_> {
         let mut widths = Widths::new();
         for (index, value) in real.iter().enumerate() {
             if is_set(self.function, *value)?
-                && let Some(width) =
-                    passed_width(self.function, *value, self.conventions.pointer, op)?
+                && let Some(width) = passed_width(self.function, *value, op, &self.stored)?
             {
                 widths.insert(index, width);
             }
@@ -802,6 +803,14 @@ impl Trimmer<'_> {
         Ok(())
     }
 
+    /// What the second result register holds as a call is made.
+    fn second_before(&self, call: &Untrimmed) -> Option<ValueId> {
+        let second = self.conventions.results.get(SECOND)?;
+        let mut held = call.held.iter();
+        let (_, value) = held.find(|(register, _)| register == second)?;
+        Some(*value)
+    }
+
     /// Cut a call down to what it passes and gives. Gives the call as it then
     /// is, unless it was one of arithmetic.
     fn trim(&mut self, call: &Untrimmed) -> Result<Option<OpId>, Stop> {
@@ -817,13 +826,7 @@ impl Trimmer<'_> {
                 idle: 0..0,
             };
         }
-        // What the second result register holds as the call is made.
-        let second = self.conventions.results.get(SECOND);
-        let second = second.and_then(|second| {
-            let mut held = call.held.iter();
-            held.find(|(register, _)| register == second)
-        });
-        let before = second.map(|(_, value)| *value);
+        let before = self.second_before(call);
         let mut passed = match self.pass_reals(call, &called)? {
             Some(passed) => passed,
             None => self.pass_whole(call, &called)?,
@@ -845,6 +848,11 @@ impl Trimmer<'_> {
             }
             _ => settle(self.function, made, called.gives, before)?,
         }
+        if called.gives == Gives::Kept {
+            // Whoever stored the second register may store a constant now, which was
+            // there before the call.
+            self.stored = Stored::beside(self.conventions.pointer);
+        }
         self.leave_with_nothing(made)?;
         Ok(Some(made))
     }
@@ -863,6 +871,7 @@ pub(crate) fn trim_calls(
         function,
         conventions,
         calls,
+        stored: Stored::beside(conventions.pointer),
     };
     for op in ops {
         let Some(call) = Untrimmed::of(trimmer.function, op)? else {

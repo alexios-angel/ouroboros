@@ -1,11 +1,13 @@
 //! Where the values in a register come from, and what else reads them.
 
+use std::cell::OnceCell;
+
 use ouro_core::Opcode::{
     self, Ceil, Copy, FloatAbs, FloatAdd, FloatDiv, FloatEqual, FloatLess, FloatLessEqual,
     FloatMult, FloatNan, FloatNeg, FloatNotEqual, FloatSqrt, FloatSub, FloatToFloat, Floor, IntAdd,
     IntAnd, IntOr, IntSExt, IntToFloat, IntXor, IntZExt, Piece, Round, SubPiece, Trunc,
 };
-use ouro_core::number::{ZERO, mask};
+use ouro_core::number::{Number, ZERO, mask};
 use rustc_hash::FxHashSet;
 
 use crate::function::{Def, Function, OpId, Operands, Use, ValueId};
@@ -66,25 +68,64 @@ pub(crate) fn low_part(function: &Function, value: ValueId) -> Option<ValueId> {
     op.operands.get(index).copied()
 }
 
+/// What the operations of a function store.
+pub(crate) struct Stored {
+    /// The stack pointer. What is stored where it points to is in the function's own
+    /// frame.
+    pointer: Place,
+    /// The constants. They are looked for when somebody asks, and hold for as long as
+    /// no other is stored.
+    constants: OnceCell<Vec<(u32, Number)>>,
+}
+
+impl Stored {
+    pub(crate) const fn beside(pointer: Place) -> Self {
+        Self {
+            pointer,
+            constants: OnceCell::new(),
+        }
+    }
+
+    /// The constants, each once and with how many bytes wide it is.
+    fn constants(&self, function: &Function) -> &[(u32, Number)] {
+        self.constants.get_or_init(|| {
+            let stores = function.every_op().map(|op| &function[op]);
+            let values = stores.filter(|op| op.kind == Pcode::Store);
+            let values = values.filter_map(|op| op.operands.get(1).copied());
+            let constants = values.filter_map(|value| {
+                Some((function.size_of(value).ok()?, function.constant(value)?))
+            });
+            let mut found: Vec<_> = constants.collect();
+            found.sort_unstable();
+            found.dedup();
+            found
+        })
+    }
+
+    /// Whether an operation only keeps a value in the function's own frame.
+    fn is_in_frame(&self, function: &Function, op: OpId) -> bool {
+        let mut address = function[op].operands.first().copied();
+        while let Some(sides) = address.and_then(|sum| inputs_of(function, sum, IntAdd)) {
+            address = sides.first().copied();
+        }
+        let maker = address.and_then(|address| function.maker(address));
+        let varnode = self.pointer;
+        maker.is_some_and(|maker| function[maker].kind == Pcode::Input { varnode })
+    }
+}
+
 /// Where some values come from: every value they are the low bytes of or
 /// arrive as, and the leaves, which some other operation made.
 pub(crate) struct Web<'a> {
     pub function: &'a Function,
-    /// The stack pointer.
-    pointer: Place,
     members: FxHashSet<ValueId>,
     pub leaves: Vec<ValueId>,
 }
 
 impl<'a> Web<'a> {
-    pub(crate) fn of(
-        function: &'a Function,
-        values: Vec<ValueId>,
-        pointer: Place,
-    ) -> Result<Self, Stop> {
+    pub(crate) fn of(function: &'a Function, values: Vec<ValueId>) -> Result<Self, Stop> {
         let mut web = Self {
             function,
-            pointer,
             members: FxHashSet::default(),
             leaves: Vec::new(),
         };
@@ -123,21 +164,6 @@ impl<'a> Web<'a> {
             found.extend(others.filter(|reader| !hands_on(&function[*reader].kind)));
         }
         found
-    }
-
-    /// Whether an operation only keeps a value in the function's own frame.
-    fn is_in_frame(&self, op: OpId) -> bool {
-        let function = self.function;
-        if function[op].kind != Pcode::Store {
-            return false;
-        }
-        let mut address = function[op].operands.first().copied();
-        while let Some(sides) = address.and_then(|sum| inputs_of(function, sum, IntAdd)) {
-            address = sides.first().copied();
-        }
-        let maker = address.and_then(|address| function.maker(address));
-        let varnode = self.pointer;
-        maker.is_some_and(|maker| function[maker].kind == Pcode::Input { varnode })
     }
 
     /// What a reader of a value hands it on as: the argument of a block, or
@@ -203,39 +229,27 @@ impl<'a> Web<'a> {
     /// Whether a value of the web is stored outside the frame. When nothing but
     /// a constant shows a number, it is if anything stores the same one: one
     /// zero serves all who need it.
-    pub(crate) fn is_stored(&self) -> Result<bool, Stop> {
+    pub(crate) fn is_stored(&self, stored: &Stored) -> Result<bool, Stop> {
         let function = self.function;
-        if self.width()?.is_none() && self.is_a_constant_stored()? {
+        if self.width()?.is_none() && self.is_a_constant_among(stored)? {
             return Ok(true);
         }
-        let is_kept = |op: &OpId| function[*op].kind == Pcode::Store && !self.is_in_frame(*op);
+        let is_kept =
+            |op: &OpId| function[*op].kind == Pcode::Store && !stored.is_in_frame(function, *op);
         Ok(self.readers().iter().any(is_kept))
     }
 
-    /// Whether anything stores a constant of the web.
-    fn is_a_constant_stored(&self) -> Result<bool, Stop> {
-        for op in self.function.every_op() {
-            if self.stores_a_constant(op)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// Whether an operation stores a constant of the web, or a wider one that
-    /// has it in its low bytes.
-    fn stores_a_constant(&self, op: OpId) -> Result<bool, Stop> {
-        let function = self.function;
-        let stored = function[op].operands.get(1);
-        let stored = stored.filter(|_| function[op].kind == Pcode::Store);
-        let known = stored.and_then(|stored| Some((*stored, function.constant(*stored)?)));
-        let Some((stored, number)) = known else {
-            return Ok(false);
-        };
+    /// Whether a constant of the web is stored, or a wider one that has it in its
+    /// low bytes.
+    fn is_a_constant_among(&self, stored: &Stored) -> Result<bool, Stop> {
         for leaf in &self.leaves {
-            let size = function.size_of(*leaf)?;
-            let low = mask(size).map(|mask| number & mask);
-            if size <= function.size_of(stored)? && low == function.constant(*leaf) {
+            let size = self.function.size_of(*leaf)?;
+            let known = self.function.constant(*leaf).zip(mask(size));
+            let is_it = known.is_some_and(|(number, mask)| {
+                let mut constants = stored.constants(self.function).iter();
+                constants.any(|(wide, stored)| size <= *wide && *stored & mask == number)
+            });
+            if is_it {
                 return Ok(true);
             }
         }

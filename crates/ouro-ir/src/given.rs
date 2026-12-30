@@ -29,7 +29,7 @@ use crate::pairs::{SECOND, is_untouched};
 use crate::place::Place;
 use crate::reals::read_width;
 use crate::stop::Stop;
-use crate::web::{Web, gives_real, is_width, makes_real, opcode_of, shows_real};
+use crate::web::{Stored, Web, gives_real, is_width, makes_real, opcode_of, shows_real};
 
 /// How wide the floating-point number is that the function hands back. None
 /// when it hands back a whole number, or nothing.
@@ -44,13 +44,13 @@ pub(crate) fn result_width(
     exits.retain(|exit| function[*exit].operands.len() > 1);
     let handed = |index: usize| {
         let values = exits.iter().map(|exit| function[*exit].operands[index]);
-        Web::of(function, values.collect(), conventions.pointer)
+        Web::of(function, values.collect())
     };
     let (whole, real) = (handed(0)?, handed(1)?);
     let Some(width) = number_in(&real, conventions)? else {
         return Ok(None);
     };
-    let is_the_result = is_the_result(&whole, &real, conventions.integer_result)?;
+    let is_the_result = is_the_result(&whole, &real, conventions)?;
     Ok(is_the_result.then_some(width))
 }
 
@@ -71,8 +71,8 @@ pub(crate) fn hands_back(
     let handed: Vec<_> = handed.collect();
     let upper =
         (handed.iter()).filter_map(|value| inputs_of(function, *value, Piece)?.first().copied());
-    let upper = Web::of(function, upper.collect(), conventions.pointer)?;
-    let web = Web::of(function, handed, conventions.pointer)?;
+    let upper = Web::of(function, upper.collect())?;
+    let web = Web::of(function, handed)?;
     // One number in two registers is there where one half of it is.
     let second = conventions.results.get(SECOND).copied();
     let is_argument = register.is_some_and(|register| conventions.integers.contains(&register));
@@ -167,8 +167,8 @@ fn is_left_alone(
 }
 
 /// Whether the number in `real` is what the function hands back, and not what
-/// is in `register`, the one for whole numbers.
-fn is_the_result(whole: &Web<'_>, real: &Web<'_>, register: Option<Place>) -> Result<bool, Stop> {
+/// is in the register for whole numbers.
+fn is_the_result(whole: &Web<'_>, real: &Web<'_>, conventions: &Conventions) -> Result<bool, Stop> {
     let function = whole.function;
     let is_real = |leaf: &ValueId| opcode_of(function, *leaf).is_some_and(makes_real);
     if whole.leaves.iter().any(is_real) {
@@ -177,8 +177,8 @@ fn is_the_result(whole: &Web<'_>, real: &Web<'_>, register: Option<Place>) -> Re
     }
     let is_made = is_made_for_the_return(real)?;
     let mut leaves = whole.leaves.iter();
-    if leaves.any(|leaf| is_untouched(function, *leaf, register)) {
-        return Ok(is_made || !real.is_stored()?);
+    if leaves.any(|leaf| is_untouched(function, *leaf, conventions.integer_result)) {
+        return Ok(is_made || !real.is_stored(&Stored::beside(conventions.pointer))?);
     }
     Ok(is_made && !is_whole(whole, real)?)
 }

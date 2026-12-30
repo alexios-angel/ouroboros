@@ -4,7 +4,7 @@ use crate::heritage::simplify_once;
 use crate::pairs::Second;
 use crate::prototype::{Signature, recover_signature};
 use crate::testing::{RAX, RDI, RSI, RSP, XMM0, XMM1, back, printed, untrimmed, x86, x86_function};
-use crate::web::opcode_of;
+use crate::web::{Stored, opcode_of};
 use ouro_core::number::Number;
 
 const LOW: &str = "%x = \"pcode.subpiece\"(%xmm0, %zero) : (i128, i32) -> i64\n";
@@ -480,7 +480,7 @@ fn passed(parts: &[&str], held: &str) -> Option<u32> {
     let mut calls = function.ops_in_order().into_iter();
     let call = calls.rfind(|op| function[*op].kind.is_call()).unwrap();
     let value = function[call].operands[0];
-    passed_width(&function, value, RSP, call).unwrap()
+    passed_width(&function, value, call, &Stored::beside(RSP)).unwrap()
 }
 
 #[test]

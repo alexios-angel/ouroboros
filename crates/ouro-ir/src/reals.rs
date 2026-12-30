@@ -24,7 +24,7 @@ use crate::make::{compute, constant_of, int_type};
 use crate::pairs::forget;
 use crate::place::Place;
 use crate::ssa::Conventions;
-use crate::web::{Web, gives_real, hands_on, is_width, low_part};
+use crate::web::{Stored, Web, gives_real, hands_on, is_width, low_part};
 use crate::worklist::Values;
 use ouro_core::number::ZERO;
 
@@ -177,14 +177,14 @@ fn narrow_input(
 pub(crate) fn passed_width(
     function: &Function,
     value: ValueId,
-    pointer: Place,
     call: OpId,
+    stored: &Stored,
 ) -> Result<Option<u32>, Stop> {
-    let web = Web::of(function, vec![value], pointer)?;
+    let web = Web::of(function, vec![value])?;
     // What an earlier call handed back may be kept for later.
     let is_kept =
         |leaf: &ValueId| gives_real(function, *leaf) && is_used_beside(function, *leaf, call);
-    if !web.readers().is_empty() || web.is_stored()? || web.leaves.iter().any(is_kept) {
+    if !web.readers().is_empty() || web.is_stored(stored)? || web.leaves.iter().any(is_kept) {
         return Ok(None);
     }
     if let Some(width) = web.width()? {

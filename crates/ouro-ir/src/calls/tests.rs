@@ -934,6 +934,19 @@ fn a_second_register_the_callee_leaves_alone_holds_what_it_did() {
 }
 
 #[test]
+fn a_constant_that_is_stored_once_a_call_kept_it_is_passed_to_no_later_one() {
+    let keeps = Called {
+        gives: Gives::Kept,
+        ..taking(Count::AsSet, &[])
+    };
+    let held = [("half", XMM0), ("half", RDX), ("rsp", RSP)];
+    let store = "\"pcode.store\"(%rsi, %c) : (i64, i64) -> ()\n";
+    let body = untrimmed("%a, %f, %c", &held) + store + &untrimmed("%b", &held);
+    let found = trimmed(&body, &x86(), &keeps, &[]).unwrap();
+    assert_eq!(found.matches("reals = ").count(), 1, "{found}");
+}
+
+#[test]
 fn a_call_of_the_compilers_own_division_is_a_division() {
     // Each of the two numbers is in two registers, its low word first.
     let four = [("n", RDI), ("rsi", RSI), ("r", RDX), ("x", RAX)];
