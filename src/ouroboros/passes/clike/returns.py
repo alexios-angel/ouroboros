@@ -77,8 +77,9 @@ def set_in_arm(
     ):
         return
     arms.sort(key=lambda arm: arm.first_op is not None)
+    asked = any(place in op.operands for op in branch.cond.walk())
     users = [op for op in branch.walk() if place in op.operands]
-    if arms[0].first_op or not settings(closing(arms[1]), place, ends, loops):
+    if asked or arms[0].first_op or not settings(closing(arms[1]), place, ends, loops):
         return
     if all(isinstance(op, clike.AssignOp) and not op.op.data for op in users):
         before.detach()

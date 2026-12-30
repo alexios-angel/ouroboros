@@ -1509,9 +1509,26 @@ def set_both_ways(f: Built, x: SSAValue, y: SSAValue) -> None:
     arms(f, f.read(y), x, partial(f.const, 1), partial(f.const, 2))
 
 
+def set_by_the_test(f: Built, x: SSAValue, y: SSAValue) -> None:
+    """A test sets `x` between a number it is set to and the one way that sets it again."""
+    f.statement(f.assign(x, f.const(1)))
+    with f.branch(f.binary("<", f.assign(x, f.read(y)), f.const(3))):
+        f.statement(f.assign(x, f.const(7)))
+
+
+ELSEWHERE = (
+    read_between,
+    set_on_one_way,
+    left_before_set,
+    set_through,
+    goes_on,
+    set_both_ways,
+    set_by_the_test,
+)
+
+
 def test_a_value_read_or_set_elsewhere_is_still_returned_from_its_variable() -> None:
-    shapes = (read_between, set_on_one_way, left_before_set, set_through, goes_on, set_both_ways)
-    for shape in shapes:
+    for shape in ELSEWHERE:
         # Where both ways set it, `x` is another kind of number than the function gives.
         f = Built(returns=clike.FloatType.of(32) if shape is set_both_ways else U32)
         x, y = f.local("x"), f.local("y")

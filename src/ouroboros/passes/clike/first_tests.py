@@ -6,7 +6,8 @@ out where it sees how the loop starts. The `if` goes, and the loop asks at its t
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 
 from xdsl.ir import Operation, Region, SSAValue
 from xdsl.rewriter import Rewriter
@@ -30,8 +31,11 @@ from ouroboros.passes.clike.statements import (
     work_of,
 )
 
+# Places, each by the place that is read in its stead.
+Alias = Mapping[SSAValue, SSAValue]
 
-def copied(loop: clike.DoOp) -> dict[SSAValue, SSAValue]:
+
+def copied(loop: clike.DoOp) -> Alias:
     """The place a `do` ends by copying another to, by that other, where nothing goes on
     to the test past the copy. Only a variable is one value in every expression, and
     reads of two types are never alike, so only a variable copied to one of its own type
@@ -44,7 +48,13 @@ def copied(loop: clike.DoOp) -> dict[SSAValue, SSAValue]:
     return {read.place: assign.place} if isinstance(read, clike.ReadOp) else {}
 
 
-def opposite(test: SSAValue, tested: SSAValue, alias: Mapping[SSAValue, SSAValue]) -> bool:
+def read_as(loop: clike.DoOp, asks: Callable[[Alias], bool]) -> Alias | None:
+    """The alias under which the test of a loop asks what `asks` wants: none, where it does as
+    it stands, or the one of what the loop ends by copying."""
+    return next((alias for alias in ({}, copied(loop)) if asks(alias)), None)
+
+
+def opposite(test: SSAValue, tested: SSAValue, alias: Alias) -> bool:
     """Whether `test` asks the opposite of what `tested` asks, of the same values."""
     t, g = test.owner, tested.owner
     if (
@@ -88,8 +98,10 @@ def uninverted(loop: clike.DoOp) -> None:
     if not isinstance(early, clike.ReturnOp) or not isinstance(late, clike.ReturnOp):
         return
     test, tested = clike.expression_of(loop.cond), clike.expression_of(guard.cond)
-    alias = copied(loop)
-    if test is None or tested is None or not opposite(test, tested, alias):
+    if test is None or tested is None:
+        return
+    alias = read_as(loop, partial(opposite, test, tested))
+    if alias is None:
         return
     read = {
         alias.get(op.place, op.place) for op in loop.cond.walk() if isinstance(op, clike.ReadOp)
@@ -101,7 +113,7 @@ def uninverted(loop: clike.DoOp) -> None:
         as_while(loop, alias)
 
 
-def alike(a: SSAValue, b: SSAValue, alias: Mapping[SSAValue, SSAValue]) -> bool:
+def alike(a: SSAValue, b: SSAValue, alias: Alias) -> bool:
     """Whether two tests ask the same of the same values, `y < x` the same as `x > y`."""
     if same(a, b, alias):
         return True
@@ -137,8 +149,8 @@ def rested(loop: clike.DoOp, lives: Lives | None) -> None:
         return
     if not made.keys() <= lives.places - lives.after.get(guard, lives.places):
         return
-    alias = copied(loop)
-    if alike(test, tested, alias):
+    alias = read_as(loop, partial(alike, test, tested))
+    if alias is not None:
         for op in [*before, loop]:
             op.detach()
         holder = guard.parent_block()
@@ -278,7 +290,7 @@ def sure(loop: clike.DoOp, function: clike.FuncOp) -> None:
     sunk(as_while(loop, {}))
 
 
-def as_while(loop: clike.DoOp, alias: Mapping[SSAValue, SSAValue]) -> clike.WhileOp:
+def as_while(loop: clike.DoOp, alias: Alias) -> clike.WhileOp:
     """Makes `loop` a `while`, whose test reads each place `alias` maps as the place it maps
     to."""
     for op in list(loop.cond.walk()):

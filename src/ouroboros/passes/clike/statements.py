@@ -277,7 +277,10 @@ def equal(one: Operation, other: Operation) -> bool:
     block, beside = one.parent_block(), other.parent_block()
     assert block is not None and beside is not None
     known: dict[IRNode | SSAValue, IRNode | SSAValue] = {block: beside}
-    return one.is_structurally_equivalent(other, known)
+    # Which types the values have is left out there, and tells `(int8_t)x` from `(uint8_t)x`.
+    return one.is_structurally_equivalent(other, known) and all(
+        x.result_types == y.result_types for x, y in zip(one.walk(), other.walk(), strict=True)
+    )
 
 
 def statements_before(statement: Operation) -> list[Operation]:

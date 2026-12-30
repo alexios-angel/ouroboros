@@ -13,6 +13,7 @@ from xdsl.ir import SSAValue
 
 from ouroboros.dialects import clike
 from ouroboros.dialects.clike import NameOp
+from ouroboros.passes.clike.expressions import same
 
 Made = Callable[["Turn"], SSAValue]
 
@@ -153,17 +154,30 @@ def test_what_something_else_could_tell_is_set_after_the_test() -> None:
     assert Turn().text(five, test=lambda f: f.call("v")).startswith(STAYS)
 
 
+def also(f: Turn, made: Made | None) -> None:
+    """One more statement, where one is wanted."""
+    if made:
+        f.statement(made(f))
+
+
 def ahead(
-    *late: Made, test: Made | None = None, after: Made | None = None, again: bool = False
+    *late: Made,
+    first: Made = lambda f: f.assign(f.y, f.call("t")),
+    test: Made | None = None,
+    leaving: Made | None = None,
+    after: Made | None = None,
+    again: bool = False,
 ) -> str:
-    """`while (1) { y = t(); x = ...; if (y == 7) break; s(x); } return ...;`, with another
-    way out before the call where it is left `again`."""
+    """`while (1) { y = t(); x = ...; if (y == 7) break; s(x); } return ...;`, with something
+    else done `first` or before `leaving`, and with another way out before the call where it is
+    left `again`."""
     f = Turn()
     with f.loop(f.const(1)):
-        f.statement(f.assign(f.y, f.call("t")))
+        f.statement(first(f))
         for each in late:
             f.statement(each(f))
         with f.branch(test(f) if test else f.binary("==", f.read(f.y), f.const(7))):
+            also(f, leaving)
             f.jump(clike.BreakOp)
         if again:
             jumping(f, f.x, clike.BreakOp)
@@ -200,6 +214,46 @@ def test_what_both_ways_begin_with_is_worked_out_on_each() -> None:
     assert ahead(lambda f: f.assign(f.x, f.call("u"))).startswith(stays)
     assert ahead(set_x, test=lambda f: f.binary("==", f.read(f.y), x(f))).startswith(stays)
     assert ahead(set_x, test=lambda f: f.call("v", f.read(f.y))).startswith(stays)
+
+
+def test_what_the_way_out_asks_for_is_worked_out_there_too() -> None:
+    text = ahead(lambda f: f.assign(f.x, f.named()), leaving=lambda f: f.call("u", f.read(f.x)))
+    assert text == "while (t() != 7) { x = g; s(x); } x = g; u(x); return 0; }"
+
+
+def leaving(f: Turn, jump: Callable[[Turn], None]) -> None:
+    """`if (x) { if (y) ...; u(); break; }`, with the jump given."""
+    with f.branch(f.read(f.x)):
+        with f.branch(f.read(f.y)):
+            jump(f)
+        f.statement(f.call("u"))
+        f.jump(clike.BreakOp)
+
+
+def way_out(jump: Callable[[Turn], None]) -> str:
+    """`while (1) { if (x) { if (y) ...; u(); break; } s(); L:; v(); }`, after the loop pass
+    and up to `s()`."""
+    f = Turn()
+    with f.loop(f.const(1)):
+        leaving(f, jump)
+        f.statement(f.call("s"))
+        f.label("L")
+        f.statement(f.call("v"))
+    text = " ".join(f.printed("loops").split())
+    return "while" + text.partition("while")[2].partition(" s();")[0]
+
+
+def test_a_way_out_that_may_go_on_with_the_loop_stays_in_it() -> None:
+    stays = "while (1) { if (x) { if (y) %s; u(); break; }"
+    assert way_out(lambda f: f.jump(clike.ContinueOp)) == stays % "continue"
+    assert way_out(lambda f: f.leap("L")) == stays % "goto L"
+    # A jump to somewhere else does the same after the loop.
+    assert way_out(lambda f: f.leap("M")) == "while (!x) {"
+
+
+def test_a_test_asks_for_what_a_variable_becomes_and_not_for_what_changes_it() -> None:
+    text = ahead(lambda f: f.assign(f.x, f.named()), first=lambda f: f.assign(f.y, f.const(3), "*"))
+    assert text == "while ((y *= 3) != 7) { x = g; s(x); } return 0; }"
 
 
 def test_a_loop_that_begins_with_its_test_has_one_already() -> None:
@@ -265,14 +319,18 @@ def test_a_guard_that_asks_what_the_loop_does_goes(tmp_path: Path) -> None:
     assert high(tmp_path, RESTED) == RESTED
 
 
-def guarded_loop(f: Turn, first: Made, after: str = "", last: Made | None = None) -> str:
-    """`if (x < 9) { y = ...; do { s(y); x++; } while (x < 9); } return ...;`."""
+def guarded_loop(
+    f: Turn, first: Made, after: str = "", last: Made | None = None, more: Made | None = None
+) -> str:
+    """`if (x < 9) { y = ...; do { s(y); x++; } while (x < 9); } return ...;`, with one thing
+    `more` that the loop ends with."""
     x, y = f.x, f.y
     with f.branch(f.binary("<", f.read(x), f.const(9))):
         f.statement(first(f))
         with f.repeat(last(f) if last else f.binary("<", f.read(x), f.const(9))):
             f.statement(f.call("s", f.read(y)))
             f.statement(f.assign(x, f.const(1), "+"))
+            also(f, more)
     f.returning(f.read(y) if after == "y" else f.const(0))
     return " ".join(f.printed("loops").split()).partition("uint32_t y; ")[2]
 
@@ -288,6 +346,26 @@ def test_a_guard_stays_where_what_it_guards_is_asked_for_elsewhere() -> None:
     assert guarded_loop(Turn(), lambda f: f.call("u")).startswith("if (x < 9) {")
     moved = guarded_loop(Turn(), lambda f: f.assign(f.x, f.const(5)))
     assert "if (x < 9) {" in moved
+
+
+def test_a_guard_asks_for_what_the_loop_copies_and_not_for_the_copy() -> None:
+    """`y` is what `x` is where a turn ends, and something else where the first begins."""
+    text = guarded_loop(
+        Turn(), lambda f: f.assign(f.y, f.const(5)), more=lambda f: f.assign(f.y, f.read(f.x))
+    )
+    assert text == "y = 5; while (x < 9) { s(y); x += 1; y = x; } return 0; }"
+
+
+def test_a_place_read_as_another_is_not_itself_any_more() -> None:
+    f = Turn()
+
+    def product(one: SSAValue, other: SSAValue) -> SSAValue:
+        return f.binary("*", f.read(one), f.read(other))
+
+    square = product(f.x, f.x)
+    assert same(square, product(f.x, f.x))
+    assert same(square, product(f.y, f.y), {f.x: f.y})
+    assert not same(square, product(f.x, f.y), {f.x: f.y})
 
 
 def test_a_test_turned_round_asks_the_same() -> None:
@@ -374,6 +452,18 @@ def test_what_a_loop_begins_with_is_written_once() -> None:
     once = twice(reading, reading)
     assert once.count("t()") == once.count("u()") == 1
     assert once.startswith("while (1) { x = t(); while (!y) { u(); } if (x) return 1; s(); }")
+
+
+def test_what_two_types_tell_apart_is_not_written_once() -> None:
+    def cast_to(kind: clike.IntType) -> Callable[[Turn], None]:
+        def made(f: Turn) -> SSAValue:
+            return f.add(clike.CastOp(operands=[f.call("t")], result_types=[kind]))
+
+        return lambda f: f.statement(f.assign(f.y, made(f)))
+
+    signed, unsigned = cast_to(clike.IntType.of(8, True)), cast_to(clike.IntType.of(8))
+    assert twice(signed, signed).count("t()") == 1
+    assert twice(signed, unsigned).count("t()") == 2
 
 
 def test_a_loop_ahead_is_compared_as_it_was_written() -> None:

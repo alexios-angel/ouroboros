@@ -150,7 +150,7 @@ def set_at(made: clike.Store, read: clike.ReadOp) -> None:
 def asked_itself(setting: Operation, test: Region) -> None:
     """Take `x = e;` into the test after it as `e`, where nothing but that reads `x`."""
     made, read = taken_in(setting, test)
-    if not isinstance(made, clike.AssignOp) or read is None:
+    if not isinstance(made, clike.AssignOp) or made.op.data or read is None:
         return
     if isinstance(made.place.owner, clike.LocalOp) and len(list(made.place.uses)) == 2:
         written_at(work_of(made), made.value, read)

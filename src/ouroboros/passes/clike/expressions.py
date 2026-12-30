@@ -20,8 +20,8 @@ from ouroboros.dialects.clike import OPPOSITE
 
 def same(a: SSAValue, b: SSAValue, alias: Mapping[SSAValue, SSAValue] | None = None) -> bool:
     """Whether two values of one expression are one value: the same, or worked out alike,
-    with a place `alias` maps taken for the place it maps to."""
-    if a is b or (alias and alias.get(a) is b):
+    with a place `alias` maps taken for the place it maps to, and not for itself."""
+    if (alias.get(a, a) if alias else a) is b:
         return True
     x, y = a.owner, b.owner
     if not isinstance(x, clike.Plain) or type(x) is not type(y) or a.type != b.type:

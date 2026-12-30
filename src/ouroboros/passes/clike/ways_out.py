@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Set
 from itertools import takewhile
 
-from xdsl.ir import Operation, Region, SSAValue
+from xdsl.ir import Attribute, Operation, Region, SSAValue
 from xdsl.rewriter import InsertPoint, Rewriter
 
 from ouroboros.dialects import clike
@@ -32,9 +32,25 @@ from ouroboros.passes.clike.statements import (
 TWICE = 24
 
 
+def labels(loop: clike.WhileOp) -> set[Attribute]:
+    """The labels that stand in a loop."""
+    return {op.label for op in loop.walk() if isinstance(op, clike.LabelOp)}
+
+
+def goes_on(statement: Operation, loop: clike.WhileOp) -> bool:
+    """Whether a statement of a loop may go on with the loop, or to a label in it."""
+    known = labels(loop)
+    return any(
+        op.label in known if isinstance(op, clike.GotoOp) else target(op) is loop
+        for op in statement.walk()
+        if isinstance(op, clike.GotoOp | clike.ContinueOp)
+    )
+
+
 def way_out(loop: clike.WhileOp, guard: Operation | None) -> clike.IfOp | None:
     """`guard`, a statement of a `while (1)`, where it is an `if (!t) { ...; break; }`. What
-    it does before it leaves is done by every other way out as well, so there is none."""
+    it does before it leaves will stand after the loop. So every other way out has to do it
+    as well, and there is none, and it must not go on with the loop."""
     test = expression(loop.cond)
     if not isinstance(test, clike.ConstOp) or not test.value.data:
         return None
@@ -43,9 +59,10 @@ def way_out(loop: clike.WhileOp, guard: Operation | None) -> clike.IfOp | None:
     leaving = guard.then.block.last_op
     if not isinstance(leaving, clike.BreakOp):
         return None
-    if leaving.prev_op is not None and jumps(loop, clike.BreakOp) != [leaving]:
-        return None
-    return guard
+    if leaving.prev_op is None:
+        return guard
+    alone = jumps(loop, clike.BreakOp) == [leaving]
+    return guard if alone and not goes_on(guard, loop) else None
 
 
 def guard_of(loop: clike.WhileOp, last: bool) -> clike.IfOp | None:
@@ -83,13 +100,12 @@ def left_by_break(loop: clike.WhileOp) -> Operation | None:
     test = expression(loop.cond)
     if not isinstance(test, clike.ConstOp) or not test.value.data or jumps(loop, clike.BreakOp):
         return None
-    body = loop.body.block
-    labels = {op.label for op in loop.walk() if isinstance(op, clike.LabelOp)}
+    body, known = loop.body.block, labels(loop)
     for guard in (next((op for op in body.ops if isinstance(op, clike.IfOp)), None), body.last_op):
         if not isinstance(guard, clike.IfOp) or guard.otherwise.block.first_op is not None:
             continue
         leaving = guard.then.block.last_op
-        named = isinstance(leaving, clike.GotoOp) and leaving.label not in labels
+        named = isinstance(leaving, clike.GotoOp) and leaving.label not in known
         if isinstance(leaving, clike.ReturnOp) or named:
             Rewriter.insert_op(clike.BreakOp(), InsertPoint.before(leaving))
             leaving.detach()
@@ -196,10 +212,11 @@ def unhoisted(loop: clike.WhileOp, lives: Lives | None) -> None:
         return
     places = {assign.place for op in late if (assign := assignment(op)) is not None}
     live = lives.after.get(loop, lives.places) | (places - lives.places)
-    after = needed(late, live)
+    # What the way out does before it leaves may ask for them too.
+    asked = {op.place for op in guard.then.walk() if isinstance(op, clike.ReadOp)}
+    after = needed(late, live | asked)
     if sum(len(list(op.walk())) for op in after) > TWICE:
         return
-    # What the way out does before it leaves may ask for them too.
     Rewriter.insert_op([op.clone() for op in after], InsertPoint.at_start(guard.then.block))
     for op in reversed(late):
         op.detach()
