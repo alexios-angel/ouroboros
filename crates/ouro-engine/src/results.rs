@@ -286,6 +286,11 @@ impl Calls {
         calls
     }
 
+    /// Whether all functions were looked at, so that no caller is unseen.
+    pub const fn is_whole(&self) -> bool {
+        self.is_whole
+    }
+
     /// For each function, whether somebody reads what it leaves in a register
     /// for results. `is_called_unseen` says of whom not all callers are seen.
     pub fn read(&self, register: Bytes, is_called_unseen: impl Fn(usize) -> bool) -> Vec<bool> {
@@ -295,7 +300,7 @@ impl Calls {
             let calls = self.lists.of(index).iter().zip(self.uses_of(index));
             let read_here = calls.filter(|(_, made)| made.read & register != 0);
             work.extend(read_here.map(|(callee, _)| *callee));
-            if !self.is_whole || is_called_unseen(index) {
+            if is_called_unseen(index) {
                 work.push(index as u32);
             }
         }
@@ -487,9 +492,9 @@ mod tests {
     }
 
     #[test]
-    fn who_was_not_looked_at_may_read_anything() {
-        let looks = [Some(Look::default()), None];
-        let calls = Calls::of(&ground(b""), &looks);
-        assert_eq!(calls.read(FIRST, |_| false), [true, true]);
+    fn not_all_callers_are_seen_where_somebody_was_not_looked_at() {
+        let seen = || Some(Look::default());
+        let is_whole = |last| Calls::of(&ground(b""), &[seen(), last]).is_whole();
+        assert!(is_whole(seen()) && !is_whole(None));
     }
 }

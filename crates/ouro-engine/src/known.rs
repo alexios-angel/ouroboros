@@ -94,7 +94,8 @@ impl<'a> Surveyed<'a> {
             pairs: calls.read(SECOND, |_| false),
         };
         let starts = ground.functions.starts();
-        known.read = calls.read(FIRST, |index| !known.is_only_called(starts[index]));
+        let is_seen = |index: usize| calls.is_whole() && known.is_only_called(starts[index]);
+        known.read = calls.read(FIRST, |index| !is_seen(index));
         known
     }
 
