@@ -218,7 +218,7 @@ mod tests {
     use super::*;
     use crate::reach::{Passed, Use};
     use crate::survey::survey;
-    use crate::testing::{CODE, Folder, corpus, ground, op, put as put_code, unseen};
+    use crate::testing::{CODE, Folder, corpus, ground, op, put as put_code, relinked, unseen};
     use crate::whole::Looked;
 
     /// The files of a program with two functions, the second of which starts at
@@ -544,6 +544,22 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
         let mut files = found(&folder);
         files.retain(|file| file.1.contains("strtol"));
         files
+    }
+
+    #[test]
+    fn what_the_loader_copies_is_defined_nowhere() {
+        // One file says it for itself, and for several a header does.
+        for (is_shared, wanted) in [(false, "a.c"), (true, "a.h")] {
+            let files = saying("copied", &relinked(5, 0), is_shared);
+            let [(path, text)] = &files[..] else {
+                panic!("{files:?}");
+            };
+            assert_eq!(path, wanted);
+            assert!(
+                text.contains("\n\nextern const uint64_t strtol;\n\n"),
+                "{text}"
+            );
+        }
     }
 
     #[test]

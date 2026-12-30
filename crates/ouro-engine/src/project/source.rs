@@ -98,12 +98,29 @@ impl Writer<'_> {
 
     /// The lines that define what a file has in memory.
     fn definitions(&self, file: usize) -> impl Iterator<Item = String> {
-        let defined = self.defined(file);
-        defined.map(|placed| self.data.definition(word(placed), placed.global))
+        self.defined(file)
+            .filter_map(|placed| match self.word(placed) {
+                // If others use it too, the header says that.
+                BORROWED => (!placed.is_shared).then(|| self.declared(placed)),
+                word => Some(self.data.definition(word, placed.global)),
+            })
+    }
+
+    /// The word before something in memory. What the loader copies there is a
+    /// library's.
+    fn word(&self, placed: &Placed) -> &'static str {
+        let program = self.data.ground().program;
+        if program.is_copied(placed.global.address) {
+            BORROWED
+        } else if placed.is_shared {
+            ""
+        } else {
+            "static "
+        }
     }
 
     fn declared(&self, placed: &Placed) -> String {
-        self.data.declaration(word(placed), placed.global) + ";"
+        self.data.declaration(self.word(placed), placed.global) + ";"
     }
 
     /// What a file has in memory that something before it holds the address
@@ -232,11 +249,6 @@ impl Writer<'_> {
         ground.function(start, &mut text);
         text + "(ANYTHING);"
     }
-}
-
-/// The word before something in memory where that is defined.
-const fn word(placed: &Placed) -> &'static str {
-    if placed.is_shared { "" } else { "static " }
 }
 
 /// Put lines after an empty one, if there are any.
