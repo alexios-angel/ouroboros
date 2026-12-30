@@ -4,6 +4,7 @@ resolver = "3"
 members = [
     "crates/ouro-analysis",
     "crates/ouro-core",
+    "crates/ouro-engine",
     "crates/ouro-ir",
     "crates/ouro-print",
     "crates/ouro-program",
@@ -22,6 +23,7 @@ publish = false
 [workspace.dependencies]
 ouro-analysis = { path = "crates/ouro-analysis" }
 ouro-core = { path = "crates/ouro-core" }
+ouro-engine = { path = "crates/ouro-engine" }
 ouro-ir = { path = "crates/ouro-ir" }
 ouro-print = { path = "crates/ouro-print" }
 ouro-program = { path = "crates/ouro-program" }
@@ -59,6 +61,8 @@ proptest = { version = "1.9", default-features = false, features = ["std"] }
 object = { version = "0.41", default-features = false, features = ["elf", "macho", "pe", "read_core", "std", "unaligned"] }
 # One wheel for each system serves every Python from 3.12 on.
 pyo3 = { version = "0.30", features = ["abi3-py312", "num-bigint"] }
+# Shares the functions of a program among the cores of the processor.
+rayon = "1.11"
 # Without its default features: they would name some 150 crates in
 # `Cargo.lock` that are never built.
 ruint = { version = "1.21", default-features = false, features = ["serde"] }

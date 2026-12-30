@@ -9,6 +9,10 @@ package. The Python calls it. Nothing is written in both, but for one clean-up n
 | `crates/ouro-sleigh` | instruction bytes to p-code and text, to what each operand shows and stands for, and to where control can go; and the context that each address is decoded in | `Image`, `Decoder`, `Decoded`, `Operand`, `Handle`, `ContextDatabase` |
 | `crates/ouro-ir` | `lift`, which makes a function from the p-code of its instructions; `heritage`, which puts a decoded function into SSA form, cuts each call down to the arguments it passes, finds what the function itself takes and gives, takes out the check of the stack guard and recovers the stack frame; `simplify`, which is its clean-ups and the rules of four groups (`simplify`, `known_bits`, `mba` and `double_prec`); `settle`, which runs that and folds what is settled (loads of memory that cannot change, jumps through a table, branches on what is known, and values that are one number on every way that can run); `structure`, which raises a function's blocks and branches to `scf.if`, `scf.index_switch` and `scf.while`; and a function read from its text and written as text. Its clean-up of blocks and branches is in `passes/graph/simplify_regions.py` too, for the passes that are still Python | `lift`, `heritage`, `simplify`, `settle`, `promote`, `structure`, `Function` |
 | `crates/ouro-analysis` | the value sets of one function: what each register and frame slot can hold at each of its instructions, and where its computed jumps can go; and which addresses the data of the whole program may hold | `value_sets`, `Pointers` |
+| `crates/ouro-program` | a program's file: its memory, its functions, their names and what it takes from other programs | |
+| `crates/ouro-tree` | the syntax tree of the languages of C's family: how a function becomes one, and the passes that make it read better | |
+| `crates/ouro-print` | that tree written as C or C++ | |
+| `crates/ouro-engine` | a whole program at once, on all cores: every function through all of the above, each after those it calls. It has a program of its own, which needs no Python | |
 | `crates/ouro-python` | the bindings only: no other crate knows Python | the extension module `_ouro` |
 | `crates/ouro-solver` | bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn). `solver/expr.py` is made from it | `Expr`, `Exprs` |
 
@@ -45,7 +49,8 @@ or plainer to read than writing the same thing here would.
 | `indexmap` | `ouro-analysis`, `ouro-ir`, `ouro-solver` | a map or a set that keeps its keys in the order they were put in, as a Python dictionary does: what the value sets find depends on that order, and so does what the lifting makes of the blocks of a cycle |
 | `logos` | `ouro-ir` | the words and signs in the text form of a function |
 | `chumsky` | `ouro-ir` | the grammar of that text |
-| `clap` | an example of `ouro-sleigh` | the arguments of the program that times the decoder |
+| `clap` | `ouro-engine`, an example of `ouro-sleigh` | the arguments of the programs |
+| `rayon` | `ouro-engine` | the work on all cores |
 | `ruint` | `ouro-core`, `ouro-ir`, `ouro-analysis` | a known number: 512 bits, as wide as the widest register, or 128 where a set lists them |
 | `bytemuck` | `ouro-sleigh` | a language image's rows, read as they lie |
 | `smallvec` | several | a short list kept where it stands, without a heap |

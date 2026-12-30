@@ -1,0 +1,176 @@
+//! What is known of a processor and its calling convention before any program
+//! is looked at.
+
+use ouro_analysis::Key;
+use ouro_ir::{Conventions, Machine, Name, Place, StackArguments};
+use ouro_sleigh::context::Context;
+use ouro_sleigh::image::{Image, ImageError};
+use rustc_hash::FxHashMap;
+use serde::Deserialize;
+
+/// A processor and how its functions call one another.
+pub struct Target {
+    pub(crate) image: Image,
+    /// The context each function is decoded in from its first instruction on.
+    pub(crate) context: Context,
+    pub(crate) machine: Machine,
+    pub(crate) conventions: Conventions,
+    /// What the value sets are told of the same.
+    pub(crate) value_sets: ouro_analysis::Told,
+    /// What each register is called.
+    pub(crate) registers: FxHashMap<Place, String>,
+    /// What the language calls the operations that only it knows, by their
+    /// numbers.
+    pub(crate) userops: Vec<Name>,
+}
+
+/// Why a processor cannot be worked with.
+#[derive(Debug, thiserror::Error)]
+pub enum Untold {
+    /// The decoder's tables cannot be read.
+    #[error("the processor's description cannot be read: {0}")]
+    Image(#[from] ImageError),
+    /// What is told of the calling convention cannot be read.
+    #[error("the calling convention cannot be read: {0}")]
+    Conventions(#[from] serde_json::Error),
+}
+
+/// A place as it is written down: its space, its offset, its size.
+type Written = (u32, u64, u32);
+
+/// What is told of a processor and its calling convention, as it is written
+/// down. The names are those of [`Conventions`], [`Machine`] and
+/// [`ouro_analysis::Told`], where each is explained.
+#[derive(Deserialize)]
+struct Told {
+    ram: u32,
+    pointer_size: u32,
+    context: Option<u128>,
+    /// For each space, whether its numbers have their highest byte first.
+    space_bigendian: Vec<bool>,
+    bigendian: bool,
+    register: Option<u32>,
+    unique: Option<u32>,
+    ranks: Vec<u32>,
+    arguments: Vec<Written>,
+    results: Vec<Written>,
+    unaffected: Vec<Written>,
+    /// The registers a call may change.
+    killed: Vec<Written>,
+    pointer: Written,
+    extra_pop: i64,
+    integers: Vec<Written>,
+    integer_result: Option<Written>,
+    reals: Vec<Written>,
+    by_place: bool,
+    stack: Option<(i64, u32, bool)>,
+    guards: Vec<String>,
+    writes: Vec<(String, usize, usize)>,
+    memory_bigendian: bool,
+    entered: Vec<(Written, u64)>,
+    registers: Vec<(u32, u64, u32, String)>,
+    userops: Vec<String>,
+}
+
+const fn place((space, offset, size): Written) -> Place {
+    Place {
+        space,
+        offset,
+        size,
+    }
+}
+
+fn places(written: &[Written]) -> Vec<Place> {
+    written.iter().copied().map(place).collect()
+}
+
+fn names(written: &[String]) -> Vec<Name> {
+    written.iter().map(|name| name.as_str().into()).collect()
+}
+
+impl Target {
+    /// Read a processor from the tables of its decoder and from what is told
+    /// of its calling convention, which is JSON.
+    ///
+    /// # Errors
+    ///
+    /// [`Untold`], where one of them is not what it should be.
+    pub fn read(image: &[u8], told: &[u8]) -> Result<Self, Untold> {
+        let told: Told = serde_json::from_slice(told)?;
+        Ok(Self {
+            image: Image::parse(image)?,
+            context: Context(told.context.unwrap_or(0)),
+            machine: Machine {
+                ram: told.ram,
+                spaces: told.space_bigendian.len() as u32,
+                pointer_size: told.pointer_size,
+            },
+            conventions: told.conventions(),
+            value_sets: told.value_sets(),
+            registers: told.registers(),
+            userops: names(&told.userops),
+        })
+    }
+}
+
+impl Told {
+    fn conventions(&self) -> Conventions {
+        let written =
+            |(name, to, count): &(String, usize, usize)| (name.as_str().into(), *to, *count);
+        Conventions {
+            bigendian: self.bigendian,
+            register: self.register,
+            unique: self.unique,
+            ranks: self.ranks.clone(),
+            arguments: places(&self.arguments),
+            results: places(&self.results),
+            unaffected: places(&self.unaffected),
+            pointer: place(self.pointer),
+            extra_pop: self.extra_pop,
+            integers: places(&self.integers),
+            integer_result: self.integer_result.map(place),
+            reals: places(&self.reals),
+            by_place: self.by_place,
+            stack: self.stack_arguments(),
+            guards: names(&self.guards),
+            writes: self.writes.iter().map(written).collect(),
+            memory_bigendian: self.memory_bigendian,
+            entered: self
+                .entered
+                .iter()
+                .map(|(at, held)| (place(*at), *held))
+                .collect(),
+        }
+    }
+
+    fn stack_arguments(&self) -> Option<StackArguments> {
+        self.stack.map(|(first, word, windows)| StackArguments {
+            first,
+            word,
+            windows,
+        })
+    }
+
+    fn value_sets(&self) -> ouro_analysis::Told {
+        let key = |(space, offset, size): &Written| Key {
+            space: *space,
+            offset: i128::from(*offset),
+            size: *size,
+        };
+        ouro_analysis::Told {
+            ram: self.ram,
+            pointer: 8 * self.pointer_size,
+            sp: key(&self.pointer),
+            killed: self.killed.iter().map(key).collect(),
+            extra_pop: i128::from(self.extra_pop),
+            bigendian: self.space_bigendian.clone(),
+        }
+    }
+
+    fn registers(&self) -> FxHashMap<Place, String> {
+        let named = self.registers.iter();
+        named
+            .map(|(space, offset, size, name)| (place((*space, *offset, *size)), name.clone()))
+            .collect()
+    }
+}
