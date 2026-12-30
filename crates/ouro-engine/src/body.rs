@@ -4,7 +4,7 @@ use ouro_core::Opcode;
 use ouro_core::number::{Number, signed};
 use ouro_ir::Place;
 use ouro_sleigh::decoder::decode;
-use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{CONST_SPACE, Inputs, PcodeOp, Varnode};
 use rustc_hash::FxHashMap;
 
 use crate::flow::Flow;
@@ -112,6 +112,11 @@ impl Body {
     fn settle(&mut self) {
         self.spans.clear();
         self.rows.sort_unstable_by_key(|row| row.address);
+        // Where a jump goes into the middle of an instruction, that one and the
+        // next in order overlap. It goes on to an instruction further down.
+        let pairs = self.rows.windows(2);
+        let over = pairs.filter(|pair| pair[0].falls && pair[0].end() > pair[1].address);
+        self.leaders.extend(over.map(|pair| pair[0].end()));
         for (index, row) in self.rows.iter().enumerate() {
             self.at.insert(row.address, index as u32);
         }
@@ -210,15 +215,49 @@ impl Walk<'_> {
                 break;
             };
             address = row.end();
-            // Where one function runs into the next, a call before it never
-            // comes back.
-            if !row.falls || self.is_other_function(address) {
+            if !row.falls {
+                break;
+            }
+            if self.is_other_function(address) {
+                self.run_into(address, body);
                 break;
             }
             if row.jumps {
                 body.leaders.push(address);
             }
         }
+    }
+
+    /// The instruction taken last goes on into another function, which is a
+    /// jump there. But a call that stands there never comes back: nobody would
+    /// write one before the end of a function that does.
+    fn run_into(&self, next: u64, body: &mut Body) {
+        let Some(last) = body.rows.last_mut() else {
+            return;
+        };
+        last.falls = false;
+        let ops = &body.ops[last.from as usize..];
+        if ops
+            .iter()
+            .any(|op| matches!(op.opcode, Opcode::Call | Opcode::CallInd))
+        {
+            return;
+        }
+        let machine = &self.job.ground.target.machine;
+        let mut there = PcodeOp {
+            opcode: Opcode::Branch,
+            output: None,
+            inputs: Inputs::new(),
+        };
+        there.inputs.push(Varnode {
+            space: machine.ram,
+            size: machine.pointer_size,
+            offset: next,
+        });
+        last.jumps = true;
+        last.to += 1;
+        body.ops.push(there);
+        self.jump(next, body);
     }
 
     fn is_other_function(&self, address: u64) -> bool {
@@ -312,10 +351,67 @@ impl Walk<'_> {
 
 #[cfg(test)]
 mod tests {
-    use ouro_core::Opcode::{Copy, Return};
+    use ouro_core::Opcode::{Branch, CBranch, Call, Copy, Return};
 
+    use super::*;
     use crate::ground::Jumps;
-    use crate::testing::{CONSTANTS, body, ground, op};
+    use crate::testing::{CODE, CONSTANTS, LENGTH, body, ground, op, put};
+
+    /// The address where the other function of the program starts.
+    const NEXT: u64 = CODE + 0x800;
+
+    /// A function of one instruction, right before the other one.
+    fn before_next(instruction: PcodeOp) -> Body {
+        let (ground, jumps) = (ground(b""), Jumps::default());
+        let entry = NEXT - u64::from(LENGTH);
+        put(&ground, &[(entry, &[[instruction]])]);
+        let mut body = Body::default();
+        body.follow(ground.job(entry, &jumps));
+        body
+    }
+
+    #[test]
+    fn a_function_can_run_on_into_the_next() {
+        let body = before_next(op(Copy, "r0:8", "#1:8"));
+        assert_eq!(body.rows.len(), 1);
+        let row = body.rows[0];
+        assert!(!row.falls && row.jumps);
+        assert_eq!(body.ops_of(&row)[1], op(Branch, "", "@1800:8"));
+        assert_eq!(body.calls, [NEXT]);
+        assert!(body.comes_back(), "as the other one does");
+    }
+
+    #[test]
+    fn a_call_before_the_next_function_never_comes_back() {
+        let body = before_next(op(Call, "", "@1900:8"));
+        assert!(!body.rows[0].falls && !body.rows[0].jumps);
+        assert_eq!(body.calls, [0x1900]);
+        assert!(!body.comes_back());
+    }
+
+    #[test]
+    fn a_jump_can_go_into_the_middle_of_an_instruction() {
+        let (ground, jumps) = (ground(b""), Jumps::default());
+        let skip = op(CBranch, "", "@1005:8 r38:1");
+        let nothing = || op(Copy, "u0:1", "#0:1");
+        let lengths = [
+            (CODE, 4, skip),
+            (CODE + 4, 4, nothing()),
+            (CODE + 5, 3, nothing()),
+            (CODE + 8, 4, op(Return, "", "r0:8")),
+        ];
+        let code = lengths.map(|(address, length, op)| (address, (length, vec![op])));
+        ground.target.code.set(code.into_iter().collect()).unwrap();
+        let mut body = Body::default();
+        body.follow(ground.job(CODE, &jumps));
+        let spans = [
+            (CODE, CODE + 4),
+            (CODE + 4, CODE + 8),
+            (CODE + 5, CODE + 8),
+            (CODE + 8, CODE + 12),
+        ];
+        assert_eq!(body.spans, spans);
+    }
 
     #[test]
     fn it_names_the_addresses_in_the_program() {
