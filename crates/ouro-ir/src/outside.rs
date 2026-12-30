@@ -6,9 +6,101 @@
 //!
 //! [`OpId`]: crate::function::OpId
 
-use crate::function::Function;
+use smallvec::SmallVec;
+
+use crate::function::{Block, BlockId, Function, Op, OpId, ValueId};
+use crate::kinds::Kind;
 use crate::rewrite::Apply;
 use crate::{Group, Memory, Stop, folds, rewrite, simplify, wire};
+
+/// Reading an operation that is part of a function.
+impl Op {
+    /// What it is.
+    #[must_use]
+    pub const fn kind(&self) -> &Kind {
+        &self.kind
+    }
+
+    /// The values it reads.
+    #[must_use]
+    pub fn operands(&self) -> &[ValueId] {
+        &self.operands
+    }
+
+    /// How many values it makes.
+    #[must_use]
+    pub const fn makes(&self) -> usize {
+        self.results as usize
+    }
+
+    /// The address of the instruction it came from.
+    #[must_use]
+    pub const fn address(&self) -> Option<u64> {
+        self.at
+    }
+
+    /// The block it is in.
+    #[must_use]
+    pub const fn block(&self) -> Option<BlockId> {
+        self.block
+    }
+
+    /// The operation after it in its block.
+    #[must_use]
+    pub const fn next(&self) -> Option<OpId> {
+        self.next
+    }
+}
+
+/// Reading a block that is part of a function.
+impl Block {
+    /// The values it is handed by the branches that lead to it.
+    #[must_use]
+    pub fn args(&self) -> &[ValueId] {
+        &self.args
+    }
+
+    /// Its last operation, which says how it goes on.
+    #[must_use]
+    pub const fn last(&self) -> Option<OpId> {
+        self.last_op
+    }
+}
+
+/// How many of each there ever were, as long as a table beside them has to be.
+impl Function {
+    /// How many values were made.
+    #[must_use]
+    pub fn value_count(&self) -> usize {
+        self.values.len()
+    }
+
+    /// How many operations were made.
+    #[must_use]
+    pub fn op_count(&self) -> usize {
+        self.ops.len()
+    }
+
+    /// How many blocks were made.
+    #[must_use]
+    pub fn block_count(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// Where control goes on from an operation that ends a block, and what it
+    /// hands to each block. Only a branch of `cf` hands on anything.
+    #[must_use]
+    pub fn ways(&self, op: OpId) -> SmallVec<[(BlockId, &[ValueId]); 2]> {
+        let held = &self[op];
+        let spans = self.spans(op).unwrap_or_default();
+        let handed = |at: usize| match spans.get(at) {
+            Some((first, count)) => &held.operands[*first..first + count],
+            None => &[],
+        };
+        let ways = held.successors.iter().enumerate();
+        ways.map(|(at, block)| (*block, handed(at))).collect()
+    }
+}
 
 impl Function {
     /// The function these numbers are, written whole as `flat.py` writes one.

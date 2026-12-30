@@ -21,6 +21,9 @@ pub struct Signature {
     pub params: u32,
     /// Whether it hands a value back.
     pub returns: bool,
+    /// Whether that value is a number with a sign. Lifting cannot tell; who
+    /// finds out later says it here.
+    pub gives_signed: bool,
     /// How many bytes wide the floating-point number is that it hands back,
     /// when it does.
     pub real_result: Option<u32>,

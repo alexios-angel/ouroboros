@@ -34,7 +34,9 @@ macro_rules! index_type {
                 Self(index as u32)
             }
 
-            pub(crate) const fn index(self) -> usize {
+            /// Its place among all of its kind, for a table beside the function.
+            #[must_use]
+            pub const fn index(self) -> usize {
                 self.0 as usize
             }
         }
@@ -85,7 +87,7 @@ impl ValueId {
 /// or one successor, as a link in the list of the branches to its block.
 /// xDSL's `Use`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Use {
+pub struct Use {
     /// The operation that reads.
     pub op: OpId,
     /// Which of its operands, or of its successors.
@@ -103,6 +105,7 @@ pub(crate) enum Def {
     Argument { block: BlockId, index: u32 },
 }
 
+/// A value of a [`Function`].
 #[derive(Clone)]
 pub struct Value {
     pub(crate) ty: TypeId,
@@ -115,6 +118,7 @@ pub struct Value {
 pub(crate) type Operands = SmallVec<[ValueId; 2]>;
 type Slots = SmallVec<[UseId; 2]>;
 
+/// An operation of a [`Function`].
 #[derive(Clone)]
 pub struct Op {
     pub(crate) kind: Kind,
@@ -138,6 +142,7 @@ pub struct Op {
     pub(crate) next: Option<OpId>,
 }
 
+/// A block of a [`Function`].
 #[derive(Clone)]
 pub struct Block {
     pub(crate) args: Vec<ValueId>,
@@ -298,7 +303,7 @@ fn remove_use(head: &mut Option<UseId>, uses: &mut [Use], slot: UseId) {
 }
 
 /// A list of readers or of branches, from the newest on.
-pub(crate) struct Uses<'a> {
+pub struct Uses<'a> {
     uses: &'a [Use],
     at: Option<UseId>,
 }
@@ -314,7 +319,7 @@ impl Iterator for Uses<'_> {
 }
 
 /// The operations of a block, from the first on.
-pub(crate) struct OpsOf<'a> {
+pub struct OpsOf<'a> {
     function: &'a Function,
     at: Option<OpId>,
 }
@@ -330,7 +335,7 @@ impl Iterator for OpsOf<'_> {
 }
 
 /// The blocks of a region, from the first on.
-pub(crate) struct BlocksOf<'a> {
+pub struct BlocksOf<'a> {
     function: &'a Function,
     at: Option<BlockId>,
 }
@@ -368,11 +373,13 @@ impl Function {
     }
 
     /// The one result of an operation that has one.
-    pub(crate) fn result(&self, op: OpId) -> ValueId {
+    #[must_use]
+    pub fn result(&self, op: OpId) -> ValueId {
         self[op].first_result
     }
 
-    pub(crate) fn results(&self, op: OpId) -> impl Iterator<Item = ValueId> + use<> {
+    /// The values an operation makes, in order.
+    pub fn results(&self, op: OpId) -> impl Iterator<Item = ValueId> + use<> {
         let first = self[op].first_result.0;
         (first..first + self[op].results).map(ValueId)
     }
@@ -390,7 +397,8 @@ impl Function {
     }
 
     /// The readers of a value, newest first: `value.uses`.
-    pub(crate) fn readers(&self, value: ValueId) -> Uses<'_> {
+    #[must_use]
+    pub fn readers(&self, value: ValueId) -> Uses<'_> {
         Uses {
             uses: &self.uses,
             at: self[value].first_use,
@@ -405,18 +413,23 @@ impl Function {
         }
     }
 
-    pub(crate) fn is_read(&self, value: ValueId) -> bool {
+    /// Whether anything reads a value.
+    #[must_use]
+    pub fn is_read(&self, value: ValueId) -> bool {
         self[value].first_use.is_some()
     }
 
     /// `IRWithUses.has_one_use`.
-    pub(crate) fn has_one_reader(&self, value: ValueId) -> bool {
+    #[must_use]
+    pub fn has_one_reader(&self, value: ValueId) -> bool {
         self[value]
             .first_use
             .is_some_and(|first| self[first].next.is_none())
     }
 
-    pub(crate) fn ops_of(&self, block: BlockId) -> OpsOf<'_> {
+    /// The operations of a block, in order.
+    #[must_use]
+    pub fn ops_of(&self, block: BlockId) -> OpsOf<'_> {
         OpsOf {
             function: self,
             at: self[block].first_op,
@@ -424,12 +437,14 @@ impl Function {
     }
 
     /// The blocks of the function's own region.
-    pub(crate) fn blocks_in_order(&self) -> BlocksOf<'_> {
+    #[must_use]
+    pub fn blocks_in_order(&self) -> BlocksOf<'_> {
         self.blocks_of(RegionId::TOP)
     }
 
     /// The operations of those blocks, as they are now.
-    pub(crate) fn ops_in_order(&self) -> Vec<OpId> {
+    #[must_use]
+    pub fn ops_in_order(&self) -> Vec<OpId> {
         let blocks = self.blocks_in_order();
         blocks.flat_map(|block| self.ops_of(block)).collect()
     }
@@ -449,12 +464,14 @@ impl Function {
     }
 
     /// The block the function is entered by: the first of its own region.
-    pub(crate) fn entry(&self) -> Option<BlockId> {
+    #[must_use]
+    pub fn entry(&self) -> Option<BlockId> {
         self[RegionId::TOP].first_block
     }
 
     /// Where a block's last operation leads: `successors` of `passes/graph/dominance.py`.
-    pub(crate) fn successors(&self, block: BlockId) -> &[BlockId] {
+    #[must_use]
+    pub fn successors(&self, block: BlockId) -> &[BlockId] {
         match self[block].last_op {
             Some(last) => &self[last].successors,
             None => &[],
@@ -470,7 +487,8 @@ impl Function {
 
     /// The block that makes a value, when it is in one: `_block_of` of
     /// `passes/graph/simplify_regions.py`.
-    pub(crate) fn home(&self, value: ValueId) -> Option<BlockId> {
+    #[must_use]
+    pub fn home(&self, value: ValueId) -> Option<BlockId> {
         match self[value].def {
             Def::Argument { block, .. } => Some(block),
             Def::Result { op, .. } => self[op].block,
@@ -478,7 +496,8 @@ impl Function {
     }
 
     /// The operation that made a value, when one did.
-    pub(crate) fn maker(&self, value: ValueId) -> Option<OpId> {
+    #[must_use]
+    pub fn maker(&self, value: ValueId) -> Option<OpId> {
         match self[value].def {
             Def::Result { op, .. } => Some(op),
             Def::Argument { .. } => None,
@@ -487,7 +506,8 @@ impl Function {
 
     /// The number a value is known to be, when a constant made it: `constant`
     /// of `dialects/pcode.py`.
-    pub(crate) fn constant(&self, value: ValueId) -> Option<Number> {
+    #[must_use]
+    pub fn constant(&self, value: ValueId) -> Option<Number> {
         match self[self.maker(value)?].kind {
             Kind::Pcode(Pcode::Const { value }) => Some(value),
             _ => None,

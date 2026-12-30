@@ -126,7 +126,7 @@ mod worklist;
 pub use attribute::{Attr, Attributes, Name};
 pub use calls::{Called, Calls, Count, REAL};
 pub use folds::Memory;
-pub use function::{BlockId, Function, OpId, ValueId};
+pub use function::{Block, BlockId, Function, Op, OpId, Use, ValueId};
 pub use heritage::{Done, Upto};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use ouro_core::Number;
