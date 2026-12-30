@@ -7,8 +7,9 @@ use ouro_ir::{Known, Referred, Signature};
 use ouro_program::{Format, Program};
 
 use crate::body::Refers;
+use crate::calls::Calls;
 use crate::ground::Ground;
-use crate::results::{Calls, FIRST, SECOND};
+use crate::order::Order;
 
 /// A text that nothing but its letters tells of has at least this many.
 const SHORTEST_TEXT: usize = 4;
@@ -70,7 +71,12 @@ pub(crate) struct Surveyed<'a> {
 }
 
 impl<'a> Surveyed<'a> {
-    pub fn of(ground: &'a Ground<'a>, memory: &'a Memory<'a>, calls: &Calls) -> Self {
+    pub fn of(
+        ground: &'a Ground<'a>,
+        memory: &'a Memory<'a>,
+        calls: &Calls,
+        order: &Order,
+    ) -> Self {
         let program = ground.program;
         let moves = moves(program);
         let mut pointed: Vec<u64> = program.pointers().iter().map(|one| one.1).collect();
@@ -91,11 +97,11 @@ impl<'a> Surveyed<'a> {
             // The loader has to know each address in a program that moves.
             held: (!moves).then(|| pointers_in(program)),
             read: Vec::new(),
-            pairs: calls.read(SECOND, |_| false),
+            pairs: calls.pairs(order, ground.target.passing.second()),
         };
         let starts = ground.functions.starts();
         let is_seen = |index: usize| calls.is_whole() && known.is_only_called(starts[index]);
-        known.read = calls.read(FIRST, |index| !is_seen(index));
+        known.read = calls.read(|index| !is_seen(index));
         known
     }
 
@@ -235,7 +241,7 @@ mod tests {
         let memory = Memory::of(&ground);
         let calls = Calls::of(&ground, &[None, None]);
         ask(&Nearby {
-            known: &Surveyed::of(&ground, &memory, &calls),
+            known: &Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists)),
             refers: &Refers::default(),
         })
     }

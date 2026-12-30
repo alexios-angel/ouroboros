@@ -12,7 +12,11 @@
 //! | `tables`   | whether a jump can be one through a table                 |
 //! | `switches` | where the jump of a `switch` goes                         |
 //! | `kernel`   | the services that a program asks the kernel for           |
+//! | `passing`  | the registers in which functions hand over values         |
+//! | `reach`    | what one function does with those registers               |
 //! | `varying`  | the functions that take any number of arguments           |
+//! | `calls`    | whom each function calls, and what goes to and fro        |
+//! | `results`  | whose results are read                                    |
 //! | `around`   | what the steps on one function ask about the program      |
 //! | `maker`    | one function, from its bytes to its C                     |
 //! | `survey`   | the first look at all functions                           |
@@ -23,6 +27,7 @@
 
 mod around;
 mod body;
+mod calls;
 mod code;
 mod flow;
 mod ground;
@@ -32,7 +37,9 @@ mod library;
 mod maker;
 mod names;
 mod order;
+mod passing;
 mod project;
+mod reach;
 mod results;
 mod slice;
 mod survey;

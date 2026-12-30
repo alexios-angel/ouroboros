@@ -12,7 +12,7 @@ use crate::around::{Decoded, Others};
 use crate::body::{Body, Refers};
 use crate::ground::{Found, Ground, Job, Jumps};
 use crate::known::{Nearby, Surveyed};
-use crate::results::{self, Use};
+use crate::reach::Passed;
 use crate::switches::{self, Followed};
 use crate::varying::named_arguments;
 
@@ -49,9 +49,8 @@ impl Refused {
 /// What a first look at a function finds.
 #[derive(Default)]
 pub(crate) struct Look {
-    /// The functions it calls, each once by its address, and what it does with
-    /// what they give.
-    pub calls: Vec<(u64, Use)>,
+    /// The functions it calls, and what goes to and fro between it and them.
+    pub passed: Passed,
     /// Where its jumps through tables go.
     pub jumps: Jumps,
     /// Where those of the tables are that no test guards, as far as they were
@@ -92,9 +91,15 @@ impl Maker {
     fn look_at(&mut self, entry: u64, ground: &Ground<'_>) -> Look {
         let Followed { jumps, unguarded } = switches::follow(entry, ground, &mut self.body);
         let job = ground.job(entry, &jumps);
+        let (named_arguments, mut passed) = (
+            named_arguments(&self.body, job),
+            Passed::of(&self.body, job),
+        );
+        // It reads the others only to keep them, whether there are any or not.
+        passed.reads &= named_arguments.map_or(u8::MAX, |named| ((1_u32 << named) - 1) as u8);
         Look {
-            calls: results::called_by(&self.body, job),
-            named_arguments: named_arguments(&self.body, job),
+            passed,
+            named_arguments,
             jumps,
             unguarded,
             names: self.body.names(ground),

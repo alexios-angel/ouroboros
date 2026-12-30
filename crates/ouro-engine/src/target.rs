@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
 use crate::kernel::Kernel;
+use crate::passing::Passing;
 
 /// A processor and how its functions call one another.
 pub struct Target {
@@ -19,6 +20,8 @@ pub struct Target {
     pub(crate) forms: Forms,
     pub(crate) machine: Machine,
     pub(crate) conventions: Conventions,
+    /// The registers in which functions hand values to one another.
+    pub(crate) passing: Passing,
     /// What each register is called.
     pub(crate) registers: FxHashMap<Place, String>,
     /// What the language calls the operations that only it knows, by their
@@ -104,6 +107,7 @@ impl Target {
     /// [`Untold`], where one of them is not what it should be.
     pub fn read(image: &[u8], told: &[u8]) -> Result<Self, Untold> {
         let told: Told = serde_json::from_slice(told)?;
+        let conventions = told.conventions();
         Ok(Self {
             forms: Forms::new(Image::parse(image)?, Context(told.context.unwrap_or(0))),
             machine: Machine {
@@ -111,7 +115,8 @@ impl Target {
                 spaces: told.space_bigendian.len() as u32,
                 pointer_size: told.pointer_size,
             },
-            conventions: told.conventions(),
+            passing: Passing::of(&conventions),
+            conventions,
             registers: told.registers(),
             userops: names(&told.userops),
             kernel: told.kernel,

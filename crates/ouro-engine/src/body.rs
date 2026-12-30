@@ -144,6 +144,13 @@ impl Body {
         before.jumps || !before.falls || before.end() != row.address || is_led_to()
     }
 
+    /// The instructions of each block, in the order of `spans`.
+    pub fn blocks(&self) -> impl Iterator<Item = &[Row]> {
+        let starts = self.spans.iter().filter_map(|span| self.index_of(span.0));
+        let ends = starts.clone().skip(1).chain([self.rows.len()]);
+        starts.zip(ends).map(|(start, end)| &self.rows[start..end])
+    }
+
     /// The p-code of an instruction.
     pub fn ops_of(&self, row: &Row) -> &[PcodeOp] {
         &self.ops[row.from as usize..row.to as usize]

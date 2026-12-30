@@ -195,7 +195,7 @@ fn elf(constants: &[u8]) -> Vec<u8> {
 /// A processor that knows no instruction. Its functions take what they need in
 /// the registers 38 and 30, give back what is in 0, or in 0 and 10, or a number
 /// with a fraction in 80, and keep 18.
-fn target() -> Target {
+pub(crate) fn target() -> Target {
     let words = [
         0x4F55_524F_494D_4731_i64,
         3,

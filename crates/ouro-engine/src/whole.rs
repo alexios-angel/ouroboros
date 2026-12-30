@@ -12,12 +12,12 @@ use ouro_program::Program;
 use ouro_tree::Tree;
 use rayon::prelude::*;
 
+use crate::calls::Calls;
 use crate::ground::{Ground, Jumps};
 use crate::known::{Memory, Surveyed};
 use crate::maker::{Maker, Refused};
 use crate::order::Order;
 use crate::project::{Project, Written};
-use crate::results::Calls;
 use crate::survey::{Looks, survey};
 use crate::target::Target;
 
@@ -134,7 +134,7 @@ impl Whole<'_> {
         let memory = Memory::of(ground);
         let looking = began.elapsed();
         let work = Work {
-            known: &Surveyed::of(ground, &memory, &calls),
+            known: &Surveyed::of(ground, &memory, &calls, &order),
             jumps: looks.into_iter().map(|look| Some(look?.jumps)).collect(),
             order,
             take,

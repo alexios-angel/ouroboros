@@ -324,6 +324,7 @@ mod tests {
     use super::*;
     use crate::ground::{Found, Functions, Jumps};
     use crate::known::Memory;
+    use crate::order::Order;
     use crate::testing::ground;
 
     #[test]
@@ -345,11 +346,11 @@ mod tests {
             );
         }
         let (memory, jumps) = (Memory::of(&ground), Jumps::default());
-        let calls = crate::results::Calls::of(&ground, &[None, None, None, None]);
+        let calls = crate::calls::Calls::of(&ground, &[None, None, None, None]);
         let mut others = Others {
             job: ground.job(16, &jumps),
             body: &Body::default(),
-            known: &Surveyed::of(&ground, &memory, &calls),
+            known: &Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists)),
         };
         let through = |slot| others.through(slot).unwrap().count;
         assert_eq!([8, 16].map(through), [Count::Exactly(3), Count::AsSet]);

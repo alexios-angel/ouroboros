@@ -1,0 +1,166 @@
+//! Whom each function calls, and what goes to and fro between the two.
+
+use crate::ground::Ground;
+use crate::maker::Look;
+use crate::order::{Lists, Order};
+use crate::reach::Use;
+
+/// The calls of all functions.
+pub(crate) struct Calls {
+    /// The functions that each calls, by their numbers.
+    pub lists: Lists,
+    /// For each call of the lists, one after the other.
+    uses: Vec<Use>,
+    /// For each function, the arguments that it reads itself.
+    pub reads: Vec<u8>,
+    /// Where the upper half of a result goes straight into another call: who
+    /// makes both calls, whose result it is, and to whom it goes.
+    pub relays: Vec<[u32; 3]>,
+    /// Whether all functions were looked at.
+    is_whole: bool,
+}
+
+impl Calls {
+    pub fn of(ground: &Ground<'_>, looks: &[Option<Look>]) -> Self {
+        let mut calls = Self {
+            lists: Lists::new(),
+            uses: Vec::new(),
+            reads: Vec::new(),
+            relays: Vec::new(),
+            is_whole: looks.iter().all(Option::is_some),
+        };
+        for (index, look) in looks.iter().enumerate() {
+            calls.add(index, look.as_ref(), ground);
+        }
+        calls
+    }
+
+    fn add(&mut self, index: usize, look: Option<&Look>, ground: &Ground<'_>) {
+        let number = |address| Some(ground.functions.index_of(address)? as u32);
+        let passed = look.map(|look| &look.passed);
+        self.reads.push(passed.map_or(0, |passed| passed.reads));
+
+        let chosen = look.into_iter().flat_map(|look| &look.chosen);
+        let chosen = chosen.filter_map(|(slot, _)| ground.choices.get(slot));
+        let chosen = chosen.flatten().map(|to| (*to, Use::ANYTHING));
+        let called = passed.into_iter().flat_map(|passed| passed.calls.iter());
+        let called = called.copied().chain(chosen);
+        let uses = &mut self.uses;
+        let called = called.filter_map(|(to, made)| Some((number(to)?, made)));
+        self.lists.push(called.map(|(callee, made)| {
+            uses.push(made);
+            callee
+        }));
+
+        let relays = passed.into_iter().flat_map(|passed| &passed.relays);
+        let known = |(giver, to): &(u64, u64)| Some([index as u32, number(*giver)?, number(*to)?]);
+        self.relays.extend(relays.filter_map(known));
+    }
+
+    /// Whether all functions were looked at, so that no caller is unseen.
+    pub const fn is_whole(&self) -> bool {
+        self.is_whole
+    }
+
+    /// The functions that one calls, with what goes to and fro.
+    pub fn of_one(&self, index: usize) -> impl Iterator<Item = (usize, Use)> {
+        let uses = &self.uses[self.lists.range_of(index)];
+        let callees = self.lists.of(index).iter().map(|callee| *callee as usize);
+        callees.zip(uses.iter().copied())
+    }
+
+    /// For each function, the arguments that are needed: it reads them itself,
+    /// or hands them on to one that needs them.
+    pub fn needed(&self, order: &Order) -> Vec<u8> {
+        let mut needed = self.reads.clone();
+        // Once is enough but for those that call each other in a circle.
+        let mut is_new = true;
+        while is_new {
+            is_new = false;
+            for caller in order.callees_first.iter().map(|index| *index as usize) {
+                let handed = self
+                    .of_one(caller)
+                    .map(|(to, made)| needed[to] & made.handed);
+                let all = handed.fold(needed[caller], |all, one| all | one);
+                is_new |= all != needed[caller];
+                needed[caller] = all;
+            }
+        }
+        needed
+    }
+}
+
+#[cfg(test)]
+impl Calls {
+    /// The calls of a program whose functions do this. Each has its number for
+    /// its address.
+    pub fn by(passed: Vec<crate::reach::Passed>) -> Self {
+        let mut ground = crate::testing::ground(b"");
+        let numbers = (0..passed.len() as u64).collect();
+        ground.functions = crate::ground::Functions::new(numbers);
+        let look = |passed| {
+            Some(Look {
+                passed,
+                ..Look::default()
+            })
+        };
+        let looks: Vec<_> = passed.into_iter().map(look).collect();
+        Self::of(&ground, &looks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reach::Passed;
+    use crate::testing::{CODE, ground};
+
+    /// A function that reads some arguments itself, and calls others with some
+    /// that are as it found them.
+    fn handing(reads: u8, calls: &[(u64, u8)]) -> Passed {
+        let made = |handed| Use {
+            handed,
+            ..Use::default()
+        };
+        Passed {
+            calls: calls.iter().map(|call| (call.0, made(call.1))).collect(),
+            reads,
+            relays: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn what_is_handed_on_is_needed_by_whoever_reads_it() {
+        // The first two call each other, the second the third, and the last
+        // sets what it hands on.
+        let calls = Calls::by(vec![
+            handing(0, &[(1, 3)]),
+            handing(0, &[(0, 3), (2, 7)]),
+            handing(5, &[]),
+            handing(0, &[(2, 0)]),
+        ]);
+        let order = Order::of(&calls.lists);
+        assert_eq!(calls.needed(&order), [1, 5, 5, 0]);
+    }
+
+    #[test]
+    fn not_all_callers_are_seen_where_somebody_was_not_looked_at() {
+        let seen = || Some(Look::default());
+        let is_whole = |last| Calls::of(&ground(b""), &[seen(), last]).is_whole();
+        assert!(is_whole(seen()) && !is_whole(None));
+    }
+
+    #[test]
+    fn what_is_chosen_at_the_start_is_called() {
+        let mut ground = ground(b"");
+        ground.choices.insert(8, vec![CODE + 0x800]);
+        let look = Look {
+            chosen: vec![(8, CODE)],
+            ..Look::default()
+        };
+        let calls = Calls::of(&ground, &[Some(look), Some(Look::default())]);
+        let called: Vec<_> = calls.of_one(0).collect();
+        assert_eq!(called, [(1, Use::ANYTHING)]);
+        assert_eq!(calls.of_one(1).count(), 0);
+    }
+}

@@ -76,6 +76,8 @@ pub(crate) struct Order {
     waiting: Vec<AtomicU32>,
     /// The functions with a call that was left out.
     pub cut: Vec<u32>,
+    /// All functions, each after those it calls.
+    pub callees_first: Vec<u32>,
 }
 
 impl Order {
@@ -97,6 +99,7 @@ impl Order {
             waiting: (0..kept.len()).map(waits).collect(),
             after: kept.turned(),
             cut,
+            callees_first: walk.left,
         }
     }
 
@@ -132,6 +135,8 @@ struct Walk<'a> {
     path: Vec<(u32, u32)>,
     /// For each call, whether it closes a circle.
     closes: Vec<bool>,
+    /// The functions that the walk has left, in that order.
+    left: Vec<u32>,
 }
 
 impl<'a> Walk<'a> {
@@ -141,6 +146,7 @@ impl<'a> Walk<'a> {
             state: vec![State::New; calls.len()],
             path: Vec::new(),
             closes: vec![false; calls.held.len()],
+            left: Vec::new(),
         };
         for root in 0..calls.len() as u32 {
             walk.enter(root);
@@ -164,6 +170,7 @@ impl<'a> Walk<'a> {
         let place = self.calls.starts[index as usize] + gone;
         let Some(callee) = self.calls.of(index as usize).get(gone as usize) else {
             self.state[index as usize] = State::Done;
+            self.left.push(index);
             return;
         };
         self.path.push((index, gone + 1));
@@ -213,6 +220,7 @@ mod tests {
         let order = Order::of(&lists(&[&[1, 2], &[3], &[3], &[]]));
         assert_eq!(order.first(), [3]);
         assert_eq!(worked(&order), [3, 2, 1, 0]);
+        assert_eq!(order.callees_first, [3, 1, 2, 0]);
         assert!(order.cut.is_empty());
     }
 

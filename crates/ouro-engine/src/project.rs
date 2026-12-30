@@ -82,7 +82,7 @@ impl<'a> Project<'a> {
         let index_of = |address: &u64| Some(ground.functions.index_of(*address)? as u32);
         let looks = || (0..looks.len() as u32).into_par_iter().zip(looks);
         let calls = looks().flat_map_iter(|(from, look)| {
-            let calls = look.iter().flat_map(|look| &look.calls);
+            let calls = look.iter().flat_map(|look| &look.passed.calls);
             calls.filter_map(move |(to, _)| Some((from, index_of(to)?)))
         });
         let refers = looks().flat_map_iter(|(from, look)| {
@@ -215,7 +215,7 @@ mod tests {
     use super::*;
     use crate::ground::Functions;
     use crate::library::Library;
-    use crate::results::Use;
+    use crate::reach::{Passed, Use};
     use crate::survey::survey;
     use crate::testing::{CODE, Folder, corpus, ground, op, put as put_code};
     use crate::whole::Whole;
@@ -556,7 +556,10 @@ static FILE *f(void)
             is_reached,
         };
         let look = Look {
-            calls: vec![(CODE + 0x800, Use::default()), (0x1900, Use::default())],
+            passed: Passed {
+                calls: vec![(CODE + 0x800, Use::default()), (0x1900, Use::default())],
+                ..Passed::default()
+            },
             names: vec![
                 named(0x2000, true, false),
                 named(0x2008, false, true),
