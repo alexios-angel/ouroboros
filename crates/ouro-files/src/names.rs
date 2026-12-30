@@ -77,6 +77,18 @@ pub(crate) fn paths(called: &[Called<'_>], ending: &str) -> Vec<String> {
     paths
 }
 
+/// A path for the header of each file.
+pub(crate) fn headers(names: &[String], taken: &[&str]) -> Vec<String> {
+    let mut paths = Paths::default();
+    let sources = names.iter().map(String::as_str);
+    for path in sources.chain(taken.iter().copied()) {
+        paths.take(path);
+    }
+    let stems = names.iter();
+    let stems = stems.map(|name| name.rsplit_once('.').map_or(&name[..], |(stem, _)| stem));
+    stems.map(|stem| paths.take(&format!("{stem}.h"))).collect()
+}
+
 /// The paths of the files that have a name. Where several say the same one, it
 /// is most likely that of the file that says it most often.
 fn named(called: &[Called<'_>], taken: &mut Paths) -> Vec<String> {
@@ -164,6 +176,13 @@ mod tests {
         assert_eq!(paths(&called, "c"), wanted);
         assert_eq!(paths(&[None], "c"), ["file_00000.c"]);
         assert_eq!(paths(&[], "c"), [""; 0]);
+    }
+
+    #[test]
+    fn each_file_has_a_header_beside_it() {
+        let names = ["net/a.cc", "net/A.c", "b.h", "ouro.c", "std/c.rs.c"];
+        let wanted = ["net/a.h", "net/A_2.h", "b_2.h", "ouro_2.h", "std/c.rs.h"];
+        assert_eq!(headers(&names.map(str::to_owned), &["ouro.h"]), wanted);
     }
 
     #[test]

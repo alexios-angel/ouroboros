@@ -78,6 +78,15 @@ pub struct Files {
     pub names: Vec<String>,
 }
 
+impl Files {
+    /// A path for the header of each file: its own with another ending. Where
+    /// that is not free, or is one of those `taken`, it gets a number.
+    #[must_use]
+    pub fn headers(&self, taken: &[&str]) -> Vec<String> {
+        names::headers(&self.names, taken)
+    }
+}
+
 impl Facts<'_> {
     /// Find out which functions came from one source file.
     ///
