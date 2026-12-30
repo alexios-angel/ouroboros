@@ -27,6 +27,8 @@ js = [
 
 [dependency-groups]
 dev = [
+    # Reads what a commit has for `tools/maintain.py`.
+    "pygit2>=1.18",
     "pytest",
     "quickjs-ng>=0.18.0.2",
     "ruff",

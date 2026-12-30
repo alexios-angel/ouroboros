@@ -1,4 +1,13 @@
-#!/usr/bin/env -S uv run
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = "==3.13.*"
+# dependencies = [
+#     "pygit2>=1.18",
+#     "tree-sitter>=0.25",
+#     "tree-sitter-python>=0.25",
+#     "tree-sitter-rust>=0.24",
+# ]
+# ///
 """Score how well our code can be maintained, by a published model with a fixed pass mark.
 
 The model is "SIG/TÜV NORD CERT Evaluation Criteria Trusted Product Maintainability: Guidance
@@ -6,6 +15,9 @@ for Producers", version 18.2 of 9 September 2026. `MODEL` holds its limits for 4
 The score passes when the Rust meets all 13 of them and none of the same 13 numbers of the
 Python is worse than it was at commit 60ffce80. The limits and the meanings below were fixed
 before the first run on this code. When the score fails, repair the code and leave them alone.
+
+With `--since` it tells what a change does to the score before it is committed: which of the
+numbers are worse than they were, and by which functions and files.
 
 What the words of the model mean here:
 
@@ -45,12 +57,14 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import ClassVar, NamedTuple
 
+import pygit2
 import tree_sitter_python
 import tree_sitter_rust
 from tree_sitter import Language, Node, Parser
@@ -75,6 +89,11 @@ class Limit(NamedTuple):
     of: str
     over: int
     share: float
+
+    @property
+    def title(self) -> str:
+        """What the lines of the table call it."""
+        return f"{self.of} over {self.over}" if self.over else self.of
 
 
 COPIED = "redundant lines"
@@ -171,9 +190,17 @@ class File:
     # The modules that are only for tests.
     tests: list[Name] = field(default_factory=list)
 
-    globbed: ClassVar[tuple[str, ...]]
+    # The folders that the files of the language are in, and how their names end.
+    folder: ClassVar[str]
+    endings: ClassVar[tuple[str, ...]]
     parser: ClassVar[Parser]
     function: ClassVar[str]
+
+    @classmethod
+    def owns(cls, path: Path) -> bool:
+        """Whether `path` is a file of the language."""
+        folder = Path(*path.parts[: len(Path(cls.folder).parts)])
+        return path.suffix in cls.endings and folder.match(cls.folder)
 
     def read(self) -> None:
         """Go through the file once and note all of the above."""
@@ -267,7 +294,8 @@ class Rust(File):
     begun: Name = ()
     joined: bool = False
 
-    globbed = ("crates/*/src/**/*.rs",)
+    folder = "crates/*/src"
+    endings = (".rs",)
     parser = Parser(Language(tree_sitter_rust.language()))
     function = "function_item"
 
@@ -349,8 +377,9 @@ def is_text(node: Node) -> bool:
 class Python(File):
     """A file of Python."""
 
+    folder = "src/ouroboros"
     # The second kind only says what a compiled module defines.
-    globbed = ("src/ouroboros/**/*.py", "src/ouroboros/**/*.pyi")
+    endings = (".py", ".pyi")
     parser = Parser(Language(tree_sitter_python.language()))
     function = "function_definition"
 
@@ -505,7 +534,18 @@ class Weight(NamedTuple):
 
     lines: int
     number: int
-    place: str
+    path: str
+    unit: Unit | None = None
+
+    @property
+    def name(self) -> str:
+        """Where the lines are, wherever that is in its file now."""
+        return f"{self.path} {self.unit.name}" if self.unit else self.path
+
+    @property
+    def place(self) -> str:
+        """Where the lines are, as an editor finds it."""
+        return f"{self.path}:{self.unit.first} {self.unit.name}" if self.unit else self.path
 
 
 @dataclass
@@ -516,6 +556,8 @@ class Measured:
     copies: list[Copy]
     # For each property of the model all lines it is a share of.
     weights: dict[str, list[Weight]]
+    # For each file the others that use something of it.
+    users: dict[str, set[str]] = field(default_factory=dict)
 
     def over(self, limit: Limit) -> list[Weight]:
         """Those that have too much of what the limit is for."""
@@ -543,10 +585,9 @@ def weigh(file: File, users: int, twice: int) -> Iterator[tuple[str, Weight]]:
     yield COPIED, Weight(size - twice, 0, file.path)
     yield USERS, Weight(size, users, file.path)
     for unit in file.units:
-        place = f"{file.path}:{unit.first} {unit.name}"
-        yield SIZE, Weight(unit.lines, unit.lines, place)
-        yield COMPLEXITY, Weight(unit.lines, unit.complexity, place)
-        yield PARAMETERS, Weight(unit.lines, unit.parameters, place)
+        yield SIZE, Weight(unit.lines, unit.lines, file.path, unit)
+        yield COMPLEXITY, Weight(unit.lines, unit.complexity, file.path, unit)
+        yield PARAMETERS, Weight(unit.lines, unit.parameters, file.path, unit)
 
 
 def is_code(file: File, tests: set[Name]) -> bool:
@@ -560,8 +601,6 @@ def is_code(file: File, tests: set[Name]) -> bool:
 
 def measure(files: list[File]) -> Measured:
     """Take all numbers of the model from the files of one language."""
-    for file in files:
-        file.read()
     tests = {module for file in files for module in file.tests}
     code = [file for file in files if is_code(file, tests)]
     users = Modules(files).users(code)
@@ -573,7 +612,7 @@ def measure(files: list[File]) -> Measured:
     for file in code:
         for of, weight in weigh(file, len(users[file.path]), len(again[file.path])):
             weights[of].append(weight)
-    return Measured(code, found, weights)
+    return Measured(code, found, weights, users)
 
 
 def module_of(path: Path, others: list[Path]) -> Name:
@@ -586,13 +625,35 @@ def module_of(path: Path, others: list[Path]) -> Name:
     return parts[:-1] if parts[-1] in ("lib", "main", "mod", "__init__") else parts
 
 
-def files_of(root: Path, language: type[File]) -> list[File]:
-    """All files of one language in the tree `root`, in the order of their names."""
-    paths = [path.relative_to(root) for glob in language.globbed for path in root.glob(glob)]
-    return [
-        language(path.as_posix(), module_of(path, paths), bytearray((root / path).read_bytes()))
-        for path in sorted(paths)
-    ]
+def on_disk(root: Path, language: type[File]) -> dict[Path, bytes]:
+    """The files of one language in the tree `root`."""
+    found = [path for folder in root.glob(language.folder) for path in folder.rglob("*")]
+    texts = {path.relative_to(root): path for path in found}
+    return {path: texts[path].read_bytes() for path in texts if language.owns(path)}
+
+
+def committed(root: Path, commit: str, language: type[File]) -> dict[Path, bytes]:
+    """The same files as they were in `commit`."""
+    repository = pygit2.Repository(str(root))
+    index = pygit2.Index()
+    index.read_tree(repository.revparse_single(commit).peel(pygit2.Tree))
+    entries = {Path(entry.path): entry.id for entry in index}
+    blobs = {path: repository[entries[path]] for path in entries if language.owns(path)}
+    return {path: blob.peel(pygit2.Blob).data for path, blob in blobs.items()}
+
+
+@cache
+def file_of(language: type[File], path: Path, module: Name, text: bytes) -> File:
+    """A file that has been read. One that is the same in two trees is read once."""
+    file = language(path.as_posix(), module, bytearray(text))
+    file.read()
+    return file
+
+
+def files_of(texts: dict[Path, bytes], language: type[File]) -> list[File]:
+    """The files of one language, in the order of their names."""
+    paths = sorted(texts)
+    return [file_of(language, path, module_of(path, paths), texts[path]) for path in paths]
 
 
 def costs(measured: Measured, properties: tuple[str, ...]) -> list[str]:
@@ -623,6 +684,62 @@ def worst(name: str, measured: Measured, count: int) -> Iterator[str]:
         yield f"{len(copy.rows):5} lines  {place} as from {copy.first}"
 
 
+@dataclass
+class Change:
+    """One language as it was and as it is."""
+
+    language: type[File]
+    before: Measured
+    after: Measured
+
+    def matters(self, limit: Limit) -> bool:
+        """Whether the score asks that a number gets no worse."""
+        return self.language is Python or self.after.missed(limit)
+
+    def shares(self, limit: Limit) -> tuple[float, float]:
+        """What a number was and what it is, in percent and as it is printed."""
+        was, now = (percent(one.share(limit)) for one in (self.before, self.after))
+        return round(was, 2), round(now, 2)
+
+    def is_worse(self, limit: Limit) -> bool:
+        """Whether a number that matters is worse. It is not where only the rest got less."""
+        was, now = self.shares(limit)
+        more = self.after.share(limit)[0] > self.before.share(limit)[0]
+        return self.matters(limit) and more and now > was
+
+    def told(self) -> Iterator[str]:
+        """Every number that matters and is another one now, with what makes it worse."""
+        for limit in filter(self.matters, MODEL):
+            was, now = self.shares(limit)
+            if was != now:
+                yield (
+                    f"{self.language.__name__}: {limit.title}: {was:.2f} % -> {now:.2f} %, "
+                    f"at most {limit.share} %{', WORSE' if self.is_worse(limit) else ''}"
+                )
+            if self.is_worse(limit):
+                yield from self.grown(limit)
+
+    def grown(self, limit: Limit) -> Iterator[str]:
+        """What has more lines over a limit than it had, and which files use it now."""
+        lines = Counter[str]()
+        numbers = {weight.name: weight.number for weight in self.after.over(limit)}
+        for sign, measured in ((1, self.after), (-1, self.before)):
+            for weight in measured.over(limit):
+                lines[weight.name] += sign * weight.lines
+        for name in [name for name, more in lines.most_common() if more > 0]:
+            users = self.after.users.get(name, set()) - self.before.users.get(name, set())
+            by = f", now also by {', '.join(sorted(users))}" if limit.of == USERS and users else ""
+            yield f"{lines[name]:+8,}  {name}: {numbers[name]}{by}"
+
+
+def changes(root: Path, commit: str) -> Iterator[Change]:
+    """Each language that is another one in the tree `root` than in `commit`."""
+    for language in (Rust, Python):
+        before, after = committed(root, commit, language), on_disk(root, language)
+        if before != after:
+            yield Change(language, *(measure(files_of(one, language)) for one in (before, after)))
+
+
 def table(rust: Measured, python: Measured) -> Iterator[str]:
     """What was measured, beside the limits of the model."""
     for name, measured in (("Rust", rust), ("Python", python)):
@@ -639,13 +756,13 @@ def table(rust: Measured, python: Measured) -> Iterator[str]:
         over, total = rust.share(limit)
         extra = max(0, over - int(limit.share * total / 100))
         yield (
-            f"{limit.of + (f' over {limit.over}' if limit.over else ''):<28}{limit.share:>7.1f} %"
+            f"{limit.title:<28}{limit.share:>7.1f} %"
             f"{percent((over, total)):>8.2f} %{f'{extra:,}' if extra else '-':>10}"
             f"{percent(python.share(limit)):>8.2f} %"
         )
 
 
-def main() -> int:
+def main(given: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument(
         "--worst",
@@ -657,8 +774,23 @@ def main() -> int:
     parser.add_argument(
         "--root", type=Path, default=ROOT, help="the tree to measure, when it is not this one"
     )
-    args = parser.parse_args()
-    rust, python = (measure(files_of(args.root, language)) for language in (Rust, Python))
+    parser.add_argument(
+        "--since",
+        metavar="COMMIT",
+        nargs="?",
+        const="HEAD",
+        help="only tell which numbers are worse than in this commit, the last one if none is named",
+    )
+    args = parser.parse_args(given)
+    if args.since:
+        found = list(changes(args.root, args.since))
+        is_worse = any(change.is_worse(limit) for change in found for limit in MODEL)
+        said = f"{'WORSE' if is_worse else 'NOT WORSE'} than at {args.since}"
+        print("\n".join([*(line for change in found for line in change.told()), said]))
+        return int(is_worse)
+    rust, python = (
+        measure(files_of(on_disk(args.root, language), language)) for language in (Rust, Python)
+    )
     print("\n".join(table(rust, python)))
     if args.worst:
         for name, measured in (("Rust", rust), ("Python", python)):

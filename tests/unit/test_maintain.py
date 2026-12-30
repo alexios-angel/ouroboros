@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pygit2
 import pytest
 from tools import maintain
 from tools.maintain import MODEL, File, Measured, Python, Rust, Unit
@@ -15,9 +16,8 @@ def measured(language: type[File], sources: dict[str, str]) -> Measured:
     for name, text in sorted(sources.items()):
         crate, _, rest = name.partition("/")
         path = f"src/ouroboros/{name}.py" if language is Python else f"crates/{crate}/src/{rest}.rs"
-        texts[Path(path)] = bytearray(text.encode())
-    modules = {path: maintain.module_of(path, list(texts)) for path in texts}
-    return maintain.measure([language(str(at), modules[at], texts[at]) for at in texts])
+        texts[Path(path)] = text.encode()
+    return maintain.measure(maintain.files_of(texts, language))
 
 
 def only_unit(language: type[File], text: str) -> Unit:
@@ -348,3 +348,141 @@ def test_a_limit_is_missed_only_above_its_share():
 
     assert not missed(58)
     assert missed(59)
+
+
+@pytest.mark.parametrize(
+    ("path", "language"),
+    [
+        ("crates/a/src/lib.rs", Rust),
+        ("crates/a/src/b/c.rs", Rust),
+        ("crates/a/src/b.py", None),
+        ("crates/a/tests/b.rs", None),
+        ("crates/a/b/src/c.rs", None),
+        ("src/ouroboros/a.py", Python),
+        ("src/ouroboros/a/b.pyi", Python),
+        ("src/ouroboros/a.rs", None),
+        ("src/other/a.py", None),
+        ("tools/a.py", None),
+    ],
+)
+def test_a_file_is_of_the_language_whose_folder_it_is_in(path: str, language: type[File] | None):
+    assert [one for one in (Rust, Python) if one.owns(Path(path))] == [language] * bool(language)
+
+
+def functions(**lines: int) -> str:
+    """Functions in Rust, each with its number of lines. No line but the last is there twice."""
+    texts = []
+    for name, count in lines.items():
+        body = "".join(f"{name}({number});\n" for number in range(count - 2))
+        texts.append(f"fn {name}() {{\n{body}}}\n")
+    return "".join(texts)
+
+
+def commit(tree: Path, files: dict[str, str]) -> None:
+    """Write some files and commit all that is in `tree`."""
+    for name, text in files.items():
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(text)
+    repository = pygit2.init_repository(str(tree))
+    repository.index.add_all()
+    somebody = pygit2.Signature("Somebody", "nobody@example.com")
+    has = repository.index.write_tree()
+    before = [] if repository.head_is_unborn else [repository.head.target]
+    repository.create_commit("HEAD", somebody, somebody, "a tree", has, before)
+
+
+def told(tree: Path, capsys: pytest.CaptureFixture[str], *since: str) -> tuple[int, str]:
+    """What the program says of the changes since a commit, and how it ends."""
+    ended = maintain.main(["--root", str(tree), "--since", *since])
+    return ended, capsys.readouterr().out
+
+
+def test_what_a_change_makes_worse_is_told(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """The function is in a file of its own that nobody has told git of."""
+    commit(tmp_path, {"crates/a/src/lib.rs": functions(old=16, one=3, two=3)})
+    (tmp_path / "crates/a/src/new.rs").write_text(functions(new=16))
+    said = """\
+Rust: lines of a unit over 15: 72.73 % -> 84.21 %, at most 48.0 %, WORSE
+     +16  crates/a/src/new.rs new: 16
+WORSE than at HEAD
+"""
+    assert told(tmp_path, capsys) == (1, said)
+
+
+@pytest.mark.parametrize(
+    ("lines", "said"),
+    [
+        ({"old": 16, "one": 3, "two": 3}, ""),
+        # Another place in the file.
+        ({"one": 3, "two": 3, "old": 16}, ""),
+        ({"old": 16, "one": 3, "two": 3, "three": 3, "four": 3}, "72.73 % -> 57.14 %"),
+        # As many lines are too many as before, and there are less of the others.
+        ({"old": 16, "one": 3}, "72.73 % -> 84.21 %"),
+        # More are, and there are more of the others too.
+        ({"old": 16, "new": 16, "one": 10, "two": 10, "three": 10}, "72.73 % -> 51.61 %"),
+    ],
+)
+def test_what_a_change_does_not_make_worse(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], lines: dict[str, int], said: str
+):
+    commit(tmp_path, {"crates/a/src/lib.rs": functions(old=16, one=3, two=3)})
+    (tmp_path / "crates/a/src/lib.rs").write_text(functions(**lines))
+    before = f"Rust: lines of a unit over 15: {said}, at most 48.0 %\n" if said else ""
+    assert told(tmp_path, capsys) == (0, f"{before}NOT WORSE than at HEAD\n")
+
+
+def test_a_change_is_what_came_after_the_commit(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    commit(tmp_path, {"crates/a/src/lib.rs": functions(one=3)})
+    commit(tmp_path, {"crates/a/src/lib.rs": functions(one=3, new=16)})
+    assert told(tmp_path, capsys) == (0, "NOT WORSE than at HEAD\n")
+    ended, said = told(tmp_path, capsys, "HEAD~1")
+    assert (ended, said.splitlines()[-1]) == (1, "WORSE than at HEAD~1")
+
+
+def test_a_number_that_is_printed_as_before_is_no_worse():
+    def measured_with(over: int) -> Measured:
+        weights = [maintain.Weight(over, 16, "a"), maintain.Weight(5000, 1, "b")]
+        return Measured([], [], {maintain.SIZE: weights})
+
+    limit = next(limit for limit in MODEL if limit.of == maintain.SIZE)
+    worse = [
+        maintain.Change(Rust, measured_with(5000), measured_with(over)).is_worse(limit)
+        for over in (5001, 5010)
+    ]
+    assert worse == [False, True]
+
+
+def test_a_file_that_two_trees_have_is_read_once():
+    paths = [Path("crates/a/src/b.rs"), Path("crates/a/src/a.rs")]
+    before = maintain.files_of({paths[0]: b"fn b() {}"}, Rust)
+    after = maintain.files_of({paths[0]: b"fn b() {}", paths[1]: b"fn a() {}"}, Rust)
+    assert [file.path for file in after] == ["crates/a/src/a.rs", "crates/a/src/b.rs"]
+    assert after[1] is before[0]
+
+
+def test_who_uses_a_file_now_is_told(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    users = {f"crates/a/src/user{number}.rs": "use super::Thing;" for number in range(10)}
+    library = "pub struct Thing;\nstruct Other;\nstruct Third;"
+    commit(tmp_path, {"crates/a/src/lib.rs": library, **users})
+    (tmp_path / "crates/a/src/another.rs").write_text("use super::Thing;")
+    said = """\
+Rust: users of a module over 10: 0.00 % -> 21.43 %, at most 9.7 %, WORSE
+      +3  crates/a/src/lib.rs: 11, now also by crates/a/src/another.rs
+WORSE than at HEAD
+"""
+    assert told(tmp_path, capsys) == (1, said)
+
+
+def test_of_the_python_every_number_matters(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """Of the Rust only those that miss their limit do."""
+    python, rust = "def short(a): ...\n" * 9, "fn short(a: A) {}\n" * 9
+    commit(tmp_path, {"src/ouroboros/a.py": python, "crates/a/src/lib.rs": rust})
+    (tmp_path / "crates/a/src/lib.rs").write_text(f"{rust}fn wide(a: A, b: B, c: C) {{}}\n")
+    assert told(tmp_path, capsys) == (0, "NOT WORSE than at HEAD\n")
+    (tmp_path / "src/ouroboros/a.py").write_text(f"{python}def wide(a, b, c): ...\n")
+    said = """\
+Python: parameters of a unit over 2: 0.00 % -> 10.00 %, at most 15.4 %, WORSE
+      +1  src/ouroboros/a.py wide: 3
+WORSE than at HEAD
+"""
+    assert told(tmp_path, capsys) == (1, said)
