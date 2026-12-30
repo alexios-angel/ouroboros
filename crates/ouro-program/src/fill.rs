@@ -68,6 +68,8 @@ impl<'data> Program<'data> {
             parts: Vec::new(),
             names: Vec::new(),
             sizes: Vec::new(),
+            source_files: Vec::new(),
+            origins: Vec::new(),
             pointers: Vec::new(),
             chosen: Vec::new(),
             imports: Vec::new(),

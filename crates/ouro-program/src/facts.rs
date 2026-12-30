@@ -57,6 +57,16 @@ impl Start {
     }
 }
 
+/// Which source file a function or a piece of data came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Origin {
+    /// The number of the file: its place in [`crate::Program::source_files`].
+    pub file: u32,
+    /// Whether that file keeps it for itself, as C does with what is `static`:
+    /// whoever uses it is of the same file.
+    pub is_own: bool,
+}
+
 /// The parts of a file that say where a function starts. Several can say it of
 /// the same function.
 #[derive(Clone, Copy, PartialEq, Eq)]

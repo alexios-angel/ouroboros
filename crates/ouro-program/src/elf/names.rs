@@ -46,6 +46,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
         for table in &tables {
             self.exports(table);
         }
+        self.origins(&tables);
         let symbols = tables.iter().flat_map(|t| t.iter().map(move |s| (t, s)));
         for (table, symbol) in symbols {
             let name = table.symbol_name(self.endian, symbol).unwrap_or_default();
@@ -93,7 +94,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     }
 
     /// Whether the value of a symbol is an address of the program.
-    fn is_place(&self, symbol: &Elf::Sym) -> bool {
+    pub(super) fn is_place(&self, symbol: &Elf::Sym) -> bool {
         // The value of a thread's own variable is none.
         let others = [elf::STT_SECTION, elf::STT_FILE, elf::STT_TLS];
         symbol.st_shndx(self.endian).index().is_some() && !others.contains(&symbol.st_type())

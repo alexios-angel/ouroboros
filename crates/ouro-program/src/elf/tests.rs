@@ -473,6 +473,62 @@ fn a_mark_of_the_assembler_is_no_name() {
     }
 }
 
+/// A symbol: its name, what it is, who may see it, and its address.
+type Symbol = (&'static str, elf::SymbolType, u64, u64);
+
+/// A program with these symbols. All are of a section.
+fn program_with(symbols: &[Symbol]) -> Vec<u8> {
+    let (mut names, mut table) = (vec![0], vec![0; 24]);
+    for (name, kind, seen, address) in symbols {
+        let info = u64::from(kind.0) | seen | 1 << 16;
+        let place = if name.is_empty() { 0 } else { names.len() };
+        table.extend(LITTLE.halves(&[place as u64, info]));
+        table.extend(LITTLE.words(&[*address, 0]));
+        names.extend([name.as_bytes(), b"\0"].concat());
+    }
+    let symbols = Part {
+        link: 4,
+        ..part(".symtab", elf::SHT_SYMTAB, 0, table)
+    };
+    let names = part(".strtab", elf::SHT_STRTAB, 0, names);
+    let data = part(".data", elf::SHT_PROGBITS, 0x2000, vec![0; 16]);
+    LITTLE.file(elf::EM_X86_64, vec![code(), data, symbols, names])
+}
+
+#[test]
+fn what_stands_behind_the_name_of_a_source_file_is_from_it() {
+    let (global, hidden) = (1 << 4, u64::from(elf::STV_HIDDEN.0) << 8);
+    let program = program_with(&[
+        ("x", elf::STT_OBJECT, 0, 0x2000),
+        ("a.c", elf::STT_FILE, 0, 0),
+        ("x", elf::STT_FUNC, 0, 0x1000),
+        ("x", elf::STT_FUNC, hidden, 0x1004),
+        ("x", elf::STT_OBJECT, 0, 0x2008),
+        ("$x", elf::STT_NOTYPE, 0, 0x1010),
+        ("x", elf::STT_TLS, 0, 0x1010),
+        ("x", elf::STT_FUNC, 0, 0x1008),
+        ("b.c", elf::STT_FILE, 0, 0),
+        // The same place as one of the other file, and one that all may see.
+        ("x", elf::STT_FUNC, 0, 0x1008),
+        ("x", elf::STT_FUNC, 0, 0x100c),
+        ("x", elf::STT_FUNC, global, 0x100c),
+        ("x", elf::STT_FUNC, global, 0x1018),
+        ("", elf::STT_FILE, 0, 0),
+        ("x", elf::STT_FUNC, 0, 0x1014),
+    ]);
+    let program = Program::read(&program).unwrap();
+    assert_eq!(program.source_files(), ["a.c", "b.c"]);
+    let origins = program.origins().iter();
+    let origins = origins.map(|(at, origin)| (at - program.base(), origin.file, origin.is_own));
+    let wanted = [
+        (0x1000, 0, true),
+        (0x1004, 0, false),
+        (0x100c, 1, false),
+        (0x2008, 0, true),
+    ];
+    assert_eq!(origins.collect::<Vec<_>>(), wanted);
+}
+
 #[test]
 fn a_symbol_says_how_much_data_there_is() {
     let symbol = |name: u64, kind: elf::SymbolType, address: u64, size: u64| {

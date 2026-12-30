@@ -3,6 +3,7 @@
 
 mod loader;
 mod names;
+mod origins;
 mod starts;
 mod stubs;
 #[cfg(test)]

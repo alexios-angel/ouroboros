@@ -19,7 +19,7 @@ use std::borrow::Cow;
 
 use object::{Endianness, FileKind};
 
-pub use facts::{Import, Pointer, Segment, Sources, Start, Unwound};
+pub use facts::{Import, Origin, Pointer, Segment, Sources, Start, Unwound};
 
 /// What a program file says of the program in it.
 ///
@@ -39,6 +39,9 @@ pub struct Program<'data> {
     names: Vec<(u64, Cow<'data, str>)>,
     /// Where a piece of data starts, and how many bytes it has.
     sizes: Vec<(u64, u64)>,
+    source_files: Vec<&'data str>,
+    /// Where something starts of which the source file is known, and that.
+    origins: Vec<(u64, Origin)>,
     /// Each address the loader fills with an address of the program, and that.
     pointers: Vec<(u64, u64)>,
     /// Each address the loader fills with what a function of the program
@@ -237,6 +240,21 @@ impl<'data> Program<'data> {
     #[must_use]
     pub fn sizes(&self) -> &[(u64, u64)] {
         &self.sizes
+    }
+
+    /// The names of the source files, in the order in which a linker took them.
+    /// They come without their folders, so two files can have the same one. Only
+    /// an ELF file is asked for them, and most have lost them.
+    #[must_use]
+    pub fn source_files(&self) -> &[&'data str] {
+        &self.source_files
+    }
+
+    /// Where each function and each piece of data starts of which the source
+    /// file is known, the lowest first, and which one that is.
+    #[must_use]
+    pub fn origins(&self) -> &[(u64, Origin)] {
+        &self.origins
     }
 
     /// What the program takes from others, in the order of the addresses it is
