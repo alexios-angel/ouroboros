@@ -126,6 +126,13 @@ fn add_arguments_from(function: &mut Function, block: BlockId, other: BlockId) {
     }
 }
 
+/// Have what reads an argument of `block` read the value in its place instead.
+fn read_instead(function: &mut Function, block: BlockId, values: &[ValueId]) {
+    for (old, new) in function[block].args.clone().into_iter().zip(values) {
+        function.replace_all_uses_with(old, *new);
+    }
+}
+
 /// Move every operation of `emptied` to the end of `block`, and take
 /// `emptied` out of the function.
 fn splice(function: &mut Function, block: BlockId, emptied: BlockId) -> Result<(), Stop> {
@@ -221,10 +228,7 @@ impl Lifting<'_> {
             source: entry,
             index: 0,
         })?;
-        let taken = self.function[only].args.clone();
-        for (old, new) in taken.iter().zip(&handed) {
-            self.function.replace_all_uses_with(*old, *new);
-        }
+        read_instead(self.function, only, &handed);
         let terminator = self.terminator(entry)?;
         self.function.erase_op(terminator, true)?;
         splice(self.function, entry, only)
@@ -339,13 +343,10 @@ impl Lifting<'_> {
             let first = self.function[*arm_region]
                 .first_block
                 .ok_or(Stop::NotRepeated("an arm with no blocks"))?;
-            let arguments = self.function[first].args.clone();
             let handed = self.function.edge_operands(entry_edge)?;
-            for (old, new) in arguments.iter().zip(&handed) {
-                self.function.replace_all_uses_with(*old, *new);
-            }
-            for argument in arguments.iter().rev() {
-                self.function.erase_arg(*argument, true)?;
+            read_instead(self.function, first, &handed);
+            for argument in self.function[first].args.clone().into_iter().rev() {
+                self.function.erase_arg(argument, true)?;
             }
             to_lift.push(first);
         }
@@ -395,11 +396,8 @@ impl Lifting<'_> {
             self.function.insert_before(forward, user)?;
             self.function.erase_op(user, true)?;
         }
-        let taken = self.function[continuation].args.clone();
         let results: Vec<ValueId> = self.function.results(structured).collect();
-        for (old, new) in taken.iter().zip(&results) {
-            self.function.replace_all_uses_with(*old, *new);
-        }
+        read_instead(self.function, continuation, &results);
         splice(self.function, entry, continuation)
     }
 

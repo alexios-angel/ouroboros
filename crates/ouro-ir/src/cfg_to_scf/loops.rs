@@ -5,7 +5,8 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 use smallvec::SmallVec;
 
 use super::components::Components;
-use super::{Lifting, add_arguments_from, splice};
+use super::multiplexer::Multiplexer;
+use super::{Lifting, add_arguments_from, read_instead, splice};
 use crate::Stop;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, RegionId, Use, ValueId};
 use crate::kinds::{Scf, Upstream};
@@ -14,59 +15,87 @@ use crate::make::switch;
 /// The blocks of a cycle, in the order they were found and then added.
 type Cycle = IndexSet<BlockId, FxBuildHasher>;
 
-/// The edges of a cycle: into it, out of it, and back to where it is entered.
+/// The edges of a cycle, in the order its blocks are in.
 #[derive(Default)]
 struct CycleEdges {
+    /// Those into it.
     entry: Vec<Edge>,
+    /// Those out of it.
     exit: Vec<Edge>,
+    /// Those back to where it is entered.
     back: Vec<Edge>,
 }
 
-/// The edges of a cycle, in the order its blocks are in.
-fn cycle_edges(function: &Function, cycle: &Cycle) -> Result<CycleEdges, Stop> {
-    let mut edges = CycleEdges::default();
-    let mut entered: FxHashSet<BlockId> = FxHashSet::default();
-    for block in cycle {
-        for edge in function.predecessors(*block)? {
-            if !cycle.contains(&edge.source) {
-                edges.entry.push(edge);
-                entered.insert(*block);
-            }
+impl CycleEdges {
+    fn of(function: &Function, cycle: &Cycle) -> Result<Self, Stop> {
+        let mut edges = Self::default();
+        for block in cycle {
+            let into = function.predecessors(*block)?.into_iter();
+            edges
+                .entry
+                .extend(into.filter(|edge| !cycle.contains(&edge.source)));
         }
-        for edge in function.successor_edges(*block) {
-            if !cycle.contains(&function.successor(edge)?) {
+        let entered = edges.entry.iter().map(|edge| function.successor(*edge));
+        let entered = entered.collect::<Result<FxHashSet<_>, _>>()?;
+        for edge in cycle
+            .iter()
+            .flat_map(|block| function.successor_edges(*block))
+        {
+            let target = function.successor(edge)?;
+            if !cycle.contains(&target) {
                 edges.exit.push(edge);
-            }
-        }
-    }
-    for block in cycle {
-        for edge in function.successor_edges(*block) {
-            if entered.contains(&function.successor(edge)?) {
+            } else if entered.contains(&target) {
                 edges.back.push(edge);
             }
         }
+        Ok(edges)
     }
-    Ok(edges)
 }
 
 /// A loop with one way in and one way out.
 struct Latched {
+    /// Its blocks.
+    cycle: Cycle,
+    /// The block it is entered by.
+    header: BlockId,
     /// The block every back edge and every way out goes through.
     latch: BlockId,
-    /// The value that says whether the loop repeats.
-    repeats: ValueId,
-    /// The block the loop is left by.
+    /// The block it is left by.
     leave: BlockId,
+    /// What the latch hands to the next turn.
+    next: Vec<ValueId>,
 }
 
-/// The blocks of a loop that its values are carried round by.
-struct Reduced<'a> {
-    header: BlockId,
-    latch: BlockId,
-    leave: BlockId,
-    /// The region the loop is in.
-    region: Option<RegionId>,
-    cycle: &'a Cycle,
+impl Latched {
+    /// The edge out of the loop: what the latch does by default is go back.
+    const fn way_out(&self) -> Edge {
+        Edge {
+            source: self.latch,
+            index: 1,
+        }
+    }
+
+    /// All that the blocks of the loop take and make.
+    fn values(&self, function: &Function) -> Vec<ValueId> {
+        let mut found = Vec::new();
+        for block in &self.cycle {
+            found.extend(&function[*block].args);
+            let ops = function.ops_of(*block);
+            found.extend(ops.flat_map(|op| function.results(op)));
+        }
+        found
+    }
+
+    /// Whether an operation is in the loop, or in a region that an operation
+    /// there holds.
+    fn holds(&self, function: &Function, op: OpId) -> bool {
+        let region = function[self.header].region;
+        let mut around = function[op].block;
+        while let Some(block) = around.filter(|block| function[*block].region != region) {
+            around = function.block_around(block);
+        }
+        around.is_some_and(|block| self.cycle.contains(&block))
+    }
 }
 
 impl Lifting<'_> {
@@ -90,345 +119,279 @@ impl Lifting<'_> {
 
     /// Make the cycle of `blocks` a loop. Gives the first block of its body.
     fn cycle_to_loop(&mut self, entry: BlockId, blocks: Vec<BlockId>) -> Result<BlockId, Stop> {
-        let mut cycle: Cycle = blocks.into_iter().collect();
-        let edges = cycle_edges(self.function, &cycle)?;
-        let first_entry = edges
-            .entry
-            .first()
-            .ok_or(Stop::NotRepeated("a cycle that nothing leads into"))?;
-        let mut header = self.function.successor(*first_entry)?;
-        if edges.entry.len() > 1 {
-            self.terminator(header)?;
-            let into: Vec<Edge> = edges.entry.iter().chain(&edges.back).copied().collect();
-            header = self.single_entry_block(&into)?.block;
-        }
-        cycle.insert(header);
-        let first_back = edges
-            .back
-            .first()
-            .ok_or(Stop::NotRepeated("a cycle with no edge back"))?;
-        self.terminator(first_back.source)?;
-        let Latched {
-            latch,
-            repeats,
-            leave,
-        } = self.single_exiting_latch(&edges.back, &edges.exit)?;
-        cycle.insert(latch);
-        let next_iteration = self.reduce_loop(header, leave, &cycle)?;
-
-        let region = self.region_of(entry)?;
-        let function = &mut *self.function;
-        if function[header].region != Some(region) {
+        let mut latched = self.latched(blocks.into_iter().collect())?;
+        self.reduce_loop(&mut latched)?;
+        let header = latched.header;
+        if self.region_of(header)? != self.region_of(entry)? {
             return Err(Stop::NotRepeated(
                 "a cycle outside the region it is found in",
             ));
         }
-        let parent = function.new_block();
-        function.insert_block_before(parent, header)?;
-        add_arguments_from(function, parent, header);
-        let body = function.new_region();
-        let between = cycle
-            .iter()
-            .copied()
-            .filter(|block| *block != latch && *block != header);
-        let inside: Vec<BlockId> = std::iter::once(header)
-            .chain(between)
-            .chain(std::iter::once(latch))
-            .collect();
-        for block in inside {
-            if function[block].region != Some(region) {
-                return Err(Stop::NotRepeated("a cycle with a block of another region"));
-            }
-            function.detach_block(block);
-            function.add_block(body, block);
-        }
-        let old_terminator = self.terminator(latch)?;
-        let function = &mut *self.function;
-        function.detach_op(old_terminator);
-        let initial = function[parent].args.clone();
-        let made = make_while(function, &initial, repeats, &next_iteration, body)?;
-        function.add_last(parent, made);
-        function.erase_op(old_terminator, true)?;
-
-        let left_with = function[leave].args.clone();
-        let results: Vec<ValueId> = function.results(made).collect();
-        for (old, new) in left_with.iter().zip(&results) {
-            function.replace_all_uses_with(*old, *new);
-        }
-        let into: Vec<Use> = function.branches_to(header).collect();
-        for branch in into {
-            function.set_successor(branch.op, branch.index as usize, parent);
-        }
-        splice(function, parent, leave)?;
+        // The body begins with the header. The latch is the last already.
+        latched.cycle.shift_insert(0, header);
+        self.enclose(&latched)?;
         Ok(header)
     }
 
-    /// Route every back edge and every way out of a loop through one new
-    /// block.
-    fn single_exiting_latch(&mut self, back: &[Edge], leaving: &[Edge]) -> Result<Latched, Stop> {
-        let targets = back
-            .iter()
-            .chain(leaving)
-            .map(|edge| self.function.successor(*edge))
-            .collect::<Result<Vec<_>, _>>()?;
-        // After the arguments of its blocks, the latch is told whether the
-        // loop repeats.
-        let zero = self.switch_value(0);
-        let flag_type = self.function[zero].ty;
-        let multiplexer = self.multiplexer(&targets, &[flag_type])?;
+    // One way in and one way out.
+
+    /// Give a cycle one block it is entered by and one it is left by.
+    fn latched(&mut self, mut cycle: Cycle) -> Result<Latched, Stop> {
+        let edges = CycleEdges::of(self.function, &cycle)?;
+        let header = self.header_of(&edges)?;
+        let multiplexer = self.latch_of(&edges)?;
         let latch = multiplexer.block;
         let leave = self.function.new_block();
-        let region = self.region_of(latch)?;
         self.function.insert_block_after(leave, latch)?;
-        let first_back = back
-            .first()
-            .ok_or(Stop::NotRepeated("a loop with no edge back"))?;
-        let header = self.function.successor(*first_back)?;
-        for edge in back {
-            let one = self.switch_value(1);
-            self.redirect_to(&multiplexer, *edge, &[one])?;
-        }
-        for edge in leaving {
-            let zero = self.switch_value(0);
-            self.redirect_to(&multiplexer, *edge, &[zero])?;
-        }
-        let arguments = &self.function[latch].args;
-        let repeats = *arguments
-            .last()
-            .ok_or(Stop::NotRepeated("a latch that takes nothing"))?;
-        // The header is the first block the latch fronts, so what it takes
-        // comes first.
-        let to_header = arguments[..self.function[header].args.len()].to_vec();
-        let out = (0, leave, Vec::new());
-        let switch = switch(self.function, repeats, &[out], (header, &to_header));
-        self.function.add_last(latch, switch);
-        let latched = Latched {
-            latch,
-            repeats,
-            leave,
-        };
-        if leaving.is_empty() {
-            // Nothing leaves the loop, so the block after it cannot be
-            // reached. It ends in a return all the same, which only the
-            // function's own region can. Inside another loop there is a way
-            // back, and so a way out.
-            if region != RegionId::TOP {
-                return Err(Stop::NotRepeated("a loop in another that nothing leaves"));
-            }
-            let returned = self.function.create(NewOp::reading(Upstream::Return, &[]));
-            self.function.add_last(leave, returned);
-            self.combine(returned)?;
-            return Ok(latched);
-        }
-        let switch = self.switch_from(&multiplexer, Some(header))?;
-        self.function.add_last(leave, switch);
-        Ok(latched)
-    }
-
-    /// Make every value the loop computes and the rest of the region reads a
-    /// loop variable. Gives the values the latch passes to the next turn.
-    fn reduce_loop(
-        &mut self,
-        header: BlockId,
-        leave: BlockId,
-        cycle: &Cycle,
-    ) -> Result<Vec<ValueId>, Stop> {
-        let function = &mut *self.function;
-        let into_leave = function.predecessors(leave)?;
-        let [latch_edge] = into_leave[..] else {
-            return Err(Stop::NotRepeated("a loop left by other than one edge"));
-        };
-        let latch = latch_edge.source;
-        let edge = |index| Edge {
-            source: latch,
-            index,
-        };
-        let (mut to_header, mut to_leave) = (edge(0), edge(1));
-        if function.successor(to_header)? != header {
-            std::mem::swap(&mut to_header, &mut to_leave);
-        }
-        let mut next_iteration = function.edge_operands(to_header)?.to_vec();
-        for value in next_iteration.clone() {
-            let outside = function.add_arg(leave, function[value].ty);
-            function.append(to_leave, &[value])?;
-            function.replace_uses_with_if(value, outside, |function, reader| {
-                !function[reader.op]
-                    .block
-                    .is_some_and(|block| cycle.contains(&block))
-            });
-        }
-
-        let latch_arguments = function[latch].args.clone();
-        let header_arguments = function[header].args.clone();
-        let reduced = Reduced {
+        cycle.extend([header, latch]);
+        let mut latched = Latched {
+            cycle,
             header,
             latch,
             leave,
-            region: function[header].region,
-            cycle,
+            next: Vec::new(),
         };
-        for block in cycle {
-            let arguments = if *block == latch {
-                latch_arguments.clone()
-            } else if *block == header {
-                header_arguments.clone()
-            } else {
-                self.function[*block].args.clone()
-            };
-            for argument in arguments {
-                self.carry(argument, *block, &reduced, &mut next_iteration)?;
-            }
-            // The next operation is asked for once this one is done with.
-            let mut at = self.function[*block].first_op;
-            while let Some(op) = at {
-                for result in self.function.results(op) {
-                    self.carry(result, *block, &reduced, &mut next_iteration)?;
-                }
-                at = self.function[op].next;
-            }
+        self.end_latch(&mut latched)?;
+        if edges.exit.is_empty() {
+            self.return_from(leave)?;
+        } else {
+            let switch = self.switch_from(&multiplexer, Some(header))?;
+            self.function.add_last(leave, switch);
         }
-
-        for edge in self.function.predecessors(header)? {
-            if edge.source != latch {
-                let handed = self.function.edge_operands(edge)?.len();
-                let arguments = &self.function[header].args;
-                let missing = arguments.get(handed..).unwrap_or_default().to_vec();
-                let mut undefined = Vec::with_capacity(missing.len());
-                for argument in missing {
-                    let ty = self.function[argument].ty;
-                    undefined.push(self.undef_value(ty));
-                }
-                self.function.append(edge, &undefined)?;
-            }
-        }
-        Ok(next_iteration)
+        Ok(latched)
     }
 
-    /// Have what reads `value` outside the loop read a value the loop hands
-    /// out instead. `block` is the block of the loop that makes the value.
-    fn carry(
-        &mut self,
-        value: ValueId,
-        block: BlockId,
-        reduced: &Reduced<'_>,
-        next_iteration: &mut Vec<ValueId>,
-    ) -> Result<(), Stop> {
-        let mut outside: Option<ValueId> = None;
-        let readers: SmallVec<[Use; 8]> = self.function.readers(value).collect();
-        for reader in readers {
-            // The block of the loop's region that holds the reader.
-            let mut user = self.function[reader.op].block;
-            while let Some(at) = user {
-                if self.function[at].region == reduced.region {
-                    break;
-                }
-                user = self.function.block_around(at);
+    /// The block that every way into a cycle leads to: a new one, where they
+    /// led to several.
+    fn header_of(&mut self, edges: &CycleEdges) -> Result<BlockId, Stop> {
+        match edges.entry[..] {
+            [] => Err(Stop::NotRepeated("a cycle that nothing leads into")),
+            [only] => self.function.successor(only),
+            _ => {
+                let into: Vec<Edge> = edges.entry.iter().chain(&edges.back).copied().collect();
+                Ok(self.single_entry_block(&into)?.block)
             }
-            if user.is_some_and(|block| reduced.cycle.contains(&block)) {
-                continue;
-            }
-            let handed_out = if let Some(known) = outside {
-                known
-            } else {
-                let made = self.hand_out(value, block, reduced, next_iteration)?;
-                outside = Some(made);
-                made
-            };
-            self.function
-                .set_operand(reader.op, reader.index as usize, handed_out);
+        }
+    }
+
+    /// Route every back edge and every way out of a loop through one new
+    /// block. After what the blocks they led to take, that is told whether the
+    /// loop repeats.
+    fn latch_of(&mut self, edges: &CycleEdges) -> Result<Multiplexer, Stop> {
+        let ways: Vec<Edge> = edges.back.iter().chain(&edges.exit).copied().collect();
+        let targets = ways.iter().map(|edge| self.function.successor(*edge));
+        let targets = targets.collect::<Result<Vec<_>, _>>()?;
+        let zero = self.switch_value(0);
+        let flag_type = self.function[zero].ty;
+        let multiplexer = self.multiplexer(&targets, &[flag_type])?;
+        for (at, edge) in ways.into_iter().enumerate() {
+            let repeats = self.switch_value(u32::from(at < edges.back.len()));
+            self.redirect_to(&multiplexer, edge, &[repeats])?;
+        }
+        Ok(multiplexer)
+    }
+
+    /// Have the latch go back to the header if it is told to, and leave the
+    /// loop if not.
+    fn end_latch(&mut self, latched: &mut Latched) -> Result<(), Stop> {
+        let arguments = &self.function[latched.latch].args;
+        let repeats = arguments.last().copied();
+        let repeats = repeats.ok_or(Stop::NotRepeated("a latch that takes nothing"))?;
+        // The header is the first block the latch fronts, so what it takes
+        // comes first.
+        let taken = self.function[latched.header].args.len();
+        latched.next = arguments[..taken].to_vec();
+        let back = (latched.header, &latched.next[..]);
+        let out = (0, latched.leave, Vec::new());
+        let switch = switch(self.function, repeats, &[out], back);
+        self.function.add_last(latched.latch, switch);
+        Ok(())
+    }
+
+    /// End the block after a loop that nothing leaves in a return. It cannot
+    /// be reached, but it has to end, and so only the function's own region
+    /// can have it. Inside another loop there is a way back, and so a way out.
+    fn return_from(&mut self, leave: BlockId) -> Result<(), Stop> {
+        if self.region_of(leave)? != RegionId::TOP {
+            return Err(Stop::NotRepeated("a loop in another that nothing leaves"));
+        }
+        let returned = self.function.create(NewOp::reading(Upstream::Return, &[]));
+        self.function.add_last(leave, returned);
+        self.combine(returned)
+    }
+
+    // The values that go round.
+
+    /// Make every value the loop computes and the rest of the region reads a
+    /// loop variable.
+    fn reduce_loop(&mut self, latched: &mut Latched) -> Result<(), Stop> {
+        self.hand_out_next(latched)?;
+        for value in latched.values(self.function) {
+            self.carry(latched, value)?;
+        }
+        self.enter_with_nothing(latched)
+    }
+
+    /// Hand what the next turn is given to the block after the loop as well,
+    /// for what reads it there.
+    fn hand_out_next(&mut self, latched: &Latched) -> Result<(), Stop> {
+        let function = &mut *self.function;
+        for value in &latched.next {
+            let outside = function.add_arg(latched.leave, function[*value].ty);
+            function.append(latched.way_out(), &[*value])?;
+            function.replace_uses_with_if(*value, outside, |function, reader| {
+                let block = function[reader.op].block;
+                !block.is_some_and(|block| latched.cycle.contains(&block))
+            });
         }
         Ok(())
     }
 
-    /// What `carry` does when it first meets a reader outside the loop: the
-    /// value goes round the loop from now on, and the block the loop is left
-    /// by takes it. Gives the argument of that block.
-    fn hand_out(
-        &mut self,
-        value: ValueId,
-        block: BlockId,
-        reduced: &Reduced<'_>,
-        next_iteration: &mut Vec<ValueId>,
-    ) -> Result<ValueId, Stop> {
-        let Reduced {
-            header,
-            latch,
-            leave,
-            ..
-        } = *reduced;
-        let ty = self.function[value].ty;
-        let outside = self.function.add_arg(leave, ty);
-        self.function.add_arg(header, ty);
-        let mut carried = value;
-        let sources = self.function.predecessors(latch)?;
-        if self.function.home(value) != Some(latch) {
-            let mut on_every_path = true;
-            for edge in &sources {
-                if !self
-                    .dominance
-                    .dominates(self.function, block, edge.source)?
-                {
-                    on_every_path = false;
-                    break;
-                }
-            }
-            if !on_every_path {
-                // Not every path to the latch computes the value.
-                carried = self.function.add_arg(latch, ty);
-                for edge in &sources {
-                    let computed = self
-                        .dominance
-                        .dominates(self.function, block, edge.source)?;
-                    let handed = if computed {
-                        value
-                    } else {
-                        self.undef_value(ty)
-                    };
-                    self.function.append(*edge, &[handed])?;
-                }
+    /// Have what reads `value` outside the loop read a value the loop hands
+    /// out instead.
+    fn carry(&mut self, latched: &mut Latched, value: ValueId) -> Result<(), Stop> {
+        let readers = self.function.readers(value);
+        let outside = readers.filter(|reader| !latched.holds(self.function, reader.op));
+        let outside: SmallVec<[Use; 8]> = outside.collect();
+        if !outside.is_empty() {
+            let handed_out = self.hand_out(latched, value)?;
+            for Use { op, index, .. } in outside {
+                self.function.set_operand(op, index as usize, handed_out);
             }
         }
-        next_iteration.push(carried);
-        for edge in self.function.successor_edges(latch) {
+        Ok(())
+    }
+
+    /// Have a value go round the loop from now on, and the block the loop is
+    /// left by take it. Gives the argument of that block.
+    fn hand_out(&mut self, latched: &mut Latched, value: ValueId) -> Result<ValueId, Stop> {
+        let ty = self.function[value].ty;
+        let outside = self.function.add_arg(latched.leave, ty);
+        self.function.add_arg(latched.header, ty);
+        let carried = self.at_latch(latched.latch, value)?;
+        latched.next.push(carried);
+        for edge in self.function.successor_edges(latched.latch) {
             self.function.append(edge, &[carried])?;
         }
         Ok(outside)
     }
+
+    /// A value of the loop as its latch has it: an argument of that, where not
+    /// every path there computes the value.
+    fn at_latch(&mut self, latch: BlockId, value: ValueId) -> Result<ValueId, Stop> {
+        let home = self.function.home(value);
+        let home = home.ok_or(Stop::NotRepeated("a value of a loop that is in no block"))?;
+        if home == latch {
+            return Ok(value);
+        }
+        let edges = self.function.predecessors(latch)?.into_iter();
+        let mut paths = Vec::with_capacity(edges.len());
+        for edge in edges {
+            let computed = self.dominance.dominates(self.function, home, edge.source)?;
+            paths.push((edge, computed));
+        }
+        if paths.iter().all(|(_, computed)| *computed) {
+            return Ok(value);
+        }
+        let ty = self.function[value].ty;
+        let argument = self.function.add_arg(latch, ty);
+        for (edge, computed) in paths {
+            let handed = if computed {
+                value
+            } else {
+                self.undef_value(ty)
+            };
+            self.function.append(edge, &[handed])?;
+        }
+        Ok(argument)
+    }
+
+    /// Hand poison to the header, where the loop is entered, for what is only
+    /// there from the first turn on.
+    fn enter_with_nothing(&mut self, latched: &Latched) -> Result<(), Stop> {
+        let edges = self.function.predecessors(latched.header)?.into_iter();
+        for edge in edges.filter(|edge| edge.source != latched.latch) {
+            let handed = self.function.edge_operands(edge)?.len();
+            let arguments = &self.function[latched.header].args;
+            let missing = arguments.get(handed..).unwrap_or_default().to_vec();
+            let undefined = missing.into_iter().map(|argument| {
+                let ty = self.function[argument].ty;
+                self.undef_value(ty)
+            });
+            let undefined: Vec<ValueId> = undefined.collect();
+            self.function.append(edge, &undefined)?;
+        }
+        Ok(())
+    }
+
+    // The operation that holds the loop.
+
+    /// Put a loop into an `scf.while`, in a new block that goes on with what
+    /// comes after the loop.
+    fn enclose(&mut self, latched: &Latched) -> Result<(), Stop> {
+        let parent = self.function.new_block();
+        self.function.insert_block_before(parent, latched.header)?;
+        add_arguments_from(self.function, parent, latched.header);
+        let body = self.body_of(latched)?;
+        let made = make_while(self.function, parent, body);
+        self.end_body(latched)?;
+        let results: Vec<ValueId> = self.function.results(made).collect();
+        read_instead(self.function, latched.leave, &results);
+        let into: Vec<Use> = self.function.branches_to(latched.header).collect();
+        for Use { op, index, .. } in into {
+            self.function.set_successor(op, index as usize, parent);
+        }
+        splice(self.function, parent, latched.leave)
+    }
+
+    /// Move the blocks of a loop into a region of their own.
+    fn body_of(&mut self, latched: &Latched) -> Result<RegionId, Stop> {
+        let region = self.region_of(latched.header)?;
+        let body = self.function.new_region();
+        for block in &latched.cycle {
+            if self.region_of(*block)? != region {
+                return Err(Stop::NotRepeated("a cycle with a block of another region"));
+            }
+            self.function.detach_block(*block);
+            self.function.add_block(body, *block);
+        }
+        Ok(body)
+    }
+
+    /// Have the latch say whether the loop repeats, and with what, instead of
+    /// leading there.
+    fn end_body(&mut self, latched: &Latched) -> Result<(), Stop> {
+        let branch = self.terminator(latched.latch)?;
+        let function = &mut *self.function;
+        let repeats = function[branch].operands[0];
+        let bit = function.type_of_width(1);
+        let truncated = function.make(Upstream::TruncI, &[repeats], bit);
+        let mut closes = vec![function.result(truncated)];
+        closes.extend_from_slice(&latched.next);
+        let closing = function.create(NewOp::reading(Scf::Condition, &closes));
+        function.erase_op(branch, true)?;
+        function.add_last(latched.latch, truncated);
+        function.add_last(latched.latch, closing);
+        Ok(())
+    }
 }
 
-/// A do-while loop. The whole body is the region that says whether to go on,
-/// and the other region does nothing.
-fn make_while(
-    function: &mut Function,
-    initial: &[ValueId],
-    condition: ValueId,
-    next_iteration: &[ValueId],
-    body: RegionId,
-) -> Result<OpId, Stop> {
-    let kinds: Vec<_> = initial.iter().map(|value| function[*value].ty).collect();
+/// Put a do-while loop into a block, which it takes all from that this takes.
+/// The whole body is the region that says whether to go on, and the other
+/// region does nothing.
+fn make_while(function: &mut Function, block: BlockId, body: RegionId) -> OpId {
     let after = function.new_block();
-    for kind in &kinds {
-        function.add_arg(after, *kind);
-    }
+    add_arguments_from(function, after, block);
     let handed_on = function[after].args.clone();
     let forward = function.create(NewOp::reading(Scf::Yield, &handed_on));
     function.add_last(after, forward);
     let does_nothing = function.new_region();
     function.add_block(does_nothing, after);
-    let made = function.create(
-        NewOp::reading(Scf::While, initial)
-            .making(&kinds)
-            .holding(&[body, does_nothing]),
-    );
-    let latch = function[body]
-        .last_block
-        .ok_or(Stop::NotRepeated("a loop with no blocks"))?;
-    let bit = function.type_of_width(1);
-    let truncated = function.make(Upstream::TruncI, &[condition], bit);
-    let mut closes = vec![function.result(truncated)];
-    closes.extend_from_slice(next_iteration);
-    let closing = function.create(NewOp::reading(Scf::Condition, &closes));
-    function.add_last(latch, truncated);
-    function.add_last(latch, closing);
-    Ok(made)
+    let initial = function[block].args.clone();
+    let kinds: Vec<_> = initial.iter().map(|value| function[*value].ty).collect();
+    let regions = [body, does_nothing];
+    let made = NewOp::reading(Scf::While, &initial).making(&kinds);
+    let made = function.create(made.holding(&regions));
+    function.add_last(block, made);
+    made
 }
