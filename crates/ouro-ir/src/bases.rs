@@ -159,6 +159,7 @@ impl Naming<'_, '_> {
             None => self.last_piece(sum, address)?,
             found => found,
         };
+        let whole = whole.filter(|whole| self.known.may_be_of(*whole, address));
         Ok(whole.map(|whole| (whole, address)))
     }
 
@@ -189,9 +190,11 @@ impl Naming<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::objects::Facts;
     use crate::testing::back;
     use crate::told::{
-        COUNTS, LIMIT, TABLE, assert_named, cut, item, load, number, part, program, store, sum,
+        COUNTS, FACTS, LIMIT, TABLE, assert_named, cut, item, laid_out, load, number, part,
+        program, store, sum,
     };
 
     /// `%c`: the byte at `rsi`, made as wide as an address.
@@ -257,6 +260,24 @@ mod tests {
             let given = read(step, number.clone());
             assert_named(&known, &given, &given);
         }
+    }
+
+    #[test]
+    fn a_program_that_moves_makes_its_addresses() {
+        const MOVES: Facts<'_> = Facts {
+            moves: true,
+            ..FACTS
+        };
+        let far = || number("by", 8, 64) + &sum("far", "int_mult", ["rsi", "by"]);
+        let before = LIMIT - 16;
+        let given = [far(), read("far", number("base", before, 64))];
+        let wanted = [far(), read("far", part("base", before, ("limit", 4)))];
+        // It may be how far a field is into something large.
+        for made in [&[][..], &[TABLE + 0x100]] {
+            assert_named(&laid_out(MOVES, made), &given, &given);
+        }
+        assert_named(&laid_out(MOVES, &[LIMIT]), &given, &wanted);
+        assert_named(&program(&[]), &given, &wanted);
     }
 
     #[test]

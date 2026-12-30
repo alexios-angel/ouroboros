@@ -152,6 +152,16 @@ impl<'a> Addresses<'a> {
         })
     }
 
+    /// Whether a number may be the address of something in an object, or
+    /// beside it. A program that can be put anywhere works each address out
+    /// from one it makes. Where it makes none about there, the number is how
+    /// far into something large a field is.
+    pub(crate) fn may_be_of(&self, whole: Object, address: u64) -> bool {
+        let start = address.min(whole.address).saturating_sub(NEAR);
+        let stop = address.max(whole.stop()).saturating_add(NEAR);
+        !self.objects.facts.moves || !part(&self.made, start..stop, |one| *one).is_empty()
+    }
+
     /// The best name for an address: a function's, or else a symbol's.
     pub(crate) fn name_at(&self, address: u64) -> Option<&'a str> {
         let name = self.known.function_at(address);
