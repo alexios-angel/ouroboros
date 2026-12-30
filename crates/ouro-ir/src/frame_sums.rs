@@ -3,16 +3,17 @@
 //! asks it before it cuts the frame into objects.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::conventions::Conventions;
 use crate::frame::{Addresses, keeps, signed};
-use crate::function::{Def, Function, OpId, ValueId};
-use crate::inputs::{at, inputs_of};
-use crate::kinds::{Kind, Pcode};
-use crate::make::{compute, constant_of};
-use ouro_core::Opcode::{IntAdd, IntMult, IntNegative, IntSExt, IntSub, IntZExt};
+use crate::function::{Def, Function, OpId, Use, ValueId};
+use crate::inputs::{inputs_of, sides};
+use crate::kinds::Pcode;
+use crate::make::Before;
+use crate::worklist::Values;
+use ouro_core::Opcode::{self, IntAdd, IntMult, IntNegative, IntSExt, IntSub, IntZExt};
 use ouro_core::number::Number;
 
 /// How deep `weights` looks into what an index is worked out from.
@@ -37,12 +38,20 @@ fn add_once(values: &mut Vec<ValueId>, value: ValueId) {
     }
 }
 
-/// `terms_of`: the terms a sum is of, and the constants among them.
+/// The number a value is known to be, read as one that may be below zero.
+fn known(function: &Function, value: ValueId) -> Result<Option<i64>, Stop> {
+    match function.constant(value) {
+        Some(number) => signed(number, function.size_of(value)?).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The terms a sum is of, and the constants among them.
 fn terms_of(function: &Function, value: ValueId) -> Result<(Vec<ValueId>, Vec<i64>), Stop> {
     let (mut terms, mut numbers, mut waiting) = (Vec::new(), Vec::new(), vec![value]);
     while let Some(term) = waiting.pop() {
-        if let Some(known) = function.constant(term) {
-            numbers.push(signed(known, function.size_of(term)?)?);
+        if let Some(number) = known(function, term)? {
+            numbers.push(number);
         } else if let Some(sides) = inputs_of(function, term, IntAdd) {
             waiting.extend(sides.iter().rev());
         } else {
@@ -57,172 +66,171 @@ fn total_of(numbers: &[i64]) -> i64 {
     numbers.iter().copied().fold(0, i64::wrapping_add)
 }
 
-/// `_sums_with`: the sums `value` is a term of that something else than
-/// another sum reads, put into `found`.
-fn sums_with(function: &Function, value: ValueId, found: &mut Vec<ValueId>) {
+/// The sums with `value` in them that something else than another sum reads.
+fn sums_with(function: &Function, value: ValueId) -> Vec<ValueId> {
+    let mut found = Vec::new();
+    add_sums(function, value, &mut found);
+    found.retain(|total| *total != value);
+    found
+}
+
+/// Put those into `found`, and `value` where something else reads that.
+fn add_sums(function: &Function, value: ValueId, found: &mut Vec<ValueId>) {
+    let is_sum = |reader: &Use| function[reader.op].kind == IntAdd;
     let mut sums = Vec::new();
-    let mut by_itself = false;
-    for reader in function.readers(value) {
-        if function[reader.op].kind == IntAdd {
-            add_once(&mut sums, function.result(reader.op));
-        } else {
-            by_itself = true;
-        }
+    for sum in function.readers(value).filter(is_sum) {
+        add_once(&mut sums, function.result(sum.op));
     }
     for total in sums {
-        sums_with(function, total, found);
+        add_sums(function, total, found);
     }
-    if by_itself {
+    if !function.readers(value).all(|reader| is_sum(&reader)) {
         add_once(found, value);
     }
 }
 
-/// `gather_constants`: add what is constant in a sum with the stack pointer
-/// to that first, but for a sum with an address that is used by itself.
-/// Whether there was one.
+/// The stack pointer as the function was entered, wherever that is read.
+fn pointers(function: &Function, conventions: &Conventions) -> Vec<ValueId> {
+    let varnode = conventions.pointer;
+    let ops = function.every_op();
+    let entries = ops.filter(|op| function[*op].kind == Pcode::Input { varnode });
+    entries.map(|op| function.result(op)).collect()
+}
+
+/// Add what is constant in a sum with the stack pointer to that first, but for
+/// a sum with an address that is used by itself. Whether there was one.
 pub(crate) fn gather_constants(
     function: &mut Function,
     conventions: &Conventions,
 ) -> Result<bool, Stop> {
-    let mut entries = Vec::new();
-    for block in function.blocks_in_order() {
-        for op in function.ops_of(block) {
-            let entry = Pcode::Input {
-                varnode: conventions.pointer,
-            };
-            if function[op].kind == entry {
-                entries.push(function.result(op));
-            }
-        }
-    }
     let mut changed = false;
-    for entry in entries {
-        let mut totals = Vec::new();
-        sums_with(function, entry, &mut totals);
-        let mut apart = Vec::new();
-        for one in totals.iter().copied().filter(|one| *one != entry) {
-            if terms_of(function, one)?.0 == [entry] && !keeps(function, one, conventions) {
-                sums_with(function, one, &mut apart);
-            }
-        }
-        let apart: FxHashSet<ValueId> = apart.into_iter().collect();
-        for total in totals {
-            changed |= !apart.contains(&total) && gathered(function, total, entry)?;
+    for pointer in pointers(function, conventions) {
+        for total in sums_to_gather(function, pointer, conventions)? {
+            changed |= gathered(function, total, pointer)?;
         }
     }
     Ok(changed)
 }
 
-/// `_gathered`: write a sum with the stack pointer at `entry` as the other
-/// terms, and that pointer and all the constants together. Whether they were
-/// apart.
-fn gathered(function: &mut Function, total: ValueId, entry: ValueId) -> Result<bool, Stop> {
+/// The sums with the stack pointer, without those with an address in them that
+/// is used by itself.
+fn sums_to_gather(
+    function: &Function,
+    pointer: ValueId,
+    conventions: &Conventions,
+) -> Result<Vec<ValueId>, Stop> {
+    let mut totals = sums_with(function, pointer);
+    let mut apart = FxHashSet::default();
+    for one in &totals {
+        if terms_of(function, *one)?.0 == [pointer] && !keeps(function, *one, conventions) {
+            apart.extend(sums_with(function, *one));
+        }
+    }
+    totals.retain(|total| !apart.contains(total));
+    Ok(totals)
+}
+
+/// Write a sum with the stack pointer as the other terms, and that pointer and
+/// all the constants together. Whether they were apart.
+fn gathered(function: &mut Function, total: ValueId, pointer: ValueId) -> Result<bool, Stop> {
     let (terms, numbers) = terms_of(function, total)?;
-    let entries = terms.iter().filter(|term| **term == entry).count();
-    if numbers.len() < 2 || terms.len() < 2 || entries != 1 {
+    let is_pointer = |term: &ValueId| *term == pointer;
+    let (pointers, others): (Vec<_>, Vec<_>) = terms.into_iter().partition(is_pointer);
+    if numbers.len() < 2 || others.is_empty() || pointers.len() != 1 {
         return Ok(false);
     }
-    let owner = function
-        .maker(total)
-        .ok_or(Stop::Malformed("a sum no operation makes"))?;
-    let size = function.size_of(total)?;
-    // A step below zero is written as its own width writes it.
-    let step = Number::from(total_of(&numbers) as u64);
-    if size > 8 {
-        return Err(Stop::NotRepeated("a stack address wider than 64 bits"));
-    }
-    let step = constant_of(function, step, size)?;
-    let inputs = [entry, function.result(step)];
-    let mut last = compute(function, IntAdd, &inputs, u64::from(size))?;
-    let mut made = vec![step, last];
-    for term in terms.into_iter().filter(|term| *term != entry) {
-        let inputs = [function.result(last), term];
-        last = compute(function, IntAdd, &inputs, u64::from(size))?;
-        made.push(last);
-    }
-    function.insert_all_before(&made, owner)?;
-    function.replace_all_uses_with(total, function.result(last));
-    forget(function, owner)?;
+    let mut before = before(function, total)?;
+    let first = moved_on(&mut before, (pointer, total_of(&numbers)))?;
+    let mut others = others.into_iter();
+    let last = others.try_fold(first, |sum, term| before.compute(IntAdd, [sum, term]))?;
+    let Before { function, op } = before;
+    function.replace_all_uses_with(total, last);
+    forget(function, op)?;
     Ok(true)
 }
 
-/// `_forget`: take out a sum that nothing reads any more, and those it was
-/// made of.
+/// Makes operations where an address is worked out, right before that.
+pub(crate) fn before(function: &mut Function, address: ValueId) -> Result<Before<'_>, Stop> {
+    let maker = function.maker(address);
+    let op = maker.ok_or(Stop::Malformed("a stack address no operation makes"))?;
+    Ok(Before { function, op })
+}
+
+/// The address `step` bytes on from `base`.
+pub(crate) fn moved_on(
+    before: &mut Before<'_>,
+    (base, step): (ValueId, i64),
+) -> Result<ValueId, Stop> {
+    let size = before.function.size_of(base)?;
+    if size > 8 {
+        return Err(Stop::NotRepeated("a stack address wider than 64 bits"));
+    }
+    // A step below zero is written as its own width writes it.
+    let step = before.constant(Number::from(step as u64), size)?;
+    before.compute(IntAdd, [base, step])
+}
+
+/// Take out a sum that nothing reads any more, and those it was made of.
 fn forget(function: &mut Function, op: OpId) -> Result<(), Stop> {
-    if function[op].kind != IntAdd
-        || !function.is_in_a_block(op)
-        || function.is_read(function.result(op))
-    {
+    let is_sum = function[op].kind == IntAdd && function.is_in_a_block(op);
+    if !is_sum || function.is_read(function.result(op)) {
         return Ok(());
     }
     let sides = function[op].operands.clone();
     function.erase_op(op, true)?;
-    for side in sides {
-        if let Some(maker) = function.maker(side) {
-            forget(function, maker)?;
-        }
-    }
-    Ok(())
+    let mut makers = sides.into_iter();
+    makers.try_for_each(|side| match function.maker(side) {
+        Some(maker) => forget(function, maker),
+        None => Ok(()),
+    })
 }
 
-/// `steps_from`: how many bytes one more of each index is that is added to an
-/// address, and how far a loop moves on what began as that address.
+/// How many bytes one more of each index is that is added to an address, and
+/// how far a loop moves on what began as that address.
 pub(crate) fn steps_from(function: &Function, value: ValueId) -> Result<Steps, Stop> {
     let mut found = None;
-    let mut reached = vec![value];
-    let mut next = 0;
-    while let Some(one) = reached.get(next).copied() {
-        next += 1;
-        let mut totals = Vec::new();
-        sums_with(function, one, &mut totals);
-        totals.retain(|total| *total != one);
-        for total in &totals {
-            for (index, step) in weights(function, *total, one, DEPTH)? {
-                found = both(found, index.map(|_| (step, step)));
-            }
+    let mut reached = Values::from(value);
+    while let Some(one) = reached.next() {
+        for total in sums_with(function, one) {
+            found = both(found, steps_in(function, total, one)?);
+            reached.add([total]);
         }
-        for argument in carried(function, one)? {
+        for argument in carried(function, one) {
             found = both(found, strides(function, argument)?);
-            add_once(&mut reached, argument);
-        }
-        for total in totals {
-            add_once(&mut reached, total);
+            reached.add([argument]);
         }
     }
     Ok(found)
 }
 
-/// `_carried`: the arguments of blocks that `value` is handed on as.
-fn carried(function: &Function, value: ValueId) -> Result<Vec<ValueId>, Stop> {
-    let mut found = Vec::new();
-    for reader in function.readers(value) {
-        let Some(block) = function[reader.op].block else {
-            continue;
-        };
-        if function[reader.op].successors.is_empty() {
-            continue;
-        }
-        for edge in function.successor_edges(block) {
-            let arguments = &function[function.successor(edge)?].args;
-            for (argument, handed) in arguments.iter().zip(function.edge_operands(edge)?) {
-                if handed == value {
-                    add_once(&mut found, *argument);
-                }
-            }
-        }
-    }
-    Ok(found)
+/// How many bytes one more of each index is in a sum with an address.
+fn steps_in(function: &Function, total: ValueId, address: ValueId) -> Result<Steps, Stop> {
+    let mut weights = weights(function, total, address)?;
+    weights.remove(&None);
+    let steps = weights.into_values().map(|step| Some((step, step)));
+    Ok(steps.fold(None, both))
 }
 
-/// `_strides`: what is added to an argument of a block where it is handed on
-/// as itself.
+/// The arguments of blocks that `value` is handed on as.
+fn carried(function: &Function, value: ValueId) -> Values {
+    let mut found = Values::default();
+    let readers = function.readers(value);
+    found.add(readers.filter_map(|reader| function.handed_on_as(reader)));
+    found
+}
+
+/// What branches hand on as an argument of a block.
+fn handed_as(function: &Function, argument: ValueId) -> Result<Vec<ValueId>, Stop> {
+    match function[argument].def {
+        Def::Argument { block, index } => function.arriving(block, index),
+        Def::Result { .. } => Err(Stop::Malformed("an argument of no block")),
+    }
+}
+
+/// What is added to an argument of a block where it is handed on as itself.
 fn strides(function: &Function, argument: ValueId) -> Result<Steps, Stop> {
-    let Def::Argument { block, index } = function[argument].def else {
-        return Err(Stop::Malformed("an argument of no block"));
-    };
     let mut found = None;
-    for edge in function.predecessors(block)? {
-        let handed = at(&function.edge_operands(edge)?, index as usize)?;
+    for handed in handed_as(function, argument)? {
         let (terms, numbers) = terms_of(function, handed)?;
         if terms == [argument] && !numbers.is_empty() {
             let step = total_of(&numbers);
@@ -232,50 +240,42 @@ fn strides(function: &Function, argument: ValueId) -> Result<Steps, Stop> {
     Ok(found)
 }
 
-/// `walked_from`: where in the frame a pointer began that a loop moves on by
-/// constants. None when it may have begun in more than one place, or outside
-/// the frame.
+/// Where in the frame a pointer began that a loop moves on by constants. None
+/// when it may have begun in more than one place, or outside the frame.
 pub(crate) fn walked_from(
     function: &Function,
     value: ValueId,
     addresses: &Addresses,
 ) -> Result<Option<i64>, Stop> {
     let mut began = Vec::new();
-    let mut reached = vec![value];
-    let mut next = 0;
-    while let Some(one) = reached.get(next).copied() {
-        next += 1;
+    let mut reached = Values::from(value);
+    while let Some(one) = reached.next() {
         if let Some(offset) = addresses.offset(one) {
             began.push(offset);
-            continue;
-        }
-        let Some(from) = came_from(function, one)? else {
+        } else if let Some(from) = came_from(function, one)? {
+            reached.add(from);
+        } else {
             return Ok(None);
-        };
-        for new in from {
-            add_once(&mut reached, new);
         }
     }
-    let first = began.first().copied();
-    Ok(first.filter(|first| began.iter().all(|other| other == first)))
+    began.dedup();
+    let first = began.pop();
+    Ok(first.filter(|_| began.is_empty()))
 }
 
 /// What a pointer was before constants were added to it, or what is handed on
 /// as it, when it is an argument of a block. None for any other value.
 fn came_from(function: &Function, value: ValueId) -> Result<Option<Vec<ValueId>>, Stop> {
-    let Def::Argument { block, index } = function[value].def else {
-        let (terms, _) = terms_of(function, value)?;
-        return Ok(Some(terms).filter(|terms| terms.len() == 1 && *terms != [value]));
-    };
-    let edges = function.predecessors(block)?.into_iter();
-    let handed = edges.map(|edge| at(&function.edge_operands(edge)?, index as usize));
-    handed.collect::<Result<_, _>>().map(Some)
+    if function.maker(value).is_none() {
+        return handed_as(function, value).map(Some);
+    }
+    let (terms, _) = terms_of(function, value)?;
+    Ok(Some(terms).filter(|terms| terms.len() == 1 && *terms != [value]))
 }
 
-/// `is_walked_down`: whether a loop begins at an address and only ever moves
-/// back from there.
+/// Whether a loop begins at an address and only ever moves back from there.
 pub(crate) fn is_walked_down(function: &Function, address: ValueId) -> Result<bool, Stop> {
-    for walk in carried(function, address)? {
+    for walk in carried(function, address) {
         if strides(function, walk)?.is_some_and(|(_, most)| most < 0) {
             return Ok(true);
         }
@@ -283,104 +283,133 @@ pub(crate) fn is_walked_down(function: &Function, address: ValueId) -> Result<bo
     Ok(false)
 }
 
-/// `filled`: how many bytes a loop fills that moves on from `address` while
-/// another number counts down, as x86's `rep stos` does.
+/// How many bytes a loop fills that moves on from `address` while another
+/// number counts down, as x86's `rep stos` does.
 pub(crate) fn filled(function: &Function, address: ValueId) -> Result<i64, Stop> {
     let mut most = 0;
-    for walk in carried(function, address)? {
-        most = run(function, walk, address)?.max(most);
+    for walk in carried(function, address) {
+        let step = strides(function, walk)?.map_or(0, |(_, most)| most.max(0));
+        let times = times(function, walk, address)?;
+        most = step.saturating_mul(times).max(most);
     }
     Ok(most)
 }
 
-/// `_run`: how far `walk`, an argument of a block, moves on from `address`
-/// until an argument beside it that is counted down is 0.
-fn run(function: &Function, walk: ValueId, address: ValueId) -> Result<i64, Stop> {
-    let Def::Argument { block, index } = function[walk].def else {
-        return Err(Stop::Malformed("an argument of no block"));
-    };
-    let step = strides(function, walk)?.map_or(0, |(_, most)| most.max(0));
-    let mut times = 0;
-    for (count, argument) in function[block].args.iter().enumerate() {
-        if strides(function, *argument)? != Some((-1, -1)) {
+/// How often a loop goes round that `walk`, an argument of its first block, is
+/// in and began at `address`: until an argument beside it that is counted down
+/// is 0.
+fn times(function: &Function, walk: ValueId, address: ValueId) -> Result<i64, Stop> {
+    let begun = handed_as(function, walk)?;
+    let block = function.home(walk);
+    let mut most = 0;
+    for count in block.iter().flat_map(|block| &function[*block].args) {
+        if strides(function, *count)? != Some((-1, -1)) {
             continue;
         }
-        for edge in function.predecessors(block)? {
-            let handed = function.edge_operands(edge)?;
-            if at(&handed, index as usize)? == address {
-                let begun = function
-                    .constant(at(&handed, count)?)
-                    .unwrap_or(Number::ZERO);
-                times = times.max(i64::try_from(begun).unwrap_or(i64::MAX));
-            }
+        let both = begun.iter().zip(handed_as(function, *count)?);
+        for (_, first) in both.filter(|(begun, _)| **begun == address) {
+            most = number_of(function, first).max(most);
         }
     }
-    Ok(step.saturating_mul(times))
+    Ok(most)
 }
 
-/// `begun`: how many bytes from an address on an object goes at the least
-/// that is indexed from it: `line[i + 80]` is past the first 80 of `line`.
+/// The number a value is known to be. Nought for one that is not known.
+fn number_of(function: &Function, value: ValueId) -> i64 {
+    let known = function.constant(value).unwrap_or(Number::ZERO);
+    i64::try_from(known).unwrap_or(i64::MAX)
+}
+
+/// How many bytes from an address on an object goes at the least that is
+/// indexed from it: `line[i + 80]` is past the first 80 of `line`.
 pub(crate) fn begun(function: &Function, address: ValueId) -> Result<i64, Stop> {
-    let mut totals = Vec::new();
-    sums_with(function, address, &mut totals);
     let mut found = 0;
-    for total in totals.into_iter().filter(|total| *total != address) {
-        let past = weights(function, total, address, DEPTH)?.remove(&None);
+    for total in sums_with(function, address) {
+        let past = weights(function, total, address)?.remove(&None);
         found = past.map_or(0, |past| past.saturating_add(1)).max(found);
     }
     Ok(found)
 }
 
-/// `weights`: by how much `value` grows with each thing it is worked out
-/// from, `base` left out: `8 * k + k` by nine with `k`. The number it has
-/// besides is that of None.
-fn weights(
-    function: &Function,
-    value: ValueId,
+/// Things a value grows with, each with by how much, and with None a number it
+/// has besides.
+type Weighed = FxHashMap<Option<ValueId>, i64>;
+
+/// By how much `value` grows with each thing it is worked out from, `base`
+/// left out: `8 * k + k` by nine with `k`.
+fn weights(function: &Function, value: ValueId, base: ValueId) -> Result<Weighed, Stop> {
+    let mut weights = Weights {
+        function,
+        base,
+        found: Weighed::default(),
+    };
+    weights.add((value, 1), DEPTH)?;
+    Ok(weights.found)
+}
+
+/// What was found so far of what a value grows with.
+struct Weights<'f> {
+    function: &'f Function,
     base: ValueId,
-    depth: u32,
-) -> Result<FxHashMap<Option<ValueId>, i64>, Stop> {
-    let mut found = FxHashMap::default();
-    if let Some(known) = function.constant(value) {
-        found.insert(None, signed(known, function.size_of(value)?)?);
-        return Ok(found);
-    }
-    if value == base {
-        return Ok(found);
-    }
-    let parts = parts_of(function, value)?;
-    if parts.is_empty() || depth == 0 {
-        found.insert(Some(value), 1);
-        return Ok(found);
-    }
-    for (part, times) in parts {
-        for (one, step) in weights(function, part, base, depth - 1)? {
-            let sum = found.entry(one).or_insert(0);
-            *sum = sum.wrapping_add(step.wrapping_mul(times));
+    found: Weighed,
+}
+
+impl Weights<'_> {
+    /// Count a value that counts `times` times itself, by what it is worked
+    /// out from. After `depth` steps back it is taken for one thing.
+    fn add(&mut self, (value, times): (ValueId, i64), depth: u32) -> Result<(), Stop> {
+        if let Some(number) = known(self.function, value)? {
+            self.count(None, number.wrapping_mul(times));
+        } else if value != self.base {
+            self.add_parts((value, times), depth)?;
         }
+        Ok(())
     }
-    Ok(found)
+
+    fn add_parts(&mut self, (value, times): (ValueId, i64), depth: u32) -> Result<(), Stop> {
+        let parts = parts_of(self.function, value)?;
+        if parts.is_empty() || depth == 0 {
+            self.count(Some(value), times);
+            return Ok(());
+        }
+        let mut parts = parts.into_iter();
+        parts.try_for_each(|(part, each)| self.add((part, each.wrapping_mul(times)), depth - 1))
+    }
+
+    fn count(&mut self, one: Option<ValueId>, step: i64) {
+        let sum = self.found.entry(one).or_insert(0);
+        *sum = sum.wrapping_add(step);
+    }
 }
 
 /// What a value is the sum of, each with how many times it counts. Empty for
 /// what is no such sum.
 fn parts_of(function: &Function, value: ValueId) -> Result<SmallVec<[(ValueId, i64); 2]>, Stop> {
-    let Some(maker) = function.maker(value) else {
-        return Ok(smallvec![]);
+    if let Some((one, times)) = sides(function, value, IntMult)? {
+        let times = known(function, times)?;
+        return Ok(times.map(|times| (one, times)).into_iter().collect());
+    }
+    let Some(made) = function.maker(value).map(|maker| &function[maker]) else {
+        return Ok(SmallVec::new());
     };
-    let made = &function[maker];
-    let first = || at(&made.operands, 0);
-    Ok(match made.kind {
-        Kind::Compute(IntAdd) => smallvec![(first()?, 1), (at(&made.operands, 1)?, 1)],
-        Kind::Compute(IntSub) => smallvec![(first()?, 1), (at(&made.operands, 1)?, -1)],
-        Kind::Compute(IntSExt | IntZExt) => smallvec![(first()?, 1)],
-        Kind::Compute(IntNegative) => smallvec![(first()?, -1)],
-        Kind::Compute(IntMult) => match function.constant(at(&made.operands, 1)?) {
-            Some(known) => smallvec![(first()?, signed(known, function.size_of(value)?)?)],
-            None => smallvec![],
-        },
-        _ => smallvec![],
-    })
+    let counts = made.kind.opcode().map_or(&[][..], counts_of);
+    Ok(made
+        .operands
+        .iter()
+        .copied()
+        .zip(counts.iter().copied())
+        .collect())
+}
+
+/// How many times each input counts in what a computation adds up.
+const fn counts_of(opcode: Opcode) -> &'static [i64] {
+    match opcode {
+        IntAdd => &[1, 1],
+        IntSub => &[1, -1],
+        IntSExt | IntZExt => &[1],
+        IntNegative => &[-1],
+        _ => &[],
+    }
 }
 
 #[cfg(test)]
@@ -456,7 +485,7 @@ mod tests {
         let (function, start, step) = first_step(-16, -104);
         assert_eq!(step, Number::from(-120_i64 as u64));
         // One more of the index is nine bytes, however that was worked out.
-        let steps = weights(&function, stored_at(&function), start, DEPTH).unwrap();
+        let steps = weights(&function, stored_at(&function), start).unwrap();
         assert_eq!(steps.values().copied().collect::<Vec<_>>(), [9]);
     }
 
