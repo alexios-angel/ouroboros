@@ -53,9 +53,9 @@ fn demand(
     let op = &function[reader.op];
     let is_first = reader.index == 0;
     let opcode = match op.kind {
-        // The condition is read as it is, and what is handed on as it is
-        // read there.
-        Kind::Cf(Cf::CondBranch { .. }) if is_first => return Ok(whole),
+        // What a branch goes by is read as it is, and what is handed on as it
+        // is read there.
+        Kind::Cf(Cf::CondBranch { .. } | Cf::Switch { .. }) if is_first => return Ok(whole),
         Kind::Cf(_) => {
             let taken = taken_from(function, reader.op, value)?;
             return Ok(taken.into_iter().map(read_of).max().unwrap_or(0));
@@ -458,10 +458,15 @@ mod tests {
     }
 
     #[test]
-    fn a_condition_is_read_as_it_is() {
+    fn what_a_branch_goes_by_is_read_as_it_is() {
         let body = "%t = \"pcode.bool\"(%rsi) : (i64) -> i1\n\
                     cf.cond_br %t, ^one, ^two\n^one:\ncf.br ^two\n^two:\n";
         assert_eq!(read(body, &[], [FIRST, RSI]), [1, 8]);
+        let body = "%u = \"pcode.subpiece\"(%xmm0, %eight) : (i128, i64) -> i32\n\
+                    \"cf.switch\"(%u)[^two, ^one] <{case_operand_segments = array<i32: 0, 0>, \
+                    case_values = array<i64: 1>}> : (i32) -> ()\n\
+                    ^one:\ncf.br ^two\n^two:\n";
+        assert_eq!(read(body, &[], [FIRST, XMM0]), [4, 12]);
     }
 
     #[test]
