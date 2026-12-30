@@ -1,5 +1,7 @@
 //! Going through a tree.
 
+use std::iter;
+
 use smallvec::{SmallVec, smallvec};
 
 use crate::tree::{BlockId, Callee, ExprId, ExprKind, StmtId, StmtKind, Tree};
@@ -86,7 +88,10 @@ impl Tree {
         }
     }
 
-    /// The blocks a statement holds, in the order they are written.
+    /// The blocks a statement holds. What a `switch` does for every other
+    /// number comes before its arms, though it is written after them: the
+    /// Python passes meet the two in that order, and which of two equal
+    /// choices is taken and which number a variable gets follow from it.
     #[must_use]
     pub fn blocks_of(&self, stmt: StmtId) -> Parts<BlockId> {
         match self[stmt].kind {
@@ -97,7 +102,7 @@ impl Tree {
             StmtKind::Switch(_, ways) => {
                 let ways = &self[ways];
                 let arms = ways.arms.iter().map(|arm| arm.body);
-                arms.chain([ways.default]).collect()
+                iter::once(ways.default).chain(arms).collect()
             }
             StmtKind::Local(_)
             | StmtKind::Expr(_)
