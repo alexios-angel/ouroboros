@@ -14,6 +14,7 @@ use crate::ground::{Found, Ground, Job, Jumps};
 use crate::known::{Nearby, Surveyed};
 use crate::results::{self, Use};
 use crate::switches::{self, Followed};
+use crate::varying::named_arguments;
 
 /// The rules that are asked until nothing changes any more.
 const GROUPS: [Group; 4] = [
@@ -63,6 +64,8 @@ pub(crate) struct Look {
     /// The places in memory that it calls or jumps through and that are filled
     /// when the program starts, each with the function that chooses with what.
     pub chosen: Vec<(u64, u64)>,
+    /// How many arguments it takes by name, if any number may follow them.
+    pub named_arguments: Option<u32>,
 }
 
 /// Works on one function after another. What it needs memory for it uses again
@@ -88,8 +91,10 @@ impl Maker {
 
     fn look_at(&mut self, entry: u64, ground: &Ground<'_>) -> Look {
         let Followed { jumps, unguarded } = switches::follow(entry, ground, &mut self.body);
+        let job = ground.job(entry, &jumps);
         Look {
-            calls: results::called_by(&self.body, ground.job(entry, &jumps)),
+            calls: results::called_by(&self.body, job),
+            named_arguments: named_arguments(&self.body, job),
             jumps,
             unguarded,
             names: self.body.names(ground),
@@ -128,6 +133,7 @@ impl Maker {
         self.name(job, known, &mut done.function, signature)?;
         self.tree.clear();
         ouro_tree::raise(&done.function, signature, job.ground, &mut self.tree)?;
+        self.tree.takes_more = job.ground.varying.contains_key(&job.entry);
         self.tidy(job);
         found.prototype = Some(Prototype::of(&self.tree));
         self.print(job);

@@ -38,6 +38,9 @@ pub(crate) struct Ground<'a> {
     /// The functions that may be chosen for a place in memory when the program
     /// starts.
     pub choices: FxHashMap<u64, Vec<u64>>,
+    /// The functions that take any number of arguments, each with how many it
+    /// takes by name.
+    pub varying: FxHashMap<u64, u32>,
 }
 
 impl<'a> Ground<'a> {
@@ -145,6 +148,13 @@ impl<'a> Ground<'a> {
             let choices = taken.filter(|address| self.functions.is_start(*address));
             self.choices.insert(*slot, choices.collect());
         }
+    }
+
+    /// Note the functions that take any number of arguments.
+    pub fn learn_varying(&mut self, looks: &FxHashMap<u64, Look>) {
+        let looks = looks.iter();
+        let named = looks.filter_map(|(entry, look)| Some((*entry, look.named_arguments?)));
+        self.varying = named.collect();
     }
 
     /// Whether an instruction may name a page as the first step to an address

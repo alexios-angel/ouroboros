@@ -23,6 +23,7 @@ impl Tree {
         self.texts.clear();
         self.gives = Ty::VOID;
         self.params.clear();
+        self.takes_more = false;
         self.body = None;
     }
 

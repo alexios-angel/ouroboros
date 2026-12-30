@@ -210,7 +210,7 @@ impl Work<'_> {
 mod tests {
     use std::sync::Mutex;
 
-    use ouro_core::Opcode::{CBranch, Call, Copy, IntAdd, IntNotEqual, Load, Return};
+    use ouro_core::Opcode::{CBranch, Call, Copy, IntAdd, IntNotEqual, Load, Return, Store};
     use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
@@ -327,6 +327,35 @@ uint64_t FUN_00001000(uint64_t param_1)
         ];
         let text = decompiled(b"", &first, &second);
         assert!(text.contains("uint128_t FUN_00001800("), "{text}");
+    }
+
+    #[test]
+    fn a_text_asks_for_the_arguments_after_it() {
+        let first = [
+            vec![op(Copy, "r38:8", "#2000:8"), op(Copy, "r30:8", "#7:8")],
+            vec![op(Call, "", "@1800:8")],
+            back(),
+        ];
+        // It sees how many there are, and puts the second one into the stack.
+        let second = [
+            vec![op(IntNotEqual, "u0:1", "r0:1 #0:1")],
+            vec![op(Store, "", "#3:8 r20:8 r30:8")],
+            vec![op(Store, "", "#3:8 r38:8 #1:8")],
+            back(),
+        ];
+        let called = |text: &[u8]| {
+            let text = decompiled(text, &first, &second);
+            assert!(
+                text.contains(" FUN_00001800(uint64_t *param_1, ...)\n"),
+                "{text}"
+            );
+            let call = text.lines().find(|line| line.contains("    FUN_00001800("));
+            call.map(|call| call.trim().to_owned())
+        };
+        let wanted = "FUN_00001800((uint64_t *)\"left: %d\", (uint64_t)7);";
+        assert_eq!(called(b"left: %d\0").as_deref(), Some(wanted));
+        let wanted = "FUN_00001800((uint64_t *)\"nothing left\");";
+        assert_eq!(called(b"nothing left\0").as_deref(), Some(wanted));
     }
 
     #[test]

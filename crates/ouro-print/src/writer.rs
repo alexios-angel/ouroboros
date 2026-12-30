@@ -138,10 +138,11 @@ impl Writer<'_> {
             self.put(if index == 0 { "" } else { ", " });
             self.declare_var(*param);
         }
-        self.put(if self.tree.params.is_empty() {
-            "void)"
-        } else {
-            ")"
+        self.put(match (self.tree.params.is_empty(), self.tree.takes_more) {
+            (true, false) => "void)",
+            (true, true) => "...)",
+            (false, false) => ")",
+            (false, true) => ", ...)",
         });
     }
 

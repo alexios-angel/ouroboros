@@ -67,6 +67,7 @@ pub(crate) fn ground(constants: &[u8]) -> Ground<'static> {
         functions: Functions::new(vec![CODE, CODE + 0x800]),
         named: Vec::new(),
         choices: FxHashMap::default(),
+        varying: FxHashMap::default(),
     }
 }
 

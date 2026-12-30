@@ -12,6 +12,7 @@
 //! | `tables`   | whether a jump can be one through a table                 |
 //! | `switches` | where the jump of a `switch` goes                         |
 //! | `kernel`   | the services that a program asks the kernel for           |
+//! | `varying`  | the functions that take any number of arguments           |
 //! | `around`   | what the steps on one function ask about the program      |
 //! | `maker`    | one function, from its bytes to its C                     |
 //! | `survey`   | the first look at all functions                           |
@@ -40,6 +41,7 @@ mod tables;
 mod target;
 #[cfg(test)]
 mod testing;
+mod varying;
 mod way;
 mod whole;
 

@@ -392,11 +392,12 @@ impl Trimmer<'_> {
             return Ok(None);
         };
         let format = whole.get(format as usize);
-        let text = format.and_then(|format| address_of(self.function, *format));
-        match (&called.name, text) {
-            (Some(name), Some(text)) => self.calls.takes(name, text, word, windows),
-            _ => Ok(None),
-        }
+        let Some(text) = format.and_then(|format| address_of(self.function, *format)) else {
+            return Ok(None);
+        };
+        // One of the program's own functions may have no name.
+        let name = called.name.clone().unwrap_or_default();
+        self.calls.takes(&name, text, word, windows)
     }
 
     /// Which arguments of a call are floating-point numbers, and how many

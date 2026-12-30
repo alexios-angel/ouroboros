@@ -134,6 +134,21 @@ fn called_as(signature: &Signature) -> Called {
     }
 }
 
+/// How many arguments a call passes to a function that takes any number of them
+/// after so many. The last of these is a text, if there is one, that asks for
+/// the others.
+// ponytail: a text that asks for nothing is taken for the end of them, which
+// is wrong for lists of names and values such as those of GObject.
+const fn any_after(named: u32) -> Count {
+    match named.checked_sub(1) {
+        Some(format) => Count::Formatted {
+            fixed: named,
+            format,
+        },
+        None => Count::AtLeast(0),
+    }
+}
+
 /// A callee nothing is known of.
 const UNKNOWN: Called = Called {
     name: None,
@@ -150,7 +165,12 @@ impl Calls for Others<'_> {
             return Ok(header.called.clone());
         }
         let found = self.found(target).map(called_as);
-        Ok(found.unwrap_or_else(|| self.by_its_name(target)))
+        let called = found.unwrap_or_else(|| self.by_its_name(target));
+        let named = self.job.ground.varying.get(&target);
+        Ok(Called {
+            count: named.map_or(called.count, |named| any_after(*named)),
+            ..called
+        })
     }
 
     fn through(&mut self, slot: u64) -> Result<Called, Stop> {
@@ -216,6 +236,15 @@ impl Calls for Others<'_> {
     // what is there on some ways out only then reads nothing known.
     fn is_result_read(&self) -> bool {
         false
+    }
+
+    /// One that takes any number of arguments keeps all registers for them, and
+    /// has a name for a few. Numbers with a fraction have registers of their
+    /// own.
+    fn handed(&mut self) -> Result<Option<(usize, usize)>, Stop> {
+        let named = self.job.ground.varying.get(&self.job.entry);
+        let reals = self.job.ground.target.conventions.reals.len();
+        Ok(named.map(|named| (*named as usize, reals)))
     }
 }
 

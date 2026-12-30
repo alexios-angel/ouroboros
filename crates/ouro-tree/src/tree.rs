@@ -479,6 +479,9 @@ pub struct Tree {
     pub gives: Ty,
     /// Its parameters, in the order it takes them.
     pub params: Vec<VarId>,
+    /// Whether any number of arguments may follow them.
+    #[serde(default)]
+    pub takes_more: bool,
     /// Its statements. None while the tree is empty.
     pub body: Option<BlockId>,
 }
