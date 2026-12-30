@@ -190,6 +190,49 @@ impl DominatorTree {
     pub(crate) fn children(&self, block: BlockId) -> &[BlockId] {
         &self.children[block.index()]
     }
+
+    /// Every block of the tree, each before the blocks under it, and by the
+    /// number of each which block it is right under.
+    fn downward(&self, entry: BlockId, count: usize) -> (Vec<BlockId>, Vec<Option<BlockId>>) {
+        let mut parent = vec![None; count];
+        let mut downward = vec![entry];
+        let mut at = 0;
+        while let Some(block) = downward.get(at).copied() {
+            for child in self.children(block) {
+                parent[child.index()] = Some(block);
+                downward.push(*child);
+            }
+            at += 1;
+        }
+        (downward, parent)
+    }
+
+    /// `frontiers`: the dominance frontier of every block, where its dominance
+    /// ends. By the block's number; a block nothing reaches has none.
+    pub(crate) fn frontiers(&self, function: &Function, entry: BlockId) -> Vec<Vec<BlockId>> {
+        let count = function.blocks.len();
+        let (downward, parent) = self.downward(entry, count);
+        let mut frontier: Vec<Vec<BlockId>> = vec![Vec::new(); count];
+        for block in downward.into_iter().rev() {
+            let below = self.children(block).iter();
+            let below = below.flat_map(|child| &frontier[child.index()]);
+            let ends = function.successors(block).iter().chain(below).copied();
+            let ends = ends.filter(|end| parent[end.index()] != Some(block));
+            frontier[block.index()] = each_once(ends);
+        }
+        frontier
+    }
+}
+
+/// The blocks in the order they come in, each of them once.
+fn each_once(blocks: impl Iterator<Item = BlockId>) -> Vec<BlockId> {
+    let mut found: Vec<BlockId> = Vec::new();
+    for block in blocks {
+        if !found.contains(&block) {
+            found.push(block);
+        }
+    }
+    found
 }
 
 /// The block of `region` that holds `block`, however deeply.

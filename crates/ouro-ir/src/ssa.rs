@@ -557,46 +557,6 @@ pub(crate) fn clobber(
     Ok(())
 }
 
-/// `frontiers`: the dominance frontier of every block, where its dominance
-/// ends. By the block's number; a block nothing reaches has none.
-pub(crate) fn frontiers(
-    function: &Function,
-    tree: &DominatorTree,
-    entry: BlockId,
-) -> Vec<Vec<BlockId>> {
-    let count = function.blocks.len();
-    let mut parent: Vec<Option<BlockId>> = vec![None; count];
-    // Every block of the tree, each before the blocks under it.
-    let mut downward = vec![entry];
-    let mut at = 0;
-    while let Some(block) = downward.get(at).copied() {
-        for child in tree.children(block) {
-            parent[child.index()] = Some(block);
-            downward.push(*child);
-        }
-        at += 1;
-    }
-    let mut frontier: Vec<Vec<BlockId>> = vec![Vec::new(); count];
-    for block in downward.into_iter().rev() {
-        let mut found: Vec<BlockId> = Vec::new();
-        let mut add = |far: BlockId| {
-            if parent[far.index()] != Some(block) && !found.contains(&far) {
-                found.push(far);
-            }
-        };
-        function
-            .successors(block)
-            .iter()
-            .copied()
-            .for_each(&mut add);
-        for child in tree.children(block) {
-            frontier[child.index()].iter().copied().for_each(&mut add);
-        }
-        frontier[block.index()] = found;
-    }
-    frontier
-}
-
 /// What a variable holds when a function is entered or a call returns: the
 /// number it is known to be then, or what `otherwise` makes. It is put in no
 /// block yet.
@@ -815,7 +775,7 @@ fn make_values(
         joins: vec![Vec::new(); function.blocks.len()],
         entered,
     };
-    promotion.place_joins(function, &frontiers(function, &tree, entry), variables);
+    promotion.place_joins(function, &tree.frontiers(function, entry), variables);
     let arguments = promotion.take_arguments(function)?;
 
     // Walk the dominator tree, carrying the value each variable has.

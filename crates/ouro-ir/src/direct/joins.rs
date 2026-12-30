@@ -5,7 +5,6 @@ use fixedbitset::FixedBitSet;
 use super::used::Used;
 use crate::dominance::DominatorTree;
 use crate::function::Function;
-use crate::ssa::frontiers;
 
 /// The variables each block gives a new value, by the block's number.
 fn written(function: &Function, used: &Used) -> Vec<FixedBitSet> {
@@ -27,7 +26,7 @@ fn written(function: &Function, used: &Used) -> Vec<FixedBitSet> {
 /// which such a block takes an argument.
 pub(super) fn joins(function: &Function, tree: &DominatorTree, used: &Used) -> Vec<FixedBitSet> {
     let written = written(function, used);
-    let frontier = frontiers(function, tree, used.flow.order[0]);
+    let frontier = tree.frontiers(function, used.flow.order[0]);
     let mut joins = vec![used.no_variables(); function.blocks.len()];
     let mut work: Vec<_> = function.blocks_in_order().collect();
     while let Some(block) = work.pop() {
