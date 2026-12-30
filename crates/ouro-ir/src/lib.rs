@@ -14,6 +14,7 @@
 //! | `wire`         | the layout of `flat.py`                             |
 //! | `function`     | the lists xDSL keeps (`xdsl/ir/core.py`)            |
 //! | `outside`      | a function as whoever is outside this crate has it  |
+//! | `edit`         | a function changed from there, an operation at a time |
 //! | `dialects`     | every operation there is, declared once             |
 //! | `kinds`        | what an operation is: one of those, or an open one  |
 //! | `attribute`    | what an operation carries, as it looks from outside |
@@ -87,6 +88,7 @@ mod constants;
 mod dialects;
 mod dominance;
 mod double_prec;
+pub mod edit;
 mod folds;
 mod frame;
 mod frame_sums;
@@ -116,7 +118,6 @@ mod structuring;
 mod switches;
 #[cfg(test)]
 mod testing;
-#[cfg(test)]
 mod text;
 mod tidy_scf;
 mod wire;
@@ -125,7 +126,7 @@ mod worklist;
 pub use attribute::{Attr, Attributes, Name};
 pub use calls::{Called, Calls, Count, REAL};
 pub use folds::Memory;
-pub use function::Function;
+pub use function::{BlockId, Function, OpId, ValueId};
 pub use heritage::{Done, Upto};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use ouro_core::Number;

@@ -24,10 +24,10 @@ use ouro_core::number::Number;
 
 /// Makes the type of an index into one of the lists of a [`Function`].
 macro_rules! index_type {
-    ($(#[$doc:meta])* $name:ident) => {
+    ($(#[$doc:meta])* $seen:vis $name:ident) => {
         $(#[$doc])*
         #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-        pub(crate) struct $name(pub(crate) u32);
+        $seen struct $name(pub(crate) u32);
 
         impl $name {
             pub(crate) const fn new(index: usize) -> Self {
@@ -42,28 +42,28 @@ macro_rules! index_type {
 }
 
 index_type!(
-    /// An operation, by its place in [`Function::ops`].
-    OpId
+    /// An operation of a [`Function`]. No other of the function ever has the same.
+    pub OpId
 );
 index_type!(
-    /// A value, by its place in [`Function::values`].
-    ValueId
+    /// A value of a [`Function`]. No other of the function ever has the same.
+    pub ValueId
 );
 index_type!(
-    /// A block, by its place in [`Function::blocks`].
-    BlockId
+    /// A block of a [`Function`]. No other of the function ever has the same.
+    pub BlockId
 );
 index_type!(
     /// A region, by its place in [`Function::regions`].
-    RegionId
+    pub(crate) RegionId
 );
 index_type!(
     /// A type, by its place in [`Function::widths`].
-    TypeId
+    pub(crate) TypeId
 );
 index_type!(
     /// One operand or successor of one operation, by its place in [`Function::uses`].
-    UseId
+    pub(crate) UseId
 );
 
 impl RegionId {
@@ -104,9 +104,9 @@ pub(crate) enum Def {
 }
 
 #[derive(Clone)]
-pub(crate) struct Value {
-    pub ty: TypeId,
-    pub def: Def,
+pub struct Value {
+    pub(crate) ty: TypeId,
+    pub(crate) def: Def,
     /// The newest of its readers.
     first_use: Option<UseId>,
 }
@@ -116,38 +116,38 @@ pub(crate) type Operands = SmallVec<[ValueId; 2]>;
 type Slots = SmallVec<[UseId; 2]>;
 
 #[derive(Clone)]
-pub(crate) struct Op {
-    pub kind: Kind,
-    pub operands: Operands,
+pub struct Op {
+    pub(crate) kind: Kind,
+    pub(crate) operands: Operands,
     operand_uses: Slots,
-    pub successors: SmallVec<[BlockId; 2]>,
+    pub(crate) successors: SmallVec<[BlockId; 2]>,
     successor_uses: Slots,
     /// Its results are values `first_result` and the `results - 1` after it.
-    pub first_result: ValueId,
-    pub results: u32,
+    pub(crate) first_result: ValueId,
+    pub(crate) results: u32,
     /// The address of the instruction it came from.
-    pub at: Option<u64>,
+    pub(crate) at: Option<u64>,
     /// What else it carries that only the Python knows, as a number: two
     /// operations share it exactly when that is the same, and 0 is nothing.
-    pub more: u32,
+    pub(crate) more: u32,
     /// The regions it holds: none, but for structured control flow.
-    pub regions: SmallVec<[RegionId; 2]>,
+    pub(crate) regions: SmallVec<[RegionId; 2]>,
     /// The block it is in. An operation in no block is not part of the function.
-    pub block: Option<BlockId>,
-    pub prev: Option<OpId>,
-    pub next: Option<OpId>,
+    pub(crate) block: Option<BlockId>,
+    pub(crate) prev: Option<OpId>,
+    pub(crate) next: Option<OpId>,
 }
 
 #[derive(Clone)]
-pub(crate) struct Block {
-    pub args: Vec<ValueId>,
-    pub first_op: Option<OpId>,
-    pub last_op: Option<OpId>,
-    pub prev: Option<BlockId>,
-    pub next: Option<BlockId>,
+pub struct Block {
+    pub(crate) args: Vec<ValueId>,
+    pub(crate) first_op: Option<OpId>,
+    pub(crate) last_op: Option<OpId>,
+    pub(crate) prev: Option<BlockId>,
+    pub(crate) next: Option<BlockId>,
     /// The region it is one of the blocks of. A block in none is not part of
     /// the function.
-    pub region: Option<RegionId>,
+    pub(crate) region: Option<RegionId>,
     /// The newest of the branches that lead to it.
     first_use: Option<UseId>,
 }

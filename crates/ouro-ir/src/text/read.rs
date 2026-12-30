@@ -2,14 +2,13 @@
 
 use chumsky::span::{SimpleSpan, Spanned};
 use logos::Logos;
-use ouro_core::Opcode;
 use rustc_hash::FxHashMap;
 
 use super::grammar::{self, Block, Given, Named, Operand, Operation, Region, Type};
 use super::tokens::Token;
 use crate::attribute::{Attr, Attributes, Name};
 use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, TypeId, ValueId};
-use crate::kinds::{Does, Kind, Open};
+use crate::kinds::Kind;
 use crate::wire;
 
 /// Why a text is no function.
@@ -293,52 +292,5 @@ fn described(op: &Operation<'_>) -> Result<(Option<u64>, Kind), String> {
         Some(Attr::Int(at)) if at >= 0 => Some(at as u64),
         Some(_) => return Err("`at` is no address".into()),
     };
-    Ok((at, kind(op, held)?))
-}
-
-fn kind(op: &Operation<'_>, mut held: Attributes) -> Result<Kind, String> {
-    let name = &op.name;
-    let kind = match Kind::read(name, &mut held) {
-        Some(Ok(kind)) => kind,
-        Some(Err(property)) => {
-            let what = "is missing, or is something else";
-            return Err(format!("`{property}` of `{name}` {what}"));
-        }
-        None => match computation(name) {
-            Some(opcode) => opcode.into(),
-            None => return Ok(open(op, held)),
-        },
-    };
-    match held.first() {
-        Some((left, _)) => Err(format!("`{name}` has no `{left}`")),
-        None => Ok(kind),
-    }
-}
-
-/// The computation of a name: `pcode.int_add`.
-fn computation(name: &str) -> Option<Opcode> {
-    let name = name.strip_prefix("pcode.")?;
-    let mut computations = Opcode::ALL.iter().filter(|opcode| opcode.is_computation());
-    computations
-        .find(|opcode| opcode.name().to_lowercase() == name)
-        .copied()
-}
-
-/// An operation no table has: it may do anything, unless it says otherwise.
-fn open(op: &Operation<'_>, mut attributes: Attributes) -> Kind {
-    let says = [Does::Computes, Does::Ends].into_iter().find_map(|does| {
-        let word = (Name::from("does"), Attr::Text(does.name().into()));
-        let at = attributes.iter().position(|held| *held == word)?;
-        attributes.remove(at);
-        Some(does)
-    });
-    // One that leads somewhere can only end its block.
-    let leads = !op.successors.is_empty();
-    let does = says.unwrap_or(if leads { Does::Ends } else { Does::Acts });
-    let name = op.name.as_str().into();
-    Kind::Open(Box::new(Open {
-        name,
-        attributes,
-        does,
-    }))
+    Ok((at, Kind::made(name, held, !op.successors.is_empty())?))
 }

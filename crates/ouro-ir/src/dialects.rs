@@ -51,6 +51,8 @@ pub struct Carried {
 pub struct Described {
     /// Its name in the text form, the dialect's name first: `pcode.load`.
     pub name: &'static str,
+    /// Its name in the enum of its dialect: `Load`.
+    pub variant: &'static str,
     /// What each value it reads is, in order.
     pub operands: &'static [&'static str],
     /// What each value it makes is, in order.
@@ -95,6 +97,7 @@ macro_rules! dialect {
             pub const ALL: &'static [Described] = &[$(
                 Described {
                     name: $name,
+                    variant: stringify!($op),
                     operands: &[$($operand),*],
                     results: &[$($result),*],
                     properties: &[$($(Carried {

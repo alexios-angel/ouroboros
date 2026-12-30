@@ -36,16 +36,6 @@ use ouro_core::number::{Number, low_ones};
 /// The name of the space that the slots of the stack frame are in.
 const STACK: &str = "stack";
 
-/// The name an operation has in the text.
-fn name_of(kind: &Kind) -> String {
-    match kind {
-        Kind::Compute(opcode) => format!("pcode.{}", opcode.name().to_lowercase()),
-        Kind::Open(held) => held.name.to_string(),
-        Kind::Foreign(held) => format!("python.class_{}", held.class),
-        known => known.name().unwrap_or_default().to_owned(),
-    }
-}
-
 /// `function` as text. `spaces` are the names of the address spaces, by
 /// their numbers.
 pub(crate) fn write(function: &Function, name: &str, spaces: &[Name]) -> String {
@@ -196,7 +186,7 @@ impl Writer<'_> {
     fn op(&mut self, op: OpId, depth: usize) {
         let held = &self.function[op];
         self.results(op);
-        let _ = write!(self.out, "\"{}\"(", name_of(&held.kind));
+        let _ = write!(self.out, "\"{}\"(", held.kind.called());
         listed!(self, &held.operands, value => self.value(*value));
         self.out.push(')');
         if !held.successors.is_empty() {

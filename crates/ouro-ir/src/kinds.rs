@@ -1,8 +1,10 @@
 //! What an operation is.
 
+use std::borrow::Cow;
+
 use ouro_core::Opcode;
 
-use crate::attribute::{Attributes, Name};
+use crate::attribute::{Attr, Attributes, Name};
 pub use crate::dialects::{Carried, Cf, Described, Does, High, NO_PCODE, Pcode, Scf, Upstream};
 
 /// What an operation is, with all it carries but its address.
@@ -110,6 +112,52 @@ impl Kind {
         }
     }
 
+    /// Its name in the text form.
+    #[must_use]
+    pub fn called(&self) -> Cow<'_, str> {
+        match self {
+            Self::Compute(opcode) => format!("pcode.{}", opcode.name().to_lowercase()).into(),
+            Self::Open(held) => (&*held.name).into(),
+            Self::Foreign(held) => format!("python.class_{}", held.class).into(),
+            known => known.name().unwrap_or_default().into(),
+        }
+    }
+
+    /// The operation of a name, with what it carries. One that has no entry in
+    /// a table is an [`Open`] one, which may do anything unless `does` among
+    /// what it carries says that it only `computes`, or `ends` its block.
+    /// `leads` says whether it leads to a block: only what ends one does.
+    ///
+    /// # Errors
+    ///
+    /// What is missing, or is there and should not be.
+    pub fn made(name: &str, mut held: Attributes, leads: bool) -> Result<Self, String> {
+        let kind = match Self::read(name, &mut held) {
+            Some(Ok(kind)) => kind,
+            Some(Err(property)) => {
+                let what = "is missing, or is something else";
+                return Err(format!("`{property}` of `{name}` {what}"));
+            }
+            None => match computation(name) {
+                Some(opcode) => opcode.into(),
+                None => return Ok(open(name, held, leads)),
+            },
+        };
+        match held.first() {
+            Some((left, _)) => Err(format!("`{name}` has no `{left}`")),
+            None => Ok(kind),
+        }
+    }
+
+    /// Whether an operation of this kind may read and make this many values.
+    pub(crate) fn takes(&self, operands: usize, results: usize) -> bool {
+        match self {
+            Self::Compute(opcode) => fits(opcode.inputs(), operands) && results == 1,
+            Self::Open(_) | Self::Foreign(_) => true,
+            known => Described::of(known).is_some_and(|(_, held)| held.takes(operands, results)),
+        }
+    }
+
     /// What it carries, by the names the text form has for it.
     #[must_use]
     pub fn properties(&self) -> Attributes {
@@ -162,12 +210,43 @@ impl Described {
 
     /// Whether an operation may read and make this many values.
     pub(crate) fn takes(&self, operands: usize, results: usize) -> bool {
-        let fits = |names: &[&str], count| match names.split_last() {
-            Some((last, before)) if last.starts_with('*') => count >= before.len(),
-            _ => count == names.len(),
-        };
         fits(self.operands, operands) && fits(self.results, results)
     }
+}
+
+/// Whether so many values go by these names, of which the last may be of any
+/// number of them.
+fn fits(names: &[&str], count: usize) -> bool {
+    match names.split_last() {
+        Some((last, before)) if last.starts_with('*') => count >= before.len(),
+        _ => count == names.len(),
+    }
+}
+
+/// The computation of a name: `pcode.int_add`.
+fn computation(name: &str) -> Option<Opcode> {
+    let name = name.strip_prefix("pcode.")?;
+    let mut computations = Opcode::ALL.iter().filter(|opcode| opcode.is_computation());
+    computations
+        .find(|opcode| opcode.name().to_lowercase() == name)
+        .copied()
+}
+
+/// An operation no table has.
+fn open(name: &str, mut attributes: Attributes, leads: bool) -> Kind {
+    let says = [Does::Computes, Does::Ends].into_iter().find_map(|does| {
+        let word = (Name::from("does"), Attr::Text(does.name().into()));
+        let at = attributes.iter().position(|held| *held == word)?;
+        attributes.remove(at);
+        Some(does)
+    });
+    let does = says.unwrap_or(if leads { Does::Ends } else { Does::Acts });
+    let name = name.into();
+    Kind::Open(Box::new(Open {
+        name,
+        attributes,
+        does,
+    }))
 }
 
 /// Whether the two inputs of a computation may change places.
@@ -228,7 +307,6 @@ pub const fn is_truth(opcode: Opcode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::attribute::Attr;
 
     #[test]
     fn no_two_operations_have_one_name() {
