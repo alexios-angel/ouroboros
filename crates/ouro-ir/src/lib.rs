@@ -20,6 +20,7 @@
 //! | `attribute`    | what an operation carries, as it looks from outside |
 //! | `place`        | a run of bytes in a register, a temporary, the stack |
 //! | `make`         | the operations the steps make often                 |
+//! | `flow`         | what a function does, as its p-code says it         |
 //! | `lift`         | one function as decoded                             |
 //! | `ssa`          | the steps that put a function into SSA form         |
 //! | `calls`        | what each call passes                               |
@@ -93,6 +94,7 @@ mod dialects;
 mod dominance;
 mod double_prec;
 pub mod edit;
+mod flow;
 mod folds;
 mod frame;
 mod frame_sums;
@@ -359,7 +361,8 @@ pub fn lift(
     upto: Upto,
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
-    let function = lift::lift(program, machine, layout.entry, layout.spans)?;
+    let flow = flow::of(program, machine, (layout.entry, layout.spans))?;
+    let function = lift::decoded(&flow, machine)?;
     heritage::apply(function, conventions, layout.entry, upto, calls)
 }
 

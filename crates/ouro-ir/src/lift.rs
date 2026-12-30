@@ -1,28 +1,21 @@
 //! One function of a program as decoded.
 //!
-//! The function's blocks are its basic blocks, cut again wherever an
-//! instruction branches inside its own p-code. Nothing is simplified here:
-//! every input is a `pcode.read` and every output a `pcode.write`.
-//!
-//! The order in which operations are made matters: a block's predecessors are
-//! in the order in which it gained the branches that lead to it, and what the
-//! passes after this one make follows that order.
+//! What the function does is read from its p-code first: [`crate::flow`].
+//! Nothing is simplified here: every input is a `pcode.read` and every output
+//! a `pcode.write`.
 //!
 //! Two kinds of operation meet here and share names. `Opcode::Call` is the
 //! p-code operation as an instruction's specification wrote it, and
 //! `Pcode::Call` is the `pcode.call` it is lifted to.
 
-use std::collections::BTreeMap;
-
-use ouro_core::Opcode;
-use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{PcodeOp, Varnode};
 
 use crate::Stop;
 use crate::attribute::Name;
-use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, ValueId};
-use crate::kinds::{NO_PCODE, Pcode};
-use crate::make::{compute, constant_of, int_type, read_of, write_of};
-use crate::place::Place;
+use crate::flow::{Flow, Spot, Step};
+use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, TypeId, ValueId};
+use crate::kinds::{Does, Pcode};
+use crate::make::{constant_of, int_type, read_of, write_of};
 use ouro_core::number::Number;
 
 /// What lifting is told of the language and of the program's settings.
@@ -104,585 +97,119 @@ pub trait Program {
     fn userop(&mut self, address: u64, index: u64, has_output: bool) -> Result<Userop, Stop>;
 }
 
-/// A block's name while the function is lifted: an address, and how many
-/// operations into the p-code of the instruction there.
-///
-/// The count is as wide as it is because a branch inside an instruction may
-/// step by any number 64 bits hold, forwards or back.
-type Label = (u64, i128);
-
-/// One instruction as it is lifted.
-#[derive(Clone, Copy)]
-struct Instruction {
-    address: u64,
-    /// How many operations its p-code has.
-    count: i128,
-    /// The address of the instruction after it.
-    following: u64,
-    /// Whether its p-code calls.
-    calls: bool,
-}
-
-impl Instruction {
-    /// `label`: the block that operation `index` of the instruction starts.
-    /// Past the last operation that is the block of the instruction after.
-    fn label(self, index: i128) -> Label {
-        if index < self.count {
-            (self.address, index)
-        } else {
-            (self.following, 0)
-        }
+/// The function of a flow as decoded.
+pub(crate) fn decoded(flow: &Flow, machine: &Machine) -> Result<Function, Stop> {
+    let mut making = Making {
+        flow,
+        machine,
+        function: Function::new(Vec::new()),
+    };
+    for _ in &flow.order {
+        making.function.new_block();
     }
-}
-
-/// How many operations a branch inside an instruction moves by. The
-/// offset of its target is a number with a sign, as wide as the target says.
-fn step(target: Varnode) -> Result<i128, Stop> {
-    let offset = i128::from(target.offset);
-    match target.size {
-        0 => Err(Stop::NotRepeated("a branch by a number of no bytes")),
-        size @ 1..=8 => {
-            let bits = 8 * size;
-            let negative = target.offset >> (bits - 1) != 0;
-            Ok(offset - if negative { 1 << bits } else { 0 })
-        }
-        // An offset is 64 bits, so the sign bit of a wider number is clear.
-        _ => Ok(offset),
+    for step in &flow.steps {
+        making.step(step)?;
     }
+    for block in &flow.order {
+        making.function.add_block(RegionId::TOP, *block);
+    }
+    Ok(making.function)
 }
 
-/// Input `index` of an operation.
-fn input(op: &PcodeOp, index: usize) -> Result<Varnode, Stop> {
-    op.inputs.get(index).copied().ok_or(Stop::NotRepeated(
-        "p-code with fewer inputs than its operation takes",
-    ))
-}
-
-/// The output of an operation that has to have one.
-fn output(op: &PcodeOp) -> Result<Varnode, Stop> {
-    op.output.ok_or(Stop::NotRepeated(
-        "p-code with no output where its operation makes a value",
-    ))
-}
-
-struct Lifter<'a> {
-    program: &'a mut dyn Program,
+/// A decoded function while it is made.
+struct Making<'a> {
+    flow: &'a Flow,
     machine: &'a Machine,
     function: Function,
-    /// The blocks made so far. They end up in the function in the order of
-    /// their labels, which is the order this keeps them in.
-    blocks: BTreeMap<Label, BlockId>,
-    /// The block operations are added to. None where control does not get.
-    current: Option<BlockId>,
-    /// The address of the instruction being lifted, or of the last one that
-    /// was.
-    address: u64,
 }
 
-impl Lifter<'_> {
-    /// The block of a label, made when it is first asked for.
-    fn block(&mut self, label: Label) -> BlockId {
-        *self
-            .blocks
-            .entry(label)
-            .or_insert_with(|| self.function.new_block())
-    }
-
-    /// The block that starts at an address, when there is one.
-    fn block_at(&self, address: u64) -> Option<BlockId> {
-        self.blocks.get(&(address, 0)).copied()
-    }
-
-    /// Put an operation last in the block control is in.
-    fn add(&mut self, op: OpId) -> Result<(), Stop> {
-        let block = self.current.ok_or(Stop::NotRepeated(
-            "an operation is added where control does not get",
-        ))?;
-        self.function.add_last(block, op);
-        Ok(())
-    }
-
-    /// Add a terminator. What follows in the instruction is not reached.
-    fn end(&mut self, op: OpId) -> Result<(), Stop> {
-        self.add(op)?;
-        self.current = None;
-        Ok(())
-    }
-
-    /// Carry on in the block for `label`, falling into it if control
-    /// gets here.
-    fn enter(&mut self, label: Label) -> Result<(), Stop> {
-        let block = self.block(label);
-        if self.current == Some(block) {
-            return Ok(());
-        }
-        if self.current.is_some() {
-            let fall = self.jump(block, None);
-            self.add(fall)?;
-        }
-        let empty = self.function[block].last_op.is_none();
-        self.current = empty.then_some(block);
-        Ok(())
-    }
-
-    /// A jump to a block, that came from the instruction at `at`.
-    /// In no block yet, like every operation the methods below give back.
-    fn jump(&mut self, to: BlockId, at: Option<u64>) -> OpId {
-        self.function.create(
-            NewOp::reading(Pcode::Branch, &[])
-                .leading_to(&[to])
-                .from(at),
-        )
-    }
-
-    /// A `pcode.return` as decoded, which hands nothing back yet.
-    fn leave(&mut self, at: Option<u64>) -> OpId {
-        self.function
-            .create(NewOp::reading(Pcode::RETURN, &[]).from(at))
-    }
-
-    /// A `pcode.return` that ends the block control is in.
-    fn leave_here(&mut self) -> Result<(), Stop> {
-        let made = self.leave(Some(self.address));
-        self.end(made)
-    }
-
-    /// The place a varnode names, in a space the language has.
-    fn place(&self, varnode: Varnode) -> Result<Place, Stop> {
-        if varnode.space >= self.machine.spaces {
-            return Err(Stop::NotRepeated(
-                "a varnode in a space the language has not",
-            ));
-        }
-        Ok(Place {
-            space: varnode.space,
-            offset: varnode.offset,
-            size: varnode.size,
+impl Making<'_> {
+    /// Add what a step comes to: a read of each of its inputs, its operation,
+    /// and a write of its output.
+    fn step(&mut self, step: &Step) -> Result<(), Stop> {
+        let inputs = self.flow.inputs(step).iter();
+        let values: Operands = inputs
+            .map(|spot| self.value(step.block, *spot))
+            .collect::<Result<_, _>>()?;
+        let made = self.operation(step, &values)?;
+        self.function.add_last(step.block, made);
+        step.output.map_or(Ok(()), |output| {
+            self.assign(step, output, self.function.result(made))
         })
     }
 
-    /// The address of a varnode in memory, as a constant put where control is.
-    fn address_of(&mut self, varnode: Varnode) -> Result<ValueId, Stop> {
-        let size = self.machine.pointer_size;
-        let address = constant_of(&mut self.function, Number::from(varnode.offset), size)?;
-        self.add(address)?;
-        Ok(self.function.result(address))
+    /// The operation of a step that reads `inputs`, in no block yet.
+    fn operation(&mut self, step: &Step, inputs: &[ValueId]) -> Result<OpId, Stop> {
+        let ty = step.output.map(|output| self.type_of(output)).transpose()?;
+        let kind = step.does.decoded();
+        // Where a computation or a load came from is not kept.
+        let at = step
+            .at
+            .filter(|_| kind.does() != Does::Computes && kind != Pcode::Load);
+        Ok(self.function.create(
+            NewOp::reading(kind, inputs)
+                .making(ty.as_slice())
+                .leading_to(step.does.leads_to())
+                .from(at),
+        ))
     }
 
-    /// What a varnode holds, read where control is.
-    fn value(&mut self, varnode: Varnode) -> Result<ValueId, Stop> {
-        let made = if varnode.space == CONST_SPACE {
-            let number = Number::from(varnode.offset);
-            constant_of(&mut self.function, number, varnode.size)?
-        } else if varnode.space == self.machine.ram {
-            let address = self.address_of(varnode)?;
-            let ty = int_type(&mut self.function, u64::from(varnode.size))?;
-            self.function.make(Pcode::Load, &[address], ty)
-        } else {
-            let place = self.place(varnode)?;
-            read_of(&mut self.function, place)?
-        };
-        self.add(made)?;
+    /// The type of what is put somewhere.
+    fn type_of(&mut self, spot: Spot) -> Result<TypeId, Stop> {
+        int_type(&mut self.function, u64::from(self.flow.size_of(spot)))
+    }
+
+    /// An address in memory, as a constant put last in a block.
+    fn address(&mut self, block: BlockId, address: u64) -> Result<ValueId, Stop> {
+        let size = self.machine.pointer_size;
+        let made = constant_of(&mut self.function, Number::from(address), size)?;
+        self.function.add_last(block, made);
         Ok(self.function.result(made))
     }
 
-    /// The values of several varnodes, read in their order.
-    fn values(&mut self, varnodes: &[Varnode]) -> Result<Operands, Stop> {
-        varnodes
-            .iter()
-            .map(|varnode| self.value(*varnode))
-            .collect()
-    }
-
-    /// Put a value where a varnode says.
-    fn assign(&mut self, varnode: Varnode, value: ValueId) -> Result<(), Stop> {
-        let made = if varnode.space == self.machine.ram {
-            let address = self.address_of(varnode)?;
-            self.store(address, value)
-        } else {
-            let place = self.place(varnode)?;
-            write_of(&mut self.function, place, value)
-        };
-        self.add(made)
-    }
-
-    /// A `pcode.store` of a value at an address.
-    fn store(&mut self, address: ValueId, value: ValueId) -> OpId {
-        let at = Some(self.address);
-        self.function
-            .create(NewOp::reading(Pcode::Store, &[address, value]).from(at))
-    }
-
-    /// A call of the address a value is.
-    fn call_of(&mut self, held: ValueId) -> OpId {
-        let at = Some(self.address);
-        self.function
-            .create(NewOp::reading(Pcode::computed_call(), &[held]).from(at))
-    }
-
-    /// A call of the function at `target`, or of what it passes
-    /// control on to.
-    fn call(&mut self, target: u64) -> Result<OpId, Stop> {
-        Ok(match self.program.callee(target)? {
-            Callee::Function(target) => {
-                let made = NewOp::reading(Pcode::call(target), &[]).from(Some(self.address));
-                self.function.create(made)
+    /// What is in a spot, read last in a block.
+    fn value(&mut self, block: BlockId, spot: Spot) -> Result<ValueId, Stop> {
+        let made = match spot {
+            Spot::Number(number, size) => {
+                constant_of(&mut self.function, Number::from(number), size)?
             }
-            // The stub jumps to whatever the caller left in this register.
-            Callee::Held(register) => {
-                let held = self.value(register)?;
-                self.call_of(held)
+            Spot::Memory(address, _) => {
+                let address = self.address(block, address)?;
+                let ty = self.type_of(spot)?;
+                self.function.make(Pcode::Load, &[address], ty)
             }
-        })
-    }
-
-    /// What ends a block that jumps to `target`: a branch, or a
-    /// call and a return.
-    fn leave_to(&mut self, target: u64) -> Result<OpId, Stop> {
-        if let Some(block) = self.block_at(target) {
-            return Ok(self.jump(block, Some(self.address)));
-        }
-        let call = self.call(target)?;
-        self.add(call)?;
-        Ok(self.leave(Some(self.address)))
-    }
-
-    /// `BRANCH`: to another operation of the instruction, or to an address.
-    fn branch(&mut self, here: Instruction, index: i128, op: &PcodeOp) -> Result<(), Stop> {
-        let target = input(op, 0)?;
-        let made = if target.space == CONST_SPACE {
-            let to = self.block(here.label(index + step(target)?));
-            self.jump(to, Some(self.address))
-        } else {
-            self.leave_to(target.offset)?
+            Spot::Place(place) => read_of(&mut self.function, self.flow.places[place as usize])?,
         };
-        self.end(made)
+        self.function.add_last(block, made);
+        Ok(self.function.result(made))
     }
 
-    /// `CBRANCH`: one way where its condition holds, and on to the next
-    /// operation where it does not.
-    fn branch_if(&mut self, here: Instruction, index: i128, op: &PcodeOp) -> Result<(), Stop> {
-        let condition = self.value(input(op, 1)?)?;
-        let target = input(op, 0)?;
-        let taken = if target.space == CONST_SPACE {
-            self.block(here.label(index + step(target)?))
-        } else if let Some(block) = self.block_at(target.offset) {
-            block
-        } else {
-            self.out_of_the_function(here, index, target.offset)?
+    /// Put what a step made into its output.
+    fn assign(&mut self, step: &Step, output: Spot, value: ValueId) -> Result<(), Stop> {
+        let made = match output {
+            Spot::Memory(address, _) => {
+                let reads = [self.address(step.block, address)?, value];
+                self.function
+                    .create(NewOp::reading(Pcode::Store, &reads).from(step.at))
+            }
+            Spot::Place(place) => {
+                write_of(&mut self.function, self.flow.places[place as usize], value)
+            }
+            Spot::Number(..) => return Err(Stop::NotRepeated("a number is written to")),
         };
-        let otherwise = self.block(here.label(index + 1));
-        let ways = [taken, otherwise];
-        let reads = [condition];
-        let made = NewOp::reading(Pcode::CBranch, &reads).leading_to(&ways);
-        let made = self.function.create(made.from(Some(self.address)));
-        self.end(made)
-    }
-
-    /// A conditional jump out of the function: a call in a block of its own,
-    /// which is given. An instruction that two blocks of the function share is
-    /// lifted for each, and what leaves the function there is the same.
-    fn out_of_the_function(
-        &mut self,
-        here: Instruction,
-        index: i128,
-        target: u64,
-    ) -> Result<BlockId, Stop> {
-        let label = (here.address, here.count + 1 + index);
-        if let Some(made) = self.blocks.get(&label) {
-            return Ok(*made);
-        }
-        let taken = self.block(label);
-        let before = self.current.replace(taken);
-        let made = self.leave_to(target)?;
-        self.end(made)?;
-        self.current = before;
-        Ok(taken)
-    }
-
-    /// `BRANCHIND`: a jump to one of the blocks the program knows it leads to.
-    fn branch_through(&mut self, op: &PcodeOp) -> Result<(), Stop> {
-        let mut known = self.program.jumps(self.address)?;
-        known.sort_unstable();
-        let (targets, dests): (Vec<u64>, Vec<BlockId>) = known
-            .into_iter()
-            .filter_map(|target| Some((target, self.block_at(target)?)))
-            .unzip();
-        let held = self.value(input(op, 0)?)?;
-        if targets.is_empty() {
-            // A jump through a pointer nobody resolved leaves the function.
-            let call = self.call_of(held);
-            self.add(call)?;
-            return self.leave_here();
-        }
-        let reads = [held];
-        let made = NewOp::reading(Pcode::BranchInd { targets }, &reads).leading_to(&dests);
-        let made = self.function.create(made.from(Some(self.address)));
-        self.end(made)
-    }
-
-    /// `CALL` and `CALLIND`: the call, and a return after one that never
-    /// comes back.
-    fn call_from(&mut self, op: &PcodeOp) -> Result<(), Stop> {
-        let target = input(op, 0)?;
-        let (direct, made) = if op.opcode == Opcode::Call {
-            (Some(target.offset), self.call(target.offset)?)
-        } else {
-            let held = self.value(target)?;
-            (None, self.call_of(held))
-        };
-        self.add(made)?;
-        if self.program.no_return(self.address, direct)? {
-            self.leave_here()?;
-        }
+        self.function.add_last(step.block, made);
         Ok(())
     }
-
-    /// `CALLOTHER`: what the language declares, or the system call it is.
-    /// Gives whether the kernel was entered, when it is a system call.
-    fn call_other(&mut self, op: &PcodeOp) -> Result<Option<bool>, Stop> {
-        let index = input(op, 0)?.offset;
-        let has_output = op.output.is_some();
-        Ok(
-            match self.program.userop(self.address, index, has_output)? {
-                Userop::Named(name) => {
-                    self.other(name, &op.inputs[1..], op.output)?;
-                    None
-                }
-                // A raw system call, as a call of the service by name with its
-                // arguments.
-                Userop::Service {
-                    label,
-                    taken,
-                    result,
-                } => {
-                    self.other(label, &taken, Some(result))?;
-                    Some(has_output)
-                }
-            },
-        )
-    }
-
-    /// A `pcode.callother` of what `inputs` hold, with its result put where
-    /// `output` says.
-    fn other(
-        &mut self,
-        userop: Name,
-        inputs: &[Varnode],
-        output: Option<Varnode>,
-    ) -> Result<(), Stop> {
-        let values = self.values(inputs)?;
-        let result_type = match output {
-            Some(output) => Some(int_type(&mut self.function, u64::from(output.size))?),
-            None => None,
-        };
-        let new = NewOp::reading(Pcode::CallOther { userop }, &values);
-        let new = new.making(result_type.as_slice()).from(Some(self.address));
-        let made = self.function.create(new);
-        self.add(made)?;
-        match output {
-            Some(output) => self.assign(output, self.function.result(made)),
-            None => Ok(()),
-        }
-    }
-
-    /// `LOAD`: what memory holds at an address, put where the output says.
-    fn load(&mut self, op: &PcodeOp) -> Result<(), Stop> {
-        let output = output(op)?;
-        let address = self.value(input(op, 1)?)?;
-        let ty = int_type(&mut self.function, u64::from(output.size))?;
-        let loaded = self.function.make(Pcode::Load, &[address], ty);
-        self.add(loaded)?;
-        self.assign(output, self.function.result(loaded))
-    }
-
-    /// `STORE`: a value put into memory at an address.
-    fn store_from(&mut self, here: Instruction, op: &PcodeOp) -> Result<(), Stop> {
-        if here.calls {
-            let pushed = input(op, 2)?;
-            if pushed.space == CONST_SPACE && pushed.offset == here.following {
-                // The return address a call pushes is the machine's business.
-                return Ok(());
-            }
-        }
-        let address = self.value(input(op, 1)?)?;
-        let value = self.value(input(op, 2)?)?;
-        let made = self.store(address, value);
-        self.add(made)
-    }
-
-    /// Any other operation: a computation, put where the output says.
-    fn computation(&mut self, op: &PcodeOp) -> Result<(), Stop> {
-        let output = output(op)?;
-        if !op.opcode.is_computation() {
-            return Err(Stop::NotRepeated(
-                "p-code the dialect has no computation for",
-            ));
-        }
-        let inputs = self.values(&op.inputs)?;
-        let size = u64::from(output.size);
-        let made = compute(&mut self.function, op.opcode, &inputs, size)?;
-        self.add(made)?;
-        self.assign(output, self.function.result(made))
-    }
-
-    /// Lift the p-code of one instruction, where control gets.
-    fn instruction(&mut self, address: u64, ops: &[PcodeOp], following: u64) -> Result<(), Stop> {
-        self.address = address;
-        let here = Instruction {
-            address,
-            count: ops.len() as i128,
-            following,
-            calls: ops
-                .iter()
-                .any(|op| matches!(op.opcode, Opcode::Call | Opcode::CallInd)),
-        };
-        // Operations that an inside branch lands on, or that follow one,
-        // start blocks.
-        let mut leaders: Vec<i128> = Vec::new();
-        for (index, op) in ops.iter().enumerate() {
-            if !matches!(op.opcode, Opcode::Branch | Opcode::CBranch) {
-                continue;
-            }
-            let target = input(op, 0)?;
-            if target.space == CONST_SPACE {
-                leaders.push(index as i128 + step(target)?);
-            }
-            if op.opcode == Opcode::CBranch {
-                leaders.push(index as i128 + 1);
-            }
-        }
-
-        // An interrupt that is a system call is one operation, not a lookup
-        // of a handler and a call of it.
-        let mut entered_kernel = false;
-        for (index, op) in ops.iter().enumerate() {
-            let index = index as i128;
-            if index != 0 && leaders.contains(&index) {
-                self.enter(here.label(index))?;
-            }
-            if self.current.is_none() {
-                continue;
-            }
-            match op.opcode {
-                Opcode::CallInd if entered_kernel => {}
-                Opcode::Branch => self.branch(here, index, op)?,
-                Opcode::CBranch => self.branch_if(here, index, op)?,
-                Opcode::BranchInd => self.branch_through(op)?,
-                Opcode::Call | Opcode::CallInd => self.call_from(op)?,
-                Opcode::Return => self.leave_here()?,
-                Opcode::CallOther => {
-                    if let Some(entered) = self.call_other(op)? {
-                        entered_kernel = entered;
-                    }
-                }
-                Opcode::Unimplemented => self.other(NO_PCODE.into(), &[], None)?,
-                Opcode::Load => self.load(op)?,
-                Opcode::Store => self.store_from(here, op)?,
-                _ => self.computation(op)?,
-            }
-        }
-        if leaders.contains(&here.count) {
-            self.enter((following, 0))?;
-        }
-        Ok(())
-    }
-
-    /// Where control runs off the end of one of the function's blocks, it
-    /// goes into the block that starts there, or leaves the function.
-    fn run_off(&mut self, stop: u64) -> Result<(), Stop> {
-        let next = self.block_at(stop);
-        if self.current.is_none() || self.current == next {
-            return Ok(());
-        }
-        let made = match next {
-            Some(block) => self.jump(block, Some(self.address)),
-            None => self.leave(Some(self.address)),
-        };
-        self.end(made)
-    }
-
-    /// Lift the function's blocks, and put the blocks made in order.
-    fn run(mut self, entry: u64, spans: &[(u64, u64)]) -> Result<Function, Stop> {
-        for (start, _) in spans {
-            self.block((*start, 0));
-        }
-        let mut ops = Vec::new();
-        for (span, (start, stop)) in spans.iter().copied().enumerate() {
-            self.current = None;
-            self.enter((start, 0))?;
-            let mut address = start;
-            while address < stop {
-                let length = self.program.pcode(span, address, &mut ops)?;
-                let following = address
-                    .checked_add(u64::from(length))
-                    .filter(|following| *following > address)
-                    .ok_or(Stop::NotRepeated("an instruction that ends nowhere"))?;
-                if address != start && self.block_at(address).is_some() {
-                    // An instruction further back branched here from inside
-                    // itself.
-                    self.enter((address, 0))?;
-                }
-                if self.current.is_some() {
-                    self.instruction(address, &ops, following)?;
-                }
-                address = following;
-            }
-            self.run_off(stop)?;
-        }
-
-        // Blocks nothing filled were jumped to from inside an instruction
-        // that ended the function. A return reads nothing and leads nowhere,
-        // so it does not show in what order these are made.
-        let made: Vec<BlockId> = self.blocks.values().copied().collect();
-        for block in &made {
-            if self.function[*block].last_op.is_none() {
-                let leave = self.leave(None);
-                self.function.add_last(*block, leave);
-            }
-        }
-        let entry = self.block_at(entry).ok_or(Stop::NotRepeated(
-            "no code was found at the function's entry",
-        ))?;
-        let first = self.function.new_block();
-        let begin = self.jump(entry, None);
-        self.function.add_last(first, begin);
-        self.function.add_block(RegionId::TOP, first);
-        for block in made {
-            self.function.add_block(RegionId::TOP, block);
-        }
-        Ok(self.function)
-    }
-}
-
-/// The function at `entry` as decoded.
-///
-/// `spans` are the function's blocks as the program has them, each from its
-/// first address to one past its last, in the order of where they start.
-pub(crate) fn lift(
-    program: &mut dyn Program,
-    machine: &Machine,
-    entry: u64,
-    spans: &[(u64, u64)],
-) -> Result<Function, Stop> {
-    let lifter = Lifter {
-        program,
-        machine,
-        function: Function::new(Vec::new()),
-        blocks: BTreeMap::new(),
-        current: None,
-        address: 0,
-    };
-    lifter.run(entry, spans)
 }
 
 #[cfg(test)]
 mod tests {
+    use ouro_core::Opcode;
     use rustc_hash::FxHashMap;
 
     use super::*;
     use crate::function::testing::text;
-    use crate::wire;
+    use crate::{flow, wire};
 
     const RAM: u32 = 1;
     const REGISTER: u32 = 2;
@@ -803,17 +330,23 @@ mod tests {
         }
     }
 
+    /// The function at an address of a program as decoded.
+    fn lift(program: &mut Scripted, entry: u64, spans: &[(u64, u64)]) -> Result<Function, Stop> {
+        let flow = flow::of(program, &machine(), (entry, spans))?;
+        decoded(&flow, &machine())
+    }
+
     /// The function lifted from a program, read back from how it is written.
     /// Its blocks and values are then numbered in the order they stand in,
     /// whatever order they were made in.
     fn lifted(program: &mut Scripted, entry: u64, spans: &[(u64, u64)]) -> Function {
-        let function = lift(program, &machine(), entry, spans).unwrap();
+        let function = lift(program, entry, spans).unwrap();
         wire::read(&wire::write_whole(&function).unwrap()).unwrap()
     }
 
     /// Why a program is not lifted.
     fn refused(program: &mut Scripted, entry: u64, spans: &[(u64, u64)]) -> Stop {
-        match lift(program, &machine(), entry, spans) {
+        match lift(program, entry, spans) {
             Err(stop) => stop,
             Ok(_) => panic!("the function was lifted"),
         }
@@ -911,7 +444,8 @@ mod tests {
         };
         let far = copy(register(0, 1), memory(0x1_0000_2000, 1));
         let mut program = program(&[(0x1000, vec![far])]);
-        let function = lift(&mut program, &narrow, 0x1000, &[(0x1000, 0x1004)]).unwrap();
+        let flow = flow::of(&mut program, &narrow, (0x1000, &[(0x1000, 0x1004)])).unwrap();
+        let function = decoded(&flow, &narrow).unwrap();
         let function = wire::read(&wire::write_whole(&function).unwrap()).unwrap();
         assert_eq!(
             text(&function)[1],
@@ -1414,7 +948,7 @@ mod tests {
         let mut overlap = program(&[(0x1000, step.clone()), (0x1002, step), (0x1004, out)]);
         overlap.lengths.insert(0x1002, 2);
         let spans = [(0x1000, 0x1008), (0x1002, 0x1008)];
-        let lifted = lift(&mut overlap, &machine(), 0x1000, &spans).unwrap();
+        let lifted = lift(&mut overlap, 0x1000, &spans).unwrap();
         let ops = lifted.ops_in_order();
         let calls = ops.iter().filter(|op| lifted[**op].kind.is_call());
         assert_eq!(calls.count(), 1);
