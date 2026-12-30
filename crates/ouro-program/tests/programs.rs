@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use ouro_program::{Pointer, Program, Segment, Start, Unreadable};
+use ouro_program::{Pointer, Program, Segment, Sources, Start, Unreadable};
 
 const RECORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs.txt");
 const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/corpus");
@@ -62,6 +62,7 @@ fn line(program: &Program<'_>, address: u64) -> String {
             let library = import.library.as_deref().map(|name| format!(" of {name}"));
             write!(said, " -> {}{}", import.name, library.unwrap_or_default()).unwrap();
         }
+        Some(Pointer::Chosen(by)) => write!(said, " -> what {by:#x} chooses").unwrap(),
         None => {}
     }
     if said.is_empty() {
@@ -135,4 +136,26 @@ fn the_corpus_says_what_it_did() {
         "a line is not as it was"
     );
     assert_eq!(record.len(), said.len(), "one of the two has more lines");
+}
+
+#[test]
+fn a_static_program_chooses_some_functions_when_it_starts() {
+    let data = std::fs::read(Path::new(CORPUS).join("elf-x86_64/basic.static")).unwrap();
+    let program = Program::read(&data).unwrap();
+    let stubs = program.functions().iter();
+    let stubs = stubs.filter(|start| start.said_by.has(Sources::STUB));
+    let names = stubs.map(|stub| program.name_at(stub.address).unwrap());
+    let names = names.collect::<Vec<_>>();
+    let wanted = "strcpy strnlen memmove memcpy wcslen strrchr stpcpy strchrnul memchr strstr \
+        strncmp memcmp strcasecmp_l wmemchr memset wcsnlen strcmp mempcpy strcspn strspn strlen \
+        strchr";
+    assert_eq!(names.join(" "), wanted);
+    // The stubs jump through the slots in their order.
+    for (slot, name) in (0x4a_a000..).step_by(8).zip(names) {
+        let Some(Pointer::Chosen(by)) = program.pointer_at(slot) else {
+            panic!("nobody chooses {name}");
+        };
+        let chooser = program.name_at(by).unwrap();
+        assert!(chooser.ends_with(&format!("{name}_ifunc")), "{chooser}");
+    }
 }

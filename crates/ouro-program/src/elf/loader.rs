@@ -6,7 +6,7 @@ use object::read::elf::{Crel, FileHeader, SectionHeader, Sym, SymbolTable};
 
 use super::Reader;
 use crate::fill::text;
-use crate::{Import, Unreadable};
+use crate::{Import, Sources, Start, Unreadable};
 
 /// What the loader does for a relocation.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,6 +17,8 @@ enum Action {
     Address,
     /// It puts an address of this program there.
     Relative,
+    /// It calls a function of this program, and puts there what that chooses.
+    Chosen,
     /// It copies there what a library has under the symbol's name.
     Copy,
 }
@@ -29,9 +31,12 @@ const fn action(machine: Machine, kind: RelocationType) -> Option<Action> {
         (elf::EM_X86_64, elf::R_X86_64_GLOB_DAT | elf::R_X86_64_JUMP_SLOT)
         | (elf::EM_386, elf::R_386_GLOB_DAT | elf::R_386_JMP_SLOT)
         | (elf::EM_AARCH64, elf::R_AARCH64_GLOB_DAT | elf::R_AARCH64_JUMP_SLOT) => Action::Address,
-        (elf::EM_X86_64, elf::R_X86_64_RELATIVE | elf::R_X86_64_IRELATIVE)
-        | (elf::EM_386, elf::R_386_RELATIVE | elf::R_386_IRELATIVE)
-        | (elf::EM_AARCH64, elf::R_AARCH64_RELATIVE | elf::R_AARCH64_IRELATIVE) => Action::Relative,
+        (elf::EM_X86_64, elf::R_X86_64_RELATIVE)
+        | (elf::EM_386, elf::R_386_RELATIVE)
+        | (elf::EM_AARCH64, elf::R_AARCH64_RELATIVE) => Action::Relative,
+        (elf::EM_X86_64, elf::R_X86_64_IRELATIVE)
+        | (elf::EM_386, elf::R_386_IRELATIVE)
+        | (elf::EM_AARCH64, elf::R_AARCH64_IRELATIVE) => Action::Chosen,
         (elf::EM_X86_64, elf::R_X86_64_COPY)
         | (elf::EM_386, elf::R_386_COPY)
         | (elf::EM_AARCH64, elf::R_AARCH64_COPY) => Action::Copy,
@@ -109,6 +114,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
         let symbol = symbols.symbols().get(entry.r_sym as usize);
         match (action(self.machine, entry.r_type), symbol) {
             (Some(Action::Relative), _) => self.point(slot, added),
+            (Some(Action::Chosen), _) => self.choose(slot, added),
             (Some(action), Some(symbol)) => {
                 let name = symbols.symbol_name(self.endian, symbol);
                 let name = text(name.unwrap_or_default());
@@ -134,5 +140,17 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     fn point(&mut self, slot: u64, address: u64) {
         let target = self.at(address);
         self.program.pointers.push((slot, target));
+    }
+
+    /// Note that the loader puts into a slot what a function of the file gives
+    /// back.
+    fn choose(&mut self, slot: u64, chooser: u64) {
+        let chooser = self.at(chooser);
+        let segment = self.program.segment_at(chooser);
+        if segment.is_some_and(|segment| segment.executable) {
+            self.program.chosen.push((slot, chooser));
+            let start = Start::at(chooser, Sources::STARTER);
+            self.program.starts.push(start);
+        }
     }
 }

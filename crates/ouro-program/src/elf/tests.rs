@@ -20,6 +20,8 @@ struct Part {
     address: u64,
     bytes: Vec<u8>,
     link: u64,
+    /// Whether it cannot be run.
+    is_data: bool,
 }
 
 impl Form {
@@ -41,12 +43,13 @@ impl Form {
     }
 
     /// The header of a section, with the place of its name and of its bytes.
-    /// Every one is memory that can be written and run.
+    /// Every one is memory that can be written.
     fn heading(self, part: &Part, name: usize, at: usize) -> Vec<u8> {
         let size = part.bytes.len() as u64;
+        let rights = if part.is_data { 3 } else { 7 };
         [
             self.halves(&[name as u64, part.kind.0.into()]),
-            self.words(&[7, part.address, at as u64, size]),
+            self.words(&[rights, part.address, at as u64, size]),
             self.halves(&[part.link, 0]),
             self.words(&[1, 0]),
         ]
@@ -93,7 +96,7 @@ fn part(name: &'static str, kind: elf::SectionType, address: u64, bytes: Vec<u8>
         kind,
         address,
         bytes,
-        link: 0,
+        ..Part::default()
     }
 }
 
@@ -213,6 +216,7 @@ fn a_relocation_without_a_number_adds_the_one_in_memory() {
     let at = |address| match program.pointer_at(address)? {
         Pointer::Address(to) => Some(format!("{to:#x}")),
         Pointer::Import(import) => Some(import.name.to_string()),
+        Pointer::Chosen(_) => None,
     };
     assert_eq!(at(0x10_2000).as_deref(), Some("0x101004"));
     // Four less than the symbol.
@@ -259,6 +263,55 @@ fn a_packed_table_of_relocations_is_read() {
         pointers,
         [to(0x10_1000), to(0x10_1001), None, to(0x10_1003)]
     );
+}
+
+/// A program that lets three functions choose what comes into its slots. The
+/// second is at no address of the file, and the third is data.
+fn program_that_chooses() -> Vec<u8> {
+    let choose = elf::R_AARCH64_IRELATIVE.0.into();
+    let relocations = [(0x2000, 0x1008), (0x2008, 0x9000_0000), (0x2010, 0x2000)]
+        .map(|(slot, chooser)| LITTLE.words(&[slot, choose, chooser]));
+    // Two symbols of the kind that names what is chosen.
+    let symbol = |name| {
+        let kind = LITTLE.halves(&[name, 0x1a | 1 << 16]);
+        [kind, LITTLE.words(&[0x1008, 0])].concat()
+    };
+    let symbols = [vec![0; 24], symbol(1), symbol(9)].concat();
+    let parts = vec![
+        code(),
+        Part {
+            is_data: true,
+            ..part(".got", elf::SHT_PROGBITS, 0x2000, vec![0; 24])
+        },
+        Part {
+            link: 4,
+            ..part(".symtab", elf::SHT_SYMTAB, 0x3000, symbols)
+        },
+        part(
+            ".strtab",
+            elf::SHT_STRTAB,
+            0x4000,
+            b"\0bestf64\0best\0".to_vec(),
+        ),
+        part(".rela.plt", elf::SHT_RELA, 0x5000, relocations.concat()),
+    ];
+    LITTLE.file(elf::EM_AARCH64, parts)
+}
+
+#[test]
+fn a_function_that_chooses_is_one_of_the_program() {
+    let file = program_that_chooses();
+    let program = Program::read(&file).unwrap();
+    let slots = [0x10_2000, 0x10_2008, 0x10_2010];
+    let chosen = slots.map(|slot| program.pointer_at(slot));
+    assert_eq!(chosen, [Some(Pointer::Chosen(0x10_1008)), None, None]);
+    let choosers = slots.map(|slot| program.chosen_by(slot));
+    assert_eq!(choosers, [Some(0x10_1008), None, None]);
+    assert_eq!(program.pointers(), []);
+    assert_eq!(program.name_at(0x10_1008), Some("best_ifunc"));
+    let starts = program.functions().iter().map(|s| (s.address, s.said_by));
+    let wanted = [(0x10_1000, Sources::ENTRY), (0x10_1008, Sources::STARTER)];
+    assert_eq!(starts.collect::<Vec<_>>(), wanted);
 }
 
 #[test]

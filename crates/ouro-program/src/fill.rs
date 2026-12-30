@@ -69,6 +69,7 @@ impl<'data> Program<'data> {
             names: Vec::new(),
             sizes: Vec::new(),
             pointers: Vec::new(),
+            chosen: Vec::new(),
             imports: Vec::new(),
             unwind: None,
         }
@@ -96,6 +97,7 @@ impl<'data> Program<'data> {
     /// file from front to back, so of two for one address the last one stays.
     pub(crate) fn settle_pointers(&mut self) {
         keep_last(&mut self.pointers, |pointer| pointer.0);
+        keep_last(&mut self.chosen, |chosen| chosen.0);
         keep_last(&mut self.imports, |import| import.slot);
     }
 

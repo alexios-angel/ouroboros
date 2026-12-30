@@ -72,7 +72,8 @@ impl Sources {
     pub const UNWIND: Self = Self(1 << 2);
     /// It stands among the stubs that go on to other programs.
     pub const STUB: Self = Self(1 << 3);
-    /// The system calls it when the program starts or ends.
+    /// The system calls it when the program starts or ends, or to choose
+    /// another function.
     pub const STARTER: Self = Self(1 << 4);
     /// The linker's own list of all functions, which a Mach-O file has.
     pub const LIST: Self = Self(1 << 5);
@@ -139,6 +140,10 @@ pub enum Pointer<'a> {
     Address(u64),
     /// The address of something another program has.
     Import(&'a Import<'a>),
+    /// What the function at this address gives back. The loader calls it before
+    /// the program starts, and it chooses the function that suits the processor
+    /// best, as `strlen` has several.
+    Chosen(u64),
 }
 
 #[cfg(test)]

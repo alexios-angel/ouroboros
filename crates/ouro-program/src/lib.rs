@@ -41,6 +41,9 @@ pub struct Program<'data> {
     sizes: Vec<(u64, u64)>,
     /// Each address the loader fills with an address of the program, and that.
     pointers: Vec<(u64, u64)>,
+    /// Each address the loader fills with what a function of the program
+    /// chooses, and that function.
+    chosen: Vec<(u64, u64)>,
     imports: Vec<Import<'data>>,
     /// How to leave each function, where an ELF file tells.
     unwind: Option<unwind::Table<'data>>,
@@ -163,8 +166,19 @@ impl<'data> Program<'data> {
         if let Some(import) = self.import_at(address) {
             return Some(Pointer::Import(import));
         }
+        if let Some(chooser) = self.chosen_by(address) {
+            return Some(Pointer::Chosen(chooser));
+        }
         let at = self.pointers.binary_search_by_key(&address, |p| p.0).ok()?;
         Some(Pointer::Address(self.pointers[at].1))
+    }
+
+    /// The function that chooses what the loader puts at an address, where one
+    /// does.
+    #[must_use]
+    pub fn chosen_by(&self, slot: u64) -> Option<u64> {
+        let at = self.chosen.binary_search_by_key(&slot, |c| c.0).ok()?;
+        Some(self.chosen[at].1)
     }
 
     /// Each address that the loader puts an address of the program at, and that

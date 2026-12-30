@@ -14,6 +14,7 @@ use object::read::elf::{FileHeader, ProgramHeader, SectionHeader, SectionTable};
 
 use crate::fill::{Unread, number, text};
 use crate::{Format, Program, Segment, Unreadable};
+use names::Choice;
 
 /// Where a program that can run anywhere is put. Ghidra puts it there too, and
 /// a function without a name is called by its address.
@@ -29,6 +30,8 @@ struct Reader<'data, Elf: FileHeader<Endian = Endianness>> {
     word: u8,
     sections: SectionTable<'data, Elf>,
     unread: Unread,
+    /// The names of what functions choose, by the addresses of those.
+    choices: Vec<Choice<'data>>,
     program: Program<'data>,
 }
 
@@ -75,6 +78,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             word: if wide { 8 } else { 4 },
             sections: SectionTable::new(headers, names.unwrap_or_default()),
             unread: Unread(data.len()),
+            choices: Vec::new(),
             program: Program::new(Format::Elf, language),
         })
     }

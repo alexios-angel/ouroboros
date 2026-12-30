@@ -2,6 +2,8 @@
 //! writes them: a few instructions each, which jump to the address in a slot.
 //! The loader fills the slot, so a stub goes by the name of what comes there.
 
+use std::borrow::Cow;
+
 use object::Endianness;
 use object::elf;
 use object::read::elf::{FileHeader, SectionHeader};
@@ -48,7 +50,7 @@ fn slot_by_page(stub: &[u8], address: u64) -> Option<u64> {
     Some(here.wrapping_add_signed(pages).wrapping_add(within))
 }
 
-impl<Elf: FileHeader<Endian = Endianness>> Reader<'_, Elf> {
+impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     /// Each entry of a procedure linkage table is a stub of its own, and
     /// nothing in the file points at those that are bound when first called.
     pub(super) fn stubs(&mut self) -> Result<(), Unreadable> {
@@ -71,14 +73,23 @@ impl<Elf: FileHeader<Endian = Endianness>> Reader<'_, Elf> {
                 end: Some(end),
                 ..Start::at(stub, Sources::STUB)
             });
-            let import = self
-                .slot(stub)
-                .and_then(|slot| self.program.import_at(slot));
-            if let Some(name) = import.map(|import| import.name.clone()) {
+            let name = self.slot(stub).and_then(|slot| self.name_behind(slot));
+            if let Some(name) = name {
                 self.program.add_name(stub, name);
             }
         }
         Ok(())
+    }
+
+    /// The name of what the loader puts into a slot, if not of this program.
+    fn name_behind(&self, slot: u64) -> Option<Cow<'data, str>> {
+        if let Some(import) = self.program.import_at(slot) {
+            return Some(import.name.clone());
+        }
+        let chooser = self.program.chosen_by(slot)?;
+        let choices = &self.choices;
+        let at = choices.binary_search_by_key(&chooser, |choice| choice.chooser);
+        Some(choices[at.ok()?].name.into())
     }
 
     /// Where the stubs of a section begin.

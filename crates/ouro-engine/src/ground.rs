@@ -48,7 +48,7 @@ impl<'a> Ground<'a> {
     pub fn imported(&self, slot: u64) -> Option<&Header> {
         match self.program.pointer_at(slot)? {
             Pointer::Import(import) => self.library.get(&import.name),
-            Pointer::Address(_) => None,
+            Pointer::Address(_) | Pointer::Chosen(_) => None,
         }
     }
 
