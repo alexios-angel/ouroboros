@@ -257,6 +257,13 @@ pub(crate) fn join_same(names: &mut Vec<Reference>) {
     });
 }
 
+/// Whether an operation only makes a temporary, which is in the space
+/// `unique`. No other instruction sees that.
+fn is_forgotten(op: &PcodeOp, unique: Option<u32>) -> bool {
+    let made = op.output.map(|made| made.space);
+    made.is_some() && made == unique && op.opcode != Opcode::CallOther
+}
+
 /// Whether an instruction of `AArch64` is `adrp`, which makes the address of a
 /// page.
 fn makes_page(bytes: &[u8]) -> bool {
@@ -316,17 +323,13 @@ impl Walk<'_> {
     /// jump there. But a call that stands there never comes back: nobody would
     /// write one before the end of a function that does.
     fn run_into(&self, next: u64, body: &mut Body) {
+        if self.ends_in_call(next, body) {
+            return;
+        }
         let Some(last) = body.rows.last_mut() else {
             return;
         };
         last.falls = false;
-        let ops = &body.ops[last.from as usize..];
-        if ops
-            .iter()
-            .any(|op| matches!(op.opcode, Opcode::Call | Opcode::CallInd))
-        {
-            return;
-        }
         let machine = &self.job.ground.target.machine;
         let mut there = PcodeOp {
             opcode: Opcode::Branch,
@@ -342,6 +345,33 @@ impl Walk<'_> {
         last.to += 1;
         body.ops.push(there);
         self.jump(next, body);
+    }
+
+    /// Whether nothing stands between a call and the next function but
+    /// instructions that do nothing. Those are taken out: they only fill the
+    /// place.
+    fn ends_in_call(&self, next: u64, body: &mut Body) -> bool {
+        let unique = self.job.ground.target.conventions.unique;
+        let mut start = next;
+        let filler = body.rows.iter().rev().take_while(|row| {
+            let mut ops = body.ops_of(row).iter();
+            let is_filler = row.end() == start && ops.all(|op| is_forgotten(op, unique));
+            start = if is_filler { row.address } else { start };
+            is_filler
+        });
+        let before = body.rows.len() - filler.count();
+        let Some(call) = body.rows[..before].last() else {
+            return false;
+        };
+        let calls = |op: &PcodeOp| matches!(op.opcode, Opcode::Call | Opcode::CallInd);
+        if call.end() != start || !body.ops_of(call).iter().any(calls) {
+            return false;
+        }
+        for row in body.rows.drain(before..) {
+            body.at.remove(&row.address);
+        }
+        body.rows[before - 1].falls = false;
+        true
     }
 
     /// Decode the instruction at an address: give how long it is, and its
@@ -466,6 +496,34 @@ mod tests {
         assert!(!body.rows[0].falls && !body.rows[0].jumps);
         assert_eq!(body.calls, [0x1900]);
         assert!(!body.comes_back());
+    }
+
+    /// What is left of a function that has these instructions after a call,
+    /// and then another function: how many instructions, and whether it comes
+    /// back.
+    fn with_filler(filler: &[PcodeOp]) -> (usize, bool) {
+        let (ground, jumps) = (ground(b""), Jumps::default());
+        let call = op(Call, "", "@1900:8");
+        let code: Vec<_> = std::iter::once(&call)
+            .chain(filler)
+            .map(|op| [op.clone()])
+            .collect();
+        let entry = NEXT - u64::from(LENGTH) * code.len() as u64;
+        put(&ground, &[(entry, &code)]);
+        let mut body = Body::default();
+        body.follow(ground.job(entry, &jumps));
+        (body.rows.len(), body.comes_back())
+    }
+
+    #[test]
+    fn what_fills_the_place_before_the_next_function_is_no_code() {
+        let nothing = op(Copy, "u0:8", "r8:8");
+        assert_eq!(with_filler(&[nothing.clone(), nothing.clone()]), (1, false));
+        let something = op(Copy, "r8:8", "r8:8");
+        assert_eq!(with_filler(&[something, nothing]), (3, true));
+        // Who knows what the processor does there.
+        let unknown = op(Opcode::CallOther, "u0:8", "#0:4");
+        assert_eq!(with_filler(&[unknown]), (2, true));
     }
 
     #[test]
