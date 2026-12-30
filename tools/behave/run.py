@@ -179,6 +179,8 @@ class Setting:
     bare: bool = False
     # Who gives nothing back, and leaves alone what a result would be in.
     silent: frozenset[str | int] = frozenset()
+    # Who gives back 32 bits, and nothing above them.
+    short: frozenset[str | int] = frozenset()
 
     def site_at(self, address: int) -> Site | None:
         at = (address - SITES) // STRIDE
@@ -477,7 +479,9 @@ class Run:
         silent = call.who in self.setting.silent
         for kind in () if silent else given_back(self.setting.sites_of(call.plain)):
             dice = random.Random(f"{key} {self.met[key]} {kind.real}")
-            self._give(made_up(dice, kind, self.start.hints), kind)
+            value = made_up(dice, kind, self.start.hints)
+            is_short = call.who in self.setting.short and not kind.real
+            self._give(Kind(32).cut(value) if is_short else value, kind)
 
     def _goes_on(self, call: Call) -> bool:
         """Whether something comes after a call. What follows one that never returns is no

@@ -12,6 +12,8 @@ from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
 
+from ouroboros.abi.libraries import interfaces
+
 from .follow import Follower
 from .listing import (
     REGISTER,
@@ -44,7 +46,10 @@ from .run import (
 from .start import Start, packed
 
 TRIES = 20
-# How many seconds are spent at most on making a start smaller, which is only for who reads it.
+# How many starts are tried for a function that gives back 0, which may be all it gives there.
+LONGER = 10 * TRIES
+# How many seconds are spent at most on that, and on making a start smaller, which is only for
+# who reads it.
 PATIENCE = 10
 # The new code may take a longer way, but no endless one.
 MORE_STEPS = 10 * STEPS
@@ -82,10 +87,10 @@ def _changes_nothing(program: Program, who: int) -> bool:
     )
 
 
-def _runs(program: Program, who: int) -> Iterator[Run]:
+def _runs(program: Program, who: int, tries: int = TRIES) -> Iterator[Run]:
     """A function of the program, run by itself from one start after the other."""
     setting = Setting(program, [WORD] * len(INTEGER))
-    for seed in range(TRIES):
+    for seed in range(tries):
         yield Run(setting, Code.of(program, who), Start.of(seed, setting.takes))
 
 
@@ -101,6 +106,27 @@ def is_silent(program: Program, who: str | int) -> bool:
             run.left & WORD.cut(-1) == run.first for run in chain([kept], ended)
         )
     return program.silent[who]
+
+
+def is_short(program: Program, who: str | int) -> bool:
+    """Whether a function always clears what is above the 32 bits of its result. Who calls it
+    may use all 64 then."""
+    who = program.slots.get(program.stubs.get(who, 0), who) if isinstance(who, int) else who
+    if isinstance(who, str) or not program.own(who):
+        return False
+    if who not in program.short:
+        program.short[who] = 0 < _largest(program, who) < 1 << 32
+    return program.short[who]
+
+
+def _largest(program: Program, who: int) -> int:
+    """The largest number that a function leaves as its result, from one start after the other."""
+    largest, end = 0, time.process_time() + PATIENCE
+    for seed, run in enumerate(_runs(program, who, LONGER)):
+        largest = max(largest, WORD.cut(run.left) if run.end == RETURNS else 0)
+        if (largest and seed >= TRIES) or time.process_time() > end:
+            break
+    return largest
 
 
 class WorthlessError(Exception):
@@ -194,10 +220,20 @@ class Pair:
         """What the C does otherwise from a start, or None if nothing."""
         why = self._compared(self.setting, start)
         silent = frozenset(who for who in self.called if why and is_silent(self.program, who))
-        if silent:
-            # The original can go by what these leave alone.
-            why = self._compared(replace(self.setting, silent=silent), start)
+        short = frozenset(who for who in self.called if why and self._is_short(who))
+        if silent or short:
+            # The original can go by what these leave alone, or clear.
+            why = self._compared(replace(self.setting, silent=silent, short=short), start)
         return why
+
+    def _is_short(self, who: str | int) -> bool:
+        """Whether a function gives back no more than 32 bits. The C or a header has to say so,
+        and no run of the function may show it wrong."""
+        sites = [site for site in self.setting.sites_of(who) if site.name]
+        headers = [interfaces().functions.get(site.name or "") for site in sites]
+        says = [site.gives.bits <= 32 for site in sites]
+        says += [header.gives[1:] == "4" for header in headers if header]
+        return any(says) and is_short(self.program, who)
 
     def _compared(self, setting: Setting, start: Start) -> str | None:
         old = Run(setting, self.old, start)

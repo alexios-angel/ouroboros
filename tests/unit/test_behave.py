@@ -46,6 +46,8 @@ CALLED void say(const char *what, ...) { last = *what; }
 CALLED __attribute__((noreturn)) void stop(uint32_t a) { last = a; for (;;); }
 CALLED float third(float a) { count++; return a / 3; }
 CALLED void leaves_unset(uint32_t *a) { count++; }
+CALLED uint32_t hardly_ever(uint64_t a) { count++; return a % 64 == 63; }
+CALLED uint64_t large(uint64_t a) { count++; return a * 0x123456789; }
 
 uint32_t twice(uint32_t a) { return a * 2; }
 uint32_t rare(uint32_t a) { return a == 0x12345 ? 7 : a; }
@@ -115,9 +117,16 @@ uint64_t picked(const uint64_t *from, uint64_t a)
     return of[0];
 }
 /* Two functions that end in the same code, one that runs on into the next, and one that has
-   its result before it goes on to another, which leaves that alone. */
+   its result before it goes on to another, which leaves that alone. Then two that use all
+   64 bits of a result, which has only 32 in the first. */
 uint32_t front(uint32_t), back(uint32_t), runs_on(uint32_t), behind(uint32_t), keeps(uint32_t);
+uint64_t doubles(uint64_t), doubles_large(uint64_t);
 __asm__(
+    ".globl doubles, doubles_large\\n"
+    ".type doubles, @function\\n .type doubles_large, @function\\n"
+    "doubles: call hardly_ever\\n add %rax, %rax\\n ret\\n .size doubles, . - doubles\\n"
+    "doubles_large: call large\\n add %rax, %rax\\n ret\\n"
+    ".size doubles_large, . - doubles_large\\n"
     ".globl front, back, runs_on, behind, keeps\\n"
     ".type front, @function\\n .type back, @function\\n .type keeps, @function\\n"
     ".type runs_on, @function\\n .type behind, @function\\n"
@@ -127,7 +136,10 @@ __asm__(
     "runs_on: add $1, %edi\\n .size runs_on, . - runs_on\\n"
     "behind: lea 7(%rdi), %eax\\n ret\\n .size behind, . - behind\\n"
 );
-void _start(void) { front(1); back(1); runs_on(1); behind(1); keeps(1); }
+void _start(void)
+{
+    front(1); back(1); runs_on(1); behind(1); keeps(1); doubles(1); doubles_large(1);
+}
 """
 
 # What stands before the functions in each case, and which of these change nothing.
@@ -486,6 +498,16 @@ BARE_RIGHT |= {
         "uint128_t FUN_{squares}(uint32_t param_1)\n"
         "{\n    return (uint128_t)FUN_{square}(param_1 + 1);\n}"
     ),
+    "the upper half of a result that is said to have none": (
+        "uint64_t FUN_{both}(uint64_t param_1)\n{\n    return param_1;\n}\n\n"
+        "uint64_t FUN_{takes_half}(uint64_t param_1)\n"
+        "{\n    return FUN_{both}(param_1) >> 64;\n}"
+    ),
+    "a result of 32 bits with nothing above them": (
+        "uint32_t FUN_{hardly_ever}(uint64_t param_1)\n{\n    return param_1 % 64 == 63;\n}\n\n"
+        "uint64_t FUN_{doubles}(uint64_t param_1)\n"
+        "{\n    return (uint64_t)FUN_{hardly_ever}(param_1) * 2;\n}"
+    ),
     "a truth value": (
         "uint32_t FUN_{rare}(uint32_t param_1)\n"
         "{\n    bool local_1;\n\n    local_1 = param_1 == 0x12345;\n"
@@ -500,11 +522,6 @@ BARE_RIGHT |= {
     "the place of a function": (
         "uint128_t FUN_{length_of}(uint8_t *param_1)\n{\n    return *param_1;\n}\n\n"
         "uint64_t FUN_{chooses}(void)\n{\n    return (uint64_t)FUN_{length_of};\n}"
-    ),
-    "the upper half of a result that is said to have none": (
-        "uint64_t FUN_{both}(uint64_t param_1)\n{\n    return param_1;\n}\n\n"
-        "uint64_t FUN_{takes_half}(uint64_t param_1)\n"
-        "{\n    return FUN_{both}(param_1) >> 64;\n}"
     ),
     "the place of a text at an odd place": (
         "void FUN_{keeps_text}(void)\n"
@@ -576,6 +593,12 @@ BARE_WRONG = {
         "uint64_t FUN_{runs_on}(uint32_t param_1)\n"
         "{\n    uint64_t in_RAX;\n\n    return in_RAX;\n}",
         "only the original goes on to call behind(...)",
+    ),
+    "a result of 64 bits that is said to have 32": (
+        "uint32_t FUN_{large}(uint64_t param_1)\n{\n    return param_1;\n}\n\n"
+        "uint64_t FUN_{doubles_large}(uint64_t param_1)\n"
+        "{\n    return (uint64_t)FUN_{large}(param_1) * 2;\n}",
+        "param_1 = 0: gives back 0x",
     ),
     "the place of another text at an odd place": (
         "void FUN_{keeps_text}(void)\n"

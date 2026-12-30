@@ -142,6 +142,8 @@ class Program:
         # about.
         self.harmless: dict[str | int, bool] = {}
         self.silent: dict[str | int, bool] = {}
+        # And which clear what is above the 32 bits that they give back.
+        self.short: dict[str | int, bool] = {}
 
     def _chosen(self) -> Iterator[tuple[str, int, int]]:
         """The names of what is chosen when the program starts, with the stub that jumps there
