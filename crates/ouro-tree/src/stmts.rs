@@ -1,0 +1,135 @@
+//! What several passes ask of a statement: what it sets, how it steps a
+//! variable, and which jumps are about the loop it stands in.
+
+use crate::editor::Editor;
+use crate::tree::{BlockId, ExprId, ExprKind, Label, Operator, StmtId, StmtKind, Tree, VarId};
+use crate::walk::Parts;
+
+impl Operator {
+    /// Whether a `for` steps its counter by it.
+    pub(crate) const fn steps(self) -> bool {
+        use Operator::{Add, Div, Left, Mul, Right, Sub};
+        matches!(self, Add | Sub | Mul | Div | Left | Right)
+    }
+}
+
+impl Tree {
+    /// The expression that a statement is.
+    pub(crate) fn expr_of(&self, stmt: StmtId) -> Option<ExprId> {
+        match self[stmt].kind {
+            StmtKind::Expr(expr) => Some(expr),
+            _ => None,
+        }
+    }
+
+    /// The place and the value of a statement `x = e;`.
+    pub(crate) fn assignment(&self, stmt: StmtId) -> Option<(ExprId, ExprId)> {
+        match self[self.expr_of(stmt)?].kind {
+            ExprKind::Assign(None, place, value) => Some((place, value)),
+            _ => None,
+        }
+    }
+
+    /// Whether a statement is `x = e;` for a variable `x`.
+    pub(crate) fn sets(&self, stmt: StmtId, var: VarId) -> bool {
+        let set = self.assignment(stmt);
+        set.is_some_and(|(place, _)| self.var_of(place) == Some(var))
+    }
+
+    /// The statements of a `while (1)`.
+    pub(crate) fn endless(&self, stmt: StmtId) -> Option<BlockId> {
+        let StmtKind::While(test, body) = self[stmt].kind else {
+            return None;
+        };
+        let number = self.number_of(test);
+        number.is_some_and(|number| number != 0).then_some(body)
+    }
+
+    /// The jumps of a kind that are about the loop which has these statements:
+    /// each `break` that leaves it, or each `continue` that goes on with it.
+    pub(crate) fn jumps(&self, body: BlockId, kind: StmtKind) -> Parts<StmtId> {
+        let mut found = Parts::new();
+        self.find_jumps(body, kind, &mut found);
+        found
+    }
+
+    /// Whether a label stands in a block or under it.
+    pub(crate) fn has_label(&self, block: BlockId, label: Label) -> bool {
+        let mut stmts = self.stmts_under(block).into_iter();
+        stmts.any(|stmt| self[stmt].kind == StmtKind::Label(label))
+    }
+
+    fn find_jumps(&self, block: BlockId, kind: StmtKind, found: &mut Parts<StmtId>) {
+        for stmt in &self[block] {
+            let held = self[*stmt].kind;
+            // Any in such a one is about that.
+            let is_own = match held {
+                StmtKind::While(..) | StmtKind::Do(..) | StmtKind::For { .. } => true,
+                StmtKind::Switch(..) => kind == StmtKind::Break,
+                _ => false,
+            };
+            if held == kind {
+                found.push(*stmt);
+            }
+            let within = if is_own {
+                Parts::new()
+            } else {
+                self.blocks_of(*stmt)
+            };
+            for inner in within {
+                self.find_jumps(inner, kind, found);
+            }
+        }
+    }
+
+    /// Whether a statement is an expression that does not use a variable, so
+    /// that one that only sets that from itself and numbers may move past it.
+    pub(crate) fn leaves_alone(&self, stmt: StmtId, var: VarId) -> bool {
+        let expr = self.expr_of(stmt);
+        expr.is_some_and(|expr| !self.uses_var(expr, var))
+    }
+
+    /// The variable `x` of a statement `x = x + k;`, `x += k;` or `x++;`, for
+    /// `k` a number and `+` any operator that a `for` steps by.
+    fn step_of(&self, stmt: StmtId) -> Option<VarId> {
+        let is_number = |value| self.number_of(value).is_some();
+        let (op, place, value) = match self[self.expr_of(stmt)?].kind {
+            ExprKind::Step { place, .. } => return self.var_of(place),
+            ExprKind::Assign(op, place, value) => (op, place, value),
+            _ => return None,
+        };
+        let is_step = match self[value].kind {
+            _ if op.is_some_and(Operator::steps) && is_number(value) => true,
+            ExprKind::Binary(op, left, right) => {
+                op.steps() && is_number(right) && self.reads(left, place)
+            }
+            _ => false,
+        };
+        self.var_of(place).filter(|_| is_step)
+    }
+}
+
+impl Editor<'_> {
+    /// Write `while (t) { ...; x++; s; }` as `while (t) { ...; s; x++; }`,
+    /// where `x` is a variable that the test reads and `s` expressions that do
+    /// not use it: the step goes last, where a `for` has it.
+    pub(crate) fn sink_step(&mut self, stmt: StmtId) {
+        let StmtKind::While(test, body) = self.tree[stmt].kind else {
+            return;
+        };
+        let tree = &*self.tree;
+        let counter = |each: StmtId| {
+            let var = tree.step_of(each);
+            var.filter(|var| tree.reads_var(test, *var))
+        };
+        let mut last = tree[body].iter().enumerate().rev();
+        let Some((at, var)) = last.find_map(|(at, each)| Some((at, counter(*each)?))) else {
+            return;
+        };
+        let mut after = tree[body][at + 1..].iter();
+        let is_own = !self.uses.has_address(var);
+        if is_own && after.all(|each| tree.leaves_alone(*each, var)) {
+            self.tree[body][at..].rotate_left(1);
+        }
+    }
+}

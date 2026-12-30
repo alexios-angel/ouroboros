@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use super::Followed;
 use crate::editor::Editor;
-use crate::tree::{ExprId, ExprKind, Operator, Prefix, Tree};
+use crate::tree::{ExprId, ExprKind, Prefix, Tree};
 use crate::uses::Above;
 
 /// One thing that is done with the variables that are followed.
@@ -98,7 +98,8 @@ fn done_at(edit: &Editor<'_>, followed: &Followed, place: ExprId) -> Option<Does
     let Above::Expr(user) = edit.uses.above(place) else {
         return None;
     };
-    if matches!(edit.tree[user].kind, ExprKind::Read(_)) {
+    if !matches!(edit.tree[user].kind, ExprKind::Assign(None, ..)) {
+        // What changes a variable by what it holds reads it too.
         return Some(Does::Reads(var));
     }
     let copied = edit.tree.copied(user);
@@ -109,10 +110,6 @@ fn done_at(edit: &Editor<'_>, followed: &Followed, place: ExprId) -> Option<Does
 /// Whether an operator decides which of its parts are worked out, or turns
 /// round what one of those decides.
 fn decides(tree: &Tree, expr: ExprId) -> bool {
-    matches!(
-        tree[expr].kind,
-        ExprKind::Binary(Operator::Both | Operator::Either, ..)
-            | ExprKind::Choose(..)
-            | ExprKind::Unary(Prefix::IsFalse, _)
-    )
+    let turns = matches!(tree[expr].kind, ExprKind::Unary(Prefix::IsFalse, _));
+    turns || tree.decides(expr)
 }

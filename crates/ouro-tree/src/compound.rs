@@ -9,7 +9,7 @@ impl Editor<'_> {
     ///
     /// The second is the same in the arithmetic of whole numbers, which wrap,
     /// and not in that of floating-point ones, where each sum is rounded.
-    pub fn compound(&mut self, assign: ExprId) {
+    pub(crate) fn compound(&mut self, assign: ExprId) {
         let ExprKind::Assign(None, place, value) = self.tree[assign].kind else {
             return;
         };
@@ -57,7 +57,7 @@ impl Editor<'_> {
     }
 
     /// Write `x += 1` as `x++`, or as `++x` where what it gives is read.
-    pub fn step(&mut self, assign: ExprId) {
+    pub(crate) fn step(&mut self, assign: ExprId) {
         let kind = self.tree[assign].kind;
         if let ExprKind::Assign(Some(op @ (Operator::Add | Operator::Sub)), place, by) = kind
             && self.tree.number_of(by) == Some(1)

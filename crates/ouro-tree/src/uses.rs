@@ -114,6 +114,28 @@ impl Uses {
         tree.each_part(expr, |part| self.set_under(tree, part, within));
     }
 
+    /// Say where the parts of a statement stand that was made since, and is in
+    /// a block by now.
+    pub(crate) fn add_made(&mut self, tree: &Tree, stmt: StmtId) {
+        self.above.resize(tree.expr_count(), Above::Nothing);
+        self.add_stmt(tree, stmt);
+    }
+
+    /// Say that a statement and all it holds is no part of the function any
+    /// more.
+    pub(crate) fn drop_stmt(&mut self, tree: &Tree, stmt: StmtId) {
+        self.set_block(stmt, None);
+        tree.each_below(stmt, |below| match below {
+            Below::Expr(expr) => self.set_above(expr, Above::Nothing),
+            Below::First(first) => self.drop_stmt(tree, first),
+            Below::Block(block) => {
+                for held in &tree[block] {
+                    self.drop_stmt(tree, *held);
+                }
+            }
+        });
+    }
+
     /// Whether this still says where everything in a tree stands, and that what
     /// was taken out of it stands nowhere. For a pass to check at its end that
     /// it kept this up to date.
@@ -161,6 +183,12 @@ impl Uses {
         self.of_var[to.index()].extend(moved);
     }
 
+    /// Say that one use of a variable is one of another from now on.
+    pub(crate) fn move_use(&mut self, place: ExprId, var: VarId, to: VarId) {
+        self.of_var[var.index()].retain(|each| *each != place);
+        self.of_var[to.index()].push(place);
+    }
+
     /// Whether the function takes the address of a variable somewhere.
     #[must_use]
     pub(crate) fn has_address(&self, var: VarId) -> bool {
@@ -196,6 +224,14 @@ impl Uses {
     #[must_use]
     pub fn block_of(&self, stmt: StmtId) -> Option<BlockId> {
         *self.block_of.get(stmt.index())?
+    }
+
+    /// Say which block a statement stands in from now on.
+    pub(crate) fn set_block(&mut self, stmt: StmtId, block: Option<BlockId>) {
+        if self.block_of.len() <= stmt.index() {
+            self.block_of.resize(stmt.index() + 1, None);
+        }
+        self.block_of[stmt.index()] = block;
     }
 
     /// The statement that holds a block. None for the function's own.

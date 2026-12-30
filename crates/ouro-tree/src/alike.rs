@@ -1,12 +1,27 @@
-//! Expressions that are written alike.
+//! Parts of a tree that are written alike: whether two are, and writing one
+//! once more.
 
-use crate::tree::{Callee, ExprId, ExprKind, Tree};
+use crate::tree::{
+    BlockId, Callee, Expr, ExprId, ExprKind, StmtId, StmtKind, SwitchId, Tree, VarId,
+};
+use crate::walk::{Below, Parts};
 
 impl Tree {
     /// Whether two expressions give one value where nothing is set between
     /// them: they are written alike, and only work something out.
     pub(crate) fn same(&self, one: ExprId, two: ExprId) -> bool {
-        self.are_alike(one, two)
+        self.same_but(one, two, None)
+    }
+
+    /// The same, where the first variable of `alias` in the one expression
+    /// stands for the second in the other.
+    pub(crate) fn same_but(&self, one: ExprId, two: ExprId, alias: Option<(VarId, VarId)>) -> bool {
+        // A variable that stands for another does not stand for itself.
+        let is_one = |a, b| match alias {
+            Some((from, to)) if a == from => b == to,
+            _ => a == b,
+        };
+        self.are_alike(one, two, &is_one)
             && !self.any_under(one, &|part| match self[part].kind {
                 ExprKind::Call(_)
                 | ExprKind::List(_)
@@ -21,14 +36,18 @@ impl Tree {
         matches!(self[value].kind, ExprKind::Read(read) if self.same(read, place))
     }
 
-    /// Whether two expressions are written alike.
-    fn are_alike(&self, one: ExprId, two: ExprId) -> bool {
+    /// Whether two expressions are written alike, where `is_one` says that of
+    /// two variables.
+    fn are_alike(&self, one: ExprId, two: ExprId, is_one: &impl Fn(VarId, VarId) -> bool) -> bool {
+        if let (ExprKind::Var(a), ExprKind::Var(b)) = (self[one].kind, self[two].kind) {
+            return is_one(a, b);
+        }
         if self[one].ty != self[two].ty || !self.are_one_kind(one, two) {
             return false;
         }
         let (parts, others) = (self.parts(one), self.parts(two));
         let mut pairs = parts.iter().zip(&others);
-        parts.len() == others.len() && pairs.all(|(a, b)| self.are_alike(*a, *b))
+        parts.len() == others.len() && pairs.all(|(a, b)| self.are_alike(*a, *b, is_one))
     }
 
     /// Whether two expressions are alike but for their parts.
@@ -68,6 +87,86 @@ impl Tree {
             (a, b) => a == b,
         }
     }
+
+    /// Whether two statements are one that is written twice.
+    pub(crate) fn is_twice(&self, one: StmtId, two: StmtId) -> bool {
+        use StmtKind::{Do, Expr, If, Jump, Return, Switch, While};
+        let is_one_kind = match (self[one].kind, self[two].kind) {
+            (Expr(_), Expr(_))
+            | (Jump(_), Jump(_))
+            | (If(..), If(..))
+            | (While(..), While(..))
+            | (Do(..), Do(..)) => true,
+            (Return(a), Return(b)) => a.is_some() == b.is_some(),
+            (Switch(_, a), Switch(_, b)) => {
+                let numbers = |ways: SwitchId| self[ways].arms.iter().map(|arm| &arm.numbers);
+                numbers(a).eq(numbers(b))
+            }
+            (a, b) => a == b,
+        };
+        let (parts, others) = (self.below(one), self.below(two));
+        let mut pairs = parts.iter().zip(&others);
+        is_one_kind
+            && pairs.all(|pair| match pair {
+                (Below::Expr(a), Below::Expr(b)) => self.are_alike(*a, *b, &|a, b| a == b),
+                (Below::Block(a), Below::Block(b)) => self.are_twice(*a, *b),
+                _ => false,
+            })
+    }
+
+    fn are_twice(&self, one: BlockId, two: BlockId) -> bool {
+        let mut pairs = self[one].iter().zip(&self[two]);
+        self[one].len() == self[two].len() && pairs.all(|(a, b)| self.is_twice(*a, *b))
+    }
+
+    fn below(&self, stmt: StmtId) -> Parts<Below> {
+        let mut found = Parts::new();
+        self.each_below(stmt, |below| found.push(below));
+        found
+    }
+
+    /// Write an expression once more.
+    pub(crate) fn copy(&mut self, expr: ExprId) -> ExprId {
+        let Expr { mut kind, ty } = self[expr];
+        match &mut kind {
+            ExprKind::Read(one)
+            | ExprKind::Address(one)
+            | ExprKind::Unary(_, one)
+            | ExprKind::Cast(one)
+            | ExprKind::Implied(one)
+            | ExprKind::Step { place: one, .. }
+            | ExprKind::Deref(one)
+            | ExprKind::Member(one, _)
+            | ExprKind::Compound(one) => *one = self.copy(*one),
+            ExprKind::Binary(_, one, two)
+            | ExprKind::Element(one, two)
+            | ExprKind::Assign(_, one, two) => {
+                (*one, *two) = (self.copy(*one), self.copy(*two));
+            }
+            ExprKind::Choose(one, two, three) => {
+                (*one, *two, *three) = (self.copy(*one), self.copy(*two), self.copy(*three));
+            }
+            ExprKind::List(list) | ExprKind::Intrinsic(_, list) => {
+                let parts = self.copy_parts(expr);
+                *list = self.list(&parts);
+            }
+            ExprKind::Call(call) => {
+                let mut call = self[*call];
+                let mut parts = self.copy_parts(expr);
+                if let Callee::Value(value) = &mut call.callee {
+                    *value = parts.remove(0);
+                }
+                return self.call(call.callee, &parts, call.pure, ty);
+            }
+            _ => {}
+        }
+        self.expr(kind, ty)
+    }
+
+    fn copy_parts(&mut self, expr: ExprId) -> Parts<ExprId> {
+        let parts = self.parts(expr).into_iter();
+        parts.map(|part| self.copy(part)).collect()
+    }
 }
 
 #[cfg(test)]
@@ -103,5 +202,17 @@ mod tests {
         let wide = [1, 2].map(|high| Number::from(high) << 64);
         let wide = wide.map(|number| [(); 2].map(|()| tree.constant(number, Ty::unsigned(128))));
         are_told_apart(&small, &[members, computed, wide].concat());
+    }
+
+    #[test]
+    fn a_variable_that_stands_for_another_is_not_itself() {
+        let mut small = Small::new(2);
+        let [one, two] = [0, 1].map(|var| small.read(var));
+        let alias = Some((small.vars[0], small.vars[1]));
+        let is_same = |one, two| [None, alias].map(|alias| small.tree.same_but(one, two, alias));
+        assert_eq!(is_same(one, one), [true, false]);
+        assert_eq!(is_same(one, two), [false, true]);
+        assert_eq!(is_same(two, two), [true, true]);
+        assert_eq!(is_same(two, one), [false, false]);
     }
 }

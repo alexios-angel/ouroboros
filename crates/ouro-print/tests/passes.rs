@@ -79,6 +79,13 @@ fn coalesce() {
     check("coalesce", |tree, _| passes::coalesce(tree));
 }
 
+/// Each of its functions with a name in words is there for one rule. The last has
+/// a jump back, of which the Python knows less.
+#[test]
+fn loops() {
+    check("loops", |tree, _| passes::loops(tree));
+}
+
 #[test]
 fn narrow() {
     check("narrow", |tree, _| passes::narrow(tree));

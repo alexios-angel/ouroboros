@@ -3,7 +3,9 @@
 //!
 //! What each expression does with the variables that are followed is found
 //! once ([`Doings`]). Then a walk goes over the statements from the last to
-//! the first, with what is read after each.
+//! the first, with what is read after each. It notes either what is read
+//! after each place where a variable is set ([`Lives`]), or what is read after
+//! each statement that holds others ([`After`]).
 
 mod doings;
 
@@ -89,6 +91,9 @@ pub(crate) struct Followed {
     /// Which they are, by these numbers.
     pub vars: Vec<VarId>,
     known: Vec<Known>,
+    /// Whether one may be changed by what it holds too, as `x += 4` and `x++`
+    /// do.
+    with_steps: bool,
 }
 
 impl Followed {
@@ -97,13 +102,24 @@ impl Followed {
         Self {
             vars: Vec::new(),
             known: vec![Known::Unasked; tree.var_count()],
+            with_steps: false,
         }
+    }
+
+    /// Follow every variable that a walk can.
+    fn all(edit: &Editor<'_>) -> Self {
+        let mut found = Self::none(edit.tree);
+        found.with_steps = true;
+        for var in edit.uses.declared() {
+            found.follow(edit, *var);
+        }
+        found
     }
 
     /// Follow a variable, where a walk can. Gives its number.
     pub fn follow(&mut self, edit: &Editor<'_>, var: VarId) -> Option<usize> {
         if matches!(self.known[var.index()], Known::Unasked) {
-            self.known[var.index()] = if can_follow(edit, var) {
+            self.known[var.index()] = if can_follow(edit, var, self.with_steps) {
                 self.vars.push(var);
                 Known::Number(self.vars.len() - 1)
             } else {
@@ -122,16 +138,33 @@ impl Followed {
 }
 
 /// Whether a walk over the statements sees all that happens to a variable: it
-/// has no first value, and is only read and set by plain assignments.
-fn can_follow(edit: &Editor<'_>, var: VarId) -> bool {
+/// has no first value, and is only read and set, by plain assignments or
+/// `with_steps` by any.
+fn can_follow(edit: &Editor<'_>, var: VarId, with_steps: bool) -> bool {
     let is_seen = |place: &ExprId| {
         let Above::Expr(user) = edit.uses.above(*place) else {
             return false;
         };
-        let kind = edit.tree[user].kind;
-        matches!(kind, ExprKind::Read(_) | ExprKind::Assign(None, ..))
+        match edit.tree[user].kind {
+            ExprKind::Read(_) | ExprKind::Assign(None, ..) => true,
+            ExprKind::Assign(..) | ExprKind::Step { .. } => with_steps,
+            _ => false,
+        }
     };
     edit.tree[var].first.is_none() && edit.uses.of_var(var).iter().all(is_seen)
+}
+
+/// What a walk notes on its way.
+trait Notes {
+    /// Begin again: a new walk knows more.
+    fn clear(&mut self);
+
+    /// A variable is set, to a copy of another or to something else, and
+    /// `read` is read after that.
+    fn set(&mut self, _var: usize, _copied: Option<usize>, _read: &Set) {}
+
+    /// `read` is read after a statement that holds others.
+    fn pass(&mut self, _stmt: StmtId, _read: &Set) {}
 }
 
 /// What is read after a place where a variable is set.
@@ -151,21 +184,15 @@ impl Lives {
     /// Find it for a function. None where it has a jump that cannot be
     /// followed.
     pub fn of(edit: &Editor<'_>, followed: &Followed) -> Option<Self> {
-        let body = edit.tree.body?;
-        let mut walk = Walk::new(edit, followed);
-        let mut read = walk.whole(body);
-        // What is read from a label on is not known yet where a jump goes back
-        // to it. Each walk but the last finds one more variable that is.
-        while walk.labels.goes_back && walk.labels.has_grown {
-            read = walk.whole(body);
-        }
+        let none = Self(vec![SmallVec::new(); followed.vars.len()]);
+        let (mut lives, read) = Walk::over(edit, followed, none)?;
         // A parameter is set where the function starts.
         for param in &edit.tree.params {
             if let Some(number) = followed.number(*param) {
-                walk.lives.note(number, None, &read);
+                lives.set(number, None, &read);
             }
         }
-        (!walk.is_lost).then_some(walk.lives)
+        Some(lives)
     }
 
     /// What is read after each place where a variable is set.
@@ -178,11 +205,60 @@ impl Lives {
         let sets = std::mem::take(&mut self.0[var]);
         self.0[to].extend(sets);
     }
+}
 
-    /// A variable is set, and `read` is read after that.
-    fn note(&mut self, var: usize, copied: Option<usize>, read: &Set) {
+impl Notes for Lives {
+    fn clear(&mut self) {
+        self.0.iter_mut().for_each(SmallVec::clear);
+    }
+
+    fn set(&mut self, var: usize, copied: Option<usize>, read: &Set) {
         let read = read.clone();
         self.0[var].push(Later { copied, read });
+    }
+}
+
+/// What is read after each statement that holds others, of all variables that
+/// a walk can follow.
+#[derive(Debug)]
+pub(crate) struct After {
+    followed: Followed,
+    read: Passed,
+}
+
+/// What is read after each of some statements.
+#[derive(Debug, Default)]
+struct Passed(FxHashMap<StmtId, Set>);
+
+impl Notes for Passed {
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn pass(&mut self, stmt: StmtId, read: &Set) {
+        self.0.insert(stmt, read.clone());
+    }
+}
+
+impl After {
+    /// Find it for a function. None where it has a jump that cannot be
+    /// followed.
+    pub fn of(edit: &Editor<'_>) -> Option<Self> {
+        let followed = Followed::all(edit);
+        let (read, _) = Walk::over(edit, &followed, Passed::default())?;
+        Some(Self { followed, read })
+    }
+
+    /// Whether it is known where a variable is read.
+    pub fn follows(&self, var: VarId) -> bool {
+        self.followed.number(var).is_some()
+    }
+
+    /// Whether a variable may be read after a statement, before it is set
+    /// again.
+    pub fn reads(&self, stmt: StmtId, var: VarId) -> bool {
+        let (read, number) = (self.read.0.get(&stmt), self.followed.number(var));
+        read.zip(number).is_none_or(|(read, var)| read.has(var))
     }
 }
 
@@ -228,12 +304,12 @@ impl Labels {
 
 /// A walk back over the statements. Each part of the function is given what is
 /// read after it, and makes that what is read from its start on.
-struct Walk<'a> {
+struct Walk<'a, N> {
     tree: &'a Tree,
     doings: Doings,
     /// How many variables are followed.
     count: usize,
-    lives: Lives,
+    notes: N,
     jumps: Jumps,
     labels: Labels,
     /// Whether what the next turn of each loop reads is known.
@@ -242,25 +318,35 @@ struct Walk<'a> {
     is_lost: bool,
 }
 
-impl<'a> Walk<'a> {
-    fn new(edit: &'a Editor<'_>, followed: &Followed) -> Self {
-        let count = followed.vars.len();
-        Self {
+impl<'a, N: Notes> Walk<'a, N> {
+    /// Walk over a function until all is known. Gives the notes, and what the
+    /// function needs at its start. None where it has a jump that cannot be
+    /// followed.
+    fn over(edit: &'a Editor<'_>, followed: &Followed, notes: N) -> Option<(N, Set)> {
+        let body = edit.tree.body?;
+        let mut walk = Self {
             tree: edit.tree,
             doings: Doings::of(edit, followed),
-            count,
-            lives: Lives(vec![SmallVec::new(); count]),
+            count: followed.vars.len(),
+            notes,
             jumps: Jumps::default(),
             labels: Labels::default(),
             is_sure: true,
             is_lost: false,
+        };
+        let mut read = walk.whole(body);
+        // What is read from a label on is not known yet where a jump goes back
+        // to it. Each walk but the last finds one more variable that is.
+        while walk.labels.goes_back && walk.labels.has_grown {
+            walk.notes.clear();
+            read = walk.whole(body);
         }
+        (!walk.is_lost).then_some((walk.notes, read))
     }
 
     /// Walk over the function once, and find what it needs at its start.
     fn whole(&mut self, body: BlockId) -> Set {
         self.labels.has_grown = false;
-        self.lives = Lives(vec![SmallVec::new(); self.count]);
         let mut read = Set::none(self.count);
         self.block(body, &mut read);
         read
@@ -281,6 +367,7 @@ impl<'a> Walk<'a> {
                 self.given(value, read);
             }
             StmtKind::If(test, then, other) => {
+                self.pass(stmt, read);
                 let mut fails = read.clone();
                 self.block(then, read);
                 self.block(other, &mut fails);
@@ -292,6 +379,13 @@ impl<'a> Walk<'a> {
             }
             StmtKind::Comment(_) => {}
             _ => self.jump(stmt, read),
+        }
+    }
+
+    /// Note what is read after a statement, once that is known.
+    fn pass(&mut self, stmt: StmtId, read: &Set) {
+        if self.is_sure {
+            self.notes.pass(stmt, read);
         }
     }
 
@@ -332,6 +426,7 @@ impl<'a> Walk<'a> {
     /// knows what the next turn reads. So what stands in one loop is walked
     /// over twice, what stands in two is three times, and so on.
     fn turns(&mut self, stmt: StmtId, read: &mut Set) {
+        self.pass(stmt, read);
         let after = read.clone();
         read.clear();
         if self.is_sure {
@@ -450,7 +545,7 @@ impl<'a> Walk<'a> {
             Does::Reads(var) => read.insert(var),
             Does::Sets { var, copied } => {
                 if self.is_sure {
-                    self.lives.note(var, copied, read);
+                    self.notes.set(var, copied, read);
                 }
                 read.remove(var);
             }

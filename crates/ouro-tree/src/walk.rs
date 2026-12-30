@@ -200,14 +200,16 @@ impl Tree {
         }
     }
 
-    /// Whether nothing written after a block runs: it ends by going elsewhere,
-    /// as an `if` does whose sides both do.
+    /// Whether nothing written after a block runs: it ends by going elsewhere.
     #[must_use]
     pub fn goes_away(&self, block: BlockId) -> bool {
-        let Some(last) = self[block].last() else {
-            return false;
-        };
-        match self[*last].kind {
+        self[block].last().is_some_and(|last| self.leaves(*last))
+    }
+
+    /// Whether nothing written after a statement runs: it goes elsewhere, as an
+    /// `if` does whose sides both do.
+    pub(crate) fn leaves(&self, stmt: StmtId) -> bool {
+        match self[stmt].kind {
             StmtKind::Return(_)
             | StmtKind::Break
             | StmtKind::Continue

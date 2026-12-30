@@ -12,7 +12,8 @@
 //! | `walk`      | going through them                                      |
 //! | `uses`      | where each part stands, and where each variable is used |
 //! | `exprs`     | what several passes ask of an expression                |
-//! | `alike`     | expressions that are written alike                      |
+//! | `stmts`     | what several passes ask of a statement                  |
+//! | `alike`     | parts that are written alike                            |
 //! | `effects`   | which expressions may change places                     |
 //! | `editor`    | a tree while a pass changes it                          |
 //! | `compound`  | `x = x + y` as `x += y`, and `x += 1` as `x++`          |
@@ -40,6 +41,7 @@ mod raise;
 mod shape;
 #[cfg(test)]
 mod small;
+mod stmts;
 mod text;
 mod tree;
 mod ty;

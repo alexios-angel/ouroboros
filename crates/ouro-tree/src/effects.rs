@@ -4,6 +4,7 @@
 use crate::editor::Editor;
 use crate::tree::{ExprId, ExprKind, Operator, Tree, VarId};
 use crate::ty::Type;
+use crate::uses::Above;
 
 impl Tree {
     /// Whether an expression itself does something besides what it gives: it
@@ -29,6 +30,30 @@ impl Tree {
             ExprKind::Read(place) => Some(place),
             _ => None,
         }
+    }
+
+    /// Whether an expression works out its first part before the others, and
+    /// by that whether it comes to them.
+    pub(crate) fn decides(&self, expr: ExprId) -> bool {
+        match self[expr].kind {
+            ExprKind::Binary(op, ..) => op.joins(),
+            ExprKind::Choose(..) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether an expression does nothing but work a value out of numbers, of
+    /// variables and of what the program names, so that it can be worked out
+    /// where nobody asks for the value.
+    pub(crate) fn always_works(&self, expr: ExprId) -> bool {
+        !self.any_under(expr, &|part| match self[part].kind {
+            ExprKind::Deref(_)
+            | ExprKind::Element(..)
+            | ExprKind::Member(..)
+            | ExprKind::Call(_)
+            | ExprKind::Binary(Operator::Div | Operator::Rem, ..) => true,
+            _ => self.acts(part),
+        })
     }
 
     /// Whether an expression uses a variable.
@@ -94,6 +119,17 @@ impl Editor<'_> {
         })
     }
 
+    /// Whether an expression itself may read a place, or what is changed where
+    /// something `is_called`.
+    pub(crate) fn meets(&self, expr: ExprId, place: ExprId, is_called: bool) -> bool {
+        let read = self.tree.read_by(expr);
+        if read.is_some_and(|read| self.tree.same(read, place)) {
+            return true;
+        }
+        let is_apart = || read.is_some_and(|read| self.tree.are_apart(read, place));
+        self.reads_memory(expr) && (is_called || self.own(place).is_none() && !is_apart())
+    }
+
     /// Whether an expression itself may read what `work` changes: any memory
     /// where that calls something, and else not what is certainly elsewhere
     /// than the places it sets.
@@ -125,6 +161,29 @@ impl Editor<'_> {
             !tree.is_idle(beside) || tree.any_under(beside, &|part| self.is_told(part, work))
         };
         !is_told && !self.sets_for(work, beside) && !self.sets_for(beside, work)
+    }
+
+    /// Whether a value that a variable is set to can be worked out where
+    /// `read` reads that: moved, nothing it does or reads may change places
+    /// with what is done there.
+    pub(crate) fn may_move(&self, value: ExprId, read: ExprId) -> bool {
+        let tree = &*self.tree;
+        let is_idle = tree.is_idle(value);
+        let mut inner = read;
+        while let Above::Expr(outer) = self.uses.above(inner) {
+            let parts = tree.parts(outer);
+            // What is only done on some ways must not do anything.
+            if !is_idle && tree.decides(outer) && parts[0] != inner {
+                return false;
+            }
+            let is_place = |part: ExprId| matches!(tree[part].kind, ExprKind::Var(_));
+            let mut beside = parts.iter().filter(|part| **part != inner);
+            if !beside.all(|part| is_place(*part) || self.may_trade(value, *part)) {
+                return false;
+            }
+            inner = outer;
+        }
+        true
     }
 }
 
@@ -197,5 +256,60 @@ mod tests {
             assert!(are_apart(places, 0x100, 0x104) && are_apart(places, 0x104, 0x100));
             assert!(!are_apart(places, 0x100, 0x103) && !are_apart(places, 0x103, 0x100));
         }
+    }
+
+    #[test]
+    fn a_place_of_a_real_number_is_apart_from_none() {
+        let mixed = |small: &mut Small, at| {
+            let ty = [Ty::real(32), Ty::INT][usize::from(at == 0x100)];
+            small.tree.expr(ExprKind::Global(at), ty)
+        };
+        assert!(!are_apart(mixed, 0x100, 0x104) && !are_apart(mixed, 0x104, 0x100));
+    }
+
+    #[test]
+    fn an_address_that_was_cut_is_apart_from_none() {
+        let widened = |small: &mut Small, at| {
+            let word = Ty::unsigned(64);
+            let (half, past) = (small.read(0), small.tree.number(at, word));
+            let base = small.tree.cast(word, half);
+            let sum = small.binary(Operator::Add, base, past);
+            let pointer = small.tree.types.pointer(Ty::INT);
+            let address = small.tree.cast(pointer, sum);
+            small.tree.deref(address)
+        };
+        assert!(!are_apart(widened, 0x100, 0x104) && !are_apart(widened, 0x104, 0x100));
+    }
+
+    #[test]
+    fn a_call_that_reads_may_read_any_place() {
+        let mut small = Small::new(1);
+        let called = call(&mut small, true);
+        let own = small.tree.var(small.vars[0]);
+        let global = small.tree.expr(ExprKind::Global(0x100), Ty::INT);
+        small.run([StmtKind::Expr(called)]);
+        let edit = Editor::new(&mut small.tree);
+        assert!(edit.meets(called, global, false));
+        assert!(!edit.meets(called, own, false));
+    }
+
+    /// Whether `x = 1;` can be written where each part of `a ? b : c` is read.
+    fn may_move_to(x: usize) -> [bool; 3] {
+        let mut small = Small::new(5);
+        let parts = [1, 2, 3].map(|var| small.read(var));
+        let ty = small.tree[parts[0]].ty;
+        let [a, b, c] = parts;
+        let whole = small.tree.expr(ExprKind::Choose(a, b, c), ty);
+        let value = small.set(x, 4);
+        small.run([StmtKind::Expr(whole)]);
+        let edit = Editor::new(&mut small.tree);
+        parts.map(|part| edit.may_move(value, part))
+    }
+
+    #[test]
+    fn what_acts_moves_only_to_where_it_always_runs() {
+        assert_eq!(may_move_to(0), [true, false, false]);
+        // It would change what is read after it.
+        assert_eq!(may_move_to(2), [false; 3]);
     }
 }

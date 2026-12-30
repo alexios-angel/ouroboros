@@ -2,7 +2,7 @@
 
 use crate::raise::Around;
 use crate::text::Texts;
-use crate::tree::{Callee, ExprId, ExprKind, Prefix, Tree, VarId};
+use crate::tree::{Callee, ExprId, ExprKind, Operator, Prefix, Tree, VarId};
 use crate::ty::Ty;
 
 impl Callee {
@@ -14,6 +14,21 @@ impl Callee {
             Self::Named(name) => Some(texts.get(name)),
             Self::Function(address) => around.library(address),
             Self::Value(_) => None,
+        }
+    }
+}
+
+impl Operator {
+    /// Whether a comparison holds of two numbers. Nothing else does.
+    pub(crate) const fn holds(self, left: i128, right: i128) -> bool {
+        match self {
+            Self::Equal => left == right,
+            Self::NotEqual => left != right,
+            Self::Less => left < right,
+            Self::LessEqual => left <= right,
+            Self::Greater => left > right,
+            Self::GreaterEqual => left >= right,
+            _ => false,
         }
     }
 }
@@ -43,9 +58,31 @@ impl Tree {
         }
     }
 
+    /// What gives the lowest `wide` bits of a whole number, past the casts that
+    /// keep those.
+    pub(crate) fn lowest(&self, mut value: ExprId, wide: u32) -> ExprId {
+        while let Some(inner) = self.before_cast(value)
+            && self.whole_bits(value).min(self.whole_bits(inner)) >= wide
+        {
+            value = inner;
+        }
+        value
+    }
+
     /// Whether an expression gives a floating-point number.
     pub(crate) fn is_real(&self, expr: ExprId) -> bool {
         self.types.bare(self[expr].ty).real_bits().is_some()
+    }
+
+    /// The variable that an expression reads.
+    pub(crate) fn read_var_of(&self, expr: ExprId) -> Option<VarId> {
+        let is_read = matches!(self[expr].kind, ExprKind::Read(_));
+        self.var_of(expr).filter(|_| is_read)
+    }
+
+    /// Whether an expression, or one under it, reads a variable.
+    pub(crate) fn reads_var(&self, expr: ExprId, var: VarId) -> bool {
+        self.any_under(expr, &|part| self.read_var_of(part) == Some(var))
     }
 
     /// The variable that an assignment `x = y` copies, as it is or as a whole
@@ -63,8 +100,7 @@ impl Tree {
         {
             value = inner;
         }
-        let is_read = matches!(self[value].kind, ExprKind::Read(_));
-        self.var_of(value).filter(|_| is_read)
+        self.read_var_of(value)
     }
 
     /// The opposite of a truth that is only asked whether it is 0, made by

@@ -5,6 +5,7 @@ use rustc_hash::FxHashSet;
 use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
 use crate::ty::Type;
 use crate::uses::{Above, Uses};
+use crate::walk::Parts;
 
 /// A tree and where everything in it stands: what a pass works with.
 ///
@@ -76,6 +77,98 @@ impl<'t> Editor<'t> {
         (!is_array && !self.uses.has_address(var)).then_some(var)
     }
 
+    /// The variable of the function's own that an expression reads.
+    #[must_use]
+    pub(crate) fn own_read(&self, expr: ExprId) -> Option<VarId> {
+        match self.tree[expr].kind {
+            ExprKind::Read(place) => self.own(place),
+            _ => None,
+        }
+    }
+
+    /// How often the function uses a variable.
+    #[must_use]
+    pub(crate) fn count_uses(&self, var: VarId) -> usize {
+        let places = self.uses.of_var(var).iter();
+        let used = places.filter(|place| self.uses.stmt_of(**place).is_some());
+        used.count()
+    }
+
+    /// Where a variable is used inside a statement.
+    #[must_use]
+    pub(crate) fn uses_in(&self, var: VarId, within: StmtId) -> Parts<ExprId> {
+        let places = self.uses.of_var(var).iter().copied();
+        places.filter(|place| self.is_in(*place, within)).collect()
+    }
+
+    /// What sets a variable inside a statement.
+    #[must_use]
+    pub(crate) fn sets_in(&self, var: VarId, within: StmtId) -> Parts<ExprId> {
+        let places = self.uses_in(var, within).into_iter();
+        let users = places.filter_map(|place| match self.uses.above(place) {
+            Above::Expr(user) => self.tree.set_by(user).map(|_| user),
+            _ => None,
+        });
+        users.collect()
+    }
+
+    /// Whether an expression is part of a statement, or of one it holds.
+    fn is_in(&self, expr: ExprId, stmt: StmtId) -> bool {
+        let mut at = self.uses.stmt_of(expr);
+        while at.is_some_and(|inner| inner != stmt) {
+            let block = at.and_then(|inner| self.uses.block_of(inner));
+            at = block.and_then(|block| self.uses.holder_of(block));
+        }
+        at.is_some()
+    }
+
+    /// The block a statement stands in, and where in it.
+    #[must_use]
+    pub(crate) fn place_of(&self, stmt: StmtId) -> Option<(BlockId, usize)> {
+        let block = self.uses.block_of(stmt)?;
+        let at = self.tree[block].iter().position(|each| *each == stmt)?;
+        Some((block, at))
+    }
+
+    /// The one statement of a block that has no other.
+    #[must_use]
+    pub(crate) fn only(&self, block: BlockId) -> Option<StmtId> {
+        match self.tree[block][..] {
+            [only] => Some(only),
+            _ => None,
+        }
+    }
+
+    /// The statement right before one in its block.
+    #[must_use]
+    pub(crate) fn before(&self, stmt: StmtId) -> Option<StmtId> {
+        let (block, at) = self.place_of(stmt)?;
+        self.tree[block][..at].last().copied()
+    }
+
+    /// The statement right after one in its block.
+    #[must_use]
+    pub(crate) fn after(&self, stmt: StmtId) -> Option<StmtId> {
+        let (block, at) = self.place_of(stmt)?;
+        self.tree[block].get(at + 1).copied()
+    }
+
+    /// Put statements into a block, from a place in it on.
+    pub(crate) fn insert(&mut self, block: BlockId, at: usize, stmts: &[StmtId]) {
+        for stmt in stmts {
+            self.uses.set_block(*stmt, Some(block));
+        }
+        self.tree[block].splice(at..at, stmts.iter().copied());
+    }
+
+    /// Take a statement out of its block, for it to stand somewhere else.
+    pub(crate) fn detach(&mut self, stmt: StmtId) {
+        if let Some((block, at)) = self.place_of(stmt) {
+            self.tree[block].remove(at);
+            self.uses.set_block(stmt, None);
+        }
+    }
+
     /// Have what is `other` stand where `expr` stands, as [`Tree::put`] does.
     pub(crate) fn put(&mut self, expr: ExprId, other: ExprId) {
         self.tree.put(expr, other);
@@ -83,6 +176,14 @@ impl<'t> Editor<'t> {
         let above = Above::Expr(expr);
         self.tree
             .each_part(expr, |part| uses.set_above(part, above));
+    }
+
+    /// Have a use of one variable be one of another.
+    pub(crate) fn use_instead(&mut self, place: ExprId, to: VarId) {
+        if let ExprKind::Var(var) = self.tree[place].kind {
+            self.tree[place].kind = ExprKind::Var(to);
+            self.uses.move_use(place, var, to);
+        }
     }
 
     /// Have one variable stand wherever another does.
@@ -106,17 +207,18 @@ impl<'t> Editor<'t> {
     /// that has nothing left on a side. What stood right under one stands
     /// under nothing from then on.
     pub fn take_out(&mut self, stmts: &[StmtId]) {
-        for expr in stmts.iter().flat_map(|stmt| self.tree.exprs_of(*stmt)) {
-            self.uses.set_above(expr, Above::Nothing);
-        }
         let blocks = stmts.iter().filter_map(|stmt| self.uses.block_of(*stmt));
         let mut blocks: Vec<_> = blocks.collect();
+        for stmt in stmts {
+            self.uses.drop_stmt(self.tree, *stmt);
+        }
         blocks.sort_unstable();
         blocks.dedup();
         let out: FxHashSet<_> = stmts.iter().collect();
         for block in &blocks {
             self.tree[*block].retain(|stmt| !out.contains(stmt));
         }
+        blocks.retain(|block| self.tree[*block].is_empty());
         for block in blocks {
             if let Some(holder) = self.uses.holder_of(block) {
                 self.tidy_branch(holder);
