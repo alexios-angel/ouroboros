@@ -1,0 +1,25 @@
+[package]
+name = "ouro-library"
+version = "0.1.0"
+description = "What the headers of well-known libraries say of their functions."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpp_demangle.workspace = true
+msvc-demangler.workspace = true
+postcard.workspace = true
+rustc-demangle.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+
+[build-dependencies]
+postcard.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

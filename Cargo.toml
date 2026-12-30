@@ -6,6 +6,7 @@ members = [
     "crates/ouro-core",
     "crates/ouro-engine",
     "crates/ouro-ir",
+    "crates/ouro-library",
     "crates/ouro-print",
     "crates/ouro-program",
     "crates/ouro-python",
@@ -25,6 +26,7 @@ ouro-analysis = { path = "crates/ouro-analysis" }
 ouro-core = { path = "crates/ouro-core" }
 ouro-engine = { path = "crates/ouro-engine" }
 ouro-ir = { path = "crates/ouro-ir" }
+ouro-library = { path = "crates/ouro-library" }
 ouro-print = { path = "crates/ouro-print" }
 ouro-program = { path = "crates/ouro-program" }
 ouro-sleigh = { path = "crates/ouro-sleigh" }
@@ -38,6 +40,11 @@ chumsky = "0.14"
 # Reads the arguments of a program. Only an example of `ouro-sleigh` has any:
 # ouro's own command line is Python.
 clap = { version = "4.6", features = ["derive"] }
+# These three read the names that compilers of C++ and Rust make of a function's: one for each
+# way to make them.
+cpp_demangle = { version = "0.6", default-features = false, features = ["alloc"] }
+msvc-demangler = "0.11"
+rustc-demangle = "0.1"
 # Reads the table that says how to leave each function while it runs, which names where
 # each function starts and ends.
 gimli = { version = "0.34", default-features = false, features = ["read"] }
@@ -55,6 +62,8 @@ logos = { version = "0.16", features = ["forbid_unsafe"] }
 # division `num-integer` gives it that rounds down as Python's does.
 num-bigint = "0.4"
 num-integer = "0.1"
+# What the headers of libraries say, in a form that is read four times faster than JSON.
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 # Tries what must always hold on made-up functions. Only the tests use it.
 proptest = { version = "1.9", default-features = false, features = ["std"] }
 # Reads the files of programs. The tables of a damaged or packed file may be at any

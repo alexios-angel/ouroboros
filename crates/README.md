@@ -13,6 +13,7 @@ package. The Python calls it. Nothing is written in both, but for one clean-up n
 | `crates/ouro-tree` | the syntax tree of the languages of C's family: how a function becomes one, and the passes that make it read better | |
 | `crates/ouro-print` | that tree written as C or C++ | |
 | `crates/ouro-engine` | a whole program at once, on all cores: every function through all of the above, each after those it calls. It has a program of its own, which needs no Python | |
+| `crates/ouro-library` | what the headers of well-known libraries say: what each function takes and gives, the named constants it accepts and what to include for it; and which functions never return | |
 | `crates/ouro-python` | the bindings only: no other crate knows Python | the extension module `_ouro` |
 | `crates/ouro-solver` | bit-vector expressions, and whether conditions on them can hold together, which it asks of [Zorn](https://github.com/alexios-angel/zorn). `solver/expr.py` is made from it | `Expr`, `Exprs` |
 
@@ -51,6 +52,8 @@ or plainer to read than writing the same thing here would.
 | `chumsky` | `ouro-ir` | the grammar of that text |
 | `clap` | `ouro-engine`, an example of `ouro-sleigh` | the arguments of the programs |
 | `rayon` | `ouro-engine` | the work on all cores |
+| `cpp_demangle`, `msvc-demangler`, `rustc-demangle` | `ouro-library` | the names of functions in the source, read out of the symbols that compilers of C++ and Rust make of them |
+| `postcard` | `ouro-library` | what the headers say, in a form that is read four times faster than the JSON it is made from |
 | `ruint` | `ouro-core`, `ouro-ir`, `ouro-analysis` | a known number: 512 bits, as wide as the widest register, or 128 where a set lists them |
 | `bytemuck` | `ouro-sleigh` | a language image's rows, read as they lie |
 | `smallvec` | several | a short list kept where it stands, without a heap |
