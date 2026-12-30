@@ -26,10 +26,12 @@ from ouroboros.passes.clike.ways_out import guard_of, way_out
 
 
 def carrier(made: clike.Store, loop: clike.WhileOp, alone: bool = True) -> clike.AssignOp | None:
-    """The `y = x + 4;` before a last `x = y;` of `loop`, where nothing else sets either, or
-    reads `y` if that is to be `alone`."""
+    """The `y = x + 4;` before a last `x = y;` of `loop`, where both hold the same and nothing
+    else sets either, or reads `y` if that is to be `alone`."""
     read = made.value.owner if isinstance(made, clike.AssignOp) and not made.op.data else None
     if not isinstance(read, clike.ReadOp) or sets(made.place, loop) != [made]:
+        return None
+    if clike.held(read.place) != clike.held(made.place):
         return None
     if not variable(read.place) or (alone and len(list(read.place.uses)) != 2):
         return None

@@ -2,7 +2,7 @@
 //! `return`.
 
 use crate::editor::Editor;
-use crate::tree::{BlockId, ExprKind, StmtId, StmtKind, SwitchId, VarId};
+use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, SwitchId, VarId};
 use crate::uses::Above;
 
 /// A function while its ways to a `return` are made to end in one of their
@@ -62,8 +62,9 @@ impl Returning<'_, '_> {
     }
 
     /// Write `x = 7; if (t) { a; x = b; } return x;` as `if (t) { a; x = b; }
-    /// else { x = 7; } return x;`, where neither `t` nor `a` uses `x`: each way
-    /// then sets what it returns.
+    /// else { x = 7; } return x;`, where nothing in `t` or `a`, or that a jump
+    /// goes to from there, can tell what `x` holds: each way then sets what it
+    /// returns.
     fn set_in_arm(&mut self, stmt: StmtId, var: VarId) {
         let (edit, tree) = (&*self.0, &*self.0.tree);
         let Some(branch) = edit.before(stmt) else {
@@ -84,6 +85,7 @@ impl Returning<'_, '_> {
             && !tree.uses_var(test, var)
             && self.is_set_in(full, var)
             && self.is_only_set(var, branch)
+            && !self.jumps_out(full)
         {
             self.0.detach(usual);
             self.0.insert(empty, 0, &[usual]);
@@ -106,15 +108,31 @@ impl Returning<'_, '_> {
         found.is_some_and(|found| !found.is_empty())
     }
 
-    /// Whether a statement only ever sets a variable, and does not ask for it.
+    /// Whether a jump goes out of a block to another statement, which may read
+    /// what a variable held before.
+    fn jumps_out(&self, block: BlockId) -> bool {
+        let tree = &*self.0.tree;
+        let is_out = |stmt: StmtId| match tree[stmt].kind {
+            StmtKind::Goto(label) => !tree.has_label(block, label),
+            StmtKind::Jump(_) => true,
+            _ => false,
+        };
+        let mut kinds = [StmtKind::Break, StmtKind::Continue].into_iter();
+        kinds.any(|kind| !tree.jumps(block, kind).is_empty())
+            || tree.stmts_under(block).into_iter().any(is_out)
+    }
+
+    /// Whether a statement only ever sets a variable: it does not ask for it,
+    /// and nothing it calls can, as nobody has the address.
     fn is_only_set(&self, var: VarId, stmt: StmtId) -> bool {
-        let mut places = self.0.uses_in(var, stmt).into_iter();
-        places.all(|place| {
-            let Above::Expr(user) = self.0.uses.above(place) else {
+        let edit = &*self.0;
+        let is_set = |place: ExprId| {
+            let Above::Expr(user) = edit.uses.above(place) else {
                 return false;
             };
-            matches!(self.0.tree[user].kind, ExprKind::Assign(None, set, _) if set == place)
-        })
+            matches!(edit.tree[user].kind, ExprKind::Assign(None, set, _) if set == place)
+        };
+        !edit.uses.has_address(var) && edit.uses_in(var, stmt).into_iter().all(is_set)
     }
 
     /// The statements that set a variable last on each way through one to its

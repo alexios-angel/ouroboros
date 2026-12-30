@@ -140,8 +140,8 @@ impl Loops<'_> {
         }
     }
 
-    /// The `y = x + 4;` before a last `x = y;` of a loop, where nothing else
-    /// sets either, or reads `y` if that is to be `alone`.
+    /// The `y = x + 4;` before a last `x = y;` of a loop, where both hold the
+    /// same and nothing else sets either, or reads `y` if that is to be `alone`.
     fn carrier(&self, stmt: StmtId, made: ExprId, alone: bool) -> Option<Carrier> {
         let Editor { tree, uses } = &self.edit;
         let ExprKind::Assign(None, place, read) = tree[made].kind else {
@@ -153,7 +153,8 @@ impl Loops<'_> {
         };
         let holder = uses.stmt_of(found)?;
         let (_, value) = tree.assignment(holder)?;
-        let is_carrier = self.edit.sets_in(x, stmt)[..] == [made]
+        let is_carrier = tree[x].ty == tree[y].ty
+            && self.edit.sets_in(x, stmt)[..] == [made]
             && (!alone || self.edit.count_uses(y) == 2)
             && uses.block_of(holder) == uses.block_of(uses.stmt_of(made)?);
         is_carrier.then_some(Carrier {

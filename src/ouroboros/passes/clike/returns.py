@@ -14,7 +14,7 @@ from xdsl.rewriter import Rewriter
 
 from ouroboros.core.registry import register_pass
 from ouroboros.dialects import clike
-from ouroboros.passes.clike.expressions import expression
+from ouroboros.passes.clike.expressions import expression, variable
 from ouroboros.passes.clike.statements import (
     assignment,
     away,
@@ -25,6 +25,7 @@ from ouroboros.passes.clike.statements import (
     last_calls,
     onward,
     swapped,
+    target,
 )
 from ouroboros.passes.context import FunctionContext
 
@@ -61,11 +62,24 @@ def settings(
     return [setting for arm in each for setting in arm or ()]
 
 
+def jumps_out(branch: clike.IfOp) -> bool:
+    """Whether a jump goes out of `branch` to another statement, which may read what a
+    variable held before."""
+    within = list(branch.walk())
+    labels = {op.label.data for op in within if isinstance(op, clike.LabelOp)}
+    return any(
+        (isinstance(op, clike.GotoOp) and op.label.data not in labels)
+        or (isinstance(op, clike.BreakOp | clike.ContinueOp) and target(op) not in within)
+        for op in within
+    )
+
+
 def set_in_arm(
     branch: Operation | None, place: SSAValue, ends: Set[Operation], loops: bool
 ) -> None:
     """`x = 7; if (t) { a; x = b; } return x;` as `if (t) { a; x = b; } else { x = 7; }
-    return x;`, where neither `t` nor `a` uses `x`: each way then sets what it returns."""
+    return x;`, where nothing in `t` or `a`, or that a jump goes to from there, can tell what
+    `x` holds: each way then sets what it returns."""
     if not isinstance(branch, clike.IfOp) or branch.prev_op is None:
         return
     before, arms = branch.prev_op, [branch.then.block, branch.otherwise.block]
@@ -77,11 +91,12 @@ def set_in_arm(
     ):
         return
     arms.sort(key=lambda arm: arm.first_op is not None)
-    asked = any(place in op.operands for op in branch.cond.walk())
+    asked = not variable(place) or any(place in op.operands for op in branch.cond.walk())
     users = [op for op in branch.walk() if place in op.operands]
     if asked or arms[0].first_op or not settings(closing(arms[1]), place, ends, loops):
         return
-    if all(isinstance(op, clike.AssignOp) and not op.op.data for op in users):
+    only_set = all(isinstance(op, clike.AssignOp) and not op.op.data for op in users)
+    if only_set and not jumps_out(branch):
         before.detach()
         arms[0].add_op(before)
 

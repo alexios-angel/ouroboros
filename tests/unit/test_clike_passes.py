@@ -1516,6 +1516,15 @@ def set_by_the_test(f: Built, x: SSAValue, y: SSAValue) -> None:
         f.statement(f.assign(x, f.const(7)))
 
 
+def known_to_a_call(f: Built, x: SSAValue, y: SSAValue) -> None:
+    """A call may read `x` between a number it is set to and the one way that sets it again."""
+    address = clike.AddrOp(operands=[x], result_types=[clike.PointerType(U32)])
+    f.statement(f.call("g", f.add(address)))
+    f.statement(f.assign(x, f.const(1)))
+    with f.branch(f.call("h")):
+        f.statement(f.assign(x, f.const(7)))
+
+
 ELSEWHERE = (
     read_between,
     set_on_one_way,
@@ -1524,6 +1533,7 @@ ELSEWHERE = (
     goes_on,
     set_both_ways,
     set_by_the_test,
+    known_to_a_call,
 )
 
 
@@ -1535,6 +1545,28 @@ def test_a_value_read_or_set_elsewhere_is_still_returned_from_its_variable() -> 
         shape(f, x, y)
         f.returning(f.read(x))
         assert f.printed("returns").endswith("    return x;\n}\n"), shape.__name__
+
+
+def taken_along(f: Built, x: SSAValue, leave: Callable[[], None]) -> None:
+    """A way out of the statement that may set `x` again."""
+    f.statement(f.assign(x, f.const(1)))
+    with f.branch(f.call("g")):
+        with f.branch(f.call("h")):
+            leave()
+        f.statement(f.assign(x, f.const(7)))
+    f.returning(f.read(x))
+
+
+def test_a_number_that_a_jump_takes_along_stays_before_it() -> None:
+    """What stands after the loop reads the 1 that `x` was set to."""
+    for by in (clike.BreakOp, clike.ContinueOp, None):
+        f = Built(returns=U32)
+        x = f.local("x")
+        with f.loop(f.call("s")):
+            taken_along(f, x, partial(f.jump, by) if by else partial(f.leap, "L"))
+        f.label("L")
+        f.returning(f.read(x))
+        assert "        x = 1;\n        if (g()) {\n" in f.printed("returns")
 
 
 def left_with(f: Built, x: SSAValue, value: int) -> None:

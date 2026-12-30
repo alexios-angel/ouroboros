@@ -638,6 +638,30 @@ def test_a_step_kept_in_a_variable_is_done_where_it_is_set() -> None:
         assert stays == f"x); y = x + 4; {text} if (x == 7) break; x = y"
 
 
+def test_a_variable_of_another_type_carries_no_step() -> None:
+    """`y = w + 4; w = y;` keeps 32 of the 64 bits that `w` has at first."""
+
+    def wide(f: Count, value: int) -> SSAValue:
+        return f.add(clike.ConstOp(properties={"value": clike.IntAttr(value)}, result_types=[U64]))
+
+    def kept(f: Count) -> SSAValue:
+        return f.assign(f.y, f.binary("+", f.read(f.x), wide(f, 4)))
+
+    def last(f: Count) -> SSAValue:
+        return f.assign(f.x, f.read(f.y))
+
+    def of_w(f: Count) -> SSAValue:
+        return f.binary("==", f.read(f.x), wide(f, 7))
+
+    def of_y(f: Count) -> SSAValue:
+        return f.binary("==", f.read(f.y), f.const(7))
+
+    stays = Count(True).loop_of(kept, test=of_w, last=last)
+    assert stays == "w); y = w + 4; if (w == 7) break; w = y"
+    asked = Count(True).loop_of(kept, test=of_y, last=last)
+    assert asked == "w); y = w + 4; w = y; } while (y != 7)"
+
+
 def test_a_step_is_undone_after_the_loop_for_what_reads_it_there() -> None:
     def text(*made: Made, last: Made, test: Made = Turn.named) -> str:
         return Count().loop_of(*made, test=test, last=last, after=lambda f: f.read(f.x))
