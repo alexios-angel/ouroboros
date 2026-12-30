@@ -24,6 +24,7 @@ mod code;
 mod flow;
 mod ground;
 mod kernel;
+mod library;
 mod maker;
 mod order;
 mod slice;

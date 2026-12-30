@@ -523,6 +523,7 @@ dependencies = [
  "clap",
  "ouro-core",
  "ouro-ir",
+ "ouro-library",
  "ouro-print",
  "ouro-program",
  "ouro-sleigh",

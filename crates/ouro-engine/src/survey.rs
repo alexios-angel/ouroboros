@@ -11,6 +11,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::ground::{Functions, Ground};
+use crate::library::Library;
 use crate::maker::{Look, Maker};
 use crate::target::Target;
 
@@ -45,6 +46,7 @@ pub(crate) fn survey<'a>(
         ground: Ground {
             program,
             target,
+            library: Library::of(program),
             functions,
             named: Vec::new(),
         },

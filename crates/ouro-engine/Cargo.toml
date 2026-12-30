@@ -11,6 +11,7 @@ publish.workspace = true
 clap.workspace = true
 ouro-core.workspace = true
 ouro-ir.workspace = true
+ouro-library.workspace = true
 ouro-print.workspace = true
 ouro-program.workspace = true
 ouro-sleigh.workspace = true

@@ -11,6 +11,7 @@ use serde_json::json;
 
 use crate::body::Body;
 use crate::ground::{Functions, Ground, Jumps};
+use crate::library::Library;
 use crate::target::Target;
 
 /// Where the function starts.
@@ -55,6 +56,7 @@ pub(crate) fn ground(constants: &[u8]) -> Ground<'static> {
     Ground {
         program: Box::leak(Box::new(program)),
         target: Box::leak(Box::new(target())),
+        library: Library::default(),
         functions: Functions::new(vec![CODE, CODE + 0x800]),
         named: Vec::new(),
     }

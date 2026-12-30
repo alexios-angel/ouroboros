@@ -5,11 +5,12 @@ use std::sync::OnceLock;
 
 use ouro_core::number::Number;
 use ouro_ir::{Runs, Signature};
-use ouro_program::{Pointer, Program};
+use ouro_program::{Pointer, Program, Sources};
 use ouro_tree::Prototype;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+use crate::library::{Header, Library};
 use crate::maker::Look;
 use crate::target::Target;
 
@@ -17,30 +18,15 @@ use crate::target::Target;
 /// out, by the address of each.
 pub(crate) type Jumps = FxHashMap<u64, Vec<u64>>;
 
-/// The library functions that never come back to who called them.
-const NEVER_RETURN: [&str; 16] = [
-    "_Exit",
-    "_Unwind_Resume",
-    "__assert_fail",
-    "__chk_fail",
-    "__cxa_rethrow",
-    "__cxa_throw",
-    "__fortify_fail",
-    "__longjmp_chk",
-    "__stack_chk_fail",
-    "_exit",
-    "abort",
-    "exit",
-    "longjmp",
-    "pthread_exit",
-    "quick_exit",
-    "siglongjmp",
-];
+/// No format of a library function is longer than this.
+const LONGEST_FORMAT: usize = 1 << 14;
 
 /// A program, its processor, and what is found of its functions.
 pub(crate) struct Ground<'a> {
     pub program: &'a Program<'a>,
     pub target: &'a Target,
+    /// The functions it takes from libraries.
+    pub library: Library<'a>,
     pub functions: Functions,
     /// The addresses in the program that its code names, the lowest first.
     pub named: Vec<u64>,
@@ -56,18 +42,39 @@ impl<'a> Ground<'a> {
         }
     }
 
-    /// What the program takes from another one at a place in memory.
-    pub fn import_at(&self, slot: u64) -> Option<&str> {
+    /// The library function whose address the loader puts at a place in memory.
+    pub fn imported(&self, slot: u64) -> Option<&Header> {
         match self.program.pointer_at(slot)? {
-            Pointer::Import(import) => Some(&import.name),
+            Pointer::Import(import) => self.library.get(&import.name),
             Pointer::Address(_) => None,
         }
     }
 
+    /// The library function that the program's function at an address does
+    /// nothing but hand on to.
+    pub fn header(&self, address: u64) -> Option<&Header> {
+        let starts = self.program.functions();
+        let at = starts.binary_search_by_key(&address, |start| start.address);
+        let is_stub = starts[at.ok()?].said_by.has(Sources::STUB);
+        self.library
+            .get(self.program.name_at(address).filter(|_| is_stub)?)
+    }
+
     /// Whether a call through a place in memory comes back.
     pub fn returns_from(&self, slot: u64) -> bool {
-        let name = self.import_at(slot);
-        name.is_none_or(|name| NEVER_RETURN.binary_search(&name).is_err())
+        self.imported(slot).is_none_or(|header| header.returns)
+    }
+
+    /// The text at an address that a function may read as a format. An empty
+    /// one that can be written over has yet to be filled in.
+    pub fn format_at(&self, address: u64) -> Option<&str> {
+        let bytes = self.program.bytes_at(address);
+        let letters = bytes.iter().take(LONGEST_FORMAT);
+        let text = &bytes[..letters.take_while(|letter| **letter != 0).count()];
+        let is_known = !text.is_empty() || self.program.segment_at(address)?.is_constant();
+        let is_ended = bytes.get(text.len()) == Some(&0);
+        let text = str::from_utf8(text).ok()?;
+        (is_known && is_ended && text.is_ascii()).then_some(text)
     }
 
     /// The number of `size` bytes that memory holds at an address for good.
@@ -240,11 +247,6 @@ mod tests {
         functions.add(&[32, 16]);
         assert_eq!(functions.starts(), [16, 32, 48]);
         assert!(functions.found(48).is_none());
-    }
-
-    #[test]
-    fn those_that_never_return_are_in_order() {
-        assert!(NEVER_RETURN.is_sorted());
     }
 
     #[test]

@@ -4,16 +4,19 @@ use std::fmt::Write;
 
 use ouro_core::Opcode;
 use ouro_core::number::Number;
-use ouro_ir::{Called, Callee, Calls, Count, Gives, Name, Place, Program, Runs, Second, Stop};
-use ouro_ir::{Signature, Userop};
+use ouro_ir::{Called, Callee, Calls, Count, Gives, Name, Place, Program, REAL, Runs, Second};
+use ouro_ir::{Signature, Stop, Userop};
+use ouro_library::printf::{self, Reads};
+use ouro_library::scanf;
 use ouro_print::Names;
-use ouro_program::{Format, Sources};
+use ouro_program::Format;
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
 use ouro_tree::{Around, Prototype, Widths};
 
 use crate::body::Body;
 use crate::code::Code;
 use crate::ground::{Ground, Job};
+use crate::library::Header;
 
 /// The instructions of a function, as the lifter asks for them.
 pub(crate) struct Decoded<'a> {
@@ -87,23 +90,35 @@ impl Others<'_> {
     fn found(&self, address: u64) -> Option<&Signature> {
         self.ground.functions.found(address)?.signature.as_ref()
     }
-}
 
-/// A callee nothing is known of but, maybe, its name.
-fn unknown(name: Option<&str>) -> Called {
-    Called {
-        name: name.map(Into::into),
-        count: Count::AsSet,
-        reals: Vec::new(),
-        real_result: None,
-        gives: Gives::Unknown,
+    /// What is known of one of the program's own functions that nobody knows
+    /// anything of yet. Its name may be that of a function of a library.
+    fn by_its_name(&self, address: u64) -> Called {
+        let called = self.ground.program.name_at(address);
+        let called = called.map_or(UNKNOWN, |name| Header::of(name).called);
+        Called {
+            name: None,
+            ..called
+        }
     }
 }
 
+/// A callee nothing is known of.
+const UNKNOWN: Called = Called {
+    name: None,
+    count: Count::AsSet,
+    reals: Vec::new(),
+    real_result: None,
+    gives: Gives::Unknown,
+};
+
 impl Calls for Others<'_> {
     fn at(&mut self, target: u64) -> Result<Called, Stop> {
+        if let Some(header) = self.ground.header(target) {
+            return Ok(header.called.clone());
+        }
         let Some(signature) = self.found(target) else {
-            return Ok(unknown(None));
+            return Ok(self.by_its_name(target));
         };
         let gives = match signature.second {
             Second::Unsaid => Gives::Unknown,
@@ -120,11 +135,12 @@ impl Calls for Others<'_> {
     }
 
     fn through(&mut self, slot: u64) -> Result<Called, Stop> {
-        Ok(unknown(self.ground.import_at(slot)))
+        let header = self.ground.imported(slot);
+        Ok(header.map_or(UNKNOWN, |header| header.called.clone()))
     }
 
     fn nobody(&mut self) -> Result<Called, Stop> {
-        Ok(unknown(None))
+        Ok(UNKNOWN)
     }
 
     fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {
@@ -132,12 +148,38 @@ impl Calls for Others<'_> {
         Ok(found.and_then(|found| found.overwrites.clone()))
     }
 
-    fn conversions(&mut self, _address: u64) -> Result<Option<u32>, Stop> {
-        Ok(None)
+    fn conversions(&mut self, address: u64) -> Result<Option<u32>, Stop> {
+        let Some(text) = self.ground.format_at(address) else {
+            return Ok(None);
+        };
+        let Widths { address, long } = self.ground.widths();
+        let widths = printf::Widths { address, long };
+        let written = printf::arguments(text, widths).map(|asked| asked.len());
+        let read = scanf::kept(text);
+        // A `*` asks for one more value to write, and for none to read. Whose
+        // format this is nobody says here.
+        let is_told = written.is_none() || read.is_none() || written == read;
+        let count = written.or(read).filter(|_| is_told);
+        Ok(count.map(|count| count as u32))
     }
 
-    fn takes(&mut self, _: &Name, _: u64, _: u32, _: bool) -> Result<Option<Vec<u32>>, Stop> {
-        Ok(None)
+    fn takes(
+        &mut self,
+        name: &Name,
+        address: u64,
+        word: u32,
+        windows: bool,
+    ) -> Result<Option<Vec<u32>>, Stop> {
+        let Some(text) = self.ground.format_at(address) else {
+            return Ok(None);
+        };
+        let address = 8 * word;
+        if name.ends_with("scanf") {
+            return Ok(scanf::kept(text).map(|count| vec![address; count]));
+        }
+        let long = if windows { 32 } else { address };
+        let asked = printf::arguments(text, printf::Widths { address, long });
+        Ok(asked.map(|asked| asked.into_iter().map(bits_of).collect()))
     }
 
     fn depth(&mut self) -> Result<i64, Stop> {
@@ -146,6 +188,14 @@ impl Calls for Others<'_> {
 
     fn gives_pair(&mut self) -> Result<bool, Stop> {
         Ok(false)
+    }
+}
+
+/// How the lifter is told what an argument of `printf` is read as.
+const fn bits_of(read: Reads) -> u32 {
+    match read {
+        Reads::Whole(bits) => bits,
+        Reads::Real => REAL,
     }
 }
 
@@ -173,10 +223,7 @@ impl Around for Ground<'_> {
 
     /// A stub goes by the name of what it hands on to.
     fn library(&self, address: u64) -> Option<&str> {
-        let starts = self.program.functions();
-        let at = starts.binary_search_by_key(&address, |start| start.address);
-        let is_stub = starts[at.ok()?].said_by.has(Sources::STUB);
-        self.program.name_at(address).filter(|_| is_stub)
+        self.header(address)?.called.name.as_deref()
     }
 
     fn prototype(&self, address: u64) -> Option<&Prototype> {
