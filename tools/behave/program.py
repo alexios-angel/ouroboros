@@ -6,6 +6,7 @@ import operator
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from functools import cache
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ from ouroboros.abi.libraries import interfaces
 from ouroboros.abi.syscalls import ARITY, LINUX_X86_64, sysv
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.languages import LANGUAGES
-from ouroboros.db.program import ProgramDB
+from ouroboros.db.program import ProgramDB, Segment
 from ouroboros.loaders.elf import Elf
 
 from .listing import ANOTHER, TESTED, NotToldError
@@ -31,6 +32,9 @@ STRIDE = 16
 # first, or the service by its name with this before it. A library's function of the same name
 # is another one: that gives back -1 where the system gives the number of what went wrong.
 SERVICE, KERNEL = "syscall", "sys_"
+# What a linker writes beside the place of a slot that is for the best of several functions, and
+# before the place of the function that says which that is (`R_X86_64_IRELATIVE`).
+CHOSEN = (37).to_bytes(8, "little")
 # What nobody comes back from.
 NEVER = {"abort", "exit", "_exit", "longjmp", "__longjmp", "__stack_chk_fail", "__assert_fail"}
 NEVER |= {"sys_exit", "sys_exit_group"}
@@ -67,6 +71,15 @@ def services() -> dict[int, tuple[str, int | None]]:
         if "linux" in numbers:
             found.setdefault(numbers["linux"], (name, says))
     return found
+
+
+def chosen_in(data: bytes) -> Iterator[tuple[int, int]]:
+    """What comes before and behind each `CHOSEN` in some data."""
+    at = data.find(CHOSEN)
+    while at >= 0:
+        before, behind = data[max(at - 8, 0) : at], data[at + 8 : at + 16]
+        yield int.from_bytes(before, "little"), int.from_bytes(behind, "little")
+        at = data.find(CHOSEN, at + 1)
 
 
 def signed(number: int) -> int:
@@ -124,6 +137,22 @@ class Program:
         # about.
         self.harmless: dict[str | int, bool] = {}
         self.silent: dict[str | int, bool] = {}
+
+    def choosers(self) -> Iterator[tuple[int, int]]:
+        """The slots that the program has to fill itself when it starts, as it has no libraries
+        and so no loader, and who says what goes into each."""
+        if self.imports:
+            return
+        read_only = (one for one in self.segments if not one.writable and not one.executable)
+        told = (self.db.read(one.start, one.file_size) for one in read_only)
+        for slot, whom in chain.from_iterable(map(chosen_in, told)):
+            place, code = map(self._segment, (slot, whom))
+            if place and place.writable and code and code.executable:
+                yield slot, whom
+
+    def _segment(self, address: int) -> Segment | None:
+        """What part of the program an address is in, if it is in any."""
+        return self.db.segment_at(address) if address <= HIGHEST else None
 
     def place_of(self, name: str) -> int | None:
         """The address of what a name in the C stands for."""
@@ -232,7 +261,7 @@ class Program:
 
     def text(self, address: int) -> bytes | None:
         """What is at an address that is only read, up to the first zero byte."""
-        segment = self.db.segment_at(address) if address <= HIGHEST else None
+        segment = self._segment(address)
         if segment is None or segment.writable or segment.executable:
             return None
         return self.db.read(address, TEXT).partition(b"\0")[0]

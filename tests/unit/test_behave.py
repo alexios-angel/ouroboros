@@ -25,6 +25,7 @@ from tools.behave import pair  # noqa: E402
 from tools.behave.jobs import Job, judged  # noqa: E402
 from tools.behave.listing import Listing  # noqa: E402
 from tools.behave.program import Program  # noqa: E402
+from tools.behave.run import choose  # noqa: E402
 
 # What each function is there for is said by the cases below.
 ORIGINAL = """
@@ -90,6 +91,10 @@ uint32_t ignored(uint32_t a) { leaves_unset(&last); return a; }
 uint32_t squares(uint32_t a) { return square(a + 1); }
 CALLED uint32_t adds(const uint32_t *a) { return last = a[0] + a[1] + a[2] + a[3]; }
 uint32_t shows(uint32_t a) { uint32_t of[4] = {a, a, a, a}; return adds(of); }
+CALLED uint64_t length_of(const char *a) { uint64_t at = 0; while (a[at]) at++; return at; }
+void *chooses(void) { return length_of; }
+uint64_t length(const char *a) __attribute__((ifunc("chooses")));
+uint64_t measures(const char *a) { return length(a + 1); }
 void strides(uint8_t *to) { for (int i = 0; i < 600; i++) to[4096 * i] = 1; }
 uint32_t highest(void) { return *(volatile uint32_t *)-8; }
 uint32_t where(void) { volatile uint32_t a = 1; return (uint32_t)(uintptr_t)&a ^ 0x1234; }
@@ -165,7 +170,9 @@ def program(scratch: Path) -> Iterator[Program]:
         assert square is not None
         analysis.program.set_function(square.entry, signature='{"changes": false}')
         analysis.program.commit()
-    yield Program(scratch / "small.ouro")
+    small = Program(scratch / "small.ouro")
+    choose(small)
+    yield small
 
 
 Told = Callable[[str], pair.Verdict]
@@ -659,6 +666,16 @@ def test_a_variable_that_nobody_has_set_is_told_of(told_bare: Told, case: str) -
     told = "    uint32_t local_1;\n    uint64_t in_RAX;\n\n"
     verdict = told_bare(f"uint32_t FUN_{{twice}}(uint32_t param_1)\n{{\n{told}{text}}}")
     assert verdict.unset == unset, verdict
+
+
+def test_a_function_that_the_program_chooses_is_known(told_bare: Told, program: Program) -> None:
+    """The call goes by a slot that is only filled when the program starts."""
+    entry = program.places["measures"]
+    query = "SELECT target FROM xrefs WHERE source BETWEEN ? AND ? AND kind IN ('call', 'jump')"
+    ((stub,),) = program.db.execute(query, (entry, entry + 32)).fetchall()
+    text = "uint64_t FUN_{{measures}}(uint8_t *param_1)\n{{\n    return FUN_{:08x}({});\n}}"
+    said = [told_bare(text.format(stub, passed)) for passed in ("param_1 + 1", "")]
+    assert [one.said for one in said] == [pair.SAME, pair.DIFFERENT], said
 
 
 def test_the_c_of_a_real_program_is_the_same(tmp_path: Path) -> None:

@@ -532,6 +532,15 @@ class Run:
         return same_number(kind.cut(self.left_real), kind) if kind.real else kind.cut(self.left)
 
 
+def choose(program: Program) -> None:
+    """Fill the slots that the program fills itself when it starts, such as the one for the best
+    `strlen` for the processor. Here that is one that can do nothing special."""
+    for slot, whom in program.choosers():
+        run = Run(Setting(program, ()), Code.of(program, whom), Start.of(0, ()))
+        if run.end == RETURNS and not run.calls:
+            program.slots[slot] = WORD.cut(run.left)
+
+
 class Careful(Run):
     """A run that also looks whether something is read on the stack that nobody has written.
     What is on the stack above the lowest address that is passed on may be written by others."""

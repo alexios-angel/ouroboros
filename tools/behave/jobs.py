@@ -20,6 +20,7 @@ from ouroboros.db.program import ProgramDB
 from .listing import Listing
 from .pair import TRIES, Verdict, verdict_on
 from .program import Program, address_in
+from .run import choose
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +77,9 @@ def _end_with_parent() -> None:
 @cache
 def opened(job: Job) -> tuple[Program, Listing]:
     """What every function of a job needs, read once in each process."""
-    return Program(job.project), Listing.of(job.listing)
+    program = Program(job.project)
+    choose(program)
+    return program, Listing.of(job.listing)
 
 
 def judged(job: Job, name: str) -> Verdict:

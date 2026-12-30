@@ -38,6 +38,8 @@ started: one function runs at a time, and what it calls never runs.
 - What the C leaves out of a call, or says it does not know, is not passed. So who is called
   is run once more with something else there, and if it makes something of that, the two are
   different.
+- A program without libraries chooses some functions when it starts, such as the best `strlen`
+  for the processor. That choice is made here too, for one that can do nothing special.
 - Asking the system for a service is a call too: of `sys_` with its name, or of `syscall` with
   its number. The name alone is the library's function, which gives back something else.
 - A start at which the original touches the lowest addresses, divides by zero, runs for more
