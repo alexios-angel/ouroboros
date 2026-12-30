@@ -4,13 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from functools import cache
 
 from ouroboros.abi.libraries import interfaces
-from ouroboros.abi.syscalls import ARITY, LINUX_X86_64, sysv
 
 from .listing import WORD, Kind, given_back
-from .program import SERVICE
+from .program import KERNEL, SERVICE, services
 from .run import CALLS, INTEGER, REAL, RETURNS, RSP, STAYS, Call, Code, Passed, Run, Setting
 from .start import Start, places
 
@@ -32,17 +30,20 @@ class UnknownError(Exception):
     """Something else is passed to somebody, and nobody says whether that matters."""
 
 
-@cache
-def services() -> dict[int, tuple[str, int]]:
-    """The services of the system by their numbers: what each is called, and how much it takes.
-    Where `ouro` does not know that, the library's function of the same name says it. One that
-    neither knows is left out."""
-    found = {number: (name, ARITY[name]) for number, name in LINUX_X86_64.items()}
-    for name, numbers in sysv()["calls"].items():
-        header = interfaces().functions.get(name)
-        if header and not header.variadic and "linux" in numbers:
-            found.setdefault(numbers["linux"], (name, len(header.takes)))
-    return found
+def asked(call: Call) -> tuple[str, int | None, tuple[int, ...]]:
+    """The service that the system is asked for: its name, how much it takes, if that is known,
+    and what is where that would be."""
+    words = *call.passed.whole, *call.passed.above
+    if call.who == SERVICE:
+        name, count = services().get(words[0], (str(words[0]), None))
+        words = words[1:]
+    else:
+        name = str(call.who).removeprefix(KERNEL)
+        count = dict(services().values()).get(name)
+    if name == "futex":
+        # What this one takes depends on what is to be done.
+        count = FUTEX.get(words[1] & 0x7F, count)
+    return name, count, words[: len(INTEGER) if count is None else count]
 
 
 class Follower(Run):
@@ -153,10 +154,9 @@ class Followed:
             return False
         if (one.passed, one.stack) == (other.passed, other.stack):
             return True
-        if one.who == SERVICE:
-            return self._asks_the_same()
         if isinstance(one.who, str):
-            return self._is_given_the_same(one.who)
+            asks = one.who == SERVICE or one.who.startswith(KERNEL)
+            return self._asks_the_same() if asks else self._is_given_the_same(one.who)
         code = Code.of(self.setting.program, one.who)
         if not code.own or self.deep == DEEPEST:
             raise UnknownError(self._unknown())
@@ -182,17 +182,10 @@ class Followed:
     def _asks_the_same(self) -> bool:
         """Whether two services are the same: in the registers that one does not take there
         may be anything."""
-        one, other = ((*call.passed.whole, *call.passed.above) for call in (self.one, self.other))
-        name, count = services().get(one[0], ("", None))
-        if name == "futex":
-            # What this one takes depends on what is to be done.
-            count = FUTEX.get(one[2] & 0x7F, count)
-        most = 1 + (len(INTEGER) if count is None else count)
-        if one[:most] == other[:most]:
-            return True
-        if count is None and one[0] == other[0]:
+        (name, count, mine), (other, _count, its) = asked(self.one), asked(self.other)
+        if count is None and name == other and mine != its:
             raise UnknownError(self._unknown())
-        return False
+        return (name, mine) == (other, its)
 
     def _is_given_the_same(self, who: str) -> bool:
         """Whether a library's function is given the same, by what its header says it takes."""

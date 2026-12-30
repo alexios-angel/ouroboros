@@ -5,11 +5,12 @@ from __future__ import annotations
 import operator
 from collections import Counter
 from collections.abc import Iterator, Sequence
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 from ouroboros.abi.libraries import interfaces
-from ouroboros.abi.syscalls import LINUX_X86_64
+from ouroboros.abi.syscalls import ARITY, LINUX_X86_64, sysv
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.languages import LANGUAGES
 from ouroboros.db.program import ProgramDB
@@ -26,10 +27,13 @@ HIGHEST = (1 << 63) - 1
 # Each thing that is called has so many bytes in the place that `CALLED` starts.
 STRIDE = 16
 
-# Who is called where the code asks the system itself for something.
-SERVICE = "syscall"
+# Who is called where the code asks the system itself for something: this one with a number
+# first, or the service by its name with this before it. A library's function of the same name
+# is another one: that gives back -1 where the system gives the number of what went wrong.
+SERVICE, KERNEL = "syscall", "sys_"
 # What nobody comes back from.
 NEVER = {"abort", "exit", "_exit", "longjmp", "__longjmp", "__stack_chk_fail", "__assert_fail"}
+NEVER |= {"sys_exit", "sys_exit_group"}
 # Where a block leads to, by a jump and by going on behind it.
 LEADS_TO = """
 SELECT target FROM xrefs WHERE source >= ?1 AND source < ?2 AND kind = 'jump'
@@ -48,6 +52,21 @@ def address_in(name: str) -> int | None:
     prefix, _, digits = name.partition("_")
     made = prefix in ("FUN", "DAT") and digits and not digits.strip("0123456789abcdef")
     return int(digits, 16) if made else None
+
+
+@cache
+def services() -> dict[int, tuple[str, int | None]]:
+    """The services of the system by their numbers: what each is called, and how much it takes.
+    Where `ouro` does not know that, the library's function of the same name says it. For what
+    neither knows it is None."""
+    found: dict[int, tuple[str, int | None]] = {}
+    found |= {number: (name, ARITY[name]) for number, name in LINUX_X86_64.items()}
+    for name, numbers in sysv()["calls"].items():
+        header = interfaces().functions.get(name)
+        says = len(header.takes) if header and not header.variadic else None
+        if "linux" in numbers:
+            found.setdefault(numbers["linux"], (name, says))
+    return found
 
 
 def signed(number: int) -> int:
@@ -93,7 +112,8 @@ class Program:
         self.first = {address: self.places[name] for name, address in named}
         # What the program has no code for and the C may call all the same.
         self.known = {self.plain_name(name) for name in self.imports}
-        self.known |= {SERVICE, *ANOTHER, *DONE_HERE, *LINUX_X86_64.values()}
+        self.known |= {SERVICE, *ANOTHER, *DONE_HERE}
+        self.known |= {f"{KERNEL}{name}" for name, _count in services().values()}
         self.known |= {another.plain for another in ANOTHER.values()}
         # How often a function did the same though something else was passed, by the function
         # and by which places that was in.

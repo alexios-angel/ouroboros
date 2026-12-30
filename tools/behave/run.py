@@ -14,8 +14,6 @@ from typing import Any
 import unicorn  # ty: ignore[import-not-found]
 from unicorn import x86_const as x86  # ty: ignore[import-not-found]
 
-from ouroboros.abi.syscalls import LINUX_X86_64
-
 from .listing import (
     ANOTHER,
     HOLLOW,
@@ -28,7 +26,19 @@ from .listing import (
     given_back,
     shared,
 )
-from .program import CALLED, DIVISIONS, DONE_HERE, PAGE, SERVICE, STRIDE, Built, Program
+from .program import (
+    CALLED,
+    DIVISIONS,
+    DONE_HERE,
+    KERNEL,
+    NEVER,
+    PAGE,
+    SERVICE,
+    STRIDE,
+    Built,
+    Program,
+    services,
+)
 from .start import STACK, STACK_END, TOP, Start, filled, made_up, places
 
 # How long a code may run, how many calls it may make, and how many pages it may need.
@@ -439,12 +449,13 @@ class Run:
         """The code asks the system for a service. That is a call of it if the C has one by
         its name, else one that passes the number of the service first."""
         number, *passed = map(self.uc.reg_read, ASKED)
-        name = LINUX_X86_64.get(number, "")
-        if not any(site.name == name for site in self.setting.sites):
+        own = KERNEL + services().get(number, ("",))[0]
+        name = own
+        if not any(site.name == own for site in self.setting.sites):
             name, passed = SERVICE, [number, *passed]
         call = self._call(name, Passed(tuple(passed[:6]), (), tuple(passed[6:])))
         self._note(call)
-        if len(self.calls) == self.last:
+        if own in NEVER or len(self.calls) == self.last:
             self._stop(STAYS)
 
     def _called(self, call: Call) -> None:

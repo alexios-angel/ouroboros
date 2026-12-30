@@ -378,6 +378,10 @@ BARE_RIGHT = {
         "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
         "{\n    return syscall(1, param_1, param_2);\n}"
     ),
+    "a service by its name": (
+        "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    uint64_t in_RDX;\n\n    return sys_write(param_1, param_2, in_RDX);\n}"
+    ),
     "a service that is given more than it takes": (
         "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
         "{\n    uint64_t in_RDX;\n\n    return syscall(1, param_1, param_2, in_RDX, 5);\n}"
@@ -509,6 +513,11 @@ BARE_NOT_TOLD = {
     "an operation that nobody has written out": (
         "uint32_t FUN_{twice}(uint32_t param_1)\n{\n    return vpaddd_avx2(param_1, param_1);\n}",
         "uses `vpaddd_avx2`, and nobody says what that does",
+    ),
+    "the library's function for a service": (
+        "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    uint64_t in_RDX;\n\n    return write(param_1, param_2, in_RDX);\n}",
+        "uses `write`, and nobody says what that does",
     ),
     "a register the emulator does not have": (
         "uint64_t FUN_{leaves_all}(void)\n{\n    uint64_t in_SSP;\n\n    return in_SSP;\n}",

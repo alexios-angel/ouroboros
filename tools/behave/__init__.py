@@ -35,7 +35,8 @@ started: one function runs at a time, and what it calls never runs.
   known, because there is no such code, the start says nothing.
 - A function of the program that never touches the place of a result gives nothing back. The
   original may still have its own result there, so the two are also compared that way.
-- Asking the system for a service is a call too, of the service by its name, or of `syscall`.
+- Asking the system for a service is a call too: of `sys_` with its name, or of `syscall` with
+  its number. The name alone is the library's function, which gives back something else.
 - A start at which the original touches the lowest addresses, divides by zero, runs for more
   than 100,000 steps, or needs more than 2 MiB says nothing, and the next one is taken. So it
   is where the two differ but the original read something on its stack that nobody had written,
