@@ -152,6 +152,11 @@ fn c_casts() {
 }
 
 #[test]
+fn c_negatives() {
+    check("c_negatives", |tree, _| passes::c_negatives(tree));
+}
+
+#[test]
 fn c_convert() {
     check("c_convert", |tree, around| {
         passes::c_convert(tree, around.entry, around, around.language());

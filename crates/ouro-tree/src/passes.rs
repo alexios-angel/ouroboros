@@ -6,6 +6,7 @@ mod convert;
 mod library;
 mod loops;
 mod narrow;
+mod negatives;
 mod operators;
 mod returns;
 
@@ -15,4 +16,5 @@ pub use convert::c_convert;
 pub use library::c_library;
 pub use loops::loops;
 pub use narrow::narrow;
+pub use negatives::c_negatives;
 pub use operators::operators;
