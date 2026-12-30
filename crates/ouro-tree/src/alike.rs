@@ -90,7 +90,7 @@ impl Tree {
 
     /// Whether two statements are one that is written twice.
     pub(crate) fn is_twice(&self, one: StmtId, two: StmtId) -> bool {
-        use StmtKind::{Do, Expr, If, Jump, Return, Switch, While};
+        use StmtKind::{Do, Expr, For, If, Jump, Return, Switch, While};
         let is_one_kind = match (self[one].kind, self[two].kind) {
             (Expr(_), Expr(_))
             | (Jump(_), Jump(_))
@@ -98,6 +98,12 @@ impl Tree {
             | (While(..), While(..))
             | (Do(..), Do(..)) => true,
             (Return(a), Return(b)) => a.is_some() == b.is_some(),
+            (
+                For { test, step, .. },
+                For {
+                    test: a, step: b, ..
+                },
+            ) => (test.is_some(), step.is_some()) == (a.is_some(), b.is_some()),
             (Switch(_, a), Switch(_, b)) => {
                 let numbers = |ways: SwitchId| self[ways].arms.iter().map(|arm| &arm.numbers);
                 numbers(a).eq(numbers(b))
@@ -109,12 +115,14 @@ impl Tree {
         is_one_kind
             && pairs.all(|pair| match pair {
                 (Below::Expr(a), Below::Expr(b)) => self.are_alike(*a, *b, &|a, b| a == b),
+                (Below::First(a), Below::First(b)) => self.is_twice(*a, *b),
                 (Below::Block(a), Below::Block(b)) => self.are_twice(*a, *b),
                 _ => false,
             })
     }
 
-    fn are_twice(&self, one: BlockId, two: BlockId) -> bool {
+    /// Whether two blocks are one that is written twice.
+    pub(crate) fn are_twice(&self, one: BlockId, two: BlockId) -> bool {
         let mut pairs = self[one].iter().zip(&self[two]);
         self[one].len() == self[two].len() && pairs.all(|(a, b)| self.is_twice(*a, *b))
     }

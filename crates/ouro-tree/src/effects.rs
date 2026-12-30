@@ -45,6 +45,14 @@ impl Tree {
         }
     }
 
+    /// Whether a place is a variable, or what the program names.
+    pub(crate) fn is_named(&self, place: ExprId) -> bool {
+        matches!(
+            self[place].kind,
+            ExprKind::Var(_) | ExprKind::Global(_) | ExprKind::Outside(_)
+        )
+    }
+
     /// Whether the function, with these statements and beginning at `entry`,
     /// changes anything that its caller could see: it sets a place that is not
     /// its own, or calls another one that may. Where it does not, no more do
@@ -171,13 +179,16 @@ impl Editor<'_> {
     /// where that calls something, and else not what is certainly elsewhere
     /// than the places it sets.
     fn is_told(&self, expr: ExprId, work: ExprId) -> bool {
-        let read = self.tree.read_by(expr);
-        self.reads_memory(expr)
-            && self.tree.any_under(work, &|part| {
-                let pair = read.zip(self.tree.set_by(part));
-                let is_apart = || pair.is_some_and(|(one, two)| self.tree.are_apart(one, two));
-                self.tree.acts(part) && !is_apart()
-            })
+        let tells = |part| self.may_change(part, expr);
+        self.reads_memory(expr) && self.tree.any_under(work, &tells)
+    }
+
+    /// Whether an expression itself may change what another one reads from
+    /// memory.
+    fn may_change(&self, expr: ExprId, read: ExprId) -> bool {
+        let pair = self.tree.set_by(expr).zip(self.tree.read_by(read));
+        let is_apart = || pair.is_some_and(|(one, two)| self.tree.are_apart(one, two));
+        self.tree.acts(expr) && !is_apart()
     }
 
     /// Whether an expression sets a variable that another one uses.
@@ -198,6 +209,41 @@ impl Editor<'_> {
             !tree.is_idle(beside) || tree.any_under(beside, &|part| self.is_told(part, work))
         };
         !is_told && !self.sets_for(work, beside) && !self.sets_for(beside, work)
+    }
+
+    /// Whether a test can be asked after a statement, with all that this
+    /// holds, as well as before it: it only asks, and for nothing that is
+    /// changed there.
+    pub(crate) fn may_wait(&self, test: ExprId, stmt: StmtId) -> bool {
+        let tree = &*self.tree;
+        let is_told = |work: ExprId| {
+            let own = tree.set_by(work).and_then(|place| self.own(place));
+            let tells = |part| self.reads_memory(part) && self.may_change(work, part);
+            own.map_or_else(
+                || tree.any_under(test, &tells),
+                |var| tree.uses_var(test, var),
+            )
+        };
+        let mut work = Vec::new();
+        tree.find_exprs_of(stmt, &mut work);
+        tree.is_idle(test) && !work.into_iter().any(is_told)
+    }
+
+    /// Whether a statement only sets a variable or what the program names, and
+    /// neither sets nor reads a `place` by that.
+    pub(crate) fn is_beside(&self, stmt: StmtId, place: ExprId) -> bool {
+        let tree = &*self.tree;
+        let Some((other, value)) = tree.assignment(stmt) else {
+            return false;
+        };
+        let is_own = |place| self.own(place).is_some();
+        let is_apart = is_own(other) || is_own(place) || tree.are_apart(other, place);
+        let is_read = |part| self.meets(part, place, false);
+        tree.is_named(other)
+            && is_apart
+            && !tree.same(other, place)
+            && tree.is_idle(value)
+            && !tree.any_under(value, &is_read)
     }
 
     /// Whether a value that a variable is set to can be worked out where

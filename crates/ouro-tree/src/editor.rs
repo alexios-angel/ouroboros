@@ -159,12 +159,26 @@ impl<'t> Editor<'t> {
         self.tree[block].splice(at..at, stmts.iter().copied());
     }
 
+    /// Put statements right before another one, or so many places after that.
+    pub(crate) fn insert_by(&mut self, stmt: StmtId, past: usize, stmts: &[StmtId]) -> Option<()> {
+        let (block, at) = self.place_of(stmt)?;
+        self.insert(block, at + past, stmts);
+        Some(())
+    }
+
     /// Take a statement out of its block, for it to stand somewhere else.
     pub(crate) fn detach(&mut self, stmt: StmtId) {
         if let Some((block, at)) = self.place_of(stmt) {
             self.tree[block].remove(at);
             self.uses.set_block(stmt, None);
         }
+    }
+
+    /// Write an expression once more, for it to stand somewhere else as well.
+    pub(crate) fn copy(&mut self, expr: ExprId) -> ExprId {
+        let copy = self.tree.copy(expr);
+        self.uses.add_copy(self.tree, copy);
+        copy
     }
 
     /// Have what is `other` stand where `expr` stands, as [`Tree::put`] does.
@@ -269,7 +283,7 @@ impl<'t> Editor<'t> {
 
     /// Turn an `if` round where only its first side is empty, and take it out
     /// where both are and its test does nothing.
-    fn tidy_branch(&mut self, branch: StmtId) {
+    pub(crate) fn tidy_branch(&mut self, branch: StmtId) {
         let StmtKind::If(test, then, other) = self.tree[branch].kind else {
             return;
         };

@@ -163,7 +163,7 @@ impl Returning<'_, '_> {
             && !tree.uses_var(test, var)
             && self.is_set_in(full, var)
             && self.is_only_set(var, branch)
-            && !self.jumps_out(full)
+            && !tree.jumps_out(full)
         {
             self.edit.detach(usual);
             self.edit.insert(empty, 0, &[usual]);
@@ -186,20 +186,6 @@ impl Returning<'_, '_> {
         found.is_some_and(|found| !found.is_empty())
     }
 
-    /// Whether a jump goes out of a block to another statement, which may read
-    /// what a variable held before.
-    fn jumps_out(&self, block: BlockId) -> bool {
-        let tree = &*self.edit.tree;
-        let is_out = |stmt: StmtId| match tree[stmt].kind {
-            StmtKind::Goto(label) => !tree.has_label(block, label),
-            StmtKind::Jump(_) => true,
-            _ => false,
-        };
-        let mut kinds = [StmtKind::Break, StmtKind::Continue].into_iter();
-        kinds.any(|kind| !tree.jumps(block, kind).is_empty())
-            || tree.stmts_under(block).into_iter().any(is_out)
-    }
-
     /// Whether a statement only ever sets a variable: it does not ask for it,
     /// and nothing it calls can, as nobody has the address.
     fn is_only_set(&self, var: VarId, stmt: StmtId) -> bool {
@@ -216,7 +202,7 @@ impl Returning<'_, '_> {
     /// The statements that set a variable last on each way through one to its
     /// end. None where a way gets there without; one that goes elsewhere needs
     /// none.
-    fn settings(&self, stmt: StmtId, var: VarId) -> Option<Vec<StmtId>> {
+    pub(super) fn settings(&self, stmt: StmtId, var: VarId) -> Option<Vec<StmtId>> {
         let tree = &*self.edit.tree;
         if tree.sets(stmt, var) {
             return Some(vec![stmt]);

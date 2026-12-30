@@ -1,5 +1,6 @@
 //! The passes over a tree. Each is one function, in a file of its own.
 
+mod branches;
 mod casts;
 mod coalesce;
 mod convert;
@@ -12,6 +13,7 @@ mod operators;
 mod pointers;
 mod returns;
 
+pub use branches::branches;
 pub use casts::c_casts;
 pub use coalesce::coalesce;
 pub use convert::c_convert;

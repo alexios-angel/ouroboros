@@ -31,9 +31,37 @@ impl Operator {
             _ => false,
         }
     }
+
+    /// What an operator makes of two whole numbers, before that is kept as a
+    /// type has it. None for one that divides, shifts or asks something.
+    pub(crate) fn worked_out(self, left: i128, right: i128) -> Option<i128> {
+        match self {
+            Self::Add => Some(left.wrapping_add(right)),
+            Self::Sub => Some(left.wrapping_sub(right)),
+            Self::Mul => Some(left.wrapping_mul(right)),
+            Self::And => Some(left & right),
+            Self::Or => Some(left | right),
+            Self::Xor => Some(left ^ right),
+            _ => None,
+        }
+    }
 }
 
 impl Tree {
+    /// What a type of whole numbers keeps of a number, as C converts it. None
+    /// for any other type.
+    pub(crate) fn kept_as(&self, number: i128, ty: Ty) -> Option<i128> {
+        let (bits, is_signed) = self.types.bare(ty).whole()?;
+        let above = 128_u32.checked_sub(bits)?;
+        let cut = number << above;
+        Some(match (bits, is_signed) {
+            // Any number but 0 is true.
+            (1, _) => i128::from(number != 0),
+            (_, true) => cut >> above,
+            (_, false) => (cut as u128 >> above) as i128,
+        })
+    }
+
     /// How many bits a whole number has, or the one a place holds, by whatever
     /// name its type goes. 0 for anything else.
     #[must_use]
@@ -161,5 +189,30 @@ impl Tree {
         inner
             .filter(|_| self.whole_bits(value) > 1)
             .unwrap_or(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_type_keeps_of_a_number_what_it_has_room_for() {
+        let tree = Tree::default();
+        let kept = |number, ty| tree.kept_as(number, ty);
+        assert_eq!(kept(300, Ty::unsigned(8)), Some(44));
+        assert_eq!(kept(200, Ty::int(8, true)), Some(-56));
+        assert_eq!(kept(-1, Ty::unsigned(64)), Some(0xffff_ffff_ffff_ffff));
+        let truths = [0, 1, 2].map(|number| kept(number, Ty::BOOL));
+        assert_eq!(truths, [0, 1, 1].map(Some));
+        assert_eq!(kept(1, Ty::real(64)), None);
+    }
+
+    #[test]
+    fn an_operator_works_out_two_numbers() {
+        use Operator::{Add, And, Div, Mul, Or, Sub, Xor};
+        let made = [Add, Sub, Mul, And, Or, Xor, Div].map(|op| op.worked_out(6, 3));
+        let known = [9, 3, 18, 2, 7, 5].map(Some);
+        assert_eq!((&made[..6], made[6]), (&known[..], None));
     }
 }

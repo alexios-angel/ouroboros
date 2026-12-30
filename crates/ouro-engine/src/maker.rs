@@ -182,6 +182,7 @@ impl Maker {
         passes::operators(tree);
         passes::c_casts(tree, ground);
         passes::loops(tree);
+        passes::branches(tree, ground);
         passes::c_negatives(tree);
         passes::c_convert(tree, job.entry, ground, Language::C);
     }

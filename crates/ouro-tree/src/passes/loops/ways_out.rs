@@ -58,7 +58,7 @@ impl Loops<'_> {
     /// Whether a block in a loop may go on with the loop, or to a label in it.
     fn may_stay(&self, block: BlockId, body: BlockId) -> bool {
         let tree = &*self.edit.tree;
-        let goes_to_label = |stmt: StmtId| matches!(tree[stmt].kind, StmtKind::Goto(label) if tree.has_label(body, label));
+        let goes_to_label = |stmt: StmtId| matches!(tree[stmt].kind, StmtKind::Goto(label) if tree.has(body, StmtKind::Label(label)));
         self.goes_on(block) || tree.stmts_under(block).into_iter().any(goes_to_label)
     }
 
@@ -118,7 +118,7 @@ impl Loops<'_> {
         };
         let leaves = match tree[*tree[then].last()?].kind {
             StmtKind::Return(_) | StmtKind::Jump(_) => true,
-            StmtKind::Goto(label) => !tree.has_label(body, label),
+            StmtKind::Goto(label) => !tree.has(body, StmtKind::Label(label)),
             _ => false,
         };
         (leaves && tree[other].is_empty()).then_some(then)

@@ -289,7 +289,9 @@ impl Tree {
         }
     }
 
-    fn find_exprs_of(&self, stmt: StmtId, found: &mut Vec<ExprId>) {
+    /// Every expression of a statement and of all that it holds, in the same
+    /// order.
+    pub(crate) fn find_exprs_of(&self, stmt: StmtId, found: &mut Vec<ExprId>) {
         self.each_below(stmt, |below| match below {
             Below::Expr(expr) => self.each_under(expr, &mut |each| found.push(each)),
             Below::First(first) => self.find_exprs_of(first, found),

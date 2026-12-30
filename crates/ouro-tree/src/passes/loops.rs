@@ -127,8 +127,7 @@ impl Loops<'_> {
         for each in &own {
             self.edit.tree[*each].kind = StmtKind::Continue;
         }
-        let mut stmts = self.edit.tree.stmts_under(body).into_iter();
-        if !stmts.any(|each| self.edit.tree[each].kind == leap) {
+        if !self.edit.tree.has(body, leap) {
             self.edit.take_out(last.as_slice());
         }
     }

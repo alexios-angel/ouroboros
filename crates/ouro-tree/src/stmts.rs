@@ -3,7 +3,7 @@
 
 use crate::around::Around;
 use crate::editor::Editor;
-use crate::tree::{BlockId, ExprId, ExprKind, Label, Operator, StmtId, StmtKind, Tree, VarId};
+use crate::tree::{BlockId, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree, VarId};
 use crate::walk::Parts;
 
 impl Operator {
@@ -37,6 +37,20 @@ impl Tree {
         set.is_some_and(|(place, _)| self.var_of(place) == Some(var))
     }
 
+    /// The test and the two sides of an `if`.
+    pub(crate) fn branch(&self, stmt: StmtId) -> Option<(ExprId, BlockId, BlockId)> {
+        match self[stmt].kind {
+            StmtKind::If(test, then, other) => Some((test, then, other)),
+            _ => None,
+        }
+    }
+
+    /// The test and the first side of an `if` with no `else`.
+    pub(crate) fn lone_branch(&self, stmt: StmtId) -> Option<(ExprId, BlockId)> {
+        let (test, then, other) = self.branch(stmt)?;
+        self[other].is_empty().then_some((test, then))
+    }
+
     /// Whether a statement may run again what it holds.
     pub(crate) fn is_loop(&self, stmt: StmtId) -> bool {
         let kind = self[stmt].kind;
@@ -63,10 +77,22 @@ impl Tree {
         found
     }
 
-    /// Whether a label stands in a block or under it.
-    pub(crate) fn has_label(&self, block: BlockId, label: Label) -> bool {
+    /// Whether a label, or a jump to one, stands in a block or under it.
+    pub(crate) fn has(&self, block: BlockId, kind: StmtKind) -> bool {
         let mut stmts = self.stmts_under(block).into_iter();
-        stmts.any(|stmt| self[stmt].kind == StmtKind::Label(label))
+        stmts.any(|stmt| self[stmt].kind == kind)
+    }
+
+    /// Whether a jump goes out of a block to another statement of the function.
+    pub(crate) fn jumps_out(&self, block: BlockId) -> bool {
+        let is_out = |stmt: StmtId| match self[stmt].kind {
+            StmtKind::Goto(label) => !self.has(block, StmtKind::Label(label)),
+            StmtKind::Jump(_) => true,
+            _ => false,
+        };
+        let mut kinds = [StmtKind::Break, StmtKind::Continue].into_iter();
+        kinds.any(|kind| !self.jumps(block, kind).is_empty())
+            || self.stmts_under(block).into_iter().any(is_out)
     }
 
     fn find_jumps(&self, block: BlockId, kind: StmtKind, found: &mut Parts<StmtId>) {

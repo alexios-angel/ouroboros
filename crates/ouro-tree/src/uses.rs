@@ -118,7 +118,15 @@ impl Uses {
     /// a block by now.
     pub(crate) fn add_made(&mut self, tree: &Tree, stmt: StmtId) {
         self.above.resize(tree.expr_count(), Above::Nothing);
+        self.holder_of.resize(tree.block_count(), None);
         self.add_stmt(tree, stmt);
+    }
+
+    /// Say where the parts of an expression stand that was made since. It
+    /// stands under nothing yet.
+    pub(crate) fn add_copy(&mut self, tree: &Tree, expr: ExprId) {
+        self.above.resize(tree.expr_count(), Above::Nothing);
+        self.add_expr(tree, expr, Above::Nothing);
     }
 
     /// Say that a statement and all it holds is no part of the function any
