@@ -14,8 +14,9 @@ use crate::Stop;
 use crate::function::{BlockId, Def, Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
-use crate::reals::{cut, makes_real};
+use crate::reals::cut;
 use crate::ssa::Conventions;
+use crate::web::makes_real;
 use ouro_core::number::{Number, below};
 
 /// How many bytes wide such a register is, and each of the two numbers in it.

@@ -1,8 +1,10 @@
 use super::*;
+use crate::given::result_width;
 use crate::heritage::simplify_once;
 use crate::pairs::Second;
 use crate::prototype::{Signature, recover_signature};
 use crate::testing::{RDI, RSI, RSP, XMM0, XMM1, back, printed, untrimmed, x86, x86_function};
+use crate::web::opcode_of;
 use ouro_core::number::Number;
 
 const LOW: &str = "%x = \"pcode.subpiece\"(%xmm0, %zero) : (i128, i32) -> i64\n";
