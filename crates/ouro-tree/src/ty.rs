@@ -239,6 +239,15 @@ impl Types {
         ty
     }
 
+    /// The names among the types: those of structures, and those that stand for
+    /// another type. Each is there once for each type it is a part of.
+    pub fn names(&self) -> impl Iterator<Item = Text> {
+        self.listed.iter().filter_map(|held| match held {
+            Type::Struct(name) | Type::Named(name, _) => Some(*name),
+            _ => None,
+        })
+    }
+
     /// What an address of this type is the address of. None for what is no
     /// address.
     #[must_use]
@@ -253,6 +262,7 @@ impl Types {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::Texts;
 
     #[test]
     fn a_number_needs_no_list() {
@@ -289,6 +299,19 @@ mod tests {
         assert_ne!(types.function(Ty::VOID, &[bytes]), one);
         types.clear();
         assert_ne!(types.pointer(Ty::unsigned(16)), types.pointer(Ty::BYTE));
+    }
+
+    #[test]
+    fn a_name_is_told_wherever_its_type_is() {
+        let (mut types, mut texts) = (Types::default(), Texts::default());
+        let [file, size] = ["FILE", "size_t"].map(|name| texts.add(name));
+        let given = types.add(Type::Struct(file));
+        let given = types.pointer(given);
+        types.pointer(given);
+        types.add(Type::Named(size, Ty::unsigned(64)));
+        let mut names: Vec<&str> = types.names().map(|name| texts.get(name)).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["FILE", "code", "int", "size_t"]);
     }
 
     #[test]
