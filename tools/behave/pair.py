@@ -374,9 +374,19 @@ class Together:
         plain = self.setting.plain
         words = zip(struct.iter_unpack("<Q", mine), struct.iter_unpack("<Q", its), strict=True)
         for at, ((this,), (that,)) in enumerate(words):
-            if this != that and plain(this) != plain(that):
+            if this != that and plain(this) != plain(that) and not self._leads_there(mine, its, at):
                 return f"{page + 8 * at:#x} holds {this:#x}, and with the C {that:#x}"
         return None
+
+    def _leads_there(self, mine: bytes, its: bytes, word: int) -> bool:
+        """Whether a word differs only by the address of the same text, or of something on the
+        stack, that starts in the word but not where that does, or in the one before."""
+        at = next(at for at in range(8 * word, 8 * word + 8) if mine[at] != its[at])
+        for start in range(max(at - 7, 0), at + 1):
+            this, that = (int.from_bytes(held[start : start + 8], "little") for held in (mine, its))
+            if self.setting.plain(this) == self.setting.plain(that):
+                return mine[start + 8 : 8 * word + 8] == its[start + 8 : 8 * word + 8]
+        return False
 
 
 def verdict_on(program: Program, listing: Listing, name: str, tries: int = TRIES) -> Verdict:

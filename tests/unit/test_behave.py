@@ -97,6 +97,8 @@ uint64_t length(const char *a) __attribute__((ifunc("chooses")));
 uint64_t measures(const char *a) { return length(a + 1); }
 void strides(uint8_t *to) { for (int i = 0; i < 600; i++) to[4096 * i] = 1; }
 uint32_t highest(void) { return *(volatile uint32_t *)-8; }
+__attribute__((aligned(16))) uint8_t kept[16];
+void keeps_text(void) { *(const char **)(kept + 5) = "a text to keep"; }
 uint32_t where(void) { volatile uint32_t a = 1; return (uint32_t)(uintptr_t)&a ^ 0x1234; }
 uint32_t aligned(void)
 {
@@ -504,6 +506,10 @@ BARE_RIGHT |= {
         "uint64_t FUN_{takes_half}(uint64_t param_1)\n"
         "{\n    return FUN_{both}(param_1) >> 64;\n}"
     ),
+    "the place of a text at an odd place": (
+        "void FUN_{keeps_text}(void)\n"
+        '{\n    *(uint64_t *)(0x{kept} + 5) = (uint64_t)"a text to keep";\n}'
+    ),
 }
 BARE_WRONG = {
     "an argument that is read": (
@@ -570,6 +576,17 @@ BARE_WRONG = {
         "uint64_t FUN_{runs_on}(uint32_t param_1)\n"
         "{\n    uint64_t in_RAX;\n\n    return in_RAX;\n}",
         "only the original goes on to call behind(...)",
+    ),
+    "the place of another text at an odd place": (
+        "void FUN_{keeps_text}(void)\n"
+        "{\n    *(uint64_t *)(0x{kept} + 5) = (uint64_t)\"a text to keen\";\n}",
+        " holds ",
+    ),
+    "what is behind a text's place at an odd place": (
+        "void FUN_{keeps_text}(void)\n"
+        "{\n    *(uint64_t *)(0x{kept} + 5) = (uint64_t)\"a text to keep\";\n"
+        "    *(uint8_t *)(0x{kept} + 14) = 0x99;\n}",
+        " holds ",
     ),
 }  # fmt: skip
 BARE_NOT_TOLD = {
