@@ -1,0 +1,161 @@
+//! A small program and a small processor for the tests.
+//!
+//! An operand is written as `r8:4` for four bytes of the registers from 8 on,
+//! `u0:8` for a temporary, `#10:8` for a number, and `@1000:8` for a place in
+//! memory. All numbers but the sizes are in base sixteen.
+
+use ouro_core::Opcode;
+use ouro_program::Program;
+use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use serde_json::json;
+
+use crate::body::Body;
+use crate::ground::{Functions, Ground, Jumps};
+use crate::target::Target;
+
+/// Where the function starts.
+pub(crate) const CODE: u64 = 0x1000;
+
+/// Where the constants of the program are.
+pub(crate) const CONSTANTS: u64 = 0x2000;
+
+/// How many bytes each instruction has.
+pub(crate) const LENGTH: u32 = 4;
+
+pub(crate) fn varnode(text: &str) -> Varnode {
+    let (place, size) = text.split_once(':').unwrap();
+    let (kind, offset) = place.split_at(1);
+    let space = match kind {
+        "#" => CONST_SPACE,
+        "u" => 2,
+        "@" => 3,
+        "r" => 4,
+        _ => panic!("{text} is in no space"),
+    };
+    Varnode {
+        space,
+        size: size.parse().unwrap(),
+        offset: u64::from_str_radix(offset, 16).unwrap(),
+    }
+}
+
+/// An operation: what it makes, if anything, and what it reads.
+pub(crate) fn op(opcode: Opcode, made: &str, read: &str) -> PcodeOp {
+    PcodeOp {
+        opcode,
+        output: (!made.is_empty()).then(|| varnode(made)),
+        inputs: read.split_whitespace().map(varnode).collect(),
+    }
+}
+
+/// A program with these constants. A second function starts in the middle of
+/// its code.
+pub(crate) fn ground(constants: &[u8]) -> Ground<'static> {
+    let program = Program::read(elf(constants).leak()).unwrap();
+    Ground {
+        program: Box::leak(Box::new(program)),
+        target: Box::leak(Box::new(target())),
+        functions: Functions::new(vec![CODE, CODE + 0x800]),
+        named: Vec::new(),
+    }
+}
+
+/// A table with these entries, each of four bytes.
+pub(crate) fn table(entries: &[u64], base: u64) -> Vec<u8> {
+    let entries = entries.iter().map(|entry| entry.wrapping_sub(base) as u32);
+    entries.flat_map(u32::to_le_bytes).collect()
+}
+
+/// Put instructions into a program, one after the other from each of these
+/// addresses on.
+pub(crate) fn put<Ops: AsRef<[PcodeOp]>>(ground: &Ground<'_>, code: &[(u64, &[Ops])]) {
+    let code = code.iter().flat_map(|(start, code)| {
+        let addresses = (*start..).step_by(LENGTH as usize);
+        let code = code.iter().map(|ops| (LENGTH, ops.as_ref().to_vec()));
+        addresses.zip(code)
+    });
+    ground.target.code.set(code.collect()).unwrap();
+}
+
+/// The function with this code. For some of its jumps it is known where they
+/// go.
+pub(crate) fn body<Ops: AsRef<[PcodeOp]>>(
+    ground: &Ground<'_>,
+    jumps: &Jumps,
+    code: &[Ops],
+) -> Body {
+    put(ground, &[(CODE, code)]);
+    let mut body = Body::default();
+    body.follow(ground.job(CODE, jumps));
+    body
+}
+
+/// Jump to where the table at an address says for the number in register 0.
+pub(crate) fn jump(table: u64) -> Vec<PcodeOp> {
+    use Opcode::{BranchInd, IntAdd, IntMult, IntSExt, IntZExt, Load};
+    vec![
+        op(IntZExt, "r8:8", "r0:4"),
+        op(IntMult, "u0:8", "r8:8 #4:8"),
+        op(IntAdd, "u8:8", &format!("u0:8 #{table:x}:8")),
+        op(Load, "u10:4", "#3:4 u8:8"),
+        op(IntSExt, "r8:8", "u10:4"),
+        op(IntAdd, "r8:8", &format!("r8:8 #{table:x}:8")),
+        op(BranchInd, "", "r8:8"),
+    ]
+}
+
+/// A program for x86-64 with a page of code and its constants.
+fn elf(constants: &[u8]) -> Vec<u8> {
+    let size = constants.len() as u64;
+    let segments = [(5, CODE, 0x1000), (4, CONSTANTS, size)];
+    let mut file = b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x02\0\x3e\0\x01\0\0\0".to_vec();
+    file.extend([CODE, 64, 0].iter().flat_map(|word| word.to_le_bytes()));
+    let halves = [0_u16, 0, 64, 56, segments.len() as u16, 0, 0, 0];
+    file.extend(halves.iter().flat_map(|half| half.to_le_bytes()));
+    for (flags, start, size) in segments {
+        file.extend([1_u32, flags].iter().flat_map(|word| word.to_le_bytes()));
+        let words = [start, start, start, size, size, 0x1000];
+        file.extend(words.iter().flat_map(|word| word.to_le_bytes()));
+    }
+    file.resize(CONSTANTS as usize, 0);
+    file.extend(constants);
+    file
+}
+
+/// A processor that knows no instruction. Its functions take what they need in
+/// the registers 38 and 30, give back what is in 0, and keep 18.
+fn target() -> Target {
+    let words = [
+        0x4F55_524F_494D_4731_i64,
+        3,
+        19,
+        0,
+        64,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        16,
+        17,
+        0,
+        0,
+        0,
+        -1,
+        2,
+        0,
+    ];
+    let image: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let told = json!({
+        "ram": 3, "pointer_size": 8, "context": null,
+        "space_bigendian": [false, false, false, false, false],
+        "bigendian": false, "register": 4, "unique": 2, "ranks": [0, 1, 2, 3, 4],
+        "arguments": [[4, 0x38, 8], [4, 0x30, 8]], "results": [[4, 0, 8]],
+        "unaffected": [[4, 0x18, 8], [4, 0x20, 8]], "pointer": [4, 0x20, 8], "extra_pop": 8,
+        "integers": [[4, 0x38, 8], [4, 0x30, 8]], "integer_result": [4, 0, 8],
+        "reals": [], "by_place": false, "stack": null, "guards": [], "writes": [],
+        "memory_bigendian": false, "entered": [], "registers": [], "userops": [],
+    });
+    Target::read(&image, told.to_string().as_bytes()).unwrap()
+}

@@ -1,5 +1,6 @@
 //! One function, from its bytes to its C.
 
+use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use ouro_ir::{Done, Group, Layout, Upto};
@@ -9,8 +10,7 @@ use ouro_tree::Tree;
 use crate::around::{Decoded, Others};
 use crate::body::Body;
 use crate::ground::{Found, Ground, Job, Jumps};
-use crate::jumps;
-use crate::tables::Search;
+use crate::switches::{self, Followed};
 
 /// The rules that are asked until nothing changes any more.
 const GROUPS: [Group; 4] = [
@@ -41,6 +41,11 @@ pub(crate) struct Look {
     pub calls: Vec<u64>,
     /// Where its jumps through tables go.
     pub jumps: Jumps,
+    /// Where those of the tables are that no test guards, as far as they were
+    /// read: from the first entry up to where the last one starts.
+    pub unguarded: Vec<Range<u64>>,
+    /// The addresses in the program that it names, each once.
+    pub names: Vec<u64>,
 }
 
 /// Works on one function after another. What it needs memory for it uses again
@@ -64,34 +69,15 @@ impl Maker {
     }
 
     fn look_at(&mut self, entry: u64, ground: &Ground<'_>) -> Look {
-        let mut jumps = Jumps::default();
-        loop {
-            // A table may lead to code that has another one.
-            let more = self.more_jumps(Job {
-                entry,
-                jumps: &jumps,
-                ground,
-            });
-            if more.is_empty() {
-                break;
-            }
-            jumps.extend(more);
-        }
+        let Followed { jumps, unguarded } = switches::follow(entry, ground, &mut self.body);
         let mut calls = self.body.calls.clone();
         calls.sort_unstable();
         calls.dedup();
-        Look { calls, jumps }
-    }
-
-    /// Follow a function, and find where more of its jumps go.
-    fn more_jumps(&mut self, job: Job<'_>) -> Jumps {
-        self.body.follow(job);
-        let (body, ground) = (&self.body, job.ground);
-        let search = Search { body, ground };
-        if body.open.iter().any(|jump| search.may_be_table(*jump)) {
-            jumps::find(job, body)
-        } else {
-            Jumps::default()
+        Look {
+            calls,
+            jumps,
+            unguarded,
+            names: self.body.names(ground),
         }
     }
 
@@ -111,7 +97,7 @@ impl Maker {
     /// Take a function through all steps.
     fn take_through(&mut self, job: Job<'_>, found: &mut Found) -> Result<(), Refused> {
         self.body.follow(job);
-        found.returns = self.body.returns;
+        found.returns = self.body.comes_back();
         let done = self.lift(job)?;
         found.overwrites = done.overwrites;
         let signature = found.signature.insert(done.signature.unwrap_or_default());

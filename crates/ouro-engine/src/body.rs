@@ -8,7 +8,7 @@ use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
 use rustc_hash::FxHashMap;
 
 use crate::flow::Flow;
-use crate::ground::Job;
+use crate::ground::{Ground, Job};
 
 /// How many bytes the decoder is shown: more than the longest instruction of
 /// any processor has.
@@ -25,7 +25,7 @@ pub(crate) struct Row {
     /// Whether the instruction after it can run next.
     pub falls: bool,
     /// Whether it jumps, so that a block ends with it.
-    jumps: bool,
+    pub jumps: bool,
 }
 
 impl Row {
@@ -44,13 +44,15 @@ pub(crate) struct Body {
     pub spans: Vec<(u64, u64)>,
     /// The functions it calls or jumps to, in the order they were met.
     pub calls: Vec<u64>,
-    /// Its jumps to an address that was worked out, and nobody knows which.
+    /// Its jumps to an address that is worked out.
+    pub computed: Vec<u64>,
+    /// Those of them of which nobody knows where they go.
     pub open: Vec<u64>,
     /// The places in memory that such jumps, and calls of the same kind, take
     /// their address from.
     pub slots: Vec<u64>,
-    /// Whether it can come back to who called it.
-    pub returns: bool,
+    /// Whether an instruction of it goes back to who called it.
+    returns: bool,
     /// The p-code of all instructions.
     ops: Vec<PcodeOp>,
     /// Where each instruction is among `rows`, by its address.
@@ -68,17 +70,36 @@ impl Body {
         self.clear();
         self.leaders.push(job.entry);
         self.work.push(job.entry);
-        let walk = Walk { job };
+        self.walk(job);
+    }
+
+    /// Follow it on, now that `job` tells more of where its jumps go.
+    pub fn go_on(&mut self, job: Job<'_>) {
+        self.open.retain(|jump| !job.jumps.contains_key(jump));
+        for target in job.jumps.values().flatten() {
+            Walk { job }.jump(*target, self);
+        }
+        self.walk(job);
+    }
+
+    fn walk(&mut self, job: Job<'_>) {
         while let Some(address) = self.work.pop() {
-            walk.run_from(address, self);
+            Walk { job }.run_from(address, self);
         }
         self.settle();
+    }
+
+    /// Whether it can come back to who called it. Nobody knows what is where a
+    /// jump goes that is not understood, so it can come back from there.
+    pub fn comes_back(&self) -> bool {
+        self.returns || !self.open.is_empty()
     }
 
     fn clear(&mut self) {
         self.rows.clear();
         self.spans.clear();
         self.calls.clear();
+        self.computed.clear();
         self.open.clear();
         self.slots.clear();
         self.ops.clear();
@@ -89,6 +110,7 @@ impl Body {
 
     /// Put the instructions in order and cut them into blocks.
     fn settle(&mut self) {
+        self.spans.clear();
         self.rows.sort_unstable_by_key(|row| row.address);
         for (index, row) in self.rows.iter().enumerate() {
             self.at.insert(row.address, index as u32);
@@ -123,6 +145,22 @@ impl Body {
     /// Where the instruction at an address is among the rows.
     pub fn index_of(&self, address: u64) -> Option<usize> {
         self.at.get(&address).map(|index| *index as usize)
+    }
+
+    /// The addresses in the program that its instructions name, each once.
+    pub fn names(&self, ground: &Ground<'_>) -> Vec<u64> {
+        let ram = ground.target.machine.ram;
+        let is_address = |held: &&Varnode| {
+            // A number of one or two bytes is no address.
+            held.space == ram || held.space == CONST_SPACE && held.size > 2
+        };
+        let held = self.ops.iter().flat_map(|op| &op.inputs);
+        let named = held.filter(is_address).map(|held| held.offset);
+        let named = named.filter(|address| ground.program.segment_at(*address).is_some());
+        let mut names: Vec<u64> = named.collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     /// How far below where it was on entry the first block puts the stack
@@ -187,21 +225,31 @@ impl Walk<'_> {
         address != self.job.entry && self.job.ground.functions.is_start(address)
     }
 
-    /// Decode the instruction at an address, and note where it goes.
-    fn take(&self, address: u64, body: &mut Body) -> Option<Row> {
+    /// Decode the instruction at an address: give how long it is, and its
+    /// p-code in `ops`.
+    fn decode(&self, address: u64, ops: &mut Vec<PcodeOp>) -> Option<u32> {
         let target = self.job.ground.target;
+        #[cfg(test)]
+        if let Some((length, told)) = target.code.get().and_then(|code| code.get(&address)) {
+            ops.clone_from(told);
+            return Some(*length);
+        }
         let bytes = self.job.ground.program.bytes_at(address);
         let bytes = &bytes[..bytes.len().min(WINDOW)];
         let found = decode(&target.image, bytes, address, target.context).ok()?;
-        found
-            .pcode(&target.image, bytes, address, &mut body.fresh)
-            .ok()?;
-        let flow = Flow::of(&body.fresh, target.machine.ram);
+        found.pcode(&target.image, bytes, address, ops).ok()?;
+        Some(found.length())
+    }
+
+    /// Take the instruction at an address, and note where it goes.
+    fn take(&self, address: u64, body: &mut Body) -> Option<Row> {
+        let length = self.decode(address, &mut body.fresh)?;
+        let flow = Flow::of(&body.fresh, self.job.ground.target.machine.ram);
         let from = body.ops.len() as u32;
         body.ops.append(&mut body.fresh);
         let row = Row {
             address,
-            length: found.length(),
+            length,
             from,
             to: body.ops.len() as u32,
             falls: flow.falls && self.comes_back(&flow),
@@ -251,14 +299,35 @@ impl Walk<'_> {
     }
 
     fn computed_jump(&self, address: u64, body: &mut Body) {
+        body.computed.push(address);
         let Some(targets) = self.job.jumps.get(&address) else {
-            // It may go anywhere, and come back from there.
             body.open.push(address);
-            body.returns = true;
             return;
         };
         for target in targets {
             self.jump(*target, body);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ouro_core::Opcode::{Copy, Return};
+
+    use crate::ground::Jumps;
+    use crate::testing::{CONSTANTS, body, ground, op};
+
+    #[test]
+    fn it_names_the_addresses_in_the_program() {
+        let (ground, jumps) = (ground(&[0; 64]), Jumps::default());
+        let code = [
+            op(Copy, "r0:8", "#2010:8"),
+            op(Copy, "r0:4", "@2020:4"),
+            op(Copy, "r0:2", "#2000:2"),
+            op(Copy, "r0:8", "#9000:8"),
+            op(Return, "", "r0:8"),
+        ];
+        let body = body(&ground, &jumps, &[&code]);
+        assert_eq!(body.names(&ground), [CONSTANTS + 0x10, CONSTANTS + 0x20]);
     }
 }

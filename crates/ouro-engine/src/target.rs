@@ -1,10 +1,12 @@
 //! What is known of a processor and its calling convention before any program
 //! is looked at.
 
-use ouro_analysis::Key;
 use ouro_ir::{Conventions, Machine, Name, Place, StackArguments};
 use ouro_sleigh::context::Context;
 use ouro_sleigh::image::{Image, ImageError};
+#[cfg(test)]
+use ouro_sleigh::pcode::PcodeOp;
+use ouro_sleigh::pcode::Varnode;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
@@ -15,13 +17,15 @@ pub struct Target {
     pub(crate) context: Context,
     pub(crate) machine: Machine,
     pub(crate) conventions: Conventions,
-    /// What the value sets are told of the same.
-    pub(crate) value_sets: ouro_analysis::Told,
     /// What each register is called.
     pub(crate) registers: FxHashMap<Place, String>,
     /// What the language calls the operations that only it knows, by their
     /// numbers.
     pub(crate) userops: Vec<Name>,
+    /// The instructions of a test, which stand for what would be decoded: how
+    /// many bytes each has, and its p-code.
+    #[cfg(test)]
+    pub(crate) code: std::sync::OnceLock<FxHashMap<u64, (u32, Vec<PcodeOp>)>>,
 }
 
 /// Why a processor cannot be worked with.
@@ -39,8 +43,8 @@ pub enum Untold {
 type Written = (u32, u64, u32);
 
 /// What is told of a processor and its calling convention, as it is written
-/// down. The names are those of [`Conventions`], [`Machine`] and
-/// [`ouro_analysis::Told`], where each is explained.
+/// down. The names are those of [`Conventions`] and [`Machine`], where each is
+/// explained.
 #[derive(Deserialize)]
 struct Told {
     ram: u32,
@@ -55,8 +59,6 @@ struct Told {
     arguments: Vec<Written>,
     results: Vec<Written>,
     unaffected: Vec<Written>,
-    /// The registers a call may change.
-    killed: Vec<Written>,
     pointer: Written,
     extra_pop: i64,
     integers: Vec<Written>,
@@ -106,9 +108,24 @@ impl Target {
                 pointer_size: told.pointer_size,
             },
             conventions: told.conventions(),
-            value_sets: told.value_sets(),
             registers: told.registers(),
             userops: names(&told.userops),
+            #[cfg(test)]
+            code: std::sync::OnceLock::new(),
+        })
+    }
+
+    /// Whether a call leaves a register as it was.
+    pub(crate) fn is_kept(&self, register: &Varnode) -> bool {
+        let mut kept = self.conventions.unaffected.iter();
+        kept.any(|kept| {
+            let (space, offset, size) = (kept.space, kept.offset, kept.size);
+            Varnode {
+                space,
+                size,
+                offset,
+            }
+            .covers(register)
         })
     }
 }
@@ -149,22 +166,6 @@ impl Told {
             word,
             windows,
         })
-    }
-
-    fn value_sets(&self) -> ouro_analysis::Told {
-        let key = |(space, offset, size): &Written| Key {
-            space: *space,
-            offset: i128::from(*offset),
-            size: *size,
-        };
-        ouro_analysis::Told {
-            ram: self.ram,
-            pointer: 8 * self.pointer_size,
-            sp: key(&self.pointer),
-            killed: self.killed.iter().map(key).collect(),
-            extra_pop: i128::from(self.extra_pop),
-            bigendian: self.space_bigendian.clone(),
-        }
     }
 
     fn registers(&self) -> FxHashMap<Place, String> {

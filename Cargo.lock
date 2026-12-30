@@ -521,7 +521,6 @@ name = "ouro-engine"
 version = "0.1.0"
 dependencies = [
  "clap",
- "ouro-analysis",
  "ouro-core",
  "ouro-ir",
  "ouro-print",

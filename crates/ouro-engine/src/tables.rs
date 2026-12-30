@@ -94,3 +94,70 @@ impl Search<'_> {
             && self.ground.program.segment_at(held.offset).is_some()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use ouro_core::Opcode::{Branch, BranchInd, Copy, IntAdd, Load};
+
+    use super::*;
+    use crate::ground::Jumps;
+    use crate::testing::{CODE, ground, op, put};
+
+    /// Whether the jump at 0x1040 may go through a table.
+    fn may_be(code: &[(u64, &[Vec<PcodeOp>])]) -> bool {
+        let (ground, jumps) = (ground(&[0; 64]), Jumps::default());
+        put(&ground, code);
+        let mut body = Body::default();
+        body.follow(ground.job(CODE, &jumps));
+        let (body, ground) = (&body, &ground);
+        Search { body, ground }.may_be_table(0x1040)
+    }
+
+    fn go(to: u64) -> Vec<PcodeOp> {
+        vec![op(Branch, "", &format!("@{to:x}:8"))]
+    }
+
+    /// Jump to the address at some place in memory.
+    fn through(place: PcodeOp) -> Vec<PcodeOp> {
+        let load = op(Load, "u8:8", "#3:4 u0:8");
+        vec![place, load, op(BranchInd, "", "u8:8")]
+    }
+
+    #[test]
+    fn what_a_table_is_read_from_is_named_near_the_jump() {
+        let named = through(op(IntAdd, "u0:8", "r38:8 #2000:8"));
+        assert!(may_be(&[(CODE, &[go(0x1040)]), (0x1040, &[named])]));
+        // A method of an object, and a number that is no address.
+        for place in ["r38:8 #10:8", "r38:8 #9000:8", "r38:8 #2000:4"] {
+            let method = through(op(IntAdd, "u0:8", place));
+            assert!(
+                !may_be(&[(CODE, &[go(0x1040)]), (0x1040, &[method])]),
+                "{place}"
+            );
+        }
+        let own = through(op(Copy, "u0:8", "@2000:8"));
+        assert!(may_be(&[(CODE, &[go(0x1040)]), (0x1040, &[own])]));
+    }
+
+    #[test]
+    fn it_can_be_named_far_from_the_jump() {
+        let place = op(IntAdd, "u0:8", "r30:8 r38:8");
+        let named = |register| [vec![op(Copy, register, "#2000:8")], go(0x1040)];
+        let jump = [through(place)];
+        let far = |register| may_be(&[(CODE, &named(register)), (0x1040, &jump)]);
+        assert!(far("r30:8"));
+        assert!(!far("r18:8"), "the jump is not made from that");
+    }
+
+    #[test]
+    fn what_was_written_over_does_not_count() {
+        let place = op(IntAdd, "u0:8", "r30:8 r38:8");
+        let named = vec![op(Copy, "r30:8", "#2000:8")];
+        let over = |register| vec![op(Copy, register, "r18:8")];
+        for (register, is_left) in [("r30:8", false), ("r10:8", true)] {
+            let code = [named.clone(), over(register), through(place.clone())];
+            let found = may_be(&[(CODE, &[go(0x1038)]), (0x1038, &code)]);
+            assert_eq!(found, is_left, "{register}");
+        }
+    }
+}

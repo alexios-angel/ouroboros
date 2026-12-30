@@ -1,27 +1,37 @@
 //! Decompiles a whole program at once, on all cores of the processor.
 //!
-//! | Module   | What is in it                                              |
-//! |----------|------------------------------------------------------------|
-//! | `target` | a processor, and how its functions call one another        |
-//! | `ground` | the program, and what is found of each function            |
-//! | `flow`   | where control can go from one instruction                  |
-//! | `body`   | the instructions and the blocks of one function            |
-//! | `jumps`  | where a jump through a table can go                        |
-//! | `tables` | whether a jump can be one through a table                 |
-//! | `around` | what the steps on one function ask about the program       |
-//! | `maker`  | one function, from its bytes to its C                      |
-//! | `order`  | who is worked on after whom                                |
-//! | `whole`  | all functions, each after those it calls                   |
+//! | Module     | What is in it                                             |
+//! |------------|-----------------------------------------------------------|
+//! | `target`   | a processor, and how its functions call one another       |
+//! | `ground`   | the program, and what is found of each function           |
+//! | `flow`     | where control can go from one instruction                 |
+//! | `body`     | the instructions and the blocks of one function           |
+//! | `way`      | how control gets from one instruction to another          |
+//! | `slice`    | what a register holds at the end of a way                 |
+//! | `code`     | what a register holds at a place in a function            |
+//! | `tables`   | whether a jump can be one through a table                 |
+//! | `switches` | where the jump of a `switch` goes                         |
+//! | `around`   | what the steps on one function ask about the program      |
+//! | `maker`    | one function, from its bytes to its C                     |
+//! | `survey`   | the first look at all functions                           |
+//! | `order`    | who is worked on after whom                               |
+//! | `whole`    | all functions, each after those it calls                  |
 
 mod around;
 mod body;
+mod code;
 mod flow;
 mod ground;
-mod jumps;
 mod maker;
 mod order;
+mod slice;
+mod survey;
+mod switches;
 mod tables;
 mod target;
+#[cfg(test)]
+mod testing;
+mod way;
 mod whole;
 
 pub use maker::Refused;

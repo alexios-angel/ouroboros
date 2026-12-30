@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 
 use ouro_program::Program;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 
 use crate::ground::{Functions, Ground, Job, Jumps};
 use crate::maker::{Look, Maker, Refused};
 use crate::order::{Lists, Order};
+use crate::survey::survey;
 use crate::target::Target;
 
 /// How many bytes of stack a thread has. Expressions and statements within
@@ -88,7 +88,7 @@ impl Whole<'_> {
 
     fn run(&self, take: Taker<'_>) -> Report {
         let began = Instant::now();
-        let (ground, looks) = self.look_at_all();
+        let (ground, looks) = survey(self.program, self.target, self.only);
         let order = Order::of(&calls_of(&ground.functions, &looks));
         let looking = began.elapsed();
         let work = Work {
@@ -104,54 +104,6 @@ impl Whole<'_> {
             looking,
             making: began.elapsed().saturating_sub(looking),
         }
-    }
-
-    /// Look at each function that is wanted once, and at what those call. What
-    /// is called and was not known to be a function is one too.
-    fn look_at_all(&self) -> (Ground<'_>, Vec<Option<Look>>) {
-        let known = self.program.functions().iter();
-        let known = known.map(|start| start.address);
-        let mut starts: Vec<u64> = known.chain(self.only.iter().copied()).collect();
-        let mut wanted = if self.only.is_empty() {
-            starts.clone()
-        } else {
-            self.only.to_vec()
-        };
-        let mut looks = FxHashMap::default();
-        loop {
-            let ground = Ground {
-                program: self.program,
-                target: self.target,
-                functions: Functions::new(starts),
-            };
-            wanted.sort_unstable();
-            wanted.dedup();
-            wanted.retain(|entry| !looks.contains_key(entry));
-            let all = ground.functions.starts();
-            if wanted.is_empty() {
-                let looks = all.iter().map(|entry| looks.remove(entry)).collect();
-                return (ground, looks);
-            }
-            let found = ground.look_at(wanted);
-            wanted = ground.called_in(&found);
-            starts = [all, &wanted].concat();
-            looks.extend(found);
-        }
-    }
-}
-
-impl Ground<'_> {
-    /// Look at these functions.
-    fn look_at(&self, entries: Vec<u64>) -> Vec<(u64, Look)> {
-        let look = |maker: &mut Maker, entry: u64| (entry, maker.look(entry, self));
-        let entries = entries.into_par_iter();
-        entries.map_init(Maker::default, look).collect()
-    }
-
-    /// What these functions call that is code.
-    fn called_in(&self, looks: &[(u64, Look)]) -> Vec<u64> {
-        let called = looks.iter().flat_map(|(_, look)| &look.calls);
-        called.copied().filter(|each| self.is_code(*each)).collect()
     }
 }
 
