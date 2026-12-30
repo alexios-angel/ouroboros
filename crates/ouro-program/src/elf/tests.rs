@@ -2,7 +2,7 @@
 
 use object::elf;
 
-use super::is_cold;
+use super::names::is_cold;
 use crate::{Pointer, Program, Sources, Unreadable};
 
 /// How a file writes its numbers.

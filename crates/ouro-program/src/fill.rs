@@ -1,0 +1,145 @@
+//! How the reader of a format fills a program, and how that is put in order.
+
+use std::borrow::Cow;
+
+use crate::{Format, Program, Segment, Sources};
+
+/// Put a list in the order of its keys, and keep the last one of each key.
+fn keep_last<T>(list: &mut Vec<T>, key: impl Fn(&T) -> u64) {
+    list.sort_by_key(&key);
+    list.dedup_by(|later, first| {
+        let same = key(later) == key(first);
+        if same {
+            std::mem::swap(later, first);
+        }
+        same
+    });
+}
+
+impl<'data> Program<'data> {
+    pub(crate) const fn new(format: Format, language: &'static str) -> Self {
+        Self {
+            format,
+            language,
+            base: 0,
+            entry: None,
+            segments: Vec::new(),
+            starts: Vec::new(),
+            parts: Vec::new(),
+            names: Vec::new(),
+            pointers: Vec::new(),
+            imports: Vec::new(),
+        }
+    }
+
+    pub(crate) fn set_segments(&mut self, mut segments: Vec<Segment<'data>>) {
+        segments.sort_by_key(|segment| segment.start);
+        self.segments = segments;
+    }
+
+    /// Call an address by a name, if it has none yet.
+    pub(crate) fn add_name(&mut self, address: u64, name: impl Into<Cow<'data, str>>) {
+        let name = name.into();
+        // A name that begins with `$` is a mark the assembler left. It tells
+        // what kind of bytes follow.
+        if !name.is_empty() && !name.starts_with('$') {
+            self.names.push((address, name));
+        }
+    }
+
+    /// Put the pointers and the imports in order. The loader goes through the
+    /// file from front to back, so of two for one address the last one stays.
+    pub(crate) fn settle_pointers(&mut self) {
+        keep_last(&mut self.pointers, |pointer| pointer.0);
+        keep_last(&mut self.imports, |import| import.slot);
+    }
+
+    /// Put the names and the starts in order.
+    pub(crate) fn settle(&mut self) {
+        self.names.sort_by_key(|name| name.0);
+        self.names.dedup_by_key(|name| name.0);
+        self.settle_starts();
+        self.parts.sort_unstable();
+        let parts = &self.parts;
+        self.starts.retain(|start| {
+            start.said_by != Sources::UNWIND || parts.binary_search(&start.address).is_err()
+        });
+    }
+
+    fn settle_starts(&mut self) {
+        self.starts.sort_by_key(|start| start.address);
+        self.starts.dedup_by(|later, first| {
+            let same = later.address == first.address;
+            if same {
+                first.said_by = first.said_by.with(later.said_by);
+                // The table that tells how to leave functions has one entry
+                // for all stubs together, so the nearer end is the right one.
+                first.end = [first.end, later.end].into_iter().flatten().min();
+            }
+            same
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Import, Pointer, Start};
+
+    fn program() -> Program<'static> {
+        Program::new(Format::Elf, "x86:LE:64:default")
+    }
+
+    #[test]
+    fn the_first_name_and_the_last_pointer_of_an_address_count() {
+        let mut program = program();
+        for name in ["$x", "", "first", "second"] {
+            program.add_name(8, name);
+        }
+        program.pointers = vec![(9, 1), (8, 1), (8, 2)];
+        program.imports = ["old", "new"]
+            .map(|name| Import {
+                slot: 4,
+                name: name.into(),
+                library: None,
+            })
+            .into();
+        program.settle_pointers();
+        program.settle();
+        assert_eq!(program.name_at(8), Some("first"));
+        assert_eq!(program.pointer_at(8), Some(Pointer::Address(2)));
+        assert_eq!(program.pointer_at(7), None);
+        let import = &program.imports()[0];
+        assert_eq!((program.imports().len(), &*import.name), (1, "new"));
+        assert_eq!(program.pointer_at(4), Some(Pointer::Import(import)));
+    }
+
+    #[test]
+    fn a_start_has_all_who_say_so_and_the_nearest_end() {
+        let mut program = program();
+        let until = |end, said_by| Start {
+            end,
+            ..Start::at(8, said_by)
+        };
+        program.starts = vec![
+            until(Some(64), Sources::UNWIND),
+            until(None, Sources::ENTRY),
+            until(Some(16), Sources::STUB),
+        ];
+        program.settle();
+        let said_by = Sources::UNWIND.with(Sources::ENTRY).with(Sources::STUB);
+        assert_eq!(program.functions(), [until(Some(16), said_by)]);
+        assert!(!said_by.has(Sources::SYMBOL));
+    }
+
+    #[test]
+    fn a_part_of_a_function_is_none_unless_another_says_so() {
+        let mut program = program();
+        program.parts = vec![16, 8];
+        program.starts = [8, 16, 24].map(|at| Start::at(at, Sources::UNWIND)).into();
+        program.starts.push(Start::at(16, Sources::SYMBOL));
+        program.settle();
+        let starts: Vec<u64> = program.functions().iter().map(|s| s.address).collect();
+        assert_eq!(starts, [16, 24]);
+    }
+}
