@@ -661,6 +661,31 @@ fn variables_of(
     Ok(named)
 }
 
+/// Make what reads `end` count that address from the object it belongs to,
+/// which it is `delta` bytes away from.
+fn count_from(
+    function: &mut Function,
+    addresses: &Addresses,
+    end: &End,
+    (object, delta): (ValueId, i64),
+) -> Result<(), Stop> {
+    let (reader, index) = (end.reader.op, end.reader.index as usize);
+    let past = function[reader].operands[index];
+    if function.is_in_a_block(reader) {
+        let new = added(function, object, delta, past)?;
+        function.set_operand(reader, index, new);
+    } else if end.began > end.offset && function.is_read(past) {
+        // It kept the address right before an object in a slot, and that is a
+        // variable now: what loaded the address from there reads it itself.
+        let new = added(function, object, delta, past)?;
+        function.replace_uses_with_if(past, new, |function, reader| {
+            let op = &function[reader.op];
+            op.results == 0 || !addresses.holds(op.first_result)
+        });
+    }
+    Ok(())
+}
+
 /// `name_frame`: what is left in memory gets a name, which every stack address
 /// into the object is then made from, and where a loop over it ends.
 fn name_objects(
@@ -675,10 +700,8 @@ fn name_objects(
     for ((start, size), object) in objects() {
         let began = |end: &&End| start <= end.began && end.began < start.saturating_add(size);
         for end in slots.ends.iter().filter(began) {
-            let (reader, index) = (end.reader.op, end.reader.index as usize);
-            let past = function[reader].operands[index];
-            let new = added(function, object, end.offset.wrapping_sub(start), past)?;
-            function.set_operand(reader, index, new);
+            let delta = end.offset.wrapping_sub(start);
+            count_from(function, addresses, end, (object, delta))?;
         }
     }
     for ((start, size), object) in objects() {
@@ -1202,6 +1225,19 @@ mod tests {
         (head, next)
     }
 
+    /// The object an address is counted from, by where that starts, and how
+    /// far from it the address is.
+    fn counted_from(function: &Function, address: ValueId) -> Option<(i64, Number)> {
+        let sum = function.maker(address)?;
+        let [object, away] = function[sum].operands[..] else {
+            return None;
+        };
+        let Kind::High(High::Var { offset, .. }) = function[function.maker(object)?].kind else {
+            return None;
+        };
+        Some((offset, function.constant(away)?))
+    }
+
     #[test]
     fn a_loop_ends_at_an_address_of_the_object_it_goes_along() {
         for opcode in [IntEqual, IntNotEqual, IntLess, IntLessEqual] {
@@ -1210,21 +1246,34 @@ mod tests {
             // where it ends.
             let frame = recovered(&mut function, &conventions());
             assert_eq!(frame, Ok(vec![(-48, 32)]));
-            let past = function.maker(function[asked].operands[1]).unwrap();
-            let [object, step] = function[past].operands[..] else {
-                panic!("no sum");
-            };
-            let object = function.maker(object).unwrap();
-            assert!(matches!(
-                function[object].kind,
-                Kind::High(High::Var { .. })
-            ));
-            assert_eq!(function.constant(step), Some(Number::from(32u64)));
+            let past = counted_from(&function, function[asked].operands[1]);
+            assert_eq!(past, Some((-48, Number::from(32u64))));
         }
         // A pointer that began after the address does not end there.
         let (mut function, _) = walking(IntEqual, -16, -48);
         let frame = recovered(&mut function, &conventions());
         assert_eq!(frame, Ok(vec![(-48, 32), (-16, 16)]));
+    }
+
+    #[test]
+    fn the_address_right_before_an_object_may_be_kept_in_a_slot() {
+        let (mut build, block, pointer) = entered();
+        let [number, object, before, kept] =
+            [-16, -8, -9, -32].map(|offset| slot(&mut build, block, pointer, offset));
+        let read = build.op(block, Pcode::Load, &[number], QUAD);
+        store(&mut build, block, read, object);
+        store(&mut build, block, kept, before);
+        let before = build.op(block, Pcode::Load, &[kept], QUAD);
+        let last = store(&mut build, block, read, before);
+        ret(&mut build, block, &[]);
+        let mut build = build.done();
+        assert_eq!(recovered(&mut build, &conventions()), Ok(vec![(-8, 8)]));
+        // Not from the number at -16.
+        let away = Number::from(u64::MAX);
+        assert_eq!(
+            counted_from(&build, build[last].operands[1]),
+            Some((-8, away))
+        );
     }
 
     #[test]
