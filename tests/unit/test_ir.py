@@ -188,10 +188,12 @@ def test_new_operations_are_told_how_wide_they_are(function: ir.Function) -> Non
 
 def test_an_operation_no_table_has(function: ir.Function) -> None:
     add = only(function, ir.Add)
-    new = add.insert_after(ir.Open("mine.saturate", [add], bits=32, computes=True, to_bits=8))
-    match new:
+    # What it carries may be called as what every new operation is told: `bits`.
+    carried = {"to_bits": 8, "bits": 16}
+    new = ir.Open("mine.saturate", [add], {"does": "computes", **carried}, bits=32)
+    match add.insert_after(new):
         case ir.Open("mine.saturate", (ir.Add(),)):
-            assert new.properties["to_bits"] == 8
+            assert new.properties == carried and new.bits == 32
         case _:
             pytest.fail(str(new))
     add.readers[-1].set_operand(1, new)

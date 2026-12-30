@@ -13,9 +13,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
-from typing import Any, ClassVar, Self, overload
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, ClassVar, NamedTuple, Self, TypedDict, Unpack, overload
 
 from ouroboros import _ouro
 from ouroboros._ouro import IrError, RemovedError
@@ -140,7 +140,7 @@ class Block:
 
     def append[T: Operation](self, new: T) -> T:
         """Put a new operation at the end, before what ends the block. Gives it."""
-        new._put(self.function, "last", self._there(), None)
+        new._put(_Spot(self.function, "last", self._there(), None))
         return new
 
     def _there(self) -> int:
@@ -246,14 +246,36 @@ class Result(Value):
         return self._number
 
 
+class Told(TypedDict, total=False):
+    """What a new operation may be told, of whatever kind it is."""
+
+    # How wide its result is, or each of them. Left out, it follows from what is read.
+    bits: int | Sequence[int] | None
+    # The address of the instruction it stands for. Left out, it is that of the operation
+    # it is put beside.
+    at: int | None
+    # The blocks it leads to.
+    to: Sequence[Block]
+
+
+class _Spot(NamedTuple):
+    """Where an operation is put: "before", "after" or "instead" of the operation `beside`,
+    or "last" in the block `beside`. One that has no address of its own gets `at`."""
+
+    function: Function
+    where: str
+    beside: int
+    at: int | None
+
+
 @dataclass(slots=True)
 class _New:
     """What an operation is made of, until it is put into a function."""
 
     name: str
-    operands: tuple[Value, ...] = ()
+    operands: tuple[Value, ...]
+    properties: dict[str, Any]
     bits: tuple[int, ...] = ()
-    properties: dict[str, Any] = field(default_factory=dict)
     to: tuple[Block, ...] = ()
     at: int | None = None
 
@@ -280,20 +302,13 @@ class Operation(Value):
     _number: int
     _new: _New | None
 
-    def __init__(
-        self,
-        *given: Any,
-        bits: int | Sequence[int] | None = None,
-        at: int | None = None,
-        to: Sequence[Block] = (),
-        **named: Any,
-    ) -> None:
+    def __init__(self, *given: Any, **named: Any) -> None:
         """A new operation, in no function yet.
 
-        What it reads and carries is given in the order of the class, or by name. `bits` is
-        how wide its result is, or each of them, `at` the address of the instruction it
-        stands for, and `to` the blocks it leads to.
+        What it reads and carries is given in the order of the class, or by name, and what
+        is in `Told` by name. `operations.pyi` has it in full for each class.
         """
+        told: Any = {name: named.pop(name) for name in Told.__optional_keys__ & named.keys()}
         held = self._by_name(given, named)
         operands: list[Value] = []
         for name in self.OPERANDS:
@@ -306,7 +321,7 @@ class Operation(Value):
         for name in type(self).__match_args__[len(self.OPERANDS) :]:
             if name not in held and name not in self.OPTIONAL:
                 raise TypeError(f"{type(self).__name__} is not given its `{name}`")
-        self._begin(_New(self.NAME, tuple(operands), (), held, tuple(to), at), bits)
+        self._begin(_New(self.NAME, tuple(operands), held), told)
 
     def _by_name(self, given: Sequence[Any], named: dict[str, Any]) -> dict[str, Any]:
         """What the class is given, by the names it has for it."""
@@ -324,7 +339,8 @@ class Operation(Value):
             held[name] = thing
         return held
 
-    def _begin(self, new: _New, bits: int | Sequence[int] | None) -> None:
+    def _begin(self, new: _New, told: Told) -> None:
+        new.to, new.at, bits = tuple(told.get("to", ())), told.get("at"), told.get("bits")
         for operand in new.operands:
             if not isinstance(operand, Value):
                 raise TypeError(f"{new.name} reads values, and {operand!r} is none")
@@ -438,7 +454,7 @@ class Operation(Value):
         """
         number = self._there()
         if isinstance(new, Operation) and new._new:
-            new._put(self.function, "instead", number, self.at)
+            new._put(_Spot(self.function, "instead", number, self.at))
         else:
             self.function.held.give_way(number, [new._value_in(self.function)])
         return new
@@ -449,12 +465,12 @@ class Operation(Value):
 
     def insert_before[T: Operation](self, new: T) -> T:
         """Put a new operation right before this one. Gives it."""
-        new._put(self.function, "before", self._there(), self.at)
+        new._put(_Spot(self.function, "before", self._there(), self.at))
         return new
 
     def insert_after[T: Operation](self, new: T) -> T:
         """Put a new operation right after this one. Gives it."""
-        new._put(self.function, "after", self._there(), self.at)
+        new._put(_Spot(self.function, "after", self._there(), self.at))
         return new
 
     def set_operand(self, index: int, value: Value) -> None:
@@ -477,42 +493,37 @@ class Operation(Value):
             raise TypeError(f"{self!r} makes {len(made)} values, and not one")
         return made[0]
 
-    def _put(self, function: Function, where: str, beside: int, at: int | None) -> None:
-        """Put it into `function`, after what it reads that is new. All of them, or none."""
+    def _put(self, spot: _Spot) -> None:
+        """Put it there, after what it reads that is new. All of them, or none."""
         done: list[tuple[Operation, _New]] = []
         try:
-            self._put_all(function, where, beside, at, done)
+            self._put_all(spot, done)
         except BaseException:
             for operation, new in reversed(done):
-                function.held.remove(operation._number)
-                del function._operations[operation._number]
+                spot.function.held.remove(operation._number)
+                del spot.function._operations[operation._number]
                 operation._function, operation._number, operation._new = None, -1, new
             raise
 
-    def _put_all(
-        self,
-        function: Function,
-        where: str,
-        beside: int,
-        at: int | None,
-        done: list[tuple[Operation, _New]],
-    ) -> int:
+    def _put_all(self, spot: _Spot, done: list[tuple[Operation, _New]]) -> int:
         """Put it there, and note it in `done`. Gives its number."""
-        new = self._new
+        new, function = self._new, spot.function
         if new is None:
             raise ValueError(f"{self!r} is in a function already")
         for operand in new.operands:
             if isinstance(operand, Operation) and operand._new:
-                first = "before" if where == "instead" else where
-                last = operand._put_all(function, first, beside, at, done)
-                beside = last if where == "after" else beside
+                first = "before" if spot.where == "instead" else spot.where
+                last = operand._put_all(spot._replace(where=first), done)
+                spot = spot._replace(beside=last) if spot.where == "after" else spot
         reads = [operand._value_in(function) for operand in new.operands]
         held = [(name, thing) for name, thing in new.properties.items() if thing is not None]
         to = [block._there() for block in new.to]
         if any(block.function is not function for block in new.to):
             raise ValueError(f"{self!r} leads to a block of another function")
-        at = at if new.at is None else new.at
-        number = function.held.put(new.name, reads, list(new.bits), held, to, at, where, beside)
+        at = spot.at if new.at is None else new.at
+        number = function.held.put(
+            new.name, reads, list(new.bits), held, to, at, spot.where, spot.beside
+        )
         self._function, self._number, self._new = function, number, None
         function._operations[number] = self
         done.append((self, new))
@@ -521,7 +532,7 @@ class Operation(Value):
 
 class Open(Operation):
     """An operation of a name that no table has. A compiled pass takes it that it may do
-    anything, unless it says that it only `computes`."""
+    anything, unless its property `does` is "computes"."""
 
     __slots__ = ()
     __match_args__ = ("name", "operands")
@@ -530,18 +541,12 @@ class Open(Operation):
         self,
         name: str,
         operands: Sequence[Value] = (),
-        *,
-        bits: int | Sequence[int] = (),
-        at: int | None = None,
-        to: Sequence[Block] = (),
-        computes: bool = False,
-        **properties: Any,
+        properties: Mapping[str, Any] | None = None,
+        **told: Unpack[Told],
     ) -> None:
         if name in CLASS_OF:
             raise TypeError(f"{name} has a class of its own: {CLASS_OF[name].__name__}")
-        if computes:
-            properties["does"] = "computes"
-        self._begin(_New(name, tuple(operands), (), properties, tuple(to), at), bits)
+        self._begin(_New(name, tuple(operands), dict(properties or {})), told)
 
 
 # The class of each name in the text form. `operations.py` makes them.
