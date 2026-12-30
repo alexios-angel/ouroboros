@@ -604,8 +604,9 @@ impl Writer<'_> {
             let holds = self.tree.constant_of(expr) != Some(Number::ZERO);
             return self.put(if holds { "true" } else { "false" });
         }
-        if let ExprKind::Const(number) = self.tree[expr].kind
-            && let Some(bits) = ty.real_bits()
+        let number = || self.tree.constant_of(expr).unwrap_or_default();
+        if let Some(bits) = ty.real_bits()
+            && let Ok(number) = number().try_into()
         {
             return number::real(self.out, number, bits);
         }
@@ -613,8 +614,7 @@ impl Writer<'_> {
         if let Some(number) = self.tree.number_of(expr) {
             return number::whole(self.out, number, signed, is_mask);
         }
-        let number = self.tree.constant_of(expr).unwrap_or_default();
-        let low = Number::from(u64::MAX);
+        let (number, low) = (number(), Number::from(u64::MAX));
         let part = |number: Number| u64::try_from(number & low).unwrap_or_default();
         number::wide(self.out, part(number >> 64), part(number));
     }
@@ -791,4 +791,37 @@ fn has_goto(tree: &Tree, block: BlockId) -> bool {
                 .iter()
                 .any(|inner| has_goto(tree, *inner))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Nameless;
+
+    impl Names for Nameless {
+        fn function(&self, _: u64, _: &mut String) {}
+        fn global(&self, _: u64, _: &mut String) {}
+    }
+
+    #[test]
+    fn what_a_wide_constant_is_written_as_is_for_its_type_to_say() {
+        let written = |ty| {
+            let mut tree = Tree::default();
+            let number = tree.constant(Number::from(0x3fff_c000_0000_0000_0000_u128), ty);
+            let mut out = String::new();
+            let mut writer = Writer {
+                tree: &tree,
+                names: &Nameless,
+                language: Language::C,
+                out: &mut out,
+                depth: 0,
+            };
+            writer.constant(number, false);
+            out
+        };
+        assert_eq!(written(Ty::real(80)), "1.5L");
+        let whole = "((uint128_t)0x3fff << 64 | 0xc000000000000000)";
+        assert_eq!(written(Ty::unsigned(128)), whole);
+    }
 }

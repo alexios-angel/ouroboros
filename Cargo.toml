@@ -62,6 +62,9 @@ logos = { version = "0.16", features = ["forbid_unsafe"] }
 # division `num-integer` gives it that rounds down as Python's does.
 num-bigint = "0.4"
 num-integer = "0.1"
+# Which decimal digits read back as a `long double`: that takes numbers of more bits than a
+# double has. Its release is not on crates.io, so the commit of v0.1.0 is named.
+plimsoll-number = { git = "https://github.com/alexios-angel/plimsoll", rev = "d52473227de2057112b4b91ea59954f3d355b259" }
 # What the headers of libraries say, in a form that is read four times faster than JSON.
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 # Tries what must always hold on made-up functions. Only the tests use it.

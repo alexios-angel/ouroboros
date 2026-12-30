@@ -1,8 +1,10 @@
 //! How C writes a number.
 
-use std::fmt::Write as _;
+use std::fmt::{Debug, Write as _};
 
 use ouro_core::floating;
+
+use crate::long_double;
 
 /// Write a number in decimal digits.
 pub(crate) fn decimal(out: &mut String, mut number: u64) {
@@ -107,22 +109,37 @@ const fn ending(bits: u32) -> &'static str {
 }
 
 /// Write the floating-point number that these bits are.
-pub(crate) fn real(out: &mut String, number: u64, bits: u32) {
-    let known = floating::decode(u128::from(number), bits / 8);
-    let Some(known) = known.filter(|known| known.is_finite()) else {
-        from_bits(out, bits);
-        hexadecimal(out, number);
-        out.push(')');
-        return;
-    };
-    let start = out.len();
-    // Writing to a string never fails. The shortest digits that read back as
-    // the number are those of the type it has.
-    let _ = if bits == 32 {
-        write!(out, "{:?}", known as f32)
+pub(crate) fn real(out: &mut String, number: u128, bits: u32) {
+    if digits(out, number, bits).is_some() {
+        return out.push_str(ending(bits));
+    }
+    from_bits(out, bits);
+    // Writing to a string never fails.
+    let _ = write!(out, "{number:#x})");
+}
+
+/// Write the digits of a floating-point number. None where it has none, as an
+/// infinity.
+fn digits(out: &mut String, number: u128, bits: u32) -> Option<()> {
+    if bits == 80 {
+        out.push_str(&long_double::digits(number)?);
+        return Some(());
+    }
+    let known = floating::decode(number, bits / 8);
+    let known = known.filter(|known| known.is_finite())?;
+    // They are those of the type it has.
+    if bits == 32 {
+        shortest(out, known as f32);
     } else {
-        write!(out, "{known:?}")
-    };
+        shortest(out, known);
+    }
+    Some(())
+}
+
+/// Write the shortest digits that read back as a number.
+pub(crate) fn shortest(out: &mut String, known: impl Debug) {
+    let start = out.len();
+    let _ = write!(out, "{known:?}");
     // `1e16` is `1e+16`, as C prints it.
     if let Some(at) = out[start..].find('e').map(|at| start + at + 1) {
         let power = out.split_off(at);
@@ -132,7 +149,6 @@ pub(crate) fn real(out: &mut String, number: u64, bits: u32) {
         };
         let _ = write!(out, "{sign}{digits:0>2}");
     }
-    out.push_str(ending(bits));
 }
 
 /// Write the start of the call that gives the number whose bits a whole
@@ -182,8 +198,8 @@ mod tests {
 
     #[test]
     fn a_real_number_has_its_shortest_digits() {
-        let double = |number: f64| text(|out| real(out, number.to_bits(), 64));
-        let float = |number: f32| text(|out| real(out, u64::from(number.to_bits()), 32));
+        let double = |number: f64| text(|out| real(out, number.to_bits().into(), 64));
+        let float = |number: f32| text(|out| real(out, number.to_bits().into(), 32));
         assert_eq!(double(0.1), "0.1");
         assert_eq!(double(-100.0), "-100.0");
         assert_eq!(double(1e16), "1e+16");
@@ -193,6 +209,14 @@ mod tests {
         assert_eq!(float(16_777_216.0), "16777216.0f");
         assert_eq!(double(f64::INFINITY), "as_double(0x7ff0000000000000)");
         assert_eq!(float(f32::NAN), "as_float(0x7fc00000)");
+        let ten_bytes = |bits| text(|out| real(out, bits, 80));
+        let third = 0x3ffd_aaaa_aaaa_aaaa_aaab;
+        assert_eq!(ten_bytes(third), "0.33333333333333333334L");
+        let infinity = 0x7fff_8000_0000_0000_0000;
+        assert_eq!(
+            ten_bytes(infinity),
+            "as_long_double(0x7fff8000000000000000)"
+        );
     }
 
     #[test]

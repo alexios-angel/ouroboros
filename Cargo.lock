@@ -572,6 +572,7 @@ dependencies = [
  "ouro-core",
  "ouro-ir",
  "ouro-tree",
+ "plimsoll-number",
  "serde",
  "serde_json",
 ]
@@ -635,6 +636,28 @@ dependencies = [
  "serde",
  "smallvec",
  "thiserror",
+]
+
+[[package]]
+name = "plimsoll-base"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/plimsoll?rev=d52473227de2057112b4b91ea59954f3d355b259#d52473227de2057112b4b91ea59954f3d355b259"
+
+[[package]]
+name = "plimsoll-digits"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/plimsoll?rev=d52473227de2057112b4b91ea59954f3d355b259#d52473227de2057112b4b91ea59954f3d355b259"
+dependencies = [
+ "plimsoll-base",
+]
+
+[[package]]
+name = "plimsoll-number"
+version = "0.1.0"
+source = "git+https://github.com/alexios-angel/plimsoll?rev=d52473227de2057112b4b91ea59954f3d355b259#d52473227de2057112b4b91ea59954f3d355b259"
+dependencies = [
+ "plimsoll-base",
+ "plimsoll-digits",
 ]
 
 [[package]]

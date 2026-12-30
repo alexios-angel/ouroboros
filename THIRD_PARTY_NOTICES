@@ -29,6 +29,13 @@ Cosmopolitan Libc                                               ISC
   is in the file, under "notice". https://github.com/jart/cosmopolitan
 
 
+Plimsoll 0.1.0                                    LGPL-3.0-or-later
+  Not in this repository: cargo gets it when crates/ouro-print is built, which
+  writes the digits of a "long double" with it, and links it unchanged into
+  what is made. Cargo.toml names the commit, so whoever has this source can
+  build it with another version. https://github.com/alexios-angel/plimsoll
+
+
 Tables of facts
   src/ouroboros/abi/libraries/*.json
   src/ouroboros/emulation/os/windows/win32_*.json
