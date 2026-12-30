@@ -169,9 +169,8 @@ pub use known::{Context, Known, Referred};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use ouro_core::Number;
 pub use pairs::{Gives, Second};
-pub use place::Place;
+pub use place::{Place, Runs};
 pub use prototype::Signature;
-pub use ssa::Runs;
 pub use stop::Stop;
 
 /// Which part of `simplify` to run. The parts exist so that a test can look at

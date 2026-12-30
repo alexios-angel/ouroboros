@@ -19,9 +19,8 @@ use crate::make::{compute, constant_of, int_type};
 use crate::pairs::{
     Gives, SECOND, arithmetic_of, do_arithmetic, is_leftover, settle, without_leftovers,
 };
-use crate::place::Place;
+use crate::place::{Place, Runs};
 use crate::reals::{cut, passed_width, with_real_result};
-use crate::ssa::Runs;
 use ouro_core::number::as_bits;
 
 /// How the number of arguments a call passes is found.

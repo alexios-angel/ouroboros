@@ -1,5 +1,8 @@
 //! Where a value is kept.
 
+/// Bytes of one space: where each run of them starts and where it ends.
+pub type Runs = Vec<(u64, u64)>;
+
 /// A run of bytes in an address space.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Place {

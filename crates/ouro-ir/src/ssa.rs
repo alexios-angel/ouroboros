@@ -33,6 +33,7 @@ use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::{Cf, Kind, NO_PCODE, Pcode};
 use crate::make::{compute, constant_of, int_type, read_of, write_of};
 use crate::place::Place;
+pub(crate) use crate::place::Runs;
 use crate::regions::erase_unreachable_blocks;
 use ouro_core::Opcode::{IntAdd, Piece, SubPiece};
 use ouro_core::number::{Number, as_bits};
@@ -142,9 +143,6 @@ pub(crate) fn through_blocks_of_their_own(
     }
     Ok(())
 }
-
-/// Bytes of one space: where each run of them starts and where it ends.
-pub type Runs = Vec<(u64, u64)>;
 
 /// What a call of each function may leave changed, by where the function
 /// starts. `None` where that is not known: then it is every register the
