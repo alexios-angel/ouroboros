@@ -30,6 +30,7 @@
 //! | `frame`        | the stack frame                                     |
 //! | `heritage`     | those steps in their order                          |
 //! | `known`        | what the two below go by, and ask of the program    |
+//! | `objects`      | where each global object of the program lies        |
 //! | `unread`       | parts of registers forgotten that nothing reads     |
 //! | `results`      | results taken away that are left over from before   |
 //! | `simplify`     | the rules and the clean-ups, round after round      |
@@ -108,6 +109,7 @@ mod make;
 mod mba;
 mod merge_blocks;
 mod nested;
+pub mod objects;
 mod outside;
 mod pairs;
 mod place;
