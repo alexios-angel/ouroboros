@@ -680,6 +680,12 @@ impl Tree {
         self.vars.len()
     }
 
+    /// How many blocks were made.
+    #[must_use]
+    pub const fn block_count(&self) -> usize {
+        self.blocks_used
+    }
+
     /// How many statements were made.
     #[must_use]
     pub fn stmt_count(&self) -> usize {

@@ -10,18 +10,27 @@
 //! | `ty`    | types                                                          |
 //! | `tree`  | variables, statements and expressions, in lists                |
 //! | `walk`  | going through them                                             |
+//! | `uses`  | where each part stands, and where each variable is used        |
+//! | `exprs` | what several passes ask of an expression                       |
+//! | `editor`| a tree while a pass changes it                                 |
 //! | `raise` | a function in SSA form made a tree                             |
 //! | `shape` | its blocks and branches as loops, `if` and `switch`            |
+//! | `passes`| what makes a tree read better, one file for each pass          |
 
 #![forbid(unsafe_code)]
 
+mod editor;
+mod exprs;
+pub mod passes;
 mod raise;
 mod shape;
 mod text;
 mod tree;
 mod ty;
+mod uses;
 mod walk;
 
+pub use editor::Editor;
 pub use raise::{Around, Called, raise};
 pub use shape::Unshaped;
 pub use text::{Text, Texts};
@@ -30,4 +39,5 @@ pub use tree::{
     Prefix, Stmt, StmtId, StmtKind, Switch, SwitchId, Tree, Var, VarId, VarName,
 };
 pub use ty::{Ty, TyList, Type, Types};
+pub use uses::{Above, Uses};
 pub use walk::Parts;
