@@ -63,6 +63,8 @@ impl<'a> Needs<'a> {
             if is_taken || known.needs() == "checked" || known.name != name {
                 self.told.insert(name, declaration(name, known));
             }
+        } else if let Some(header) = self.header_of_variable(name) {
+            self.headers.plain.insert(header);
         } else if let Some((_, header)) = generic {
             self.headers.plain.insert(header);
         } else if !ouro_library::is_built_in(name) && !is_in_ouro(name) {
@@ -71,6 +73,14 @@ impl<'a> Needs<'a> {
                 *known = one;
             }
         }
+    }
+}
+
+impl Needs<'_> {
+    /// The header that has a variable of a library, where it can be included.
+    fn header_of_variable(&self, name: &str) -> Option<&'static str> {
+        let header = ouro_library::variable(name)?.header;
+        (!self.taken.contains(header)).then_some(header)
     }
 }
 
@@ -211,6 +221,22 @@ mod tests {
         let wanted = ["stddef.h", "stdio.h", "sys/types.h"];
         let wanted = wanted.map(|name| format!("#include <{name}>"));
         assert_eq!(needs.headers.lines().collect::<Vec<_>>(), wanted);
+    }
+
+    #[test]
+    fn a_variable_of_a_library_is_in_its_header_too() {
+        let stdout = outside("stdout", 64);
+        let [headers, _, unknown] = needs(std::slice::from_ref(&stdout));
+        assert_eq!(
+            (&headers[..], unknown.len()),
+            (&["#include <stdio.h>".to_owned()][..], 0)
+        );
+        let mut needs = Needs {
+            taken: ["stdio.h"].into(),
+            ..Needs::default()
+        };
+        needs.outside(&stdout);
+        assert_eq!((needs.headers.lines().count(), needs.unknown.len()), (0, 1));
     }
 
     #[test]

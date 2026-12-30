@@ -6,6 +6,7 @@
 //!
 //! | Module     | What is in it                                      |
 //! |------------|----------------------------------------------------|
+//! | `data`     | what is in memory when the program starts          |
 //! | `mentions` | what a function mentions that stands elsewhere     |
 //! | `plan`     | which file has what, and which of it others use    |
 //! | `needs`    | what has to stand before the functions of a file   |
@@ -21,14 +22,17 @@ use ouro_files::{Facts, Files};
 use rayon::prelude::*;
 
 use crate::ground::Ground;
+use crate::known::Surveyed;
 use crate::maker::Look;
 use crate::whole::Made;
 
+mod data;
 mod mentions;
 mod needs;
 mod plan;
 mod source;
 
+use data::Data;
 use mentions::Mentions;
 use plan::Plan;
 use source::Writer;
@@ -138,11 +142,12 @@ impl<'a> Project<'a> {
     }
 
     /// Write the files, once every function is done.
-    pub fn write(self, files: Files) -> io::Result<Written> {
+    pub fn write(self, files: Files, known: &Surveyed<'_>) -> io::Result<Written> {
         let kept: Vec<Option<Kept>> = self.kept.into_iter().map(OnceLock::into_inner).collect();
-        let plan = Plan::of(files, &kept, self.ground);
+        let data = Data::of(known);
+        let plan = Plan::of(files, &kept, &data);
         let writer = Writer {
-            ground: self.ground,
+            data: &data,
             plan: &plan,
             kept: &kept,
         };
@@ -211,11 +216,9 @@ mod tests {
     use ouro_tree::{Callee, ExprKind, StmtKind, Tree, Ty, Type};
 
     use super::*;
-    use crate::ground::Functions;
-    use crate::library::Library;
     use crate::reach::{Passed, Use};
     use crate::survey::survey;
-    use crate::testing::{CODE, Folder, corpus, ground, op, put as put_code};
+    use crate::testing::{CODE, Folder, corpus, ground, op, put as put_code, unseen};
     use crate::whole::Looked;
 
     /// The files of a program with two functions, the second of which starts at
@@ -233,12 +236,13 @@ mod tests {
     /// The files of a program that is divided in this way.
     fn divided(name: &str, given: &Ground<'_>, files: Files) -> Vec<(String, String)> {
         let folder = Folder::new(name);
-        let (ground, looks) = survey(given.program, given.target, &[]);
+        let (ground, looks) = survey(given.program, given.target, given.functions.starts());
         let project = Project::new(folder.path(), &ground, &looks).unwrap();
-        Looked::of(&ground, looks, |looked| {
-            looked.make(&|made| project.keep(&made))
+        let written = Looked::of(&ground, looks, |looked| {
+            let known = looked.known;
+            looked.make(&|made| project.keep(&made));
+            project.write(files, known).unwrap()
         });
-        let written = project.write(files).unwrap();
         let files = found(&folder);
         assert_eq!(written.sources + written.headers, files.len() + 1);
         files
@@ -262,7 +266,13 @@ mod tests {
             let call = tree.stmt(StmtKind::Expr(call));
             tree[body].push(call);
         }
-        let given = tree.expr(kind, Ty::CODE);
+        let is_number = matches!(kind, ExprKind::Global(_));
+        let ty = if is_number {
+            Ty::unsigned(64)
+        } else {
+            Ty::CODE
+        };
+        let given = tree.expr(kind, ty);
         let given = tree.stmt(StmtKind::Return(Some(given)));
         tree[body].push(given);
         tree
@@ -378,8 +388,8 @@ uint64_t FUN_00001000(void)
     #[test]
     fn what_is_in_memory_is_defined_once() {
         let to = |place: &str| vec![op(Store, "", &format!("#3:4 #{place}:8 r38:8"))];
-        let first = [to("2010"), vec![op(Call, "", "@1800:8")], back()];
-        let second = [to("2010"), to("2018"), back()];
+        let first = [to("3008"), vec![op(Call, "", "@1800:8")], back()];
+        let second = [to("3008"), to("3010"), back()];
         let wanted = "\
 === a.c
 #include \"ouro.h\"
@@ -389,7 +399,7 @@ uint64_t FUN_00001000(void)
 
 void FUN_00001000(uint64_t param_1)
 {
-    DAT_00002010 = param_1;
+    DAT_00003008 = param_1;
     FUN_00001800(param_1);
 }
 === a.h
@@ -402,20 +412,20 @@ void FUN_00001000(uint64_t param_1);
 #include \"ouro.h\"
 #include \"b.h\"
 
-uint64_t DAT_00002010;
-static uint64_t DAT_00002018;
+uint64_t DAT_00003008;
+static uint64_t DAT_00003010;
 
 void FUN_00001800(uint64_t param_1)
 {
-    DAT_00002010 = param_1;
-    DAT_00002018 = param_1;
+    DAT_00003008 = param_1;
+    DAT_00003010 = param_1;
 }
 === b.h
 #pragma once
 
 #include \"ouro.h\"
 
-extern uint64_t DAT_00002010;
+extern uint64_t DAT_00003008;
 
 void FUN_00001800(uint64_t param_1);
 ";
@@ -423,15 +433,134 @@ void FUN_00001800(uint64_t param_1);
         assert_eq!(found, files(wanted));
     }
 
-    /// What is known of a program before anything was looked at.
-    fn unseen<'a>(program: &'a Program<'a>) -> Ground<'a> {
-        let starts = program.functions().iter().map(|start| start.address);
-        Ground {
-            program,
-            library: Library::of(program),
-            functions: Functions::new(starts.collect()),
-            ..ground(b"")
-        }
+    /// The files of a program with this data. The first function takes the
+    /// address of what is at 2000 and at 2010, and the second that of what is
+    /// at 2028. Something is at 2018 too, which neither does anything with.
+    fn holding(name: &str, data: [u64; 7], files: [&str; 2]) -> Vec<(String, String)> {
+        let to = |place: &str, from: &str| {
+            let read = format!("#3:4 #{place}:8 #{from}:8");
+            vec![op(Store, "", &read)]
+        };
+        let first = [to("3000", "2000"), to("3008", "2010"), back()];
+        let unread = vec![op(Copy, "r8:8", "#2018:8")];
+        let second = [to("3010", "2028"), unread, back()];
+        let bytes: Vec<u8> = data.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let given = ground(&bytes);
+        put_code(&given, &[(CODE, &first), (CODE + 0x800, &second)]);
+        let names = files.map(str::to_owned).to_vec();
+        let of = vec![0, u32::from(files[0] != files[1])];
+        divided(name, &given, Files { of, names })
+    }
+
+    /// The files of two functions whose data names more. Only data names what is
+    /// at 2018, and that of both does. One uses what is at 2010, and the data
+    /// of the other names it.
+    const HELD: &str = "\
+=== a.c
+#include \"ouro.h\"
+#include \"a.h\"
+
+#include \"b.h\"
+
+static const uint64_t DAT_00002000[2] = {(uint64_t)&DAT_00002010, (uint64_t)FUN_00001800};
+const uint64_t DAT_00002010 = (uint64_t)DAT_00002018;
+const uint8_t DAT_00002018[16] = {7, 0, 0, 0, 0, 0, 0, 0, 8};
+static uint64_t DAT_00003000;
+static uint64_t DAT_00003008;
+
+void FUN_00001000(void)
+{
+    DAT_00003000 = (uint64_t)DAT_00002000;
+    DAT_00003008 = (uint64_t)&DAT_00002010;
+}
+=== a.h
+#pragma once
+
+#include \"ouro.h\"
+
+extern const uint64_t DAT_00002010;
+extern const uint8_t DAT_00002018[16];
+
+void FUN_00001000(void);
+=== b.c
+#include \"ouro.h\"
+#include \"b.h\"
+
+#include \"a.h\"
+
+static const uint64_t DAT_00002028[2] = {(uint64_t)DAT_00002018, (uint64_t)&DAT_00002010};
+static uint64_t DAT_00003010;
+
+void FUN_00001800(void)
+{
+    DAT_00003010 = (uint64_t)DAT_00002028;
+}
+=== b.h
+#pragma once
+
+#include \"ouro.h\"
+
+void FUN_00001800(void);
+";
+
+    #[test]
+    fn what_data_holds_the_address_of_is_declared_before() {
+        let data = [0x2010, CODE + 0x800, 0x2018, 7, 8, 0x2018, 0x2010];
+        assert_eq!(holding("held", data, ["a.c", "b.c"]), files(HELD));
+    }
+
+    #[test]
+    fn what_only_data_of_its_file_names_is_static() {
+        let wanted = "\
+#include \"ouro.h\"
+#include \"a.h\"
+
+static void FUN_00001800(void);
+
+static const uint64_t DAT_00002010;
+static const uint8_t DAT_00002018[16];
+
+static const uint64_t DAT_00002000[2] = {(uint64_t)&DAT_00002010, (uint64_t)DAT_00002018};
+static const uint64_t DAT_00002010 = (uint64_t)DAT_00002018;
+static const uint8_t DAT_00002018[16] = {7, 0, 0, 0, 0, 0, 0, 0, 8};
+static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_00002000};
+";
+        let data = [0x2010, 0x2018, 0x2018, 7, 8, CODE + 0x800, 0x2000];
+        let found = holding("own", data, ["a.c", "a.c"]).remove(0).1;
+        assert!(found.starts_with(wanted), "{found}");
+    }
+
+    /// The files that say something of `strtol`, where three functions of one
+    /// file use what the loader puts there, or of two.
+    fn saying(name: &str, bytes: &[u8], is_shared: bool) -> Vec<(String, String)> {
+        let program = Program::read(bytes).unwrap();
+        let ground = unseen(&program);
+        let folder = Folder::new(name);
+        let project = Project::new(folder.path(), &ground, &[]).unwrap();
+        let users = ["main", "fib", "gcd"];
+        let [main, ..] = keep(&project, ExprKind::Global(0x10_3FC8), users);
+        let alone = if is_shared { main } else { 0 };
+        write(project, apart(ground.functions.starts().len(), alone));
+        let mut files = found(&folder);
+        files.retain(|file| file.1.contains("strtol"));
+        files
+    }
+
+    #[test]
+    fn what_data_asks_a_library_for_needs_its_header() {
+        let text = saying("asked", &corpus("basic.O2"), false).remove(0).1;
+        assert!(text.contains("#include <stdlib.h>\n"), "{text}");
+        let defined = "\nstatic const uint64_t DAT_00103fc8 = (uint64_t)&strtol;\n";
+        assert!(text.contains(defined), "{text}");
+    }
+
+    /// Write the files of a program of which nothing was looked at.
+    fn write(project: Project<'_>, files: Files) {
+        let (ground, looks) = (project.ground, files.of.iter().map(|_| None));
+        let written = Looked::of(ground, looks.collect(), |looked| {
+            project.write(files, looked.known)
+        });
+        written.unwrap();
     }
 
     /// Where a program has what is called so.
@@ -476,8 +605,7 @@ void FUN_00001800(uint64_t param_1);
         let taken = ExprKind::Function(address(&program, "strtol"));
         let [stub, _, other] = keep(&project, taken, ["strtol", "main", "fib"]);
         assert!(project.kept[stub].get().is_none());
-        let files = apart(given.functions.starts().len(), other);
-        project.write(files).unwrap();
+        write(project, apart(given.functions.starts().len(), other));
         // The system asks for `main` and for `_start`, of which there is no C.
         let wanted = "\
 === a.c
@@ -521,8 +649,7 @@ static FILE *f(void)
         let folder = Folder::new(&format!("alone-{function}-{given:?}").replace(['(', ')'], "-"));
         let project = Project::new(folder.path(), &ground, &[]).unwrap();
         let [_, _, other] = keep(&project, given, ["main", "gcd", function]);
-        let files = apart(ground.functions.starts().len(), other);
-        project.write(files).unwrap();
+        write(project, apart(ground.functions.starts().len(), other));
         found(&folder).pop().unwrap().1
     }
 

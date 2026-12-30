@@ -122,7 +122,7 @@ impl Whole<'_> {
 pub(crate) struct Looked<'a> {
     /// When that began.
     began: Instant,
-    known: &'a Surveyed<'a>,
+    pub known: &'a Surveyed<'a>,
     order: Order,
     looks: Looks,
 }
@@ -146,13 +146,14 @@ impl Looked<'_> {
 
     /// Decompile the functions into a folder of source files.
     fn write(self, folder: &Path, take: Taker<'_>) -> io::Result<(Report, Written)> {
-        let project = Project::new(folder, self.known.ground, &self.looks)?;
+        let known = self.known;
+        let project = Project::new(folder, known.ground, &self.looks)?;
         let keep = |made: Made<'_>| {
             project.keep(&made);
             take(made);
         };
         let (files, report) = rayon::join(|| project.files(), || self.make(&keep));
-        Ok((report, project.write(files)?))
+        Ok((report, project.write(files, known)?))
     }
 
     /// Decompile the functions.

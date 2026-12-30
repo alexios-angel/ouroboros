@@ -26,6 +26,9 @@ pub(crate) const CODE: u64 = 0x1000;
 /// Where the constants of the program are.
 pub(crate) const CONSTANTS: u64 = 0x2000;
 
+/// Where its variables are. All start as zero.
+pub(crate) const VARIABLES: u64 = 0x3000;
+
 /// How many bytes each instruction has.
 pub(crate) const LENGTH: u32 = 4;
 
@@ -68,6 +71,17 @@ pub(crate) fn ground(constants: &[u8]) -> Ground<'static> {
         named: Vec::new(),
         choices: FxHashMap::default(),
         varying: FxHashMap::default(),
+    }
+}
+
+/// What is known of a program before anything was looked at.
+pub(crate) fn unseen<'a>(program: &'a Program<'a>) -> Ground<'a> {
+    let starts = program.functions().iter().map(|start| start.address);
+    Ground {
+        program,
+        library: Library::of(program),
+        functions: Functions::new(starts.collect()),
+        ..ground(b"")
     }
 }
 
@@ -130,6 +144,18 @@ pub(crate) fn corpus(name: &str) -> Vec<u8> {
     fs::read(Path::new(folder).join(name)).unwrap()
 }
 
+/// A program whose loader does something of this kind at 103fc8, with this
+/// number. In the corpus that is where the address of `strtol` comes.
+pub(crate) fn relinked(kind: u8, added: i64) -> Vec<u8> {
+    let mut bytes = corpus("basic.O2");
+    let slot = 0x3FC8_u64.to_le_bytes();
+    let entry = bytes.windows(8).position(|part| part == slot).unwrap();
+    assert_eq!(bytes[entry + 8], 7);
+    bytes[entry + 8] = kind;
+    bytes[entry + 16..entry + 24].copy_from_slice(&added.to_le_bytes());
+    bytes
+}
+
 /// An empty folder for one test, which is deleted after it.
 pub(crate) struct Folder(PathBuf);
 
@@ -174,17 +200,22 @@ impl Drop for Folder {
     }
 }
 
-/// A program for x86-64 with a page of code and its constants.
+/// A program for x86-64 with a page of code, its constants, and room for three
+/// variables.
 fn elf(constants: &[u8]) -> Vec<u8> {
     let size = constants.len() as u64;
-    let segments = [(5, CODE, 0x1000), (4, CONSTANTS, size)];
+    let segments = [
+        (5, CODE, [0x1000; 2]),
+        (4, CONSTANTS, [size; 2]),
+        (6, VARIABLES, [0, 0x18]),
+    ];
     let mut file = b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x02\0\x3e\0\x01\0\0\0".to_vec();
     file.extend([CODE, 64, 0].iter().flat_map(|word| word.to_le_bytes()));
     let halves = [0_u16, 0, 64, 56, segments.len() as u16, 0, 0, 0];
     file.extend(halves.iter().flat_map(|half| half.to_le_bytes()));
-    for (flags, start, size) in segments {
+    for (flags, start, [filled, size]) in segments {
         file.extend([1_u32, flags].iter().flat_map(|word| word.to_le_bytes()));
-        let words = [start, start, start, size, size, 0x1000];
+        let words = [start, start, start, filled, size, 0x1000];
         file.extend(words.iter().flat_map(|word| word.to_le_bytes()));
     }
     file.resize(CONSTANTS as usize, 0);

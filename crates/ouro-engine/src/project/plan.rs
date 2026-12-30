@@ -4,10 +4,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ouro_files::Files;
 use ouro_program::{Sources, Start};
+use ouro_tree::Ty;
 use rayon::prelude::*;
 
 use super::Kept;
-use super::mentions::Global;
+use super::data::Data;
+use super::mentions::{Global, Mentions};
 use crate::ground::Ground;
 use crate::order::Lists;
 
@@ -30,33 +32,33 @@ pub(crate) struct Plan {
 }
 
 /// Something in memory that has a file.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Placed {
     pub global: Global,
     /// The file that defines it.
     pub file: u32,
     /// Whether others use it too.
     pub is_shared: bool,
+    /// What it holds the addresses of when the program starts.
+    pub mentions: Mentions,
 }
 
 impl Plan {
-    pub fn of(files: Files, kept: &[Option<Kept>], ground: &Ground<'_>) -> Self {
-        let globals = placed(&uses(kept, &files.of));
+    pub fn of(files: Files, kept: &[Option<Kept>], data: &Data<'_>) -> Self {
+        let globals = with_named(placed(&uses(kept, &files.of)), data);
         Self {
             headers: files.headers(&["ouro.h"]),
             functions: gathered(files.of.iter().copied(), files.names.len()),
-            shared: shared(kept, &files.of, ground),
+            shared: shared(kept, &globals, &files.of, data.ground()),
             defined: gathered(globals.iter().map(|one| one.file), files.names.len()),
             globals,
             files,
         }
     }
 
-    /// What is at an address that a function mentions.
+    /// What is at an address that a function mentions, or some data.
     pub fn global(&self, address: u64) -> &Placed {
-        let globals = &self.globals;
-        let at = globals.binary_search_by_key(&address, |one| one.global.address);
-        &globals[at.expect("every one that is mentioned has a file")]
+        let at = index_of(&self.globals, address);
+        &self.globals[at.expect("every one that is mentioned has a file")]
     }
 
     /// Whether others use something that a file has.
@@ -81,17 +83,23 @@ fn gathered(files: impl Iterator<Item = u32>, count: usize) -> Lists {
     lists
 }
 
+/// The place of what is at an address among all that is in memory.
+fn index_of(globals: &[Placed], address: u64) -> Option<usize> {
+    let at = globals.binary_search_by_key(&address, |one| one.global.address);
+    at.ok()
+}
+
 /// Of each function, whether another file mentions it or somebody outside of
 /// the program calls it.
-fn shared(kept: &[Option<Kept>], of: &[u32], ground: &Ground<'_>) -> Vec<bool> {
+fn shared(kept: &[Option<Kept>], globals: &[Placed], of: &[u32], ground: &Ground<'_>) -> Vec<bool> {
     let shared: Vec<AtomicBool> = of.iter().map(|_| AtomicBool::new(false)).collect();
     let share = |function: usize| shared[function].store(true, Ordering::Relaxed);
-    kept.par_iter().zip(of).for_each(|(kept, file)| {
-        let mentioned = kept.iter().flat_map(|kept| &kept.mentions.functions);
-        let mentioned = mentioned.map(|other| *other as usize);
-        mentioned
-            .filter(|other| of[*other] != *file)
-            .for_each(share);
+    let functions = kept.par_iter().zip(of);
+    let functions = functions.filter_map(|(kept, file)| Some((&kept.as_ref()?.mentions, *file)));
+    let data = globals.par_iter().map(|one| (&one.mentions, one.file));
+    functions.chain(data).for_each(|(mentions, file)| {
+        let mentioned = mentions.functions.iter().map(|other| *other as usize);
+        mentioned.filter(|other| of[*other] != file).for_each(share);
     });
     let starts = ground.program.functions().iter();
     let is_main = |start: &Start| ground.program.name_at(start.address) == Some("main");
@@ -107,22 +115,61 @@ struct Use {
     address: u64,
     file: u32,
     size: u64,
+    holds: Option<Ty>,
 }
 
-/// All uses, each file once for each address.
+/// All that the functions make of what is in memory, by its address.
 fn uses(kept: &[Option<Kept>], of: &[u32]) -> Vec<Use> {
     let each = kept.par_iter().zip(of).flat_map_iter(|(kept, file)| {
-        let globals = kept.iter().flat_map(|kept| &kept.mentions.globals);
-        globals.map(|global| Use {
-            address: global.address,
-            file: *file,
-            size: global.size,
-        })
+        let kept = kept.iter();
+        kept.flat_map(|kept| uses_by(&kept.mentions, *file))
     });
     let mut uses: Vec<Use> = each.collect();
     uses.par_sort_unstable();
-    uses.dedup();
     uses
+}
+
+/// What something in a file makes of what is in memory.
+fn uses_by(mentions: &Mentions, file: u32) -> impl Iterator<Item = Use> {
+    mentions.globals.iter().map(move |global| Use {
+        address: global.address,
+        file,
+        size: global.size,
+        holds: global.holds,
+    })
+}
+
+/// These, all that their data names, and what the data of that names in turn.
+/// What only data names is in the file of that.
+fn with_named(mut fresh: Vec<Placed>, data: &Data<'_>) -> Vec<Placed> {
+    let mut known: Vec<Placed> = Vec::new();
+    while !fresh.is_empty() {
+        let each = fresh.par_iter_mut();
+        each.for_each(|one| one.mentions = data.look_into(&mut one.global));
+        let named = fresh.par_iter();
+        let named = named.flat_map_iter(|one| uses_by(&one.mentions, one.file));
+        let mut named: Vec<Use> = named.collect();
+        known.append(&mut fresh);
+        known.par_sort_unstable_by_key(|one| one.global.address);
+        named.retain(|one| index_of(&known, one.address).is_none());
+        named.par_sort_unstable();
+        fresh = placed(&named);
+    }
+    share_named(&mut known);
+    known
+}
+
+/// Note which of them the data of another file names.
+fn share_named(globals: &mut [Placed]) {
+    let others = globals.par_iter().flat_map_iter(|one| {
+        let named = one.mentions.globals.iter();
+        let named = named.filter_map(|global| index_of(globals, global.address));
+        named.filter(|at| globals[*at].file != one.file)
+    });
+    let others: Vec<usize> = others.collect();
+    for at in others {
+        globals[at].is_shared = true;
+    }
 }
 
 /// Give each thing in memory to a file: to the only one that uses it, or else
@@ -142,11 +189,22 @@ fn placed(uses: &[Use]) -> Vec<Placed> {
         global: Global {
             address: users[0].address,
             size: users.iter().map(|one| one.size).max().unwrap_or(0),
+            holds: holds(users),
         },
         file: owners[at].unwrap_or_else(|| home(users, before[at], after[at])),
         is_shared: owners[at].is_none(),
+        mentions: Mentions::default(),
     });
     each.collect()
+}
+
+/// What most users take the numbers in something for: the narrower ones, where
+/// as many take it for others.
+fn holds(users: &[Use]) -> Option<Ty> {
+    let mut held: Vec<Ty> = users.iter().filter_map(|one| one.holds).collect();
+    held.sort_unstable_by_key(|ty| std::cmp::Reverse(*ty));
+    let most = held.chunk_by(|one, other| one == other);
+    most.max_by_key(|same| same.len()).map(|same| same[0])
 }
 
 /// For each place the last owner up to there.
@@ -180,6 +238,7 @@ mod tests {
                 address,
                 file: *file,
                 size: 8,
+                holds: None,
             })
         });
         let placed = placed(&uses.collect::<Vec<_>>());
@@ -213,8 +272,29 @@ mod tests {
             address,
             file,
             size,
+            holds: None,
         });
         assert_eq!(placed(&uses)[0].global.size, 16);
+    }
+
+    #[test]
+    fn most_users_say_what_the_numbers_are() {
+        let [byte, word] = [8, 32].map(Ty::unsigned);
+        let taken = |types: &[Option<Ty>]| {
+            let uses = types.iter().zip(0..).map(|(holds, file)| Use {
+                address: 0,
+                file,
+                size: 12,
+                holds: *holds,
+            });
+            placed(&uses.collect::<Vec<_>>())[0].global.holds
+        };
+        assert_eq!(
+            taken(&[Some(word), None, Some(byte), Some(word)]),
+            Some(word)
+        );
+        assert_eq!(taken(&[Some(byte), Some(word)]), Some(byte));
+        assert_eq!(taken(&[None, None]), None);
     }
 
     #[test]

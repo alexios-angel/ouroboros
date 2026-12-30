@@ -7,14 +7,17 @@ use ouro_library::Function;
 use ouro_print::Names;
 
 use super::Kept;
+use super::data::Data;
 use super::mentions::Mentions;
 use super::needs::{Headers, Needs};
 use super::plan::{Placed, Plan};
-use crate::ground::Ground;
+
+/// The word before what is defined somewhere else.
+const BORROWED: &str = "extern ";
 
 /// Writes the files of a project.
 pub(crate) struct Writer<'a> {
-    pub ground: &'a Ground<'a>,
+    pub data: &'a Data<'a>,
     pub plan: &'a Plan,
     /// What there is of each function that was made.
     pub kept: &'a [Option<Kept>],
@@ -57,7 +60,7 @@ impl Writer<'_> {
         put_block(&mut out, headers.lines());
         put_block(
             &mut out,
-            globals.map(|placed| format!("extern {};", self.declared(placed))),
+            globals.map(|placed| self.data.declaration(BORROWED, placed.global) + ";"),
         );
         put_block(&mut out, shared.map(|number| self.prototype(*number)));
         out
@@ -71,10 +74,9 @@ impl Writer<'_> {
             // Writing to a string never fails.
             let _ = writeln!(out, "#include \"{}\"", self.plan.headers[file]);
         }
-        let own = |placed: &Placed| if placed.is_shared { "" } else { "static " };
-        let globals = self.defined(file);
-        let globals = globals.map(|placed| format!("{}{};", own(placed), self.declared(placed)));
         let early = needs.early.iter().map(|number| self.early(*number));
+        let ahead = self.ahead(file).into_iter();
+        let ahead = ahead.map(|placed| self.declared(placed));
         put_block(&mut out, needs.headers.lines());
         put_block(
             &mut out,
@@ -88,38 +90,65 @@ impl Writer<'_> {
             &mut out,
             needs.unknown.values().map(|one| one.declaration()),
         );
-        put_block(&mut out, globals);
         put_block(&mut out, early);
+        put_block(&mut out, ahead);
+        put_block(&mut out, self.definitions(file));
         out
     }
 
-    /// What the functions of a file need to be told before.
+    /// The lines that define what a file has in memory.
+    fn definitions(&self, file: usize) -> impl Iterator<Item = String> {
+        let defined = self.defined(file);
+        defined.map(|placed| self.data.definition(word(placed), placed.global))
+    }
+
+    fn declared(&self, placed: &Placed) -> String {
+        self.data.declaration(word(placed), placed.global) + ";"
+    }
+
+    /// What a file has in memory that something before it holds the address
+    /// of.
+    fn ahead(&self, file: usize) -> Vec<&Placed> {
+        let named = self.defined(file).flat_map(|placed| {
+            let named = placed.mentions.globals.iter();
+            let later = named.filter(|global| global.address > placed.global.address);
+            later.map(|global| self.plan.global(global.address))
+        });
+        let own = named.filter(|named| !named.is_shared);
+        let mut ahead: Vec<&Placed> = own.collect();
+        ahead.sort_unstable_by_key(|placed| placed.global.address);
+        ahead.dedup_by_key(|placed| placed.global.address);
+        ahead
+    }
+
+    /// What each function of a file mentions, and what all that it has in
+    /// memory does, which stands before them.
+    fn mentions(&self, file: usize) -> impl Iterator<Item = (Option<u32>, &Mentions)> {
+        let data = self.defined(file).map(|placed| (None, &placed.mentions));
+        let functions = self.plan.functions.of(file).iter();
+        let functions =
+            functions.map(|number| Some((Some(*number), &self.kept(*number)?.mentions)));
+        data.chain(functions.flatten())
+    }
+
+    /// What a file needs to be told before.
     fn needs(&self, file: usize) -> Needs<'_> {
         let mut needs = Needs {
             taken: self.taken(file),
             ..Needs::default()
         };
-        for number in self.plan.functions.of(file) {
-            let Some(kept) = self.kept(*number) else {
-                continue;
-            };
-            let Mentions {
-                functions,
-                globals,
-                outside,
-                types,
-            } = &kept.mentions;
-            functions
-                .iter()
-                .for_each(|other| self.need(&mut needs, *number, *other));
-            let places = globals.iter();
+        for (user, mentions) in self.mentions(file) {
+            let functions = mentions.functions.iter();
+            functions.for_each(|other| self.need(&mut needs, file, user, *other));
+            let places = mentions.globals.iter();
             let places = places.map(|global| self.plan.global(global.address).file as usize);
             let others = places.filter(|place| *place != file);
             needs
                 .others
                 .extend(others.map(|place| &self.plan.headers[place][..]));
-            outside.iter().for_each(|one| needs.outside(one));
-            types.iter().for_each(|ty| needs.headers.add_type(ty));
+            mentions.outside.iter().for_each(|one| needs.outside(one));
+            let types = mentions.types.iter();
+            types.for_each(|ty| needs.headers.add_type(ty));
         }
         needs
     }
@@ -127,13 +156,12 @@ impl Writer<'_> {
     /// The headers of libraries that have a name which a file has for
     /// something of the program.
     fn taken(&self, file: usize) -> BTreeSet<&'static str> {
-        let starts = self.ground.functions.starts();
+        let starts = self.data.ground().functions.starts();
         let own = self.plan.functions.of(file).iter();
-        let mentions = own.clone().filter_map(|number| self.kept(*number));
-        let mentions = mentions.map(|kept| &kept.mentions);
-        let functions = own.chain(mentions.clone().flat_map(|one| &one.functions));
-        let functions = functions.map(|number| starts[*number as usize]);
-        let globals = mentions.flat_map(|one| &one.globals);
+        let named = self.mentions(file).flat_map(|(_, one)| &one.functions);
+        let functions = own.chain(named).map(|number| starts[*number as usize]);
+        let named = self.mentions(file).flat_map(|(_, one)| &one.globals);
+        let globals = self.defined(file).map(|placed| &placed.global).chain(named);
         let addresses = functions.chain(globals.map(|global| global.address));
         addresses
             .flat_map(|address| self.headers_with(address))
@@ -143,23 +171,26 @@ impl Writer<'_> {
     /// The headers of libraries that have the name of what the program itself
     /// has at an address.
     fn headers_with(&self, address: u64) -> Vec<&'static str> {
-        let name = self.ground.program.name_at(address);
-        let Some(name) = name.filter(|_| self.ground.header(address).is_none()) else {
+        let ground = self.data.ground();
+        let name = ground.program.name_at(address);
+        let Some(name) = name.filter(|_| ground.header(address).is_none()) else {
             return Vec::new();
         };
-        let name = self.ground.names.name(address, name);
+        let name = ground.names.name(address, name);
         let variable = ouro_library::variable(&name).map(|one| one.header);
         let function = ouro_library::function(&name).map(Function::headers);
         let headers = function.unwrap_or_default().iter().copied();
         headers.chain(variable).collect()
     }
 
-    /// Say what one function needs to be told of another that it mentions.
-    fn need<'a>(&'a self, needs: &mut Needs<'a>, function: u32, other: u32) {
-        let [file, place] = [function, other].map(|one| self.plan.files.of[one as usize]);
+    /// Say what a file needs to be told of a function that one of its own
+    /// mentions, or some data.
+    fn need<'a>(&'a self, needs: &mut Needs<'a>, file: usize, user: Option<u32>, other: u32) {
+        let place = self.plan.files.of[other as usize] as usize;
+        let is_known = user.is_some_and(|user| self.is_known(other, user));
         if place != file {
-            needs.others.insert(&self.plan.headers[place as usize]);
-        } else if !self.plan.shared[other as usize] && !self.is_known(other, function) {
+            needs.others.insert(&self.plan.headers[place]);
+        } else if !self.plan.shared[other as usize] && !is_known {
             needs.early.insert(other);
         }
     }
@@ -196,20 +227,16 @@ impl Writer<'_> {
             return format!("{};", kept.heading);
         }
         let mut text = "uint64_t ".to_owned();
-        let start = self.ground.functions.starts()[number as usize];
-        self.ground.function(start, &mut text);
+        let ground = self.data.ground();
+        let start = ground.functions.starts()[number as usize];
+        ground.function(start, &mut text);
         text + "(ANYTHING);"
     }
+}
 
-    /// How something in memory is declared.
-    fn declared(&self, placed: &Placed) -> String {
-        let mut name = String::new();
-        self.ground.global(placed.global.address, &mut name);
-        match placed.global.size {
-            size @ (1 | 2 | 4 | 8) => format!("uint{}_t {name}", 8 * size),
-            size => format!("uint8_t {name}[{size}]"),
-        }
-    }
+/// The word before something in memory where that is defined.
+const fn word(placed: &Placed) -> &'static str {
+    if placed.is_shared { "" } else { "static " }
 }
 
 /// Put lines after an empty one, if there are any.

@@ -60,7 +60,8 @@ const fn memory_of<'a>(segment: &'a ouro_program::Segment<'_>) -> objects::Segme
 /// A program whose functions were all looked at.
 pub(crate) struct Surveyed<'a> {
     pub ground: &'a Ground<'a>,
-    objects: Objects<'a>,
+    /// Its memory, in pieces.
+    pub objects: Objects<'a>,
     /// The addresses that the loader puts into the data, the lowest first.
     pointed: Vec<u64>,
     /// Those that the data may hold besides.
@@ -148,7 +149,7 @@ impl<'a> Surveyed<'a> {
 }
 
 /// Whether a program can be put anywhere.
-fn moves(program: &Program<'_>) -> bool {
+pub(crate) fn moves(program: &Program<'_>) -> bool {
     program.format() == Format::Elf && program.base() != 0
 }
 
