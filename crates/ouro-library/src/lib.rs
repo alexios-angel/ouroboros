@@ -15,6 +15,7 @@ mod file;
 mod headers;
 pub mod printf;
 mod returns;
+pub mod scanf;
 
 pub use calls::{Arguments, Called, arguments, called};
 pub use file::{Constants, Variable};
