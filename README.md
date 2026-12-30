@@ -516,13 +516,22 @@ with the Python it replaces over the whole test corpus.
 | [`ouro-ir`](crates/ouro-ir) | holds a function, and has the passes that work on p-code: SSA form, arguments and results, the stack frame, known bits, mixed boolean-arithmetic, loops and branches |
 | [`ouro-analysis`](crates/ouro-analysis) | works out which values a register can hold, which is how a jump table is read |
 | [`ouro-solver`](crates/ouro-solver) | asks [Zorn](https://github.com/alexios-angel/zorn), an SMT solver in pure Rust, whether conditions can hold together |
+| [`ouro-tree`](crates/ouro-tree) | holds a function as the syntax tree of C's family, and has the passes that make it read as people write |
+| [`ouro-print`](crates/ouro-print) | writes that tree as C and C++ |
+| [`ouro-program`](crates/ouro-program) | reads a program file: its segments, functions, names and imports |
+| [`ouro-library`](crates/ouro-library) | knows what the headers of libraries say of their functions |
+| [`ouro-files`](crates/ouro-files) | tells which functions were in one source file |
+| [`ouro-engine`](crates/ouro-engine) | takes a whole program through all of it on every core, and writes source files with their headers |
 | [`ouro-python`](crates/ouro-python) | makes one Python module of the others |
 
 - **Done so far:** everything from the bytes of a function to its loops and
   branches: reading instructions, turning them into p-code, finding where a
   computed jump leads, SSA form, tidying up, and the solver. Each exists once, in
   Rust.
-- **Still Python:** types, the C printer, the loaders and the emulator.
+- **Being built:** `ouro-engine`, the whole way in Rust. It writes C for a
+  stripped Chromium, 802,698 functions, in 33 seconds with 24 threads. `ouro` does
+  not use it yet: its C has no structures so far, and some passes are only in Python.
+- **Still Python in `ouro`:** types, the C printer, the loaders and the emulator.
 - **Staying in Python:** the command line, everything that speaks Ghidra, the
   readers for C, Java and JavaScript source, and the place to try out a new pass.
   It stands on [xDSL](https://xdsl.dev), [lark](https://github.com/lark-parser/lark),
