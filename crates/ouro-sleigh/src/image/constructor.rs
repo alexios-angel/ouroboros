@@ -333,4 +333,10 @@ impl<'a> Operand<'a> {
     pub fn expression(self) -> Option<ExpressionId> {
         reference(self.record.expression).map(|at| ExpressionId(at as u32))
     }
+
+    /// The expression that the operand's value is worked out from: its own, or its symbol's.
+    #[must_use]
+    pub fn value(self) -> Option<ExpressionId> {
+        self.expression().or_else(|| self.symbol()?.expression())
+    }
 }

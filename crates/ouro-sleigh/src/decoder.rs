@@ -22,6 +22,7 @@ pub use flows::{Flow, Flows};
 pub use node::{Handle, Pointer};
 use node::{NodeId, Tree};
 pub use operands::{Operand, Printed, Shown};
+use resolve::Resolver;
 
 /// How deep constructors may nest before the bytes are refused.
 const MAX_DEPTH: usize = 64;
@@ -90,23 +91,7 @@ pub fn decode(
     address: u64,
     context: Context,
 ) -> Result<Instruction, Stop> {
-    let mut resolver = resolve::Resolver::new(image, data, address, context);
-    let root = resolver.resolve_root()?;
-    let length = resolver.tree[root].length;
-    if length == 0 || length as usize > data.len() {
-        return Err(Stop::Invalid(format!(
-            "instruction at {address:#x} runs past the available bytes"
-        )));
-    }
-    resolver.next_address = Number::from(address) + Number::from(length);
-    resolver.fill_handles(root)?;
-    let commits = resolver.commits()?;
-    Ok(Instruction {
-        tree: resolver.tree,
-        length,
-        context: resolver.context,
-        commits,
-    })
+    Resolver::new(image, data, address, context).decode()
 }
 
 impl Instruction {

@@ -56,7 +56,10 @@ impl View<'_> {
             Expression::OperandValue {
                 constructor,
                 operand,
-            } => self.operand_value(constructor, operand, point, nesting)?,
+            } => match self.operand_at(constructor, operand, point)? {
+                Some((inner, point)) => self.eval_nested(inner, point, nesting + 1)?,
+                None => 0,
+            },
             Expression::Negate(inner) => wrap_signed_64(-below(inner)?),
             Expression::Not(inner) => !below(inner)?,
             Expression::Binary(operator, left, right) => {
@@ -73,15 +76,15 @@ impl View<'_> {
         }
     }
 
-    /// The value of operand `index` of `constructor`, which must be at or
-    /// above `point`.
-    fn operand_value(
+    /// The expression that gives the value of operand `index` of `constructor`,
+    /// which must be at or above `point`, and where it is evaluated. `None` when
+    /// it has none; its value is then zero.
+    fn operand_at(
         &self,
         constructor: ConstructorId,
         index: usize,
         point: Point,
-        nesting: u32,
-    ) -> Result<Number, Stop> {
+    ) -> Result<Option<(ExpressionId, Point)>, Stop> {
         let operand = self
             .image
             .constructor(constructor)
@@ -89,11 +92,8 @@ impl View<'_> {
             .ok_or(Stop::Damaged(
                 "an expression names an operand its constructor does not have",
             ))?;
-        let Some(expression) = operand
-            .expression()
-            .or_else(|| operand.symbol()?.expression())
-        else {
-            return Ok(0);
+        let Some(expression) = operand.value() else {
+            return Ok(None);
         };
         let outside = || Stop::invalid("an operand is used outside its constructor");
         let offset = match point {
@@ -120,14 +120,11 @@ impl View<'_> {
                 add_offset(offset, operand.offset())?
             }
         };
-        self.eval_nested(
-            expression,
-            Point::Scratch {
-                offset,
-                constructor,
-            },
-            nesting + 1,
-        )
+        let place = Point::Scratch {
+            offset,
+            constructor,
+        };
+        Ok(Some((expression, place)))
     }
 }
 

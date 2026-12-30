@@ -3,11 +3,11 @@
 use ouro_core::Opcode;
 use smallvec::smallvec;
 
-use super::node::{Handle, NodeId, Pointer};
+use super::node::NodeId;
 use super::{Stop, View, small};
 use crate::Number;
 use crate::image::{
-    ConstantKind, HandleField, OpTemplate, TemplateOp, VarnodeShape, VarnodeTemplate,
+    ConstantKind, HandleField, Image, OpTemplate, TemplateOp, VarnodeShape, VarnodeTemplate,
 };
 use crate::pcode::{CONST_SPACE, Inputs, PcodeOp, Varnode};
 
@@ -55,32 +55,39 @@ struct Emitter<'a, 'ops> {
 /// Write the p-code of the instruction whose root is `root` into `ops`.
 pub(super) fn emit(view: View<'_>, root: NodeId, ops: &mut Vec<PcodeOp>) -> Result<(), Stop> {
     ops.clear();
-    let unique = (view.address & view.image.unique_mask()) << 8;
-    let mut emitter = Emitter {
-        view,
-        ops,
-        labels: Vec::new(),
-        references: Vec::new(),
-        label_base: 0,
-        label_count: 0,
-        unique,
-    };
-    match emitter.build(root) {
-        Ok(()) => emitter.resolve_labels(),
-        Err(Halt::MissingSemantics) => {
-            ops.clear();
-            ops.push(PcodeOp {
-                opcode: Opcode::Unimplemented,
-                output: None,
-                inputs: Inputs::new(),
-            });
-            Ok(())
-        }
-        Err(Halt::Stop(stop)) => Err(stop),
-    }
+    Emitter::new(view, ops).emit(root)
 }
 
-impl<'a> Emitter<'a, '_> {
+impl<'a, 'ops> Emitter<'a, 'ops> {
+    fn new(view: View<'a>, ops: &'ops mut Vec<PcodeOp>) -> Self {
+        Self {
+            view,
+            ops,
+            labels: Vec::new(),
+            references: Vec::new(),
+            label_base: 0,
+            label_count: 0,
+            unique: own_bits(view.image, view.address),
+        }
+    }
+
+    /// Fill in the templates of all constructors from `root` down.
+    fn emit(&mut self, root: NodeId) -> Result<(), Stop> {
+        match self.build(root) {
+            Ok(()) => self.resolve_labels(),
+            Err(Halt::MissingSemantics) => {
+                self.ops.clear();
+                self.ops.push(PcodeOp {
+                    opcode: Opcode::Unimplemented,
+                    output: None,
+                    inputs: Inputs::new(),
+                });
+                Ok(())
+            }
+            Err(Halt::Stop(stop)) => Err(stop),
+        }
+    }
+
     /// Fill in the template of the constructor at `node`.
     fn build(&mut self, node: NodeId) -> Result<(), Halt> {
         let constructor = self.view.constructor(node);
@@ -90,14 +97,7 @@ impl<'a> Emitter<'a, '_> {
         self.label_count += Number::from(template.label_count());
         for op in template.ops() {
             match op {
-                TemplateOp::Build(index) => {
-                    let operand = constructor.operand(index).ok_or(Stop::Damaged(
-                        "a template builds an operand its constructor does not have",
-                    ))?;
-                    if operand.subtable().is_some() {
-                        self.build(self.view.child(node, index)?)?;
-                    }
-                }
+                TemplateOp::Build(index) => self.build_operand(node, index)?,
                 TemplateOp::Label(number) => self
                     .labels
                     .push((Number::from(number) + self.label_base, self.ops.len())),
@@ -119,14 +119,25 @@ impl<'a> Emitter<'a, '_> {
         Ok(())
     }
 
+    /// Fill in the template of an operand of the constructor at `node`, if it has one.
+    fn build_operand(&mut self, node: NodeId, index: usize) -> Result<(), Halt> {
+        let operand = self.view.constructor(node).operand(index);
+        let operand = operand.ok_or(Stop::Damaged(
+            "a template builds an operand its constructor does not have",
+        ))?;
+        if operand.subtable().is_some() {
+            self.build(self.view.child(node, index)?)?;
+        }
+        Ok(())
+    }
+
     /// Fill in one operation. Memory it reads is loaded before it, and memory
     /// it writes is stored after it.
     fn dump(&mut self, op: &OpTemplate<'_>, node: NodeId) -> Result<(), Stop> {
         let mut inputs = Inputs::new();
         for template in op.inputs {
             let varnode = self.location(template, node)?;
-            if let Some((handle, pointer)) = self.memory(template, node)? {
-                let (space, address) = self.pointer(template, handle, pointer)?;
+            if let Some((space, address)) = self.pointer(template, node)? {
                 self.ops.push(PcodeOp {
                     opcode: Opcode::Load,
                     output: Some(varnode),
@@ -160,8 +171,7 @@ impl<'a> Emitter<'a, '_> {
             output: Some(output),
             inputs,
         });
-        if let Some((handle, pointer)) = self.memory(output_template, node)? {
-            let (space, address) = self.pointer(output_template, handle, pointer)?;
+        if let Some((space, address)) = self.pointer(output_template, node)? {
             self.ops.push(PcodeOp {
                 opcode: Opcode::Store,
                 output: None,
@@ -216,29 +226,24 @@ impl<'a> Emitter<'a, '_> {
         }
     }
 
-    /// The handle a varnode template reads through, when that handle is memory.
-    fn memory(
-        &self,
-        template: &VarnodeTemplate,
-        node: NodeId,
-    ) -> Result<Option<(&'a Handle, &'a Pointer)>, Stop> {
-        if !template.offset.is_handle() {
-            return Ok(None);
-        }
-        let handle = self.view.child_handle(node, &template.offset)?;
-        Ok(handle.pointer.as_ref().map(|pointer| (handle, pointer)))
-    }
-
-    /// The space constant and the address varnode of a memory handle.
+    /// The space constant and the address varnode of the memory that a varnode template
+    /// reads or writes. `None` when it is no memory.
     ///
     /// When the template adds a constant to the address, the sum is computed
     /// into a temporary first.
     fn pointer(
         &mut self,
         template: &VarnodeTemplate,
-        handle: &Handle,
-        pointer: &Pointer,
-    ) -> Result<(Varnode, Varnode), Stop> {
+        node: NodeId,
+    ) -> Result<Option<(Varnode, Varnode)>, Stop> {
+        if !template.offset.is_handle() {
+            return Ok(None);
+        }
+        let child = self.view.child(node, template.offset.operand())?;
+        let handle = &self.view.tree[child].handle;
+        let Some(pointer) = &handle.pointer else {
+            return Ok(None);
+        };
         let size = small(pointer.size)?;
         let mut address = Varnode {
             space: pointer.space,
@@ -246,22 +251,28 @@ impl<'a> Emitter<'a, '_> {
             offset: self.address_in(pointer.space, handle.value as u64)?,
         };
         let plus = (template.offset.value() & 0xFFFF) as u64;
-        if template.offset.field() == HandleField::OffsetPlus && plus != 0 {
-            let image = self.view.image;
-            let sum = Varnode {
-                space: image.unique_space() as u32,
-                size,
-                offset: image.unique_base() + BITRANGE_EA,
-            };
-            let inputs = smallvec![address, Varnode::constant(plus, size)];
-            self.ops.push(PcodeOp {
-                opcode: Opcode::IntAdd,
-                output: Some(sum),
-                inputs,
-            });
-            address = sum;
+        let is_sum = template.offset.field() == HandleField::OffsetPlus && plus != 0;
+        if is_sum {
+            address = self.sum(address, plus);
         }
-        Ok((Varnode::constant(u64::from(handle.space), 4), address))
+        let space = Varnode::constant(u64::from(handle.space), 4);
+        Ok(Some((space, address)))
+    }
+
+    /// Add a constant to an address. The sum is put into a temporary.
+    fn sum(&mut self, address: Varnode, plus: u64) -> Varnode {
+        let image = self.view.image;
+        let sum = Varnode {
+            space: image.unique_space() as u32,
+            size: address.size,
+            offset: image.unique_base() + BITRANGE_EA,
+        };
+        self.ops.push(PcodeOp {
+            opcode: Opcode::IntAdd,
+            output: Some(sum),
+            inputs: smallvec![address, Varnode::constant(plus, address.size)],
+        });
+        sum
     }
 
     /// Turn every jump to a label into a distance in operations.
@@ -278,6 +289,11 @@ impl<'a> Emitter<'a, '_> {
         }
         Ok(())
     }
+}
+
+/// What is mixed into the offsets of an instruction's temporaries.
+fn own_bits(image: &Image, address: u64) -> u64 {
+    (address & image.unique_mask()) << 8
 }
 
 /// The mask of a value `size` bytes wide, for sizes up to eight.

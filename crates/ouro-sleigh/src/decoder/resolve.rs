@@ -3,10 +3,12 @@
 use super::eval::{Point, add_offset};
 use super::handles::table_index;
 use super::node::{NodeId, Tree};
-use super::{MAX_DEPTH, Stop, View};
+use super::{Instruction, MAX_DEPTH, Stop, View};
 use crate::Number;
 use crate::context::Context;
-use crate::image::{Constructor, ContextChange, Image, Operand, Place, Symbol};
+use crate::image::{
+    Constructor, ConstructorId, ContextChange, Image, Operand, Place, Subtable, Symbol,
+};
 
 /// An instruction while its tree is being made.
 pub(super) struct Resolver<'a> {
@@ -42,6 +44,27 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Decode the instruction.
+    pub fn decode(mut self) -> Result<Instruction, Stop> {
+        let root = self.resolve_root()?;
+        let length = self.tree[root].length;
+        if length == 0 || length as usize > self.data.len() {
+            return Err(Stop::Invalid(format!(
+                "instruction at {:#x} runs past the available bytes",
+                self.address
+            )));
+        }
+        self.next_address = Number::from(self.address) + Number::from(length);
+        self.fill_handles(root)?;
+        let commits = self.commits()?;
+        Ok(Instruction {
+            tree: self.tree,
+            length,
+            context: self.context,
+            commits,
+        })
+    }
+
     /// What an expression sees of the instruction as far as it is made.
     pub fn view(&self) -> View<'_> {
         View {
@@ -64,14 +87,16 @@ impl<'a> Resolver<'a> {
 
     /// Pick the instruction's own constructor, and everything below it.
     pub fn resolve_root(&mut self) -> Result<NodeId, Stop> {
-        let picked = self
-            .image
-            .root()
-            .pick(self.data, 0, self.context)
-            .ok_or_else(|| self.no_match())?;
-        self.tree[Tree::ROOT].constructor = Some(picked);
+        self.tree[Tree::ROOT].constructor = Some(self.pick(self.image.root(), 0)?);
         self.resolve(Tree::ROOT, 0)?;
         Ok(Tree::ROOT)
+    }
+
+    /// The constructor a table picks for the bytes from `offset` on.
+    fn pick(&self, table: Subtable<'_>, offset: u32) -> Result<ConstructorId, Stop> {
+        table
+            .pick(self.data, offset as usize, self.context)
+            .ok_or_else(|| self.no_match())
     }
 
     /// Pick the constructors below `node` and work out its length.
@@ -141,10 +166,7 @@ impl<'a> Resolver<'a> {
         depth: usize,
     ) -> Result<(), Stop> {
         if let Some(subtable) = operand.subtable() {
-            let offset = self.tree[child].offset as usize;
-            let picked = subtable
-                .pick(self.data, offset, self.context)
-                .ok_or_else(|| self.no_match())?;
+            let picked = self.pick(subtable, self.tree[child].offset)?;
             self.tree[child].constructor = Some(picked);
             return self.resolve(child, depth + 1);
         }
