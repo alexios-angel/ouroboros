@@ -5,6 +5,7 @@
 //! each library, which the Python reads too. `build.rs` puts them into the
 //! compiled crate. They are read once, when something is first asked of them.
 
+use std::cmp::Reverse;
 use std::sync::LazyLock;
 
 use rustc_hash::FxHashMap;
@@ -17,6 +18,12 @@ static LIBRARIES: LazyLock<Vec<Library<'static>>> = LazyLock::new(|| {
     let written = include_bytes!(concat!(env!("OUT_DIR"), "/libraries"));
     postcard::from_bytes(written).expect("it is what build.rs wrote")
 });
+
+/// The words of C that a type may have.
+const WORDS: [&str; 16] = [
+    "_Bool", "_Complex", "char", "const", "double", "enum", "float", "int", "long", "restrict",
+    "short", "signed", "struct", "union", "unsigned", "void",
+];
 
 /// Every function, by each name that linkers have for it. The last one put in
 /// for a name stays, so what counts most comes last.
@@ -32,6 +39,35 @@ static FUNCTIONS: LazyLock<FxHashMap<&'static str, Function>> = LazyLock::new(||
 #[must_use]
 pub fn function(name: &str) -> Option<Function> {
     FUNCTIONS.get(name).copied()
+}
+
+/// For each type that functions take or give, by the name it has without
+/// `struct`, a function of the header that has the most functions with it.
+/// Every library may use the types of C's own, so that one counts first.
+static USERS: LazyLock<FxHashMap<&'static str, Function>> = LazyLock::new(|| {
+    let mut counts: FxHashMap<(&str, &str), (u32, Function)> = FxHashMap::default();
+    for function in LIBRARIES.iter().flat_map(Library::functions) {
+        let takes = function.takes().map(|one| one.ty);
+        for name in takes.chain([function.gives()]).flat_map(Type::names) {
+            let header = function.headers().last().copied().unwrap_or_default();
+            let user = counts.entry((name, header)).or_insert((0, function));
+            user.0 += 1;
+        }
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    // What counts most comes last, and stays.
+    counts.sort_unstable_by_key(|((_, header), (count, user))| {
+        (user.library() == "libc", *count, Reverse(*header))
+    });
+    let each = counts.into_iter();
+    each.map(|((name, _), (_, user))| (name, user)).collect()
+});
+
+/// A function that takes or gives a type, by the name that has without `struct`
+/// before it. The headers of the function have the type too.
+#[must_use]
+pub fn user_of(ty: &str) -> Option<Function> {
+    USERS.get(ty).copied()
 }
 
 /// The variable of this name that a library has for programs to read, such as
@@ -196,6 +232,17 @@ impl Type {
         self.0
     }
 
+    /// The words in it that are no words of C.
+    fn names(self) -> impl Iterator<Item = &'static str> {
+        let words = self
+            .0
+            .split(|letter: char| letter != '_' && !letter.is_ascii_alphanumeric());
+        words.filter(|word| {
+            let is_name = word.starts_with(|letter: char| !letter.is_ascii_digit());
+            is_name && !WORDS.contains(word)
+        })
+    }
+
     /// What the machine takes a value of this type for. None where no header
     /// said.
     #[must_use]
@@ -288,6 +335,19 @@ mod tests {
     fn a_function_without_a_header_of_its_own_needs_those_of_its_library() {
         assert_eq!(known("strtol").headers(), ["stdlib.h"]);
         assert_eq!(known("deflate").headers(), ["zlib.h"]);
+    }
+
+    #[test]
+    fn a_type_is_in_the_headers_of_those_that_use_it() {
+        let headers = |ty| user_of(ty).map(Function::headers);
+        assert_eq!(headers("tm"), Some(&["time.h"][..]));
+        assert_eq!(headers("regex_t"), Some(&["regex.h"][..]));
+        assert_eq!(headers("gzFile"), Some(&["zlib.h"][..]));
+        // `getmntent` takes one, and most of what is in `stdio.h`.
+        assert_eq!(headers("FILE"), Some(&["stdio.h"][..]));
+        // Functions of other libraries take a `size_t` too.
+        assert_eq!(user_of("size_t").unwrap().library(), "libc");
+        assert!(["struct", "8", ""].iter().all(|ty| user_of(ty).is_none()));
     }
 
     #[test]

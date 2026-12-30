@@ -19,5 +19,5 @@ pub mod scanf;
 
 pub use calls::{Arguments, Called, arguments, called};
 pub use file::{Constants, Variable};
-pub use headers::{Function, Held, Parameter, Type, function, is_built_in, variable};
+pub use headers::{Function, Held, Parameter, Type, function, is_built_in, user_of, variable};
 pub use returns::never_returns;
