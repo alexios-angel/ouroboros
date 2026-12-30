@@ -308,7 +308,7 @@ class Tested:
         held at the start, one that others are told the place of as what is on the stack
         there, and any other as what no code can count on. If it had nothing, a compiler could
         leave out all that comes to where it is used."""
-        name, stop = node["name"], self._range(node)[1]
+        name, stop = node["name"], self._stop(node)
         kind = node["type"].get("desugaredQualType", node["type"]["qualType"])
         several = kind.endswith("]") or kind.startswith(("struct ", "union "))
         nobody = STACKED if node["id"] in self.shown else HOLLOW if several else UNSET
@@ -366,7 +366,7 @@ class Tested:
         self.edits.append((start, start, text.encode()))
 
     def _taken(self, node: Node) -> Kind | None:
-        after = self.source[self._range(node)[1] :].lstrip()
+        after = self.source[self._stop(node) :].lstrip()
         if after.startswith(b"/* undefined */"):
             return None
         return kind_of(_unwidened(node) if self.alone.bare else node)
@@ -375,7 +375,13 @@ class Tested:
         start, stop = node["range"]["begin"], node["range"]["end"]
         if "offset" not in start or "offset" not in stop:
             raise NotToldError("calls something within a macro")
-        return start["offset"], stop["offset"] + stop["tokLen"]
+        return start["offset"], self._stop(node)
+
+    def _stop(self, node: Node) -> int:
+        """Where a node ends. It may start with a macro: `bool` is one."""
+        stop = node["range"]["end"]
+        stop = stop.get("expansionLoc", stop)
+        return stop["offset"] + stop["tokLen"]
 
 
 def understood(alone: Alone, scratch: Path) -> Tested:

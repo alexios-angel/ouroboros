@@ -484,6 +484,14 @@ BARE_RIGHT |= {
         "uint128_t FUN_{squares}(uint32_t param_1)\n"
         "{\n    return (uint128_t)FUN_{square}(param_1 + 1);\n}"
     ),
+    "a truth value": (
+        "uint32_t FUN_{rare}(uint32_t param_1)\n"
+        "{\n    bool local_1;\n\n    local_1 = param_1 == 0x12345;\n"
+        "    return local_1 ? 7 : param_1;\n}"
+    ),
+    "a truth value that is passed": (
+        "uint32_t FUN_{calls}(uint32_t param_1)\n{\n    return FUN_{note}(param_1 + true);\n}"
+    ),
 }
 BARE_WRONG = {
     "an argument that is read": (
