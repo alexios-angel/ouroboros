@@ -54,6 +54,7 @@
 //! | `dominance`    | `dominance.py`                                      |
 //! | `regions`      | `clean_regions` of `simplify_regions.py`            |
 //! | `liveness`     | what is live there, and the deleting of the rest    |
+//! | `wanted`       | there: whether anything depends on every argument   |
 //! | `merge_blocks` | the merging of blocks that do the same, there       |
 //! | `folds`        | what is settled put in its place, with the rules    |
 //! | `switches`     | jumps through a table made switches                 |
@@ -149,6 +150,7 @@ mod tidy_scf;
 mod told;
 mod types;
 mod unread;
+mod wanted;
 mod widths;
 mod wire;
 mod worklist;

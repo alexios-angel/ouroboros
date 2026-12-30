@@ -273,6 +273,8 @@ pub(crate) struct Due {
     pub loads: bool,
     /// `erase_unreachable_blocks`: a block leads elsewhere.
     pub ways: bool,
+    /// `drop_unwanted`: something lost a reader, or an argument is new.
+    pub wanted: bool,
     /// `merge_identical_blocks`: a block leads elsewhere.
     pub ends: bool,
     /// `drop_redundant_arguments`: a branch hands on something else.
@@ -301,6 +303,9 @@ pub struct Function {
     /// The computations that were given something else to read since the rules
     /// last heard of it. None as long as no rule was ever asked.
     pub(crate) changed: Option<Vec<OpId>>,
+    /// The operations that are new or lost the last reader of a result, since
+    /// dead ones were last taken out. None as long as they never were.
+    pub(crate) maybe_dead: Option<Vec<OpId>>,
     pub(crate) due: Due,
 }
 
@@ -425,11 +430,13 @@ impl Function {
             type_of_width,
             changes: 0,
             changed: None,
+            maybe_dead: None,
             due: Due {
                 narrow: true,
                 repeats: true,
                 loads: true,
                 ways: true,
+                wanted: true,
                 ends: true,
                 handed: true,
             },
@@ -665,6 +672,7 @@ impl Function {
         }
         let held = &mut self.values[value.index()];
         remove_use(&mut held.first_use, &mut self.uses, slot);
+        self.due.wanted = true;
         match held.def {
             Def::Argument { .. } => self.due.narrow = true,
             Def::Result { op, .. } if held.first_use.is_none() => self.may_be_dead(op),
@@ -675,6 +683,9 @@ impl Function {
     /// Nothing reads a result of an operation.
     fn may_be_dead(&mut self, op: OpId) {
         self.due.loads |= self[op].kind == Pcode::Load;
+        if let Some(maybe_dead) = &mut self.maybe_dead {
+            maybe_dead.push(op);
+        }
     }
 
     /// Add a block with arguments of these types at the end of the function.
@@ -851,6 +862,7 @@ impl Function {
     const fn leads_anew(&mut self) {
         self.due.repeats = true;
         self.due.ways = true;
+        self.due.wanted = true;
         self.due.ends = true;
         self.due.handed = true;
     }
@@ -1233,6 +1245,7 @@ impl Function {
 
     /// `block.insert_arg(type, index)`.
     pub(crate) fn insert_arg(&mut self, block: BlockId, ty: TypeId, index: usize) -> ValueId {
+        self.due.wanted = true;
         let argument = self.new_value(
             ty,
             Def::Argument {
@@ -1334,6 +1347,19 @@ impl Function {
                 ))
             })
             .collect()
+    }
+
+    /// The argument that a branch hands what it reads there. None where it reads
+    /// it for itself.
+    pub(crate) fn argument_handed(&self, reader: Use) -> Option<ValueId> {
+        let index = reader.index as usize;
+        let spans = self.handed(reader.op)?;
+        let way = spans
+            .iter()
+            .position(|(first, count)| index < first + count)?;
+        let place = index.checked_sub(spans[way].0)?;
+        let block = self[reader.op].successors[way];
+        self[block].args.get(place).copied()
     }
 
     /// Whether an operation hands values to its successors' arguments:

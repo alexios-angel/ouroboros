@@ -25,6 +25,7 @@ fn forget(function: &mut Function) {
         function.is_quiet_no_more(op);
     }
     function.changed = new.changed;
+    function.maybe_dead = new.maybe_dead;
     function.due = new.due;
 }
 

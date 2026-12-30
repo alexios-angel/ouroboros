@@ -10,7 +10,8 @@ use crate::Stop;
 use crate::dominance::walk;
 use crate::function::{BlockId, Def, Function, OpId, Operands, RegionId, ValueId};
 use crate::kinds::Does;
-use crate::nested::only_computes;
+use crate::nested::{is_trivially_dead, only_computes};
+use crate::wanted::is_every_argument_wanted;
 
 /// The operations and block arguments that are live.
 pub(crate) struct Liveness {
@@ -199,6 +200,7 @@ impl Marking<'_> {
 }
 
 /// What [`delete_dead`] took away.
+#[derive(Default)]
 pub(crate) struct Deleted {
     /// Whether an operation went.
     pub erased: bool,
@@ -206,12 +208,42 @@ pub(crate) struct Deleted {
     pub dropped: bool,
 }
 
+/// Take away what nothing with an effect depends on. The whole function is only
+/// looked at the first time and where an argument has to go.
+pub(crate) fn drop_unwanted(function: &mut Function) -> Result<Deleted, Stop> {
+    let mut deleted = Deleted::default();
+    if function.maybe_dead.is_some() && function.regions.len() == 1 {
+        deleted.erased = erase_unread(function)?;
+        if !function.due.wanted || is_every_argument_wanted(function) {
+            function.due.wanted = false;
+            return Ok(deleted);
+        }
+    }
+    let live = Liveness::of(function)?;
+    let rest = delete_dead(function, &live)?;
+    deleted.erased |= rest.erased;
+    deleted.dropped = rest.dropped;
+    function.maybe_dead = Some(Vec::new());
+    function.due.wanted = false;
+    Ok(deleted)
+}
+
+/// Take away what only computes and has no readers, and then what only that
+/// read. True if something went.
+fn erase_unread(function: &mut Function) -> Result<bool, Stop> {
+    let mut erased = false;
+    while let Some(op) = function.maybe_dead.as_mut().and_then(Vec::pop) {
+        if function.is_in_a_block(op) && is_trivially_dead(function, op) {
+            function.erase_op(op, true)?;
+            erased = true;
+        }
+    }
+    Ok(erased)
+}
+
 /// Take away every operation and every block's argument that is not live.
 pub(crate) fn delete_dead(function: &mut Function, live: &Liveness) -> Result<Deleted, Stop> {
-    let mut deleted = Deleted {
-        erased: false,
-        dropped: false,
-    };
+    let mut deleted = Deleted::default();
     let mut regions = vec![RegionId::TOP];
     while let Some(region) = regions.pop() {
         let several = function.only_block(region).is_err();
@@ -335,6 +367,40 @@ mod tests {
         let deleted = delete_dead(&mut function, &live).unwrap();
         assert!(!deleted.erased && deleted.dropped);
         assert_eq!(text(&function), ["^0(v0): br() -> ^1", "^1(): other0()"]);
+    }
+
+    #[test]
+    fn what_a_branch_hands_on_may_be_unwanted_where_it_leads_now() {
+        // A block hands what it takes to itself, or to the last, which reads it.
+        let mut build = Build::new(&[32, 8]);
+        let first = build.block(&[0, 1]);
+        let [x, flag] = [0, 1].map(|index| build.argument(first, index));
+        let [circle, last] = [(); 2].map(|()| build.block(&[0]));
+        build.split(first, flag, (circle, &[x]), (last, &[x]));
+        let [taken, left] = [circle, last].map(|block| build.argument(block, 0));
+        build.split(circle, flag, (last, &[taken]), (circle, &[taken]));
+        build.other(last, &[left], &[]);
+        let mut function = build.done();
+        assert!(!drop_unwanted(&mut function).unwrap().dropped);
+        // Now it only goes round.
+        let edge = function.successor_edges(circle).next().unwrap();
+        function.redirect(edge, circle).unwrap();
+        assert!(drop_unwanted(&mut function).unwrap().dropped);
+    }
+
+    #[test]
+    fn a_new_argument_that_nothing_reads_goes() {
+        let mut build = Build::new(&[32]);
+        let first = build.block(&[0]);
+        let next = build.block(&[]);
+        build.branch(first, next, &[]);
+        build.other(next, &[], &[]);
+        let (x, mut function) = (build.argument(first, 0), build.done());
+        assert!(!drop_unwanted(&mut function).unwrap().dropped);
+        function.add_arg(next, function[x].ty);
+        let edge = function.successor_edges(first).next().unwrap();
+        function.append(edge, &[x]).unwrap();
+        assert!(drop_unwanted(&mut function).unwrap().dropped);
     }
 
     #[test]

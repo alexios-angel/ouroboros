@@ -12,7 +12,7 @@ use smallvec::SmallVec;
 use crate::Stop;
 use crate::dominance::walk;
 use crate::function::{BlockId, Edge, Function, Use, ValueId};
-use crate::liveness::{Liveness, delete_dead};
+use crate::liveness::drop_unwanted;
 use crate::merge_blocks::merge_identical_blocks;
 
 /// What [`clean_regions`] answers.
@@ -28,8 +28,7 @@ pub(crate) struct Cleaned {
 /// that do the same.
 pub(crate) fn clean_regions(function: &mut Function) -> Result<Cleaned, Stop> {
     let mut changed = erase_unreachable_blocks(function)?;
-    let live = Liveness::of(function)?;
-    let deleted = delete_dead(function, &live)?;
+    let deleted = drop_unwanted(function)?;
     changed |= deleted.erased;
     // A merge may leave blocks alike that were not before, so this goes on
     // until a pass merges nothing.
