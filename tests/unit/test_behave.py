@@ -68,12 +68,17 @@ uint32_t picks(int32_t a) { uint32_t of[3] = {5, 6, 7}; count = of[1]; return of
 uint32_t nowhere(uint32_t a) { return a + *(volatile uint32_t *)8; }
 uint32_t stops(uint32_t a) { if (a > 5) stop(a); return a; }
 void copies(uint64_t *to, const uint64_t *from) { for (int i = 0; i < 9; i++) to[i] = from[i]; }
-uint64_t asks(uint64_t a, uint64_t b)
-{
-    uint64_t said;
-    __asm__ volatile("syscall" : "=a"(said) : "a"(1), "D"(a), "S"(b) : "rcx", "r11", "memory");
-    return said;
-}
+#define ASKS(name, number) \\
+    uint64_t name(uint64_t a, uint64_t b) \\
+    { \\
+        uint64_t said; \\
+        __asm__ volatile("syscall" : "=a"(said) : "a"(number), "D"(a), "S"(b) \\
+                         : "rcx", "r11", "memory"); \\
+        return said; \\
+    }
+ASKS(asks, 1)
+ASKS(asks_sched_getparam, 143)
+ASKS(asks_modify_ldt, 154)
 uint64_t guard(void) { uint64_t a; __asm__("mov %%fs:40, %0" : "=r"(a)); return a; }
 __attribute__((naked)) void leaves_all(void) { __asm__("ret"); }
 CALLED unsigned __int128 both(uint64_t a) { count++; return (unsigned __int128)a << 60; }
@@ -377,6 +382,10 @@ BARE_RIGHT = {
         "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
         "{\n    uint64_t in_RDX;\n\n    return syscall(1, param_1, param_2, in_RDX, 5);\n}"
     ),
+    "a service that only a header knows": (
+        "uint64_t FUN_{asks_sched_getparam}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    return syscall(143, param_1, param_2, 5);\n}"
+    ),
     "a copy onto the stack": (
         "uint64_t FUN_{picked}(uint64_t param_1, uint64_t param_2)\n"
         "{\n    uint64_t frame_48[8];\n\n"
@@ -504,6 +513,11 @@ BARE_NOT_TOLD = {
     "a register the emulator does not have": (
         "uint64_t FUN_{leaves_all}(void)\n{\n    uint64_t in_SSP;\n\n    return in_SSP;\n}",
         "asks for the register `SSP`",
+    ),
+    "a service that nobody says the arguments of": (
+        "uint64_t FUN_{asks_modify_ldt}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    return syscall(154, param_1, param_2, 5);\n}",
+        "calls syscall, the C passes something else, and nobody can say if that matters",
     ),
     "something else that is passed to nobody knows whom": (
         "uint32_t FUN_{tells}(code *param_1, uint32_t param_2)\n"

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from functools import cache
 
 from ouroboros.abi.libraries import interfaces
-from ouroboros.abi.syscalls import ARITY, LINUX_X86_64
+from ouroboros.abi.syscalls import ARITY, LINUX_X86_64, sysv
 
 from .listing import WORD, Kind, given_back
 from .program import SERVICE
@@ -29,6 +30,19 @@ FUTEX = {0: 4, 1: 3}
 
 class UnknownError(Exception):
     """Something else is passed to somebody, and nobody says whether that matters."""
+
+
+@cache
+def services() -> dict[int, tuple[str, int]]:
+    """The services of the system by their numbers: what each is called, and how much it takes.
+    Where `ouro` does not know that, the library's function of the same name says it. One that
+    neither knows is left out."""
+    found = {number: (name, ARITY[name]) for number, name in LINUX_X86_64.items()}
+    for name, numbers in sysv()["calls"].items():
+        header = interfaces().functions.get(name)
+        if header and not header.variadic and "linux" in numbers:
+            found.setdefault(numbers["linux"], (name, len(header.takes)))
+    return found
 
 
 class Follower(Run):
@@ -169,12 +183,16 @@ class Followed:
         """Whether two services are the same: in the registers that one does not take there
         may be anything."""
         one, other = ((*call.passed.whole, *call.passed.above) for call in (self.one, self.other))
-        name = LINUX_X86_64.get(one[0], "")
-        count = ARITY.get(name, len(INTEGER))
+        name, count = services().get(one[0], ("", None))
         if name == "futex":
             # What this one takes depends on what is to be done.
             count = FUTEX.get(one[2] & 0x7F, count)
-        return one[: 1 + count] == other[: 1 + count]
+        most = 1 + (len(INTEGER) if count is None else count)
+        if one[:most] == other[:most]:
+            return True
+        if count is None and one[0] == other[0]:
+            raise UnknownError(self._unknown())
+        return False
 
     def _is_given_the_same(self, who: str) -> bool:
         """Whether a library's function is given the same, by what its header says it takes."""
