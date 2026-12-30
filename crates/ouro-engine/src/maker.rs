@@ -159,6 +159,7 @@ impl Maker {
         self.tree.clear();
         let here = Here {
             ground: job.ground,
+            entry: job.entry,
             calls: &self.body.calls,
         };
         ouro_tree::raise(&done.function, signature, &here, &mut self.tree)?;
@@ -179,6 +180,10 @@ impl Maker {
         signature: &mut Signature,
     ) -> Result<(), ouro_ir::Stop> {
         function.forget_unread(signature)?;
+        // Made a second time, it takes as many as those who call it were told.
+        let told = job.ground.functions.found(job.entry);
+        let told = told.and_then(|found| found.signature.as_ref());
+        signature.params = signature.params.max(told.map_or(0, |told| told.params));
         self.body.refer(job.ground, &mut self.refers);
         let known = Nearby {
             known,

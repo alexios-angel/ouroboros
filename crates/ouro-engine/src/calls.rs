@@ -11,7 +11,8 @@ pub(crate) struct Calls {
     pub lists: Lists,
     /// For each call of the lists, one after the other.
     uses: Vec<Use>,
-    /// For each function, the arguments that it reads itself.
+    /// For each function, the arguments that it reads itself: all of them
+    /// where nobody looked at it, or no code was found.
     pub reads: Vec<u8>,
     /// Where the upper half of a result goes straight into another call: who
     /// makes both calls, whose result it is, and to whom it goes.
@@ -37,8 +38,10 @@ impl Calls {
 
     fn add(&mut self, index: usize, look: Option<&Look>, ground: &Ground<'_>) {
         let number = |address| Some(ground.functions.index_of(address)? as u32);
+        let read = look.filter(|look| !look.range.is_empty());
+        self.reads
+            .push(read.map_or(u8::MAX, |look| look.passed.reads));
         let passed = look.map(|look| &look.passed);
-        self.reads.push(passed.map_or(0, |passed| passed.reads));
 
         let chosen = look.into_iter().flat_map(|look| &look.chosen);
         let chosen = chosen.filter_map(|(slot, _)| ground.choices.get(slot));
@@ -101,6 +104,7 @@ impl Calls {
         let look = |passed| {
             Some(Look {
                 passed,
+                range: 0..1,
                 ..Look::default()
             })
         };

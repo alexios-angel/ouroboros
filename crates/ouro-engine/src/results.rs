@@ -11,7 +11,6 @@
 //! it before the function counts as one that gives a result.
 
 use crate::calls::Calls;
-use crate::order::Order;
 use crate::reach::{FIRST, SECOND};
 
 /// One caller of how many has to read a result that need not be one, for it to
@@ -112,11 +111,10 @@ impl Calls {
 
     /// For each function, whether somebody reads the upper half of its result
     /// in a register of its own. `second` is that register, if it is one for
-    /// arguments too.
-    pub fn pairs(&self, order: &Order, second: u8) -> Vec<bool> {
+    /// arguments too, and `needed` says which of these each function needs.
+    pub fn pairs(&self, needed: &[u8], second: u8) -> Vec<bool> {
         let mut search = Search::of(self, SECOND);
         search.begin();
-        let needed = self.needed(order);
         let relays = self
             .relays
             .iter()
@@ -132,6 +130,7 @@ impl Calls {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::order::Order;
     use crate::reach::{Passed, Use};
 
     const ON: Use = Use {
@@ -185,7 +184,7 @@ mod tests {
         let read = calls.read(|index| index < 2);
         assert_eq!(numbers(&read), [0, 1, 2, 5, 6, 8]);
         let order = Order::of(&calls.lists);
-        assert_eq!(numbers(&calls.pairs(&order, 0)), [4, 7]);
+        assert_eq!(numbers(&calls.pairs(&calls.needed(&order), 0)), [4, 7]);
     }
 
     /// The results of the last function that are read, where so many others
@@ -198,7 +197,7 @@ mod tests {
         let order = Order::of(&calls.lists);
         let last = callers as usize;
         let first = calls.read(|index| index == 0)[last];
-        let second = calls.pairs(&order, 0)[last];
+        let second = calls.pairs(&calls.needed(&order), 0)[last];
         (u8::from(first) * FIRST) | (u8::from(second) * SECOND)
     }
 
@@ -240,7 +239,8 @@ mod tests {
         let pairs = |reads, second| {
             let all = vec![relaying(1), needing(reads), needing(0)];
             let calls = Calls::by(all);
-            numbers(&calls.pairs(&Order::of(&calls.lists), second))
+            let needed = calls.needed(&Order::of(&calls.lists));
+            numbers(&calls.pairs(&needed, second))
         };
         assert_eq!(pairs(2, 2), [2]);
         assert!(pairs(1, 2).is_empty());

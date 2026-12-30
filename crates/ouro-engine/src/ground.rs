@@ -273,6 +273,13 @@ impl Functions {
         Some(found)
     }
 
+    /// The same, of one of the functions that `calls` names, the lowest address
+    /// first.
+    pub fn found_of(&self, calls: &[u64], address: u64) -> Option<&Found> {
+        calls.binary_search(&address).ok()?;
+        self.found(address)
+    }
+
     /// Say what is found of a function. Only the first word on it counts.
     pub fn tell(&self, index: usize, found: Found) {
         let _ = self.found[index].set(Box::new(found));

@@ -191,18 +191,23 @@ thread_local! {
 }
 
 impl Work<'_> {
+    /// Make all functions. Those with a call that was left out of the order
+    /// are made twice: the first time for what others have to know of them,
+    /// and once more in the end, when it is known what they call.
     fn make_all(&self) {
         rayon::scope(|scope| {
             let first = self.order.first().into_par_iter();
             first.for_each(|index| self.make_from(index, scope));
         });
+        let again = self.order.cut.par_iter();
+        again.for_each(|index| self.make(*index, true));
     }
 
     /// Make a function, and then those whose turn it is because of it. The
     /// first of them is made here, and the others by whoever has time.
     fn make_from<'s>(&'s self, mut index: u32, scope: &rayon::Scope<'s>) {
         loop {
-            MAKER.with_borrow_mut(|maker| self.make(index as usize, maker));
+            self.make(index, self.order.cut.binary_search(&index).is_err());
             let mut ready = self.order.done(index);
             let Some(next) = ready.next() else {
                 return;
@@ -214,21 +219,26 @@ impl Work<'_> {
         }
     }
 
-    fn make(&self, index: usize, maker: &mut Maker) {
+    /// Make a function, and hand it on if this is the last time.
+    fn make(&self, index: u32, is_last: bool) {
+        let index = index as usize;
         let Some(jumps) = &self.jumps[index] else {
             return;
         };
         let ground = self.known.ground;
         let entry = ground.functions.starts()[index];
-        let (found, made) = maker.make(ground.job(entry, jumps), self.known);
-        ground.functions.tell(index, found);
-        let (text, tree) = maker.made();
-        let text = made.map(|()| text);
-        (self.take)(Made {
-            index,
-            entry,
-            text,
-            tree,
+        MAKER.with_borrow_mut(|maker| {
+            let (found, made) = maker.make(ground.job(entry, jumps), self.known);
+            ground.functions.tell(index, found);
+            let (text, tree) = maker.made();
+            if is_last {
+                (self.take)(Made {
+                    index,
+                    entry,
+                    text: made.map(|()| text),
+                    tree,
+                });
+            }
         });
     }
 }
@@ -383,6 +393,80 @@ uint64_t FUN_00001000(uint64_t param_1)
         assert_eq!(called(b"left: %d\0").as_deref(), Some(wanted));
         let wanted = "FUN_00001800((uint64_t *)\"nothing left\");";
         assert_eq!(called(b"nothing left\0").as_deref(), Some(wanted));
+    }
+
+    #[test]
+    fn a_function_that_calls_itself_passes_what_it_takes() {
+        // The register for a second argument is used for something else.
+        let first = [
+            vec![op(Load, "r30:8", "#3:4 r38:8")],
+            vec![op(Copy, "r38:8", "r30:8")],
+            vec![op(Call, "", "@1000:8")],
+            back(),
+        ];
+        let text = decompiled(b"", &first, &[back()]);
+        let wanted = "\
+void FUN_00001000(uint64_t *param_1)
+{
+    FUN_00001000((uint64_t *)*param_1);
+}
+";
+        assert!(text.contains(wanted), "{text}");
+    }
+
+    #[test]
+    fn functions_in_a_circle_agree_on_what_they_take() {
+        // The second hands on what it does not read itself, to one that does.
+        let first = [
+            vec![op(Store, "", "#3:4 r38:8 r30:8")],
+            vec![op(Call, "", "@1800:8")],
+            back(),
+        ];
+        let second = [
+            vec![op(IntAdd, "r38:8", "r38:8 #8:8")],
+            vec![op(Call, "", "@1000:8")],
+            back(),
+        ];
+        let text = decompiled(b"", &first, &second);
+        let wanted = "\
+uint64_t FUN_00001000(uint64_t *param_1, uint64_t param_2)
+{
+    *param_1 = param_2;
+    return FUN_00001800((uint64_t)param_1, param_2);
+}
+
+uint64_t FUN_00001800(uint64_t param_1, uint64_t param_2)
+{
+    return FUN_00001000((uint64_t *)(param_1 + 8), param_2);
+}
+";
+        assert!(text.contains(wanted), "{text}");
+    }
+
+    #[test]
+    fn a_function_made_twice_takes_what_its_callers_pass() {
+        // It reads a second argument for nothing, so the other need not pass
+        // one. But it passes two itself, as the other took two at first.
+        let first = [
+            vec![op(IntAdd, "r8:8", "r30:8 #1:8")],
+            vec![op(Copy, "r30:8", "#7:8")],
+            vec![op(Call, "", "@1800:8")],
+            back(),
+        ];
+        let second = [vec![op(Call, "", "@1000:8")], back()];
+        let text = decompiled(b"", &first, &second);
+        let wanted = "\
+uint64_t FUN_00001000(uint64_t param_1)
+{
+    return FUN_00001800(param_1, 7);
+}
+
+uint64_t FUN_00001800(uint64_t param_1, uint64_t param_2)
+{
+    return FUN_00001000(param_1);
+}
+";
+        assert!(text.contains(wanted), "{text}");
     }
 
     #[test]

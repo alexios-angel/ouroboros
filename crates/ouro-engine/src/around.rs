@@ -85,6 +85,8 @@ impl Decoded<'_> {
 #[derive(Clone, Copy)]
 pub(crate) struct Here<'a> {
     pub ground: &'a Ground<'a>,
+    /// Where the function at hand begins.
+    pub entry: u64,
     /// The functions that it calls, the lowest address first.
     pub calls: &'a [u64],
 }
@@ -92,10 +94,14 @@ pub(crate) struct Here<'a> {
 impl<'a> Here<'a> {
     /// What was found of a function that is called here. It was worked on
     /// before, or comes later for sure where the two call each other in a
-    /// circle. Whether any other is done by now is a matter of luck.
+    /// circle. Whether any other is done by now is a matter of luck. Of the
+    /// function itself something is known where it is made a second time.
     pub fn found(&self, address: u64) -> Option<&'a Found> {
-        self.calls.binary_search(&address).ok()?;
-        self.ground.functions.found(address)
+        let functions = &self.ground.functions;
+        if address == self.entry {
+            return functions.found(address);
+        }
+        functions.found_of(self.calls, address)
     }
 }
 
@@ -109,11 +115,8 @@ pub(crate) struct Others<'a> {
 
 impl Others<'_> {
     fn found(&self, address: u64) -> Option<&Found> {
-        let here = Here {
-            ground: self.job.ground,
-            calls: &self.body.calls,
-        };
-        here.found(address)
+        let functions = &self.job.ground.functions;
+        functions.found_of(&self.body.calls, address)
     }
 
     /// What was found of the function that comes to a place in memory when the
@@ -128,13 +131,16 @@ impl Others<'_> {
         found.iter().max_by_key(alike).copied()
     }
 
-    /// What is known of one of the program's own functions that nobody knows
-    /// anything of yet. Its name may be that of a function of a library.
+    /// What is known of one of the program's own functions that was not made
+    /// yet. Its name may be that of a function of a library.
     fn by_its_name(&self, address: u64) -> Called {
         let called = self.job.ground.program.name_at(address);
         let called = called.map_or(UNKNOWN, |name| Header::of(name).called);
+        let looked = self.known.arguments(address);
+        let looked = looked.filter(|_| called.count == Count::AsSet);
         Called {
             name: None,
+            count: looked.unwrap_or(called.count),
             ..called
         }
     }
@@ -430,16 +436,18 @@ mod tests {
     #[test]
     fn a_function_knows_those_it_calls() {
         let mut ground = ground(b"");
-        ground.functions = Functions::new(vec![16, 32, 48]);
-        for index in [0, 1] {
+        ground.functions = Functions::new(vec![16, 32, 48, 64]);
+        for index in [0, 1, 3] {
             ground.functions.tell(index, Found::default());
         }
         let here = Here {
             ground: &ground,
+            entry: 64,
             calls: &[16, 48],
         };
-        // The second is done, but may be so by chance. The last is not.
+        // The second is done, but may be so by chance. The third is not. The
+        // last is the function itself, which is made a second time.
         let is_known = |address| here.found(address).is_some();
-        assert_eq!([16, 32, 48].map(is_known), [true, false, false]);
+        assert_eq!([16, 32, 48, 64].map(is_known), [true, false, false, true]);
     }
 }

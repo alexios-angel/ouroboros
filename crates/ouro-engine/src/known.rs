@@ -3,10 +3,9 @@
 
 use ouro_analysis::Pointers;
 use ouro_ir::objects::{self, Facts, Objects, Symbol};
-use ouro_ir::{Known, Referred, Signature};
+use ouro_ir::{Count, Known, Referred, Signature};
 use ouro_program::Program;
 
-use crate::around::Here;
 use crate::body::Refers;
 use crate::calls::Calls;
 use crate::ground::Ground;
@@ -72,6 +71,9 @@ pub(crate) struct Surveyed<'a> {
     pairs: Vec<bool>,
     /// For each, how many arguments it has at most.
     most: Vec<u8>,
+    /// For each, which arguments it needs by its own code and by that of
+    /// those it calls.
+    needed: Vec<u8>,
 }
 
 impl<'a> Surveyed<'a> {
@@ -101,9 +103,11 @@ impl<'a> Surveyed<'a> {
             // The loader has to know each address in a program that moves.
             held: (!moves).then(|| pointers_in(program)),
             read: Vec::new(),
-            pairs: calls.pairs(order, ground.target.passing.second()),
+            pairs: Vec::new(),
             most: Vec::new(),
+            needed: calls.needed(order),
         };
+        known.pairs = calls.pairs(&known.needed, ground.target.passing.second());
         known.most = calls.most_arguments(order, &known.pairs, &ground.target.passing);
         let starts = ground.functions.starts();
         let is_seen = |index: usize| calls.is_whole() && known.is_only_called(starts[index]);
@@ -146,6 +150,21 @@ impl<'a> Surveyed<'a> {
         let most = usize::from(self.most[index]);
         (most < self.ground.target.conventions.integers.len()).then_some(most)
     }
+
+    /// How many arguments a function takes, as far as the first looks at all
+    /// of them tell. Where all registers are taken, more may be on the stack.
+    pub fn arguments(&self, entry: u64) -> Option<Count> {
+        let index = self.ground.functions.index_of(entry)?;
+        let needed = self.needed[index];
+        let count = (u8::BITS - needed.leading_zeros()).min(self.most[index].into());
+        let registers = self.ground.target.conventions.integers.len() as u32;
+        match needed {
+            // Nobody looked at it.
+            u8::MAX => None,
+            _ if count < registers => Some(Count::Exactly(count)),
+            _ => Some(Count::AtLeast(registers)),
+        }
+    }
 }
 
 /// The addresses in the program that its data may hold.
@@ -187,8 +206,8 @@ impl Known for Nearby<'_> {
         if let Some(header) = ground.header(entry) {
             return Some(&header.signature);
         }
-        let calls = self.calls;
-        Here { ground, calls }.found(entry)?.signature.as_ref()
+        let found = ground.functions.found_of(self.calls, entry)?;
+        found.signature.as_ref()
     }
 
     fn is_result_read(&self, entry: u64) -> bool {
