@@ -17,11 +17,7 @@ use crate::editor::Editor;
 use crate::tree::{BlockId, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree, VarId};
 use crate::ty::Ty;
 use crate::uses::Above;
-use crate::walk::{Below, Parts};
-
-/// The most operations that work out a value which a variable is set to before
-/// a test, needed or not.
-const USUAL: usize = 5;
+use crate::walk::Parts;
 
 /// Join tests that stand one in another or lead to the same, and write once
 /// what two ways have in common.
@@ -68,42 +64,6 @@ impl<'t> Branches<'t> {
             _ => &[],
         };
         rules.iter().any(|rule| rule(self, stmt).is_some())
-    }
-
-    /// Whether what a statement holds stands one deeper than it does. What the
-    /// `if` of an `else if` holds does not: it goes on with the first.
-    fn nests(&self, stmt: StmtId) -> bool {
-        let (edit, tree) = (&self.edit, &*self.edit.tree);
-        match tree[stmt].kind {
-            StmtKind::If(..) => {
-                let block = edit.uses.block_of(stmt);
-                let holder = block.and_then(|block| edit.uses.holder_of(block));
-                let first = holder.and_then(|holder| tree.branch(holder));
-                let is_else = first.is_some_and(|(.., other)| Some(other) == block);
-                !is_else || block.and_then(|block| edit.only(block)).is_none()
-            }
-            StmtKind::Switch(..) => true,
-            _ => tree.is_loop(stmt),
-        }
-    }
-
-    /// How many loops, choices and branches statements hold and are.
-    fn holding(&self, stmts: &[StmtId]) -> usize {
-        let tree = &*self.edit.tree;
-        let mut count = 0;
-        let mut add_choice = |part: ExprId| {
-            count += usize::from(matches!(tree[part].kind, ExprKind::Choose(..)));
-        };
-        let mut nested = 0;
-        for stmt in stmts {
-            nested += usize::from(self.nests(*stmt));
-            tree.each_below(*stmt, |below| match below {
-                Below::Expr(expr) => tree.each_under(expr, &mut add_choice),
-                Below::First(first) => nested += self.holding(&[first]),
-                Below::Block(block) => nested += self.holding(&tree[block]),
-            });
-        }
-        count + nested
     }
 
     /// Two tests as one, `a && b` or `a || b`: the second is asked after the
@@ -193,29 +153,14 @@ impl<'t> Branches<'t> {
         let count = tree[then].len().checked_sub(1)?;
         let mut first = tree[then][..count].iter();
         let is_free = |stmt: &StmtId| {
-            let var = self.usual(*stmt, test);
+            let var = tree.usual(*stmt, test);
             var.is_some_and(|var| self.is_set_first(var, branch, then))
         };
-        if !self.nests(branch) || !first.all(is_free) {
+        if !self.edit.nests(branch) || !first.all(is_free) {
             return None;
         }
         let first: Vec<_> = self.edit.tree[then].drain(..count).collect();
         self.edit.insert_by(branch, 0, &first)
-    }
-
-    /// The variable that a statement sets, where it does nothing else and can as
-    /// well be done before a test: that does not use the variable, nor change
-    /// what it is set to.
-    fn usual(&self, stmt: StmtId, test: ExprId) -> Option<VarId> {
-        let tree = &*self.edit.tree;
-        let (place, value) = tree.assignment(stmt)?;
-        let var = tree.var_of(place)?;
-        let is_read = |part: ExprId| matches!(tree[part].kind, ExprKind::Read(_));
-        let is_free = !tree.uses_var(test, var)
-            && tree.always_works(value)
-            && tree.size_of(value) <= USUAL
-            && (tree.is_idle(test) || !tree.any_under(value, &is_read));
-        is_free.then_some(var)
     }
 
     /// Whether nothing but an `if` uses a local variable, and that sets it
@@ -240,7 +185,7 @@ impl<'t> Branches<'t> {
         if self.edit.tree[other].is_empty() {
             return None;
         }
-        let holds = |pass: &Self, side: BlockId| pass.holding(&pass.edit.tree[side]);
+        let holds = |pass: &Self, side: BlockId| pass.edit.holding(&pass.edit.tree[side]);
         let is_second = self.asks(other) && holds(self, then) <= holds(self, other) + 1;
         if is_second || !self.asks(then) {
             return None;

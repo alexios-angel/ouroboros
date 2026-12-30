@@ -6,6 +6,10 @@ use crate::tree::{CallId, Callee, ExprId, ExprKind, Operator, StmtId, StmtKind, 
 use crate::ty::Type;
 use crate::uses::Above;
 
+/// The most operations that work out a value which a variable is set to before
+/// a test, needed or not.
+const USUAL: usize = 5;
+
 impl Tree {
     /// Whether an expression itself does something besides what it gives: it
     /// sets a place, or calls what may.
@@ -99,6 +103,20 @@ impl Tree {
             | ExprKind::Binary(Operator::Div | Operator::Rem, ..) => true,
             _ => self.acts(part),
         })
+    }
+
+    /// The variable that a statement sets, where it does nothing else and can as
+    /// well be done before a test: that does not use the variable, nor change
+    /// what it is set to.
+    pub(crate) fn usual(&self, stmt: StmtId, test: ExprId) -> Option<VarId> {
+        let (place, value) = self.assignment(stmt)?;
+        let var = self.var_of(place)?;
+        let is_read = |part: ExprId| matches!(self[part].kind, ExprKind::Read(_));
+        let is_free = !self.uses_var(test, var)
+            && self.always_works(value)
+            && self.size_of(value) <= USUAL
+            && (self.is_idle(test) || !self.any_under(value, &is_read));
+        is_free.then_some(var)
     }
 
     /// Whether an expression uses a variable.

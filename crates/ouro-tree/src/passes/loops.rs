@@ -10,7 +10,7 @@ mod ways_out;
 use rustc_hash::FxHashMap;
 
 use crate::editor::Editor;
-use crate::liveness::After;
+use crate::liveness::{After, Followed};
 use crate::passes::returns::Returning;
 use crate::tree::{BlockId, StmtId, StmtKind, Tree};
 
@@ -27,7 +27,7 @@ pub fn loops(tree: &mut Tree) {
         .into_iter()
         .partition(|stmt| pass.edit.tree.is_loop(*stmt));
     if !loops.is_empty() {
-        pass.after = After::of(&pass.edit);
+        pass.after = After::of(&pass.edit, Followed::all(&pass.edit));
     }
     for each in &loops {
         pass.tested(*each, left.get(each).copied());
@@ -50,11 +50,12 @@ pub fn loops(tree: &mut Tree) {
     debug_assert!(pass.edit.uses.are_of(pass.edit.tree));
 }
 
-struct Loops<'t> {
-    edit: Editor<'t>,
+/// A function while its loops are given their tests.
+pub(super) struct Loops<'t> {
+    pub edit: Editor<'t>,
     /// What was read after each loop before any was given its test. None
     /// where that is not known.
-    after: Option<After>,
+    pub after: Option<After>,
 }
 
 impl Loops<'_> {

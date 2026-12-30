@@ -18,7 +18,7 @@ impl Branches<'_> {
         let tree = &*self.edit.tree;
         let (_, then, other) = tree.branch(branch)?;
         let (last, again) = (*tree[then].last()?, *tree[other].last()?);
-        if !tree.is_twice(last, again) || !self.nests(branch) {
+        if !tree.is_twice(last, again) || !self.edit.nests(branch) {
             return None;
         }
         self.put_once(branch, [last, again], 1)
@@ -30,7 +30,10 @@ impl Branches<'_> {
         let tree = &*self.edit.tree;
         let (test, then, other) = tree.branch(branch)?;
         let (first, again) = (*tree[then].first()?, *tree[other].first()?);
-        if !tree.is_twice(first, again) || !self.nests(branch) || !self.edit.may_wait(test, first) {
+        if !tree.is_twice(first, again)
+            || !self.edit.nests(branch)
+            || !self.edit.may_wait(test, first)
+        {
             return None;
         }
         self.put_once(branch, [first, again], 0)
@@ -59,7 +62,7 @@ impl Branches<'_> {
         let is_same = tree.kept_as(tree.number_of(number)?, tree[place].ty) == Some(made)
             && tree.var_of(place).is_some()
             && tree.var_of(place) == tree.var_of(same);
-        if !is_same || !self.nests(branch) || !self.is_steady(&asked) {
+        if !is_same || !self.edit.nests(branch) || !self.is_steady(&asked) {
             return None;
         }
         self.put_once(branch, [worked, given], 1)

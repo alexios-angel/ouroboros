@@ -7,7 +7,7 @@
 
 use super::Loops;
 use crate::editor::Editor;
-use crate::liveness::After;
+use crate::liveness::{After, Followed};
 use crate::tree::{BlockId, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree, VarId};
 
 /// A variable that stands for another in the test of a loop: the loop ends by
@@ -195,12 +195,11 @@ impl Loops<'_> {
     /// other side and does nothing but ask.
     fn guard_around(&self, stmt: StmtId) -> Option<(StmtId, ExprId)> {
         let tree = &*self.edit.tree;
-        let block = self.edit.uses.block_of(stmt)?;
-        let guard = self.edit.uses.holder_of(block)?;
+        let guard = self.edit.holder(stmt)?;
         let StmtKind::If(tested, then, other) = tree[guard].kind else {
             return None;
         };
-        let is_last = then == block && tree[block].last() == Some(&stmt);
+        let is_last = tree[then].last() == Some(&stmt);
         let is_plain = tree[other].is_empty() && tree.is_idle(tested);
         (is_last && is_plain).then_some((guard, tested))
     }
@@ -348,8 +347,7 @@ impl Loops<'_> {
 
     /// Whether the turn that a `continue` ends also ends where `stmt` does.
     fn ends_turn(&self, leaving: StmtId, mut stmt: StmtId) -> bool {
-        let uses = &self.edit.uses;
-        let around = |stmt| uses.block_of(stmt).and_then(|block| uses.holder_of(block));
+        let around = |stmt| self.edit.holder(stmt);
         let mut whole = around(leaving);
         while whole.is_some_and(|whole| !self.edit.tree.is_loop(whole)) {
             whole = whole.and_then(around);
@@ -379,7 +377,7 @@ impl Loops<'_> {
     fn are_spare(&mut self, ways: &WaysIn, guards: &[(StmtId, StmtId)], stmt: StmtId) -> bool {
         // The function has changed since `after` was found.
         let edit = Editor::new(self.edit.tree);
-        let Some(after) = After::of(&edit) else {
+        let Some(after) = After::of(&edit, Followed::all(&edit)) else {
             return false;
         };
         let mut stmts = guards.iter().map(|(set, _)| set).chain(&ways.after);

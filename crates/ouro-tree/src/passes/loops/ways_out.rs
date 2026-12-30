@@ -264,7 +264,7 @@ impl Loops<'_> {
             return;
         }
         for each in after.iter().rev() {
-            self.put_again(*each, way.then);
+            self.edit.put_again(self.edit.tree[*each].kind, way.then, 0);
         }
         self.edit.tree[way.body][first..=way.at].rotate_right(1);
         if first == 1 {
@@ -336,22 +336,11 @@ impl Loops<'_> {
             || uses.any(|place| self.edit.read_of(place).is_some())
     }
 
-    /// Write an expression that is a statement once more, at the start of a
-    /// block.
-    fn put_again(&mut self, stmt: StmtId, block: BlockId) {
-        if let Some(expr) = self.edit.tree.expr_of(stmt) {
-            let expr = self.edit.tree.copy(expr);
-            let stmt = self.edit.tree.stmt(StmtKind::Expr(expr));
-            self.edit.insert(block, 0, &[stmt]);
-            self.edit.uses.add_made(self.edit.tree, stmt);
-        }
-    }
-
     /// Write `while (1) { if (!t) { a; break; } ... }` as `while (t) { ... }
     /// a;`, and `while (1) { ...; if (!t) { a; break; } }` as `do { ... } while
     /// (t); a;`. Where something else leaves the loop too, `a` has to be
     /// nothing.
-    pub(super) fn promoted(&mut self, stmt: StmtId) {
+    pub(in crate::passes) fn promoted(&mut self, stmt: StmtId) {
         let Some(body) = self.edit.tree.endless(stmt) else {
             return;
         };

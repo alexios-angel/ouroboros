@@ -114,8 +114,7 @@ impl<'t> Editor<'t> {
     fn is_in(&self, expr: ExprId, stmt: StmtId) -> bool {
         let mut at = self.uses.stmt_of(expr);
         while at.is_some_and(|inner| inner != stmt) {
-            let block = at.and_then(|inner| self.uses.block_of(inner));
-            at = block.and_then(|block| self.uses.holder_of(block));
+            at = at.and_then(|inner| self.holder(inner));
         }
         at.is_some()
     }
@@ -126,6 +125,12 @@ impl<'t> Editor<'t> {
         let block = self.uses.block_of(stmt)?;
         let at = self.tree[block].iter().position(|each| *each == stmt)?;
         Some((block, at))
+    }
+
+    /// The statement that one stands in.
+    #[must_use]
+    pub(crate) fn holder(&self, stmt: StmtId) -> Option<StmtId> {
+        self.uses.holder_of(self.uses.block_of(stmt)?)
     }
 
     /// The one statement of a block that has no other.
@@ -172,6 +177,19 @@ impl<'t> Editor<'t> {
             self.tree[block].remove(at);
             self.uses.set_block(stmt, None);
         }
+    }
+
+    /// Write a statement that holds no others once more, at a place in a block.
+    pub(crate) fn put_again(&mut self, stmt: StmtKind, block: BlockId, at: usize) -> StmtId {
+        let kind = match stmt {
+            StmtKind::Expr(expr) => StmtKind::Expr(self.tree.copy(expr)),
+            StmtKind::Return(value) => StmtKind::Return(value.map(|value| self.tree.copy(value))),
+            _ => stmt,
+        };
+        let made = self.tree.stmt(kind);
+        self.insert(block, at, &[made]);
+        self.uses.add_made(self.tree, made);
+        made
     }
 
     /// Write an expression once more, for it to stand somewhere else as well.

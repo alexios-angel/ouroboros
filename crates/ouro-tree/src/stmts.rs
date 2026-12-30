@@ -4,7 +4,7 @@
 use crate::around::Around;
 use crate::editor::Editor;
 use crate::tree::{BlockId, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree, VarId};
-use crate::walk::Parts;
+use crate::walk::{Below, Parts};
 
 impl Operator {
     /// Whether a `for` steps its counter by it.
@@ -145,6 +145,41 @@ impl Tree {
 }
 
 impl Editor<'_> {
+    /// Whether what a statement holds stands one deeper than it does. What the
+    /// `if` of an `else if` holds does not: it goes on with the first.
+    pub(crate) fn nests(&self, stmt: StmtId) -> bool {
+        let tree = &*self.tree;
+        match tree[stmt].kind {
+            StmtKind::If(..) => {
+                let block = self.uses.block_of(stmt);
+                let first = self.holder(stmt).and_then(|holder| tree.branch(holder));
+                let is_else = first.is_some_and(|(.., other)| Some(other) == block);
+                !is_else || block.and_then(|block| self.only(block)).is_none()
+            }
+            StmtKind::Switch(..) => true,
+            _ => tree.is_loop(stmt),
+        }
+    }
+
+    /// How many loops, choices and branches statements hold and are.
+    pub(crate) fn holding(&self, stmts: &[StmtId]) -> usize {
+        let tree = &*self.tree;
+        let mut count = 0;
+        let mut add_choice = |part: ExprId| {
+            count += usize::from(matches!(tree[part].kind, ExprKind::Choose(..)));
+        };
+        let mut nested = 0;
+        for stmt in stmts {
+            nested += usize::from(self.nests(*stmt));
+            tree.each_below(*stmt, |below| match below {
+                Below::Expr(expr) => tree.each_under(expr, &mut add_choice),
+                Below::First(first) => nested += self.holding(&[first]),
+                Below::Block(block) => nested += self.holding(&tree[block]),
+            });
+        }
+        count + nested
+    }
+
     /// Write `return f();` as `f();` where `f` never comes back, and no
     /// `return` after such a call.
     pub(crate) fn last_calls(&mut self, stmts: &[StmtId], around: &dyn Around) {

@@ -5,9 +5,12 @@
 //! once ([`Doings`]). Then a walk goes over the statements from the last to
 //! the first, with what is read after each. It notes either what is read
 //! after each place where a variable is set ([`Lives`]), or what is read after
-//! each statement that holds others ([`After`]).
+//! each statement that holds others ([`After`]), or from the start of each
+//! side of an `if` on ([`Starts`]).
 
 mod doings;
+
+use std::hash::Hash;
 
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
@@ -107,11 +110,17 @@ impl Followed {
     }
 
     /// Follow every variable that a walk can.
-    fn all(edit: &Editor<'_>) -> Self {
+    pub fn all(edit: &Editor<'_>) -> Self {
+        Self::with_steps(edit, edit.uses.declared().iter().copied())
+    }
+
+    /// Follow those of some variables that a walk can, also where one is
+    /// changed by what it holds.
+    pub fn with_steps(edit: &Editor<'_>, vars: impl IntoIterator<Item = VarId>) -> Self {
         let mut found = Self::none(edit.tree);
         found.with_steps = true;
-        for var in edit.uses.declared() {
-            found.follow(edit, *var);
+        for var in vars {
+            found.follow(edit, var);
         }
         found
     }
@@ -143,7 +152,8 @@ impl Followed {
 fn can_follow(edit: &Editor<'_>, var: VarId, with_steps: bool) -> bool {
     let is_seen = |place: &ExprId| {
         let Above::Expr(user) = edit.uses.above(*place) else {
-            return false;
+            // A pass took it out of the function.
+            return true;
         };
         match edit.tree[user].kind {
             ExprKind::Read(_) | ExprKind::Assign(None, ..) => true,
@@ -155,9 +165,10 @@ fn can_follow(edit: &Editor<'_>, var: VarId, with_steps: bool) -> bool {
 }
 
 /// What a walk notes on its way.
-trait Notes {
-    /// Begin again: a new walk knows more.
-    fn clear(&mut self);
+pub(crate) trait Notes {
+    /// Begin again: a new walk knows more. It writes over what is noted by
+    /// place.
+    fn clear(&mut self) {}
 
     /// A variable is set, to a copy of another or to something else, and
     /// `read` is read after that.
@@ -165,6 +176,9 @@ trait Notes {
 
     /// `read` is read after a statement that holds others.
     fn pass(&mut self, _stmt: StmtId, _read: &Set) {}
+
+    /// `read` is read from the start of a side of an `if` on.
+    fn begin(&mut self, _side: BlockId, _read: &Set) {}
 }
 
 /// What is read after a place where a variable is set.
@@ -218,34 +232,44 @@ impl Notes for Lives {
     }
 }
 
-/// What is read after each statement that holds others, of all variables that
-/// a walk can follow.
+/// What is read after each statement that holds others.
+pub(crate) type After = ReadAt<StmtId>;
+
+/// What is read from the start of each side of an `if` on.
+pub(crate) type Starts = ReadAt<BlockId>;
+
+/// Which of the variables that are followed are read from some places on.
 #[derive(Debug)]
-pub(crate) struct After {
+pub(crate) struct ReadAt<P> {
     followed: Followed,
-    read: Passed,
+    read: Noted<P>,
 }
 
-/// What is read after each of some statements.
-#[derive(Debug, Default)]
-struct Passed(FxHashMap<StmtId, Set>);
+/// What is read from each place on.
+#[derive(Debug)]
+pub(crate) struct Noted<P>(FxHashMap<P, Set>);
 
-impl Notes for Passed {
-    fn clear(&mut self) {
-        self.0.clear();
-    }
-
+impl Notes for Noted<StmtId> {
     fn pass(&mut self, stmt: StmtId, read: &Set) {
         self.0.insert(stmt, read.clone());
     }
 }
 
-impl After {
+impl Notes for Noted<BlockId> {
+    fn begin(&mut self, side: BlockId, read: &Set) {
+        self.0.insert(side, read.clone());
+    }
+}
+
+impl<P: Copy + Eq + Hash> ReadAt<P>
+where
+    Noted<P>: Notes,
+{
     /// Find it for a function. None where it has a jump that cannot be
     /// followed.
-    pub fn of(edit: &Editor<'_>) -> Option<Self> {
-        let followed = Followed::all(edit);
-        let (read, _) = Walk::over(edit, &followed, Passed::default())?;
+    pub fn of(edit: &Editor<'_>, followed: Followed) -> Option<Self> {
+        let none = Noted(FxHashMap::default());
+        let (read, _) = Walk::over(edit, &followed, none)?;
         Some(Self { followed, read })
     }
 
@@ -254,10 +278,9 @@ impl After {
         self.followed.number(var).is_some()
     }
 
-    /// Whether a variable may be read after a statement, before it is set
-    /// again.
-    pub fn reads(&self, stmt: StmtId, var: VarId) -> bool {
-        let (read, number) = (self.read.0.get(&stmt), self.followed.number(var));
+    /// Whether a variable may be read from a place on, before it is set again.
+    pub fn reads(&self, place: P, var: VarId) -> bool {
+        let (read, number) = (self.read.0.get(&place), self.followed.number(var));
         read.zip(number).is_none_or(|(read, var)| read.has(var))
     }
 }
@@ -369,8 +392,8 @@ impl<'a, N: Notes> Walk<'a, N> {
             StmtKind::If(test, then, other) => {
                 self.pass(stmt, read);
                 let mut fails = read.clone();
-                self.block(then, read);
-                self.block(other, &mut fails);
+                self.side(then, read);
+                self.side(other, &mut fails);
                 self.test(test, read, fails);
             }
             StmtKind::Switch(by, ways) => self.switch(by, ways, read),
@@ -379,6 +402,14 @@ impl<'a, N: Notes> Walk<'a, N> {
             }
             StmtKind::Comment(_) => {}
             _ => self.jump(stmt, read),
+        }
+    }
+
+    /// A side of an `if`.
+    fn side(&mut self, side: BlockId, read: &mut Set) {
+        self.block(side, read);
+        if self.is_sure {
+            self.notes.begin(side, read);
         }
     }
 

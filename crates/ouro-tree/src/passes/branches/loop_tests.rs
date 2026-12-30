@@ -95,7 +95,7 @@ impl Branches<'_> {
         let [way] = edit.tree.jumps(turns, StmtKind::Break)[..] else {
             return None;
         };
-        let guard = edit.uses.holder_of(edit.uses.block_of(way)?)?;
+        let guard = edit.holder(way)?;
         self.way_out(guard)?;
         (edit.uses.block_of(guard) == Some(turns)).then_some(way)
     }
@@ -120,7 +120,7 @@ impl Branches<'_> {
         let way = self.only_break(turns)?;
         let rest = &tree[body][1..];
         let is_met = rest.iter().any(|stmt| self.is_met(*stmt, turns));
-        if is_met || self.holding(rest) >= self.holding(&tree[turns]) {
+        if is_met || self.edit.holding(rest) >= self.edit.holding(&tree[turns]) {
             return None;
         }
         let then = self.edit.uses.block_of(way)?;

@@ -81,6 +81,7 @@ fn tidy(tree: &mut Tree, entry: u64, here: &Here<'_>) {
     passes::c_casts(tree, here);
     passes::loops(tree);
     passes::branches(tree, here);
+    passes::guards(tree, here);
     passes::c_negatives(tree);
     passes::c_convert(tree, entry, here, Language::C);
 }

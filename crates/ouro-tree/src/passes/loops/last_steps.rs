@@ -7,6 +7,7 @@
 use super::Loops;
 use super::ways_out::Way;
 use crate::editor::Editor;
+use crate::exprs::lowest_bits;
 use crate::tree::{BlockId, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree, VarId};
 use crate::ty::{Ty, Type};
 use crate::uses::Above;
@@ -430,11 +431,4 @@ fn undoing(tree: &mut Tree, var: VarId, by: i128) -> StmtId {
     };
     let undone = tree.expr(kind, ty);
     tree.stmt(StmtKind::Expr(undone))
-}
-
-/// The lowest bits of a number, of which there are 64 at most.
-fn lowest_bits(number: i128, wide: u32) -> u64 {
-    let above = u64::BITS.saturating_sub(wide);
-    let kept = (number as u64).checked_shl(above);
-    kept.map_or(0, |bits| bits >> above)
 }

@@ -283,6 +283,12 @@ fn branches() {
     check("branches", |tree, around| passes::branches(tree, around));
 }
 
+/// Each of its functions with a name in words is there for one rule.
+#[test]
+fn guards() {
+    check("guards", |tree, around| passes::guards(tree, around));
+}
+
 #[test]
 fn narrow() {
     check("narrow", |tree, _| passes::narrow(tree));

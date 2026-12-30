@@ -47,6 +47,13 @@ impl Operator {
     }
 }
 
+/// The lowest bits of a number, of which there are 64 at most.
+pub(crate) fn lowest_bits(number: i128, wide: u32) -> u64 {
+    let above = u64::BITS.saturating_sub(wide);
+    let kept = (number as u64).checked_shl(above);
+    kept.map_or(0, |bits| bits >> above)
+}
+
 impl Tree {
     /// What a type of whole numbers keeps of a number, as C converts it. None
     /// for any other type.
