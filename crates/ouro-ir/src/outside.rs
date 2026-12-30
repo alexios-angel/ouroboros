@@ -11,7 +11,7 @@ use smallvec::SmallVec;
 use crate::function::{Block, BlockId, Function, Op, OpId, ValueId};
 use crate::kinds::Kind;
 use crate::rewrite::Apply;
-use crate::{Group, Memory, Stop, folds, rewrite, simplify, wire};
+use crate::{Group, Memory, Stop, folds, rewrite, simplify, switches, wire};
 
 /// Reading an operation that is part of a function.
 impl Op {
@@ -144,6 +144,18 @@ impl Function {
     /// use.
     pub fn settle(&mut self, groups: &[Group], memory: &mut Memory<'_>) -> Result<bool, Stop> {
         folds::settle(self, &mut Apply::new(groups), memory)
+    }
+
+    /// Have each computed jump that is left go by its address. This is for
+    /// whoever knows every place that these jumps may lead to, and for the
+    /// end: a switch by a number says more. Gives whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// A [`Stop`], when a step cannot go on. The function is then of no more
+    /// use.
+    pub fn go_by_addresses(&mut self) -> Result<bool, Stop> {
+        switches::go_by_address(self)
     }
 
     /// Whether a rule of `groups` has an answer for some computation. It is

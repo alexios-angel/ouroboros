@@ -211,6 +211,10 @@ impl Maker {
         )?;
         let mut memory = |address, size| ground.constant(address, size);
         done.function.settle(&GROUPS, &mut memory)?;
+        // The first look found every place that these jumps lead to.
+        if done.function.go_by_addresses()? {
+            done.function.settle(&GROUPS, &mut memory)?;
+        }
         Ok(done)
     }
 

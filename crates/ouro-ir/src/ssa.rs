@@ -115,7 +115,7 @@ pub(crate) fn to_cf(function: &mut Function) -> Result<(), Stop> {
 
 /// The branch two ways that stands in for `branch`. It goes by one bit,
 /// which is made of the flag that `branch` goes by.
-fn split_by_one_bit(function: &mut Function, branch: OpId) -> Result<OpId, Stop> {
+pub(crate) fn split_by_one_bit(function: &mut Function, branch: OpId) -> Result<OpId, Stop> {
     let condition = function[branch].operands[0];
     let bit = function.type_of_width(1);
     let flag = function.make(Pcode::Bool, &[condition], bit);

@@ -18,8 +18,9 @@ use crate::folds::{Memory, stored, tested};
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
 use crate::inputs::{apart, at, inputs_of, sides};
 use crate::kinds::{Cf, Does, Kind, Pcode};
-use crate::make::{Case, switch};
-use ouro_core::Opcode::{IntAnd, IntLess, IntZExt};
+use crate::make::{Before, Case, compute, switch};
+use crate::ssa::split_by_one_bit;
+use ouro_core::Opcode::{IntAnd, IntEqual, IntLess, IntZExt};
 use ouro_core::number::{Number, ONE, ZERO, below, low_ones, signed};
 
 /// The most cases a switch made here may have.
@@ -58,9 +59,7 @@ fn recover_switch(
     block: BlockId,
     memory: &mut Memory<'_>,
 ) -> Result<bool, Stop> {
-    let last = function[block].last_op;
-    let is_jump = |op: &OpId| matches!(function[*op].kind, Kind::Pcode(Pcode::BranchInd { .. }));
-    let Some(jump) = last.filter(is_jump) else {
+    let Some(jump) = jump_of(function, block) else {
         return Ok(false);
     };
     let Some(bound) = bound_of(function, block, at(&function[jump].operands, 0)?)? else {
@@ -74,6 +73,73 @@ fn recover_switch(
     };
     put_switch(function, (block, jump), (number, cases), bound.others)?;
     Ok(true)
+}
+
+/// The computed jump at the end of a block, if there is one.
+fn jump_of(function: &Function, block: BlockId) -> Option<OpId> {
+    let is_jump = |op: &OpId| matches!(function[*op].kind, Kind::Pcode(Pcode::BranchInd { .. }));
+    function[block].last_op.filter(is_jump)
+}
+
+/// Have each jump that is left go by its address, where it is known which
+/// places it may lead to. True if there was one.
+///
+/// This is for the end: a switch by a number says more, and may still be found
+/// as long as anything changes.
+pub(crate) fn go_by_address(function: &mut Function) -> Result<bool, Stop> {
+    let blocks: Vec<BlockId> = function.blocks_in_order().collect();
+    let mut changed = false;
+    for block in blocks {
+        if let Some(jump) = jump_of(function, block) {
+            changed |= tell_addresses_apart(function, (block, jump))?;
+        }
+    }
+    Ok(changed)
+}
+
+/// The same for one jump.
+fn tell_addresses_apart(
+    function: &mut Function,
+    (block, jump): (BlockId, OpId),
+) -> Result<bool, Stop> {
+    let held = &function[jump];
+    let Kind::Pcode(Pcode::BranchInd { targets }) = &held.kind else {
+        return Ok(false);
+    };
+    let address = at(&held.operands, 0)?;
+    let ways = targets.iter().copied().zip(held.successors.iter().copied());
+    let ways: Vec<(u64, BlockId)> = ways.collect();
+    match ways[..] {
+        [] => return Ok(false),
+        [(_, only)] => {
+            let at = function[jump].at;
+            let onward = NewOp::reading(Cf::Branch, &[]).from(at);
+            let onward = function.create(onward.leading_to(&[only]));
+            function.replace_op(jump, onward)?;
+        }
+        [(first, _), _] => split_by_address(function, jump, first)?,
+        _ => {
+            let case = |(target, way): &(u64, BlockId)| (*target as i64, *way, Vec::new());
+            let cases = ways.iter().map(case).collect();
+            put_switch(function, (block, jump), (address, cases), None)?;
+        }
+    }
+    Ok(true)
+}
+
+/// Make a branch two ways of a jump to one of two places, the first of which
+/// is at this address.
+fn split_by_address(function: &mut Function, jump: OpId, first: u64) -> Result<(), Stop> {
+    let address = at(&function[jump].operands, 0)?;
+    let size = function.size_of(address)?;
+    let mut before = Before { function, op: jump };
+    let first = before.constant(Number::from(first), size)?;
+    let is_first = compute(before.function, IntEqual, &[address, first], 1)?;
+    before.put(is_first)?;
+    function.set_operand(jump, 0, function.result(is_first));
+    let split = split_by_one_bit(function, jump)?;
+    function.replace_op(jump, split)?;
+    Ok(())
 }
 
 /// Put a switch in the place of the jump at the end of a block. `others` is
@@ -706,6 +772,37 @@ mod tests {
         assert_eq!(made(&mut function, THREE).as_deref(), Some(SWITCH));
         let last = &text(&function)[4];
         assert!(last.ends_with("switch[@7][0](v10) -> ^3 ^2"), "{last}");
+    }
+
+    /// How a block ends with a jump by `x` to these places once it goes by its
+    /// address, if it does.
+    fn by_address(targets: &[u64]) -> Option<String> {
+        let mut jump = Jump::by(WORD);
+        jump.build.branch(jump.entry, jump.jumps, &[]);
+        let ways = [jump.ends[0], jump.ends[1], jump.others];
+        let (ways, targets) = (&ways[..targets.len()], targets.to_vec());
+        let through = (Pcode::BranchInd { targets }, Some(7));
+        jump.build.noted(jump.jumps, through, &[jump.x], &[], ways);
+        let mut function = jump.done();
+        let changed = go_by_address(&mut function).unwrap();
+        assert!(!go_by_address(&mut function).unwrap(), "none is left");
+        changed.then(|| text(&function)[1].clone())
+    }
+
+    #[test]
+    fn a_jump_that_is_left_goes_by_its_address() {
+        let of_two =
+            "v1 = const 16; v2 = INT_EQUAL(v0, v1); v3 = bool(v2); cond_br[@7](v3) -> ^2 ^3";
+        let of_three = "switch[@7][16, 32](v0) -> ^4 ^2 ^3";
+        for (targets, wanted) in [
+            (&[LEFT, RIGHT][..], of_two),
+            (&[LEFT, RIGHT, 0x30], of_three),
+            (&[LEFT], "br[@7]() -> ^2"),
+        ] {
+            let left = by_address(targets);
+            assert_eq!(left, Some(format!("^1(): {wanted}")));
+        }
+        assert_eq!(by_address(&[]), None, "nobody knows where it goes");
     }
 
     /// A jump by a number that is in memory where `x` says and is read again
