@@ -16,6 +16,7 @@
 //! | `outside`      | a function as whoever is outside this crate has it  |
 //! | `edit`         | a function changed from there, an operation at a time |
 //! | `dialects`     | every operation there is, declared once             |
+//! | `stop`         | why the work on a function ended before it was done |
 //! | `kinds`        | what an operation is: one of those, or an open one  |
 //! | `attribute`    | what an operation carries, as it looks from outside |
 //! | `place`        | a run of bytes in a register, a temporary, the stack |
@@ -139,6 +140,7 @@ mod rewrite;
 mod rules;
 mod simplify;
 mod ssa;
+mod stop;
 mod structuring;
 mod switches;
 #[cfg(test)]
@@ -167,18 +169,7 @@ pub use pairs::{Gives, Second};
 pub use place::Place;
 pub use prototype::Signature;
 pub use ssa::{Conventions, Runs, StackArguments};
-
-/// Why a function was given back untouched.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum Stop {
-    /// The numbers are not a function as `passes/pcode/flat.py` writes one.
-    #[error("not a written function: {0}")]
-    Malformed(&'static str),
-    /// This crate cannot go on from here. The Python does where the pass is a
-    /// twin.
-    #[error("stopped: {0}")]
-    NotRepeated(&'static str),
-}
+pub use stop::Stop;
 
 /// Which part of `simplify` to run. The parts exist so that a test can look at
 /// each alone; `ouro` itself only asks for the whole.
