@@ -35,6 +35,7 @@ use crate::make::{compute, constant_of, int_type, read_of, write_of};
 use crate::place::Place;
 pub(crate) use crate::place::Runs;
 use crate::regions::erase_unreachable_blocks;
+use crate::switches::jump_of;
 use ouro_core::Opcode::{IntAdd, Piece, SubPiece};
 use ouro_core::number::{Number, as_bits};
 
@@ -625,26 +626,17 @@ impl Promotion<'_> {
 
     /// Where values of one variable meet, the block takes an argument for it:
     /// the blocks on the dominance frontier of a block that writes it, and on
-    /// theirs in turn. A block takes them in the order of `variables`.
-    fn place_joins(&mut self, function: &Function, frontier: &[Vec<BlockId>], variables: &[Place]) {
-        let mut writers: FxHashMap<Place, Vec<BlockId>> = FxHashMap::default();
-        // Variables some block reads before writing: only these can need an argument.
-        let mut exposed: FxHashSet<Place> = FxHashSet::default();
-        for block in function.blocks_in_order() {
-            let mut written: FxHashSet<Place> = FxHashSet::default();
-            for op in function.ops_of(block) {
-                let Some(key) = self.variable(&function[op].kind) else {
-                    continue;
-                };
-                if matches!(function[op].kind, Kind::Pcode(Pcode::Read { .. })) {
-                    if !written.contains(&key) {
-                        exposed.insert(key);
-                    }
-                } else if written.insert(key) {
-                    writers.entry(key).or_default().push(block);
-                }
-            }
-        }
+    /// theirs in turn. A block takes them in the order of `variables`. Gives
+    /// the tree of dominance.
+    fn place_joins(
+        &mut self,
+        function: &Function,
+        variables: &[Place],
+    ) -> Result<DominatorTree, Stop> {
+        let tree = DominatorTree::of(function, self.entry)?;
+        let frontier = tree.frontiers(function, self.entry);
+        self.joins = vec![Vec::new(); function.blocks.len()];
+        let (mut writers, exposed) = self.writers(function);
         for key in variables.iter().filter(|key| exposed.contains(key)) {
             let mut work = writers.remove(key).unwrap_or_default();
             let mut placed = vec![false; function.blocks.len()];
@@ -657,6 +649,30 @@ impl Promotion<'_> {
                 }
             }
         }
+        Ok(tree)
+    }
+
+    /// The blocks that write each variable, and the variables that some block
+    /// reads before writing: only these can need an argument.
+    fn writers(&self, function: &Function) -> (FxHashMap<Place, Vec<BlockId>>, FxHashSet<Place>) {
+        let mut writers: FxHashMap<Place, Vec<BlockId>> = FxHashMap::default();
+        let mut exposed: FxHashSet<Place> = FxHashSet::default();
+        let mut written = FxHashSet::default();
+        let blocks = function.blocks_in_order();
+        let ops = blocks.flat_map(|block| function.ops_of(block).map(move |op| (block, op)));
+        for (block, op) in ops {
+            let kind = &function[op].kind;
+            let Some(key) = self.variable(kind) else {
+                continue;
+            };
+            let is_read = matches!(kind, Kind::Pcode(Pcode::Read { .. }));
+            if is_read && !written.contains(&(block, key)) {
+                exposed.insert(key);
+            } else if !is_read && written.insert((block, key)) {
+                writers.entry(key).or_default().push(block);
+            }
+        }
+        (writers, exposed)
     }
 
     /// Give each block the arguments it takes. Gives them by the block's
@@ -754,6 +770,24 @@ pub(crate) fn promote_all(function: &mut Function) -> Result<(), Stop> {
     make_values(function, &variables, &entered)
 }
 
+/// Have a computed jump go through blocks of its own again, where it leads to a
+/// block that takes values. Those that [`to_cf`] made did nothing, so they are
+/// gone when this runs. Gives whether there was such a jump.
+fn part_computed_jumps(function: &mut Function, joins: &[Vec<Place>]) -> Result<bool, Stop> {
+    let mut is_parted = false;
+    for block in function.blocks_in_order().collect::<Vec<_>>() {
+        let Some(jump) = jump_of(function, block) else {
+            continue;
+        };
+        let mut dests = function[jump].successors.iter();
+        if dests.any(|dest| !joins[dest.index()].is_empty()) {
+            through_blocks_of_their_own(function, block, jump)?;
+            is_parted = true;
+        }
+    }
+    Ok(is_parted)
+}
+
 /// Make values of `variables`, whose order is the one a block takes its
 /// arguments in. `entered` has those known to hold a number on entry.
 fn make_values(
@@ -765,15 +799,17 @@ fn make_values(
     let entry = function
         .entry()
         .ok_or(Stop::NotRepeated("a function of no blocks"))?;
-    let tree = DominatorTree::of(function, entry)?;
     let mut promotion = Promotion {
         wanted: variables.iter().copied().collect(),
         entry,
         inputs: FxHashMap::default(),
-        joins: vec![Vec::new(); function.blocks.len()],
+        joins: Vec::new(),
         entered,
     };
-    promotion.place_joins(function, &tree.frontiers(function, entry), variables);
+    let mut tree = promotion.place_joins(function, variables)?;
+    if part_computed_jumps(function, &promotion.joins)? {
+        tree = promotion.place_joins(function, variables)?;
+    }
     let arguments = promotion.take_arguments(function)?;
 
     // Walk the dominator tree, carrying the value each variable has.
@@ -1317,6 +1353,36 @@ mod tests {
         );
         assert_eq!(function[split].kind, Cf::CondBranch { handed: [0, 2] });
         assert_eq!(readers(&function, ValueId::new(9)), [(split.0, 1)]);
+    }
+
+    #[test]
+    fn a_computed_jump_hands_values_on_through_blocks_of_its_own() {
+        let mut build = Build::new(WIDTHS);
+        let (entry, side, after) = (build.block(&[]), build.block(&[]), build.block(&[]));
+        let to = read(&mut build, entry, register(8, 8), QUAD);
+        let jump = Pcode::BranchInd {
+            targets: vec![0x1000, 0x1008],
+        };
+        build.noted(entry, (jump, None), &[to], &[], &[side, after]);
+        let value = build.constant(side, 1, QUAD);
+        write(&mut build, side, register(0, 8), value);
+        build.branch(side, after, &[]);
+        let value = read(&mut build, after, register(0, 8), QUAD);
+        leave(&mut build, after, &[value]);
+        let mut function = build.done();
+
+        let registers = &[register(0, 8), register(8, 8)];
+        promote(&mut function, &conventions(), registers).unwrap();
+        let made = [
+            "^0(): v5 = input[2:0:8](); v4 = input[2:8:8](); branchind[->1000,1008](v4) -> ^3 ^4",
+            "^4(): br(v5) -> ^2",
+            "^3(): br() -> ^1",
+            "^1(): v1 = const 1; br(v1) -> ^2",
+            "^2(v3): return(v3)",
+        ];
+        assert_eq!(text(&function), made);
+        promote(&mut function, &conventions(), &[]).unwrap();
+        assert_eq!(text(&function), made, "it has its blocks already");
     }
 
     #[test]

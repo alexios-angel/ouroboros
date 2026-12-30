@@ -76,7 +76,7 @@ fn recover_switch(
 }
 
 /// The computed jump at the end of a block, if there is one.
-fn jump_of(function: &Function, block: BlockId) -> Option<OpId> {
+pub(crate) fn jump_of(function: &Function, block: BlockId) -> Option<OpId> {
     let is_jump = |op: &OpId| matches!(function[*op].kind, Kind::Pcode(Pcode::BranchInd { .. }));
     function[block].last_op.filter(is_jump)
 }
