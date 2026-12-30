@@ -131,6 +131,16 @@ uint64_t picked(const uint64_t *from, uint64_t a)
     memcpy(of, from, 8 + a % 8 * 8);
     return of[0];
 }
+double root(double a) { __asm__("sqrtsd %1, %0" : "=x"(a) : "x"(a)); return a; }
+_Bool overflows(uint32_t a, uint32_t b) { return a + b < a; }
+static CALLED uint32_t hidden(uint32_t a) { count += 2; return a; }
+uint32_t hides(uint32_t a) { return hidden(a); }
+/* There may be none, as `malloc` says it. */
+CALLED char *next(char *a) { return count++ ? a : 0; }
+uint32_t goes_through(char *a) { uint32_t b = 0; while ((a = next(a))) b++; return b; }
+#define TAKES a = next(a); *a = 1;
+#define TAKES_MORE TAKES TAKES TAKES TAKES TAKES
+uint32_t never_asks(char *a) { TAKES_MORE TAKES_MORE TAKES_MORE TAKES_MORE return 1; }
 /* Two functions that end in the same code, one that runs on into the next, and one that has
    its result before it goes on to another, which leaves that alone. Then two that use all
    64 bits of a result, which has only 32 in the first. */
@@ -155,6 +165,18 @@ void _start(void)
 {
     front(1); back(1); runs_on(1); behind(1); keeps(1); doubles(1); doubles_large(1);
 }
+"""
+
+# Another file of it, with a function that is called as one in the first file.
+SECOND = """
+#include <stdint.h>
+extern uint32_t count;
+static __attribute__((noinline, noclone, noipa)) uint32_t hidden(uint32_t a)
+{
+    count += 3;
+    return a;
+}
+uint32_t hides_more(uint32_t a) { return hidden(a); }
 """
 
 # What stands before the functions in each case, and which of these change nothing.
@@ -190,10 +212,11 @@ def scratch(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def program(scratch: Path) -> Iterator[Program]:
-    source, built = scratch / "small.c", scratch / "small"
+    source, second, built = scratch / "small.c", scratch / "second.c", scratch / "small"
     source.write_text(ORIGINAL, encoding="utf-8")
+    second.write_text(SECOND, encoding="utf-8")
     options = ["-O1", "-w", "-fwrapv", "-nostdlib", "-static", "-fno-stack-protector"]
-    subprocess.run(["gcc", *options, "-o", built, source, "-lgcc"], check=True)
+    subprocess.run(["gcc", *options, "-o", built, source, second, "-lgcc"], check=True)
     with analysed(scratch, built) as analysis:
         square = analysis.program.function_named("square")
         assert square is not None
@@ -800,6 +823,127 @@ def test_a_function_that_only_the_c_has_is_found(tmp_path: Path) -> None:
     said = [judged(one, "FUN_001012b0").said for one in (job, more)]
     assert said == [pair.NOT_TOLD, pair.SAME]
     assert (job.missing(), more.missing()) == ([0x1012B0], [])
+
+
+# Source files with their headers, as the engine writes them. The second function of a name has
+# its address behind that.
+SOURCES = {
+    "one.h": "#pragma once\n\nextern uint32_t last;\nuint32_t hides(uint32_t a);\n",
+    "one.c": """\
+#include "ouro.h"
+#include "one.h"
+
+#include "more/two.h"
+
+static uint32_t count;
+uint32_t last;
+
+static uint32_t hidden(uint32_t a)
+{
+    count += 2;
+    return a;
+}
+
+uint32_t hides(uint32_t a)
+{
+    return hidden(a);
+}
+
+uint32_t stores_first(uint32_t a)
+{
+    count = a;
+    return note(a);
+}
+""",
+    "more/two.h": "#pragma once\n\nextern uint32_t count;\nuint32_t note(uint32_t a);\n",
+    "more/two.c": """\
+#include "ouro.h"
+#include "two.h"
+
+#include "one.h"
+
+static uint32_t hidden_BEHIND(uint32_t a)
+{
+    count += 3;
+    return a;
+}
+
+uint32_t note(uint32_t a)
+{
+    last = a;
+    return count++;
+}
+
+uint32_t hidden(uint32_t a);
+
+uint32_t hides_more(uint32_t a)
+{
+    return hidden_BEHIND(a);
+}
+
+char *next(char *a)
+{
+    return count++ ? a : 0;
+}
+
+uint32_t goes_through(char *a)
+{
+    uint32_t b = 0;
+
+    while ((a = next(a))) b++;
+    return b;
+}
+
+double root(double a)
+{
+    return sqrt(a);
+}
+
+bool overflows(uint32_t a, uint32_t b)
+{
+    return carry32(a, b);
+}
+""",
+}
+
+
+@pytest.mark.parametrize(
+    ("right", "wrong", "name"),
+    [
+        ("", "", ""),
+        ("return hidden(a);", "return note(a);", "hides"),
+        # The two of one name are not the same.
+        ("return hidden_BEHIND(a);", "return hidden(a);", "hides_more"),
+        ("count = a;", "last = a;", "stores_first"),
+        ("    last = a;\n", "", "note"),
+        ("return sqrt(a);", "return a;", "root"),
+        ("carry32(a, b)", "scarry32(a, b)", "overflows"),
+        ("    while ((a = next(a))) b++;", "    while (next(a)) b++;", "goes_through"),
+    ],
+)
+def test_source_files_with_headers_are_read(
+    scratch: Path, program: Program, tmp_path: Path, right: str, wrong: str, name: str
+) -> None:
+    query = "SELECT max(address) FROM symbols WHERE name = 'hidden'"
+    ((behind,),) = program.db.execute(query).fetchall()
+    ours = Path(__file__).parents[2] / "crates/ouro-engine/src/project/ouro.h"
+    shutil.copy(ours, tmp_path)
+    (tmp_path / "more").mkdir()
+    for file, text in SOURCES.items():
+        if wrong or name:
+            text = text.replace(right, wrong)
+        (tmp_path / file).write_text(text.replace("BEHIND", f"{behind:x}"), encoding="utf-8")
+    job = Job(scratch / "small", tmp_path, scratch / "small.ouro")
+    found = {one: judged(job, one) for one in Listing.of(tmp_path).functions}
+    wrong_ones = {one: verdict.said for one, verdict in found.items() if verdict.said != pair.SAME}
+    assert wrong_ones == ({name: pair.DIFFERENT} if name else {}), found
+
+
+def test_code_that_never_asks_for_none_is_run_to_its_end(told: Told) -> None:
+    takes = "    a = next(a);\n    *a = 1;\n" * 20
+    text = f"uint32_t never_asks(char *a)\n{{\n{takes}    return 1;\n}}"
+    found = told(f"char *next(char *a);\n\n{text}")
+    assert (found.said, found.ran) == (pair.SAME, found.size), found
 
 
 def test_a_verdict_is_the_same_each_time(told: Told) -> None:

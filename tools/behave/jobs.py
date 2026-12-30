@@ -77,9 +77,12 @@ def _end_with_parent() -> None:
 @cache
 def opened(job: Job) -> tuple[Program, Listing]:
     """What every function of a job needs, read once in each process."""
-    program = Program(job.project)
+    program, listing = Program(job.project), Listing.of(job.listing)
     choose(program)
-    return program, Listing.of(job.listing)
+    if listing.files:
+        # Here each function has a name of its own.
+        program.first.clear()
+    return program, listing
 
 
 def judged(job: Job, name: str) -> Verdict:

@@ -4,7 +4,9 @@
 
 C that is there already, from `ouro` or from another program, is given with `--c`: a file, or a
 folder of them. It may say nothing but the functions, with what they call by the names that the
-program has for it, or as `FUN_` with its address.
+program has for it, or as `FUN_` with its address. Source files with their headers, as `ouro`
+writes them for a whole program, are read as a compiler reads them: each function knows what its
+own file includes, and no more.
 
 For each function of the C it says one of three things:
 
@@ -20,7 +22,8 @@ started: one function runs at a time, and what it calls never runs.
   may come to. Every address leads to memory, but for the lowest ones, so that what is read
   can be followed. What a function finds at an address depends on the seed alone.
 - A call is only noted. It gives back a number made from the seed, from who is called and
-  from what is passed, and changes nothing else.
+  from what is passed, and changes nothing else. Where that is an address, it is none at
+  times, as from `malloc`.
 - The two are the same if they make the same calls in the same order, if memory holds the
   same at each call and at the end, but for the stack, and if they give back the same, as
   wide as the C says it is. Calls that change nothing may come in any order among themselves:

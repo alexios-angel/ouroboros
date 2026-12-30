@@ -23,6 +23,15 @@ TESTED, SITE, REGISTER = "tested_function", "called_here_", "held_at_first_"
 STACKED, UNSET, HOLLOW = "STACK", "NOTHING", "HOLLOW"
 # How many bytes an array has at most that is filled.
 LARGEST = 1 << 16
+# What C itself does not have. It is beside source files that include the headers they need.
+OURS = "ouro.h"
+# What that header takes from `math.h` for operations of a processor, which are no calls.
+AT_ONCE = ["isnan"]
+AT_ONCE += [
+    f"{name}{size}"
+    for name in ("fabs", "sqrt", "ceil", "floor", "round")
+    for size in ("", "f", "l")
+]
 CLANG = (
     "clang", "-O1", "-ffreestanding", "-fwrapv", "-fno-strict-aliasing", "-w",
     "-fno-asynchronous-unwind-tables", "-mllvm", "-disable-loop-idiom-all",
@@ -138,11 +147,14 @@ class Alone:
     operations: set[str]
     # Whether nothing says what a call gives back. Then that is as wide as what is taken.
     bare: bool = False
+    # Where the headers are that it includes, beside those of the system.
+    folders: tuple[Path, ...] = ()
 
     @property
     def options(self) -> tuple[str, ...]:
         """What the compiler is told beside what it is told for every C."""
-        return LOOSE if self.bare else ()
+        found = [f"-I{folder}" for folder in self.folders]
+        return (*LOOSE, "-fno-math-errno", *found) if self.bare or found else ()
 
 
 @dataclass(slots=True)
@@ -154,12 +166,36 @@ class Listing:
     functions: dict[str, str] = field(default_factory=dict)
     # The operations that C has no sign for, which stand in `before`.
     helpers: set[str] = field(default_factory=set)
+    # Of C in source files with headers: the file that each function is in, by itself.
+    files: dict[str, Listing] = field(default_factory=dict)
+    # Where the headers are that a file includes.
+    folders: tuple[Path, ...] = ()
 
     @classmethod
     def of(cls, place: Path) -> Listing:
         """The C in a file, or in all the files of a folder."""
+        if (place / OURS).is_file():
+            return cls._of_sources(place)
         files = sorted(place.glob("*.c")) if place.is_dir() else [place]
         return cls.read("\n\n".join(file.read_text(encoding="utf-8") for file in files))
+
+    @classmethod
+    def _of_sources(cls, place: Path) -> Listing:
+        """The C in source files with their headers. A function is looked at with what its own
+        file knows, and no more."""
+        listing = cls()
+        helpers = cls.read((place / OURS).read_text(encoding="utf-8")).helpers
+        at_once = "\n".join(f"#define {name} __builtin_{name}" for name in AT_ONCE)
+        for path in sorted(place.rglob("*.c")):
+            # All files know what is in this one, so that each function can call another.
+            text = "\n" + path.read_text(encoding="utf-8")
+            file = cls.read(text.replace("\nstatic ", "\n"))
+            file.before += f"{at_once}\n"
+            file.helpers = helpers
+            file.folders = (place, path.parent)
+            listing.functions |= file.functions
+            listing.files |= dict.fromkeys(file.functions, file)
+        return listing
 
     @classmethod
     def read(cls, text: str) -> Listing:
@@ -187,6 +223,8 @@ class Listing:
     def alone(self, name: str) -> Alone:
         """A file with one function in it. The others are declared, no more, so that the
         compiler knows nothing of what they do."""
+        if name in self.files:
+            return self.files[name].alone(name)
         text = self.functions[name]
         known = [one for one in identifiers(text) if one in self.functions]
         headings = {one: _heading(self.functions[one]) for one in known}
@@ -194,7 +232,8 @@ class Listing:
         text = text.replace(headings[name], renamed, 1)
         if "#include" in self.before:
             told = [f"{heading};" for heading in headings.values()]
-            return Alone("\n".join([self.before, *told, text, ""]), self.helpers)
+            text = "\n".join([self.before, *told, text, ""])
+            return Alone(text, self.helpers, folders=self.folders)
         before, operations = head_of(self.functions[name], headings)
         return Alone(f"{before}\n{self.before}\n{text}\n", operations, bare=True)
 

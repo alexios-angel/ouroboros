@@ -58,6 +58,9 @@ HELD = RETURN - PAGE
 RETURNS, STAYS = "returns", "ends in a call"
 # How many bytes are copied at most.
 MOST = 1 << 20
+# How often a call that gives an address gives none, as `malloc` or `strchr` may. That is so
+# from every second start: some code never asks.
+NOWHERE = 0.25
 
 RSP = x86.UC_X86_REG_RSP
 INTEGER = [x86.UC_X86_REG_RDI, x86.UC_X86_REG_RSI, x86.UC_X86_REG_RDX,
@@ -480,6 +483,8 @@ class Run:
         for kind in () if silent else given_back(self.setting.sites_of(call.plain)):
             dice = random.Random(f"{key} {self.met[key]} {kind.real}")
             value = made_up(dice, kind, self.start.hints)
+            if kind.leads and self.start.seed % 2 and dice.random() < NOWHERE:
+                value = 0
             is_short = call.who in self.setting.short and not kind.real
             self._give(Kind(32).cut(value) if is_short else value, kind)
 

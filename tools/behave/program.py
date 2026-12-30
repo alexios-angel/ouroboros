@@ -120,8 +120,11 @@ class Program:
         symbols = self.db.execute("SELECT name, address FROM symbols")
         functions = self.db.execute("SELECT name, entry FROM functions WHERE name NOT LIKE 'FUN%'")
         named = [(fitting(name), address) for name, address in [*symbols, *functions]]
+        named.sort(key=operator.itemgetter(1), reverse=True)
         self.places = dict(named) | places
-        # Where several functions have one name, C cannot say which it means: all are the first.
+        # Of several with one name, C may call all but the first with the address behind it.
+        self.behind = {f"{name}_{address:x}": address for name, address in named}
+        # If it does not, it cannot say which it means: all are the first.
         self.first = {address: self.places[name] for name, address in named}
         # The slot that each stub jumps through to what is chosen when the program starts.
         self.stubs: dict[int, int] = {}
@@ -179,7 +182,8 @@ class Program:
         if address is not None:
             return address
         # One that a header has another use for is called so.
-        return self.places.get(name, self.places.get(name.removeprefix("own_")))
+        known = self.places.get(name, self.places.get(name.removeprefix("own_")))
+        return self.behind.get(name.rstrip("_")) if known is None else known
 
     def who(self, address: int) -> str | int:
         """Who is at an address: the name of what a library has, else where the function is."""
