@@ -35,6 +35,7 @@ mod write;
 use smallvec::SmallVec;
 
 use crate::around::Around;
+use crate::declared::Declared;
 use crate::editor::Editor;
 use crate::tree::{ExprId, Tree, VarId};
 use crate::ty::{Ty, Type};
@@ -44,9 +45,12 @@ use crate::ty::{Ty, Type};
 ///
 /// What is copied into such a variable or compared with it goes with it, and so
 /// does what the function gives. An array of bytes becomes an array of that
-/// type. `entry` is where the function begins.
+/// type. `entry` is where the function begins. What `around` knows of it already
+/// its callers were written for, so it takes and gives that.
 pub fn pointers<'t>(tree: &'t mut Tree, entry: u64, around: &'t dyn Around) {
     let vars = (0..tree.var_count()).map(VarId::new);
+    let told = around.prototype(entry);
+    let told = told.and_then(|told| told.put_into(tree));
     let mut pass = Pointers {
         known: vars.map(Known::under).collect(),
         sure: Vec::new(),
@@ -55,6 +59,7 @@ pub fn pointers<'t>(tree: &'t mut Tree, entry: u64, around: &'t dyn Around) {
         given: Vec::new(),
         gives: None,
         kept: Vec::new(),
+        told,
         word: around.widths().address,
         edit: Editor::new(tree),
         entry,
@@ -153,6 +158,8 @@ struct Pointers<'t> {
     /// Where the function begins.
     entry: u64,
     around: &'t dyn Around,
+    /// What its callers were told that the function takes and gives.
+    told: Option<Declared>,
     /// How many bits an address has.
     word: u32,
     /// What is known of each variable, by its place in the tree.
@@ -185,6 +192,7 @@ impl Pointers<'_> {
             self.known[same[0].var.index()].to = self.best(same);
         }
         self.uses = uses;
+        self.choose_told();
     }
 
     /// The type that most casts go with, by all uses of some variables. None

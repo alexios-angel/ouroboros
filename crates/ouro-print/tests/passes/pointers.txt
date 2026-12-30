@@ -479,6 +479,74 @@ void reads(uint64_t p1, uint64_t p2)
 {
     use(*(uint8_t *)(p1 + (p2 - 1)));
 }
+=== pointers its callers were told of a number, walks
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"walks"},"os":"linux","prototypes":{"150994944":"i32u64"},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":257},{"kind":{"Read":0},"ty":257},{"kind":{"Cast":1},"ty":12},{"kind":{"Deref":2},"ty":129},{"kind":{"Read":3},"ty":129},{"kind":{"Call":0},"ty":3},{"kind":{"Var":0},"ty":257},{"kind":{"Read":6},"ty":257},{"kind":{"Const":4},"ty":257},{"kind":{"Binary":["Add",7,8]},"ty":257},{"kind":{"Call":1},"ty":3}],"lists":[4,9],"wide":[],"calls":[{"callee":{"Named":4},"arguments":{"start":0,"count":1},"pure":false},{"callee":{"Function":150994944},"arguments":{"start":1,"count":1},"pure":false}],"stmts":[{"kind":{"Expr":5}},{"kind":{"Expr":10}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":129}],"lists":[]},"texts":["","code","int","p1","use","walks"],"gives":3,"params":[0],"body":0}
+--- before
+void walks(uint64_t p1)
+{
+    use(*(uint32_t *)p1);
+    walks(p1 + 4);
+}
+--- after
+void walks(uint64_t p1)
+{
+    use(*(uint32_t *)p1);
+    walks(p1 + 4);
+}
+=== pointers its callers were told of an address of bytes, walks
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"walks"},"os":"linux","prototypes":{"150994944":"i32*u8"},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":257},{"kind":{"Read":0},"ty":257},{"kind":{"Cast":1},"ty":12},{"kind":{"Deref":2},"ty":129},{"kind":{"Read":3},"ty":129},{"kind":{"Call":0},"ty":3},{"kind":{"Var":0},"ty":257},{"kind":{"Read":6},"ty":257},{"kind":{"Const":4},"ty":257},{"kind":{"Binary":["Add",7,8]},"ty":257},{"kind":{"Call":1},"ty":3}],"lists":[4,9],"wide":[],"calls":[{"callee":{"Named":4},"arguments":{"start":0,"count":1},"pure":false},{"callee":{"Function":150994944},"arguments":{"start":1,"count":1},"pure":false}],"stmts":[{"kind":{"Expr":5}},{"kind":{"Expr":10}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":129}],"lists":[]},"texts":["","code","int","p1","use","walks"],"gives":3,"params":[0],"body":0}
+--- before
+void walks(uint64_t p1)
+{
+    use(*(uint32_t *)p1);
+    walks(p1 + 4);
+}
+--- after
+void walks(uint8_t *p1)
+{
+    use(*(uint32_t *)p1);
+    walks(p1 + 4);
+}
+=== pointers its callers were told that it gives a number, finds
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"finds"},"os":"linux","prototypes":{"150994944":"u64*u32"},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":257},{"kind":{"Read":0},"ty":257},{"kind":{"Cast":1},"ty":12},{"kind":{"Deref":2},"ty":129},{"kind":{"Read":3},"ty":129},{"kind":{"Call":0},"ty":3},{"kind":{"Call":1},"ty":129},{"kind":{"Const":0},"ty":129},{"kind":{"Binary":["Equal",6,7]},"ty":5},{"kind":{"Const":0},"ty":257},{"kind":{"Call":2},"ty":129},{"kind":{"Const":0},"ty":129},{"kind":{"Binary":["Equal",10,11]},"ty":5},{"kind":{"Var":0},"ty":257},{"kind":{"Read":13},"ty":257},{"kind":{"Const":4},"ty":257},{"kind":{"Binary":["Add",14,15]},"ty":257},{"kind":{"Var":0},"ty":257},{"kind":{"Read":17},"ty":257}],"lists":[4],"wide":[],"calls":[{"callee":{"Named":4},"arguments":{"start":0,"count":1},"pure":false},{"callee":{"Named":5},"arguments":{"start":1,"count":0},"pure":false},{"callee":{"Named":5},"arguments":{"start":1,"count":0},"pure":false}],"stmts":[{"kind":{"Expr":5}},{"kind":{"Return":9}},{"kind":{"If":[8,1,2]}},{"kind":{"Return":16}},{"kind":{"If":[12,3,4]}},{"kind":{"Return":18}}],"blocks":[[0,2,4,5],[1],[],[3],[]],"blocks_used":5,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":129}],"lists":[]},"texts":["","code","int","p1","use","get"],"gives":257,"params":[0],"body":0}
+--- before
+uint64_t finds(uint64_t p1)
+{
+    use(*(uint32_t *)p1);
+    if (get() == 0) return 0;
+    if (get() == 0) return p1 + 4;
+    return p1;
+}
+--- after
+uint64_t finds(uint32_t *p1)
+{
+    use(*p1);
+    if (get() == 0) return 0;
+    if (get() == 0) return (uint64_t)p1 + 4;
+    return (uint64_t)p1;
+}
+=== pointers its callers were told of another address, finds
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"finds"},"os":"linux","prototypes":{"150994944":"*u8*u8"},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":257},{"kind":{"Read":0},"ty":257},{"kind":{"Cast":1},"ty":12},{"kind":{"Deref":2},"ty":129},{"kind":{"Read":3},"ty":129},{"kind":{"Call":0},"ty":3},{"kind":{"Call":1},"ty":129},{"kind":{"Const":0},"ty":129},{"kind":{"Binary":["Equal",6,7]},"ty":5},{"kind":{"Const":0},"ty":257},{"kind":{"Call":2},"ty":129},{"kind":{"Const":0},"ty":129},{"kind":{"Binary":["Equal",10,11]},"ty":5},{"kind":{"Var":0},"ty":257},{"kind":{"Read":13},"ty":257},{"kind":{"Const":4},"ty":257},{"kind":{"Binary":["Add",14,15]},"ty":257},{"kind":{"Var":0},"ty":257},{"kind":{"Read":17},"ty":257}],"lists":[4],"wide":[],"calls":[{"callee":{"Named":4},"arguments":{"start":0,"count":1},"pure":false},{"callee":{"Named":5},"arguments":{"start":1,"count":0},"pure":false},{"callee":{"Named":5},"arguments":{"start":1,"count":0},"pure":false}],"stmts":[{"kind":{"Expr":5}},{"kind":{"Return":9}},{"kind":{"If":[8,1,2]}},{"kind":{"Return":16}},{"kind":{"If":[12,3,4]}},{"kind":{"Return":18}}],"blocks":[[0,2,4,5],[1],[],[3],[]],"blocks_used":5,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":129}],"lists":[]},"texts":["","code","int","p1","use","get"],"gives":257,"params":[0],"body":0}
+--- before
+uint64_t finds(uint64_t p1)
+{
+    use(*(uint32_t *)p1);
+    if (get() == 0) return 0;
+    if (get() == 0) return p1 + 4;
+    return p1;
+}
+--- after
+uint8_t *finds(uint8_t *p1)
+{
+    use(*(uint32_t *)p1);
+    if (get() == 0) return 0;
+    if (get() == 0) return p1 + 4;
+    return p1;
+}
 === pointers most of what is there says what it is, reads
 {"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"reads"},"os":"linux","prototypes":{},"word":8}
 {"exprs":[{"kind":{"Var":0},"ty":257},{"kind":{"Read":0},"ty":257},{"kind":{"Cast":1},"ty":12},{"kind":{"Deref":2},"ty":65},{"kind":{"Read":3},"ty":65},{"kind":{"Call":0},"ty":3},{"kind":{"Var":0},"ty":257},{"kind":{"Read":6},"ty":257},{"kind":{"Const":8},"ty":257},{"kind":{"Binary":["Add",7,8]},"ty":257},{"kind":{"Cast":9},"ty":16},{"kind":{"Deref":10},"ty":129},{"kind":{"Read":11},"ty":129},{"kind":{"Call":1},"ty":3},{"kind":{"Var":0},"ty":257},{"kind":{"Read":14},"ty":257},{"kind":{"Cast":15},"ty":16},{"kind":{"Deref":16},"ty":129},{"kind":{"Read":17},"ty":129},{"kind":{"Call":2},"ty":3},{"kind":{"Var":0},"ty":257},{"kind":{"Read":20},"ty":257},{"kind":{"Const":7},"ty":257},{"kind":{"Binary":["And",21,22]},"ty":257},{"kind":{"Call":3},"ty":3}],"lists":[4,12,18,23],"wide":[],"calls":[{"callee":{"Named":4},"arguments":{"start":0,"count":1},"pure":false},{"callee":{"Named":4},"arguments":{"start":1,"count":1},"pure":false},{"callee":{"Named":4},"arguments":{"start":2,"count":1},"pure":false},{"callee":{"Named":4},"arguments":{"start":3,"count":1},"pure":false}],"stmts":[{"kind":{"Expr":5}},{"kind":{"Expr":13}},{"kind":{"Expr":19}},{"kind":{"Expr":24}}],"blocks":[[0,1,2,3]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":65},{"Pointer":129}],"lists":[]},"texts":["","code","int","p1","use"],"gives":3,"params":[0],"body":0}

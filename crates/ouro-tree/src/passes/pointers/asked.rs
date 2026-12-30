@@ -20,6 +20,7 @@ impl Pointers<'_> {
             let var = self.edit.uses.declared()[at];
             self.known[var.index()].is_free = self.may_change(var);
         }
+        self.keep_numbers();
         self.given = self.may_give();
         for at in 0..self.edit.uses.declared().len() {
             let var = self.edit.uses.declared()[at];

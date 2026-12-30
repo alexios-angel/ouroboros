@@ -2,7 +2,7 @@
 //! values they take and give.
 
 use super::{Pointers, Way};
-use crate::tree::{Call, CallId, Callee, ExprId, ExprKind, StmtKind};
+use crate::tree::{Call, CallId, Callee, ExprId, ExprKind, StmtKind, VarId};
 use crate::ty::{Ty, Type};
 
 impl Pointers<'_> {
@@ -66,11 +66,41 @@ impl Pointers<'_> {
         }
     }
 
+    /// What the callers were told of each value that the function takes.
+    fn told(&self) -> Vec<(VarId, Ty)> {
+        let takes = self.told.iter().flat_map(|told| told.takes.iter().copied());
+        self.edit.tree.params.iter().copied().zip(takes).collect()
+    }
+
+    /// Have each value that the callers hand over as a number stay one.
+    pub(super) fn keep_numbers(&mut self) {
+        for (param, ty) in self.told() {
+            let is_address = self.edit.tree.types.pointee(ty).is_some();
+            self.known[param.index()].is_free &= is_address;
+        }
+    }
+
+    /// Take the types of addresses that the callers were told, whatever else
+    /// would save more casts.
+    // ponytail: two values that hold the same address get one type, though the
+    // callers may have been told two.
+    pub(super) fn choose_told(&mut self) {
+        let gives = self.gives.zip(self.told.as_ref().map(|told| told.gives));
+        for (var, ty) in gives.into_iter().chain(self.told()) {
+            let to = self.edit.tree.types.pointee(ty);
+            if to.is_some() && self.known_free(var) {
+                self.known_of(var).to = to;
+            }
+        }
+    }
+
     /// What the function gives at each way out. Nothing where any of that is no
-    /// address.
+    /// address, or the callers take it for a number.
     pub(super) fn may_give(&mut self) -> Vec<ExprId> {
         let tree = &*self.edit.tree;
-        if tree.gives != Ty::unsigned(self.word) {
+        let told = self.told.as_ref().map(|told| told.gives);
+        let is_number = told.is_some_and(|ty| tree.types.pointee(ty).is_none());
+        if is_number || tree.gives != Ty::unsigned(self.word) {
             return Vec::new();
         }
         let stmts = tree.all_stmts().into_iter();
