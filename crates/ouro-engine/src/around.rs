@@ -273,6 +273,10 @@ impl Calls for Others<'_> {
         let reals = self.job.ground.target.conventions.reals.len();
         Ok(most.map(|most| (most, reals)))
     }
+
+    fn jumps_out(&mut self, address: u64) -> Result<bool, Stop> {
+        Ok(self.body.jumps_out(self.job.ground, address))
+    }
 }
 
 /// How the lifter is told what an argument of `printf` is read as.

@@ -218,6 +218,20 @@ pub(crate) fn settle(
     }
 }
 
+/// The return in one place with a call, when nothing is known of what it
+/// reads, and the address of the two. A function leaves so by a jump to its
+/// callee, and where that never comes back. What was in a register before and
+/// is still there may be a result.
+pub(crate) fn empty_exit(function: &Function, call: OpId) -> Option<(OpId, u64)> {
+    let exit = function[function[call].block?].last_op?;
+    let held = &function[exit];
+    let is_exit = matches!(held.kind, Kind::Pcode(Pcode::Return { .. }));
+    let mut values = held.operands.iter();
+    let is_empty = values.all(|value| is_untouched(function, *value, None));
+    let address = held.at.filter(|_| is_exit && is_empty)?;
+    (function[call].at == Some(address)).then_some((exit, address))
+}
+
 /// Make each call whose second register is read hand back both as one
 /// number. Gives the functions called so, of the `targets` known for the
 /// calls.
@@ -370,6 +384,31 @@ mod tests {
                 .collect()
         };
         (second, function.exits().into_iter().map(widths).collect())
+    }
+
+    /// Where the exit is that is in one place with a call at 0x1000, when these
+    /// lines come after that.
+    fn empty_after(lines: &str) -> Option<u64> {
+        let before = "\"pcode.call\"() <{target = 1 : ui64}> {at = 4096 : ui64} : () -> ()\n\
+                      %u = \"pcode.undef\"() : () -> i64\n";
+        let function = x86_function(&(before.to_owned() + lines));
+        let mut ops = function.ops_in_order().into_iter();
+        let call = ops.find(|op| function[*op].kind.is_call());
+        empty_exit(&function, call.unwrap()).map(|(_, address)| address)
+    }
+
+    #[test]
+    fn an_exit_is_empty_when_nothing_is_known_of_what_it_reads() {
+        let back = |value: &str, address: u32| {
+            format!("\"pcode.return\"(%{value}) {{at = {address} : ui64}} : (i64) -> ()\n")
+        };
+        assert_eq!(empty_after(&back("u", 4096)), Some(4096));
+        assert_eq!(empty_after(&back("u", 4100)), None);
+        // The callee leaves this as it was.
+        assert_eq!(empty_after(&back("half", 4096)), None);
+        // The function goes on after the call.
+        let on = "\"cf.br\"()[^on] {at = 4096 : ui64} : () -> ()\n^on:\n".to_owned();
+        assert_eq!(empty_after(&(on + &back("u", 4096))), None);
     }
 
     #[test]

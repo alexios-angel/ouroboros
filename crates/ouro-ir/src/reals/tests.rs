@@ -338,6 +338,16 @@ fn a_call_that_never_comes_back_is_no_way_out() {
 }
 
 #[test]
+fn a_way_out_with_nothing_says_there_is_no_result() {
+    let split = "cf.cond_br %t, ^one, ^other\n^one:\n";
+    let parts = [TEST, split, &back(&[]), "^other:\n", LOW, TWICE];
+    for values in [["rdi", "rdi"], ["rax", "r"]] {
+        let (_, signature) = signed(&parts, values, &x86());
+        assert_eq!((signature.returns, signature.real_result), (false, None));
+    }
+}
+
+#[test]
 fn a_number_in_two_registers_is_there_where_one_half_is() {
     let joined = |name: &str, [high, low]: [&str; 2]| {
         format!("%{name} = \"pcode.piece\"(%{high}, %{low}) : (i64, i64) -> i128\n")

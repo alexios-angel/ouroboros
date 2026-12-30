@@ -158,6 +158,21 @@ impl Body {
         &self.ops[row.from as usize..row.to as usize]
     }
 
+    /// Whether the instruction at an address is a jump, and what it jumps to
+    /// comes back, as far as anybody knows.
+    pub fn jumps_out(&self, ground: &Ground<'_>, address: u64) -> bool {
+        let Some(index) = self.index_of(address) else {
+            return false;
+        };
+        let ops = self.ops_of(&self.rows[index]);
+        let flow = Flow::of(ops, ground.target.machine.ram);
+        let mut functions = flow.jumps.iter();
+        let mut slots = flow.slots.iter();
+        (flow.computes_jump || !flow.jumps.is_empty())
+            && functions.all(|entry| ground.functions.comes_back(*entry))
+            && slots.all(|slot| ground.returns_from(*slot))
+    }
+
     /// Where the instruction at an address is among the rows.
     pub fn index_of(&self, address: u64) -> Option<usize> {
         self.at.get(&address).map(|index| *index as usize)
@@ -535,6 +550,24 @@ mod tests {
         assert!(!body.rows[0].falls && !body.rows[0].jumps);
         assert_eq!(body.calls, [0x1900]);
         assert!(!body.comes_back());
+    }
+
+    #[test]
+    fn a_jump_out_of_a_function_is_no_call() {
+        let (mut ground, jumps) = (ground(b""), Jumps::default());
+        let code = [
+            op(CBranch, "", "@1800:8 r38:1"),
+            op(Call, "", "@1800:8"),
+            op(CBranch, "", "@1900:8 r38:1"),
+            op(Opcode::BranchInd, "", "r0:8"),
+        ];
+        let ends = [0x1900].into_iter().collect();
+        ground.functions.end_with(&ends);
+        let body = body(&ground, &jumps, &code.map(|op| [op]));
+        let each = body.rows.iter().map(|row| row.address);
+        let out: Vec<_> = each.map(|at| body.jumps_out(&ground, at)).collect();
+        assert_eq!(out, [true, false, false, true]);
+        assert!(!body.jumps_out(&ground, CODE - 1));
     }
 
     /// What is left of a function that has these instructions after a call,

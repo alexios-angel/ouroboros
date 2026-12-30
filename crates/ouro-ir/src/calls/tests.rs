@@ -329,6 +329,26 @@ fn what_a_callee_does_not_give_is_nothing_known() {
 }
 
 #[test]
+fn a_jump_to_a_function_that_gives_nothing_hands_back_nothing() {
+    // How many values the return reads that is at 0x1000 like the call.
+    let given = |gives: Gives, jumps_out: bool| {
+        let at = "{at = 4096 : ui64} :";
+        let call = untrimmed("%c", &[]).replace("}> :", &format!("}}> {at}"));
+        let body = call + &back(&["c"]).replace(") :", &format!(") {at}"));
+        let mut function = x86_function(&body);
+        let mut calls = Callees::default();
+        calls.at.insert(0x1000, Called { gives, ..NOBODY });
+        calls.jumps_out.extend(jumps_out.then_some(0x1000));
+        trim_calls(&mut function, &x86(), &mut calls).unwrap();
+        function[function.exits()[0]].operands.len()
+    };
+    assert_eq!(given(Gives::Nothing, true), 0);
+    assert_eq!(given(Gives::Unknown, true), 1);
+    // The callee may never come back, and other ways out may give something.
+    assert_eq!(given(Gives::Nothing, false), 1);
+}
+
+#[test]
 fn the_second_register_after_a_call_is_not_set_by_it() {
     let function = giving_three();
     let set = [0, 1, 2].map(|index| is_set(&function, ValueId::new(index)));

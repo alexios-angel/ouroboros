@@ -37,6 +37,9 @@ pub(crate) fn result_width(
     function: &Function,
     conventions: &Conventions,
 ) -> Result<Option<u32>, Stop> {
+    if leaves_with_nothing(function) {
+        return Ok(None);
+    }
     let mut exits = ways_out(function);
     exits.retain(|exit| function[*exit].operands.len() > 1);
     let handed = |index: usize| {
@@ -60,6 +63,9 @@ pub(crate) fn hands_back(
     conventions: &Conventions,
     (register, is_read): (Option<Place>, bool),
 ) -> Result<bool, Stop> {
+    if leaves_with_nothing(function) {
+        return Ok(false);
+    }
     let exits = ways_out(function).into_iter();
     let handed = exits.filter_map(|exit| function[exit].operands.first().copied());
     let handed: Vec<_> = handed.collect();
@@ -90,9 +96,16 @@ fn is_there(web: &Web<'_>, register: Option<Place>) -> bool {
     !web.leaves.is_empty() && !web.leaves.iter().any(is_left)
 }
 
+/// Whether some way out surely hands back nothing. That is so where the
+/// function jumps to one that comes back with nothing.
+fn leaves_with_nothing(function: &Function) -> bool {
+    let mut exits = function.exits().into_iter();
+    exits.any(|exit| function[exit].operands.is_empty())
+}
+
 /// The returns that tell what the function hands back. One at the address of a
-/// call is for a callee that never comes back, or for one that is jumped to.
-/// When that gives nothing, it says nothing of the other ways out.
+/// call may be for a callee that never comes back. When nothing is known of
+/// what that gives, it says nothing of the other ways out.
 fn ways_out(function: &Function) -> Vec<OpId> {
     let mut exits = function.exits();
     exits.retain(|exit| {

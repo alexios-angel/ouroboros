@@ -19,7 +19,8 @@ use crate::function::{Def, Function, NewOp, OpId, Operands, TypeId, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
 use crate::pairs::{
-    Gives, SECOND, arithmetic_of, do_arithmetic, is_leftover, lost, settle, without_leftovers,
+    Gives, SECOND, arithmetic_of, do_arithmetic, empty_exit, is_leftover, lost, replace_return,
+    settle, without_leftovers,
 };
 use crate::place::{Place, Runs};
 use crate::reals::{cut, passed_width, with_real_result};
@@ -206,6 +207,17 @@ pub trait Calls {
     /// When what answers fails.
     fn handed(&mut self) -> Result<Option<(usize, usize)>, Stop> {
         Ok(None)
+    }
+
+    /// Whether the function leaves at `address` by a jump to another one that
+    /// comes back to the caller. `false` for a call that never comes back, and
+    /// when that is not known.
+    ///
+    /// # Errors
+    ///
+    /// When what answers fails.
+    fn jumps_out(&mut self, _address: u64) -> Result<bool, Stop> {
+        Ok(false)
     }
 }
 
@@ -773,6 +785,17 @@ impl Trimmer<'_> {
         }
     }
 
+    /// Have the function hand back nothing where it jumps to its callee and
+    /// comes back from there with nothing.
+    fn leave_with_nothing(&mut self, call: OpId) -> Result<(), Stop> {
+        if let Some((exit, address)) = empty_exit(self.function, call)
+            && self.calls.jumps_out(address)?
+        {
+            replace_return(self.function, exit, &[])?;
+        }
+        Ok(())
+    }
+
     /// Cut a call down to what it passes and gives. Gives the call as it then
     /// is, unless it was one of arithmetic.
     fn trim(&mut self, call: &Untrimmed) -> Result<Option<OpId>, Stop> {
@@ -816,6 +839,7 @@ impl Trimmer<'_> {
             }
             _ => settle(self.function, made, called.gives, before)?,
         }
+        self.leave_with_nothing(made)?;
         Ok(Some(made))
     }
 }
