@@ -4,10 +4,10 @@
 use gimli::{BaseAddresses, Vendor};
 use object::Endianness;
 use object::elf;
-use object::read::elf::{FileHeader, SectionHeader};
+use object::read::elf::{FileHeader, ProgramHeader, SectionHeader};
 
 use super::Reader;
-use crate::unwind::Table;
+use crate::unwind::{self, Table};
 use crate::{Pointer, Sources, Start, Unreadable};
 
 /// The sections of pointers to what runs before `main` and after it.
@@ -26,7 +26,7 @@ fn vendor(machine: elf::Machine) -> Vendor {
     }
 }
 
-impl<Elf: FileHeader<Endian = Endianness>> Reader<'_, Elf> {
+impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     /// The functions that run before `main` and after it.
     pub(super) fn starters(&mut self) -> Result<(), Unreadable> {
         for section in self.sections.iter() {
@@ -66,17 +66,17 @@ impl<Elf: FileHeader<Endian = Endianness>> Reader<'_, Elf> {
 
     /// The functions that the table for exceptions names.
     pub(super) fn unwind(&mut self) {
-        let find = |name| self.sections.section_by_name(self.endian, name);
-        let Some((_, section)) = find(b".eh_frame") else {
+        let Some((place, bytes)) = self.unwinding() else {
             return;
         };
+        let find = |name| self.sections.section_by_name(self.endian, name);
         let address = |name| find(name).map_or(0, |(_, s)| s.sh_addr(self.endian).into());
         let bases = BaseAddresses::default()
-            .set_eh_frame(section.sh_addr(self.endian).into())
+            .set_eh_frame(place)
             .set_text(address(b".text"))
             .set_got(address(b".got"));
         let table = Table {
-            bytes: section.data(self.endian, self.data).unwrap_or_default(),
+            bytes,
             endian: self.endian,
             word: self.word,
             vendor: vendor(self.machine),
@@ -89,5 +89,21 @@ impl<Elf: FileHeader<Endian = Endianness>> Reader<'_, Elf> {
         });
         self.program.starts.extend(starts);
         self.program.unwind = Some(table);
+    }
+
+    /// Where the file puts the table for exceptions, and the bytes from there on.
+    fn unwinding(&self) -> Option<(u64, &'data [u8])> {
+        let section = self.sections.section_by_name(self.endian, b".eh_frame");
+        if let Some((_, section)) = section {
+            let bytes = section.data(self.endian, self.data).unwrap_or_default();
+            return Some((section.sh_addr(self.endian).into(), bytes));
+        }
+        // A program that lost its table of sections still handles exceptions. It
+        // finds the table by a header, and an entry of no length ends it.
+        let header = self.part(elf::PT_GNU_EH_FRAME).ok()??;
+        let header: u64 = header.p_vaddr(self.endian).into();
+        let bytes = |address| self.program.bytes_at(self.at(address));
+        let table = unwind::place(bytes(header), header, self.endian, self.word)?;
+        Some((table, bytes(table)))
     }
 }

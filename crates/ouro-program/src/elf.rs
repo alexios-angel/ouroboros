@@ -9,7 +9,7 @@ mod stubs;
 mod tests;
 
 use object::Endianness;
-use object::elf::{self, Machine};
+use object::elf::{self, Machine, ProgramType};
 use object::read::elf::{FileHeader, ProgramHeader, SectionHeader, SectionTable};
 
 use crate::fill::{Unread, number, text};
@@ -147,9 +147,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
 
     /// Mark what the loader fills and then forbids to write to.
     fn seal(&self, segments: &mut [Segment<'_>]) -> Result<(), Unreadable> {
-        let mut parts = self.header.program_headers(self.endian, self.data)?.iter();
-        let sealed = parts.find(|part| part.p_type(self.endian) == elf::PT_GNU_RELRO);
-        let Some(sealed) = sealed else {
+        let Some(sealed) = self.part(elf::PT_GNU_RELRO)? else {
             return Ok(());
         };
         let start: u64 = sealed.p_vaddr(self.endian).into();
@@ -159,6 +157,12 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             segment.sealed = segment.start >= start && last <= end;
         }
         Ok(())
+    }
+
+    /// The first part of a kind that the program headers tell of.
+    fn part(&self, kind: ProgramType) -> Result<Option<&'data Elf::ProgramHeader>, Unreadable> {
+        let mut parts = self.header.program_headers(self.endian, self.data)?.iter();
+        Ok(parts.find(|part| part.p_type(self.endian) == kind))
     }
 
     /// Where the program is put that has those segments.

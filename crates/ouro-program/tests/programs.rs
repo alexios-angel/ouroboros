@@ -138,6 +138,41 @@ fn the_corpus_says_what_it_did() {
     assert_eq!(record.len(), said.len(), "one of the two has more lines");
 }
 
+/// A copy of an ELF file that says nothing of its sections any more.
+fn without_sections(data: &[u8]) -> Vec<u8> {
+    let is_wide = data[4] == 2;
+    // Where the table of sections is, and how many there are.
+    let said = if is_wide {
+        [40..48, 60..64]
+    } else {
+        [32..36, 48..52]
+    };
+    let mut data = data.to_vec();
+    for bytes in said {
+        data[bytes].fill(0);
+    }
+    data
+}
+
+#[test]
+fn functions_are_found_without_a_table_of_sections() {
+    for name in [
+        "elf-x86_64/basic.O2",
+        "elf-i386/stubs.O1",
+        "elf-aarch64/basic.O1",
+    ] {
+        let whole = std::fs::read(Path::new(CORPUS).join(name)).unwrap();
+        let cut = without_sections(&whole);
+        let [whole, cut] = [&whole, &cut].map(|data| Program::read(data).unwrap());
+        assert_ne!(whole.unwound(), [], "{name}");
+        assert_eq!(whole.unwound(), cut.unwound(), "{name}");
+        for entry in cut.unwound() {
+            let start = start_at(&cut, entry.start).unwrap();
+            assert!(start.said_by.has(Sources::UNWIND), "{name}: {start:?}");
+        }
+    }
+}
+
 #[test]
 fn a_static_program_chooses_some_functions_when_it_starts() {
     let data = std::fs::read(Path::new(CORPUS).join("elf-x86_64/basic.static")).unwrap();

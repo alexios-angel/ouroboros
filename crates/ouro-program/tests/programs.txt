@@ -79,7 +79,7 @@ mt-elf-x86_64/forked.O1: Elf x86:LE:64:default at 0x100000, entry 0x101100, 26 s
 mt-elf-x86_64/locked.O1: Elf x86:LE:64:default at 0x100000, entry 0x101100, 26 segments, 23 functions, 11 imports
 mt-elf-x86_64/threads.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010c0, 26 segments, 19 functions, 9 imports
 mt-elf-x86_64/tls.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010c0, 27 segments, 20 functions, 9 imports
-nosh-elf-x86_64/basic.O1: Elf x86:LE:64:default at 0x0, entry 0x401070, 4 segments, 1 functions, 0 imports
+nosh-elf-x86_64/basic.O1: Elf x86:LE:64:default at 0x0, entry 0x401070, 4 segments, 10 functions, 0 imports
 obf-x86_64/flatten.O0: Elf x86:LE:64:default at 0x100000, entry 0x101080, 26 segments, 18 functions, 7 imports
 obf-x86_64/flatten.O1: Elf x86:LE:64:default at 0x100000, entry 0x101080, 26 segments, 18 functions, 7 imports
 obf-x86_64/mba.O0: Elf x86:LE:64:default at 0x100000, entry 0x101080, 26 segments, 22 functions, 7 imports
@@ -804,6 +804,15 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
 === nosh-elf-x86_64/basic.O1
 0x400000 r--- load0, 1336 bytes, 1336 in the file
 0x401000 r--x load1, 805 bytes, 805 in the file
-  0x401070 (function: ENTRY)
+  0x401020 (function of 48 bytes: UNWIND)
+  0x401050 (function of 32 bytes: UNWIND)
+  0x401070 (function of 38 bytes: ENTRY | UNWIND)
+  0x4010a0 (function of 5 bytes: UNWIND)
+  0x401156 (function of 34 bytes: UNWIND)
+  0x401178 (function of 49 bytes: UNWIND)
+  0x4011a9 (function of 76 bytes: UNWIND)
+  0x4011f5 (function of 40 bytes: UNWIND)
+  0x40121d (function of 49 bytes: UNWIND)
+  0x40124e (function of 200 bytes: UNWIND)
 0x402000 r--- load2, 576 bytes, 576 in the file
 0x403df8 rw-- load3, 560 bytes, 552 in the file

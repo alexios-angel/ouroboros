@@ -2,7 +2,7 @@
 //! them while it runs. A program keeps it even when every name is taken out,
 //! because exceptions need it.
 
-use gimli::{BaseAddresses, CallFrameInstruction, CieOrFde, EhFrame, EndianSlice};
+use gimli::{BaseAddresses, CallFrameInstruction, CieOrFde, EhFrame, EhFrameHdr, EndianSlice};
 use gimli::{FrameDescriptionEntry, RunTimeEndian, UnwindSection, Vendor};
 use object::{Endian, Endianness};
 
@@ -17,6 +17,22 @@ type Slice<'data> = EndianSlice<'data, RunTimeEndian>;
 /// begins one byte early.
 fn early(entry: &FrameDescriptionEntry<Slice<'_>>) -> u64 {
     u64::from(entry.cie().is_signal_trampoline())
+}
+
+fn order(endian: Endianness) -> RunTimeEndian {
+    if endian.is_big_endian() {
+        RunTimeEndian::Big
+    } else {
+        RunTimeEndian::Little
+    }
+}
+
+/// Where the table is, by the header of the form of `.eh_frame_hdr` that is at
+/// an address of the file.
+pub(crate) fn place(header: &[u8], address: u64, endian: Endianness, word: u8) -> Option<u64> {
+    let bases = BaseAddresses::default().set_eh_frame_hdr(address);
+    let header = EhFrameHdr::new(header, order(endian)).parse(&bases, word);
+    header.ok()?.eh_frame_ptr().direct().ok()
 }
 
 /// A table of the form of `.eh_frame`.
@@ -36,12 +52,7 @@ pub(crate) struct Table<'data> {
 
 impl<'data> Table<'data> {
     fn frame(&self) -> EhFrame<Slice<'data>> {
-        let endian = if self.endian.is_big_endian() {
-            RunTimeEndian::Big
-        } else {
-            RunTimeEndian::Little
-        };
-        let mut frame = EhFrame::new(self.bytes, endian);
+        let mut frame = EhFrame::new(self.bytes, order(self.endian));
         frame.set_address_size(self.word);
         frame.set_vendor(self.vendor);
         frame
