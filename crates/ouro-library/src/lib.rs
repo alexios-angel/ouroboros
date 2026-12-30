@@ -4,12 +4,14 @@
 //! |-----------|----------------------------------------------------------|
 //! | `file`    | the file there is for each library                       |
 //! | `headers` | what each function takes and gives, as its header says   |
+//! | `printf`  | what a format of `printf` says of the arguments after it |
 //! | `returns` | which functions never come back to where they are called |
 
 #![forbid(unsafe_code)]
 
 mod file;
 mod headers;
+pub mod printf;
 mod returns;
 
 pub use file::{Constants, Variable};

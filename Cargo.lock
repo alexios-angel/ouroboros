@@ -556,6 +556,7 @@ name = "ouro-library"
 version = "0.1.0"
 dependencies = [
  "cpp_demangle",
+ "logos",
  "msvc-demangler",
  "postcard",
  "rustc-demangle",

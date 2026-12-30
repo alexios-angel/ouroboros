@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 cpp_demangle.workspace = true
+logos.workspace = true
 msvc-demangler.workspace = true
 postcard.workspace = true
 rustc-demangle.workspace = true
