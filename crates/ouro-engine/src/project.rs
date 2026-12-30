@@ -210,21 +210,15 @@ mod tests {
     use ouro_ir::objects::Reference;
     use ouro_program::Program;
     use ouro_sleigh::pcode::PcodeOp;
-    use ouro_tree::{ExprKind, StmtKind, Tree, Ty, Type};
+    use ouro_tree::{Callee, ExprKind, StmtKind, Tree, Ty, Type};
 
     use super::*;
     use crate::ground::Functions;
     use crate::library::Library;
     use crate::results::Use;
     use crate::survey::survey;
-    use crate::testing::{CODE, Folder, ground, op, put as put_code};
+    use crate::testing::{CODE, Folder, corpus, ground, op, put as put_code};
     use crate::whole::Whole;
-
-    /// A small program that takes functions from a library.
-    const BASIC: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/corpus/elf-x86_64/basic.O2"
-    );
 
     /// The files of a program with two functions, the second of which starts at
     /// 1800. Each function is of the source file that has its number.
@@ -257,14 +251,20 @@ mod tests {
         files
     }
 
-    /// The tree of a function that gives this back.
+    /// The tree of a function that calls `read` and `puts` and gives this back.
     fn tree_with(kind: ExprKind) -> Tree {
         let mut tree = Tree::default();
+        let body = tree.block();
+        tree.body = Some(body);
+        for name in ["read", "puts"] {
+            let callee = Callee::Named(tree.texts.add(name));
+            let call = tree.call(callee, &[], false, Ty::VOID);
+            let call = tree.stmt(StmtKind::Expr(call));
+            tree[body].push(call);
+        }
         let given = tree.expr(kind, Ty::CODE);
         let given = tree.stmt(StmtKind::Return(Some(given)));
-        let body = tree.block();
         tree[body].push(given);
-        tree.body = Some(body);
         tree
     }
 
@@ -434,15 +434,17 @@ void FUN_00001800(uint64_t param_1);
         }
     }
 
-    /// Keep functions as if they were made. Each takes the address of the first.
-    fn keep(project: &Project<'_>, names: [&str; 3]) -> [usize; 3] {
+    /// Where a program has what is called so.
+    fn address(program: &Program<'_>, name: &str) -> u64 {
+        let found = program.names().find(|one| one.1 == name);
+        found.expect(name).0
+    }
+
+    /// Keep functions as if they were made. All give the same back.
+    fn keep(project: &Project<'_>, given: ExprKind, names: [&str; 3]) -> [usize; 3] {
         let (program, functions) = (project.ground.program, &project.ground.functions);
-        let named = |name| {
-            let mut starts = functions.starts().iter();
-            starts.position(|start| program.name_at(*start) == Some(name))
-        };
-        let made = names.map(|name| named(name).unwrap());
-        let mut tree = tree_with(ExprKind::Function(functions.starts()[made[0]]));
+        let made = names.map(|name| functions.index_of(address(program, name)).unwrap());
+        let mut tree = tree_with(given);
         let file = tree.texts.add("FILE");
         tree.types.add(Type::Struct(file));
         for index in made {
@@ -466,12 +468,13 @@ void FUN_00001800(uint64_t param_1);
 
     #[test]
     fn what_only_leads_to_a_library_is_not_written() {
-        let bytes = fs::read(BASIC).unwrap();
+        let bytes = corpus("basic.O2");
         let program = Program::read(&bytes).unwrap();
         let given = unseen(&program);
         let folder = Folder::new("stub");
         let project = Project::new(folder.path(), &given, &[]).unwrap();
-        let [stub, _, other] = keep(&project, ["strtol", "main", "fib"]);
+        let taken = ExprKind::Function(address(&program, "strtol"));
+        let [stub, _, other] = keep(&project, taken, ["strtol", "main", "fib"]);
         assert!(project.kept[stub].get().is_none());
         let files = apart(given.functions.starts().len(), other);
         project.write(files).unwrap();
@@ -483,6 +486,7 @@ void FUN_00001800(uint64_t param_1);
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 FILE *f(void)
 {
@@ -501,12 +505,46 @@ uint64_t _start(ANYTHING);
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 static FILE *f(void)
 {
 }
 ";
         assert_eq!(found(&folder), self::files(wanted));
+    }
+
+    /// The text of a file with one function of a program that has its own copy
+    /// of the C library. The function calls two of that by their names.
+    fn alone(program: &Program<'_>, given: ExprKind, function: &str) -> String {
+        let ground = unseen(program);
+        let folder = Folder::new(&format!("alone-{function}-{given:?}").replace(['(', ')'], "-"));
+        let project = Project::new(folder.path(), &ground, &[]).unwrap();
+        let [_, _, other] = keep(&project, given, ["main", "gcd", function]);
+        let files = apart(ground.functions.starts().len(), other);
+        project.write(files).unwrap();
+        found(&folder).pop().unwrap().1
+    }
+
+    #[test]
+    fn a_header_that_has_a_name_of_the_program_is_not_included() {
+        let bytes = corpus("basic.static");
+        let program = Program::read(&bytes).unwrap();
+        let at = |name| address(&program, name);
+        let [read, puts] = [
+            "ssize_t read(int, void *, size_t);",
+            "int puts(const char *);",
+        ];
+        // It takes the address of `sbrk`, it is `sbrk`, or it uses `stdin`.
+        for (given, function, told) in [
+            (ExprKind::Function(at("sbrk")), "fib", read),
+            (ExprKind::Function(at("main")), "sbrk", read),
+            (ExprKind::Global(at("stdin")), "fib", puts),
+        ] {
+            let text = alone(&program, given, function);
+            assert!(text.contains(&format!("\n\n{told}\n\n")), "{text}");
+            assert_eq!(text.contains("unistd.h"), told != read, "{text}");
+        }
     }
 
     #[test]

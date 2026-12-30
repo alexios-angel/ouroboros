@@ -14,6 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::body::join_same;
 use crate::library::{Header, Library};
 use crate::maker::Look;
+use crate::names::Renamed;
 use crate::target::Target;
 
 /// Where the jumps of a function go that jump to an address that is worked
@@ -29,6 +30,8 @@ pub(crate) struct Ground<'a> {
     pub target: &'a Target,
     /// The functions it takes from libraries.
     pub library: Library<'a>,
+    /// What the C calls some things in another way than the program.
+    pub names: Renamed,
     pub functions: Functions,
     /// The addresses in the program that its code names, the lowest first.
     pub named: Vec<Reference>,

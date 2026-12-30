@@ -1,7 +1,9 @@
 //! A source file, and the header with what others use of it.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use ouro_library::Function;
 use ouro_print::Names;
 
 use super::Kept;
@@ -93,7 +95,10 @@ impl Writer<'_> {
 
     /// What the functions of a file need to be told before.
     fn needs(&self, file: usize) -> Needs<'_> {
-        let mut needs = Needs::default();
+        let mut needs = Needs {
+            taken: self.taken(file),
+            ..Needs::default()
+        };
         for number in self.plan.functions.of(file) {
             let Some(kept) = self.kept(*number) else {
                 continue;
@@ -117,6 +122,36 @@ impl Writer<'_> {
             types.iter().for_each(|ty| needs.headers.add_type(ty));
         }
         needs
+    }
+
+    /// The headers of libraries that have a name which a file has for
+    /// something of the program.
+    fn taken(&self, file: usize) -> BTreeSet<&'static str> {
+        let starts = self.ground.functions.starts();
+        let own = self.plan.functions.of(file).iter();
+        let mentions = own.clone().filter_map(|number| self.kept(*number));
+        let mentions = mentions.map(|kept| &kept.mentions);
+        let functions = own.chain(mentions.clone().flat_map(|one| &one.functions));
+        let functions = functions.map(|number| starts[*number as usize]);
+        let globals = mentions.flat_map(|one| &one.globals);
+        let addresses = functions.chain(globals.map(|global| global.address));
+        addresses
+            .flat_map(|address| self.headers_with(address))
+            .collect()
+    }
+
+    /// The headers of libraries that have the name of what the program itself
+    /// has at an address.
+    fn headers_with(&self, address: u64) -> Vec<&'static str> {
+        let name = self.ground.program.name_at(address);
+        let Some(name) = name.filter(|_| self.ground.header(address).is_none()) else {
+            return Vec::new();
+        };
+        let name = self.ground.names.name(address, name);
+        let variable = ouro_library::variable(&name).map(|one| one.header);
+        let function = ouro_library::function(&name).map(Function::headers);
+        let headers = function.unwrap_or_default().iter().copied();
+        headers.chain(variable).collect()
     }
 
     /// Say what one function needs to be told of another that it mentions.

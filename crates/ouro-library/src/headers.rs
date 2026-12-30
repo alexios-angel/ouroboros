@@ -233,7 +233,7 @@ impl Type {
     }
 
     /// The words in it that are no words of C.
-    fn names(self) -> impl Iterator<Item = &'static str> {
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
         let words = self
             .0
             .split(|letter: char| letter != '_' && !letter.is_ascii_alphanumeric());

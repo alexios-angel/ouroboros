@@ -16,6 +16,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ground::{Functions, Ground};
 use crate::library::Library;
 use crate::maker::{Look, Maker};
+use crate::names::Renamed;
 use crate::target::Target;
 
 /// What the looks found, for each function of the program. None for one that
@@ -52,6 +53,7 @@ pub(crate) fn survey<'a>(
             program,
             target,
             library: Library::of(program),
+            names: Renamed::of(program),
             functions,
             named: Vec::new(),
             choices: FxHashMap::default(),

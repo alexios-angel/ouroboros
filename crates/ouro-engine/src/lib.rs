@@ -16,6 +16,7 @@
 //! | `maker`    | one function, from its bytes to its C                     |
 //! | `survey`   | the first look at all functions                           |
 //! | `order`    | who is worked on after whom                               |
+//! | `names`    | what the C calls the functions and the data               |
 //! | `whole`    | all functions, each after those it calls                  |
 //! | `project`  | a folder of source files with their headers               |
 
@@ -28,6 +29,7 @@ mod kernel;
 mod known;
 mod library;
 mod maker;
+mod names;
 mod order;
 mod project;
 mod results;

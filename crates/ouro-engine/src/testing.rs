@@ -17,6 +17,7 @@ use serde_json::json;
 use crate::body::Body;
 use crate::ground::{Functions, Ground, Jumps};
 use crate::library::Library;
+use crate::names::Renamed;
 use crate::target::Target;
 
 /// Where the function starts.
@@ -62,6 +63,7 @@ pub(crate) fn ground(constants: &[u8]) -> Ground<'static> {
         program: Box::leak(Box::new(program)),
         target: Box::leak(Box::new(target())),
         library: Library::default(),
+        names: Renamed::default(),
         functions: Functions::new(vec![CODE, CODE + 0x800]),
         named: Vec::new(),
         choices: FxHashMap::default(),
@@ -119,6 +121,12 @@ pub(crate) fn jump(table: u64) -> Vec<PcodeOp> {
         op(IntAdd, "r8:8", &format!("r8:8 #{table:x}:8")),
         op(BranchInd, "", "r8:8"),
     ]
+}
+
+/// One of the programs for x86-64 that all tests share.
+pub(crate) fn corpus(name: &str) -> Vec<u8> {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/corpus/elf-x86_64");
+    fs::read(Path::new(folder).join(name)).unwrap()
 }
 
 /// An empty folder for one test, which is deleted after it.

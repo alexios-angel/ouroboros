@@ -274,14 +274,7 @@ impl Ground<'_> {
             let _ = write!(out, "{kind}_{address:08x}");
             return;
         };
-        let is_plain = |letter: char| letter == '_' || letter.is_ascii_alphanumeric();
-        if name.starts_with(|letter: char| letter.is_ascii_digit()) {
-            out.push('_');
-        }
-        out.extend(
-            name.chars()
-                .map(|letter| if is_plain(letter) { letter } else { '_' }),
-        );
+        out.push_str(&self.names.name(address, name));
     }
 }
 

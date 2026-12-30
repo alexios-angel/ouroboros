@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ouro_library::Function;
+use ouro_library::{Function, Type};
 
 use super::mentions::Outside;
 use super::{Kept, OURO};
@@ -11,9 +11,12 @@ use super::{Kept, OURO};
 const GENERIC: [(&str, &str); 2] = [("atomic_", "stdatomic.h"), ("stdc_", "stdbit.h")];
 
 /// The types that many headers have, and the one that is there for them.
-const PLAIN: [(&str, &str); 4] = [
+const PLAIN: [(&str, &str); 7] = [
     ("FILE", "stdio.h"),
+    ("off_t", "sys/types.h"),
+    ("pid_t", "sys/types.h"),
     ("size_t", "stddef.h"),
+    ("ssize_t", "sys/types.h"),
     ("va_list", "stdarg.h"),
     ("wchar_t", "stddef.h"),
 ];
@@ -21,6 +24,9 @@ const PLAIN: [(&str, &str); 4] = [
 /// What a file needs to be told.
 #[derive(Default)]
 pub(crate) struct Needs<'a> {
+    /// The headers that have a name which the file knows something of the
+    /// program by. It cannot include them.
+    pub taken: BTreeSet<&'static str>,
     pub headers: Headers,
     /// The headers of other files.
     pub others: BTreeSet<&'a str>,
@@ -47,8 +53,14 @@ impl<'a> Needs<'a> {
         let name = &*one.name;
         let generic = GENERIC.iter().find(|(start, _)| name.starts_with(start));
         if let Some(known) = ouro_library::function(name) {
-            self.headers.add(known);
-            if known.needs() == "checked" || known.name != name {
+            let mut headers = known.headers().iter();
+            let is_taken = headers.any(|header| self.taken.contains(header));
+            if is_taken {
+                self.headers.add_plain(known);
+            } else {
+                self.headers.add(known);
+            }
+            if is_taken || known.needs() == "checked" || known.name != name {
                 self.told.insert(name, declaration(name, known));
             }
         } else if let Some((_, header)) = generic {
@@ -72,6 +84,15 @@ impl Headers {
                 self.others.push(header);
             }
         }
+    }
+
+    /// Add those that have the types which a declaration of a function names,
+    /// as far as they have nothing but types.
+    fn add_plain(&mut self, known: Function) {
+        let types = known.takes().map(|one| one.ty).chain([known.gives()]);
+        let names = types.flat_map(Type::names);
+        let plain = names.filter_map(|name| PLAIN.iter().find(|(plain, _)| *plain == name));
+        self.plain.extend(plain.map(|(_, header)| header));
     }
 
     /// Add those that have a type.
@@ -169,6 +190,27 @@ mod tests {
         let wanted = "int __isoc99_sscanf(const char *, const char *, ...);";
         assert_eq!(told, [wanted]);
         assert_eq!(unknown, ["uint64_t cpuid(ANYTHING);"]);
+    }
+
+    #[test]
+    fn a_header_with_a_name_of_the_program_is_not_included() {
+        let mut needs = Needs {
+            taken: ["string.h", "unistd.h"].into(),
+            ..Needs::default()
+        };
+        let names = ["strlen", "read", "puts"].map(|name| outside(name, 64));
+        for one in &names {
+            needs.outside(one);
+        }
+        let told: Vec<&str> = needs.told.values().map(String::as_str).collect();
+        let wanted = [
+            "ssize_t read(int, void *, size_t);",
+            "size_t strlen(const char *);",
+        ];
+        assert_eq!(told, wanted);
+        let wanted = ["stddef.h", "stdio.h", "sys/types.h"];
+        let wanted = wanted.map(|name| format!("#include <{name}>"));
+        assert_eq!(needs.headers.lines().collect::<Vec<_>>(), wanted);
     }
 
     #[test]
