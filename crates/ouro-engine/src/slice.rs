@@ -3,10 +3,10 @@
 
 use std::ops::Range;
 
-use ouro_core::number::{Number, ZERO, mask};
+use ouro_core::number::{Number, ONE, ZERO, mask};
 use ouro_core::{Opcode, evaluate};
 use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
-use smallvec::SmallVec;
+use smallvec::{SmallVec, smallvec};
 
 use crate::ground::Ground;
 use crate::way::{address_of, ops_away};
@@ -17,6 +17,9 @@ use crate::way::{address_of, ops_away};
 /// They tell places on the stack and in objects apart. Nothing else is
 /// believed that comes from them.
 const MADE_UP: (u64, u64) = (0x7FF0_0000_0000, 0x10_0000);
+
+/// The few numbers that something may be.
+pub(crate) type Few = SmallVec<[Number; 2]>;
 
 /// A number, and what it comes from.
 #[derive(Clone, Copy, Debug)]
@@ -128,6 +131,8 @@ pub(crate) enum Given {
     Made(usize),
     /// A place as it is where the way starts.
     Before(Varnode),
+    /// What the step of this index asks, a jump within its instruction.
+    Asked(usize),
 }
 
 /// How a run along the way went.
@@ -142,6 +147,13 @@ pub(crate) struct Ran {
     pub entry: Option<u64>,
 }
 
+impl Ran {
+    /// What the register holds at the end, if control gets there.
+    fn number(self) -> Option<Number> {
+        self.held.filter(|_| !self.is_turned_away)
+    }
+}
+
 /// The operations on a way that a register depends on.
 pub(crate) struct Slice<'a> {
     ground: &'a Ground<'a>,
@@ -154,6 +166,8 @@ pub(crate) struct Slice<'a> {
     taken: Wanted,
     /// What is known of these.
     known: Held,
+    /// Those of them that hold one of a few numbers.
+    few: Vec<(Varnode, Few)>,
     /// How many instructions it is made from.
     count: usize,
     /// How many operations the last instruction has.
@@ -174,6 +188,7 @@ impl<'a> Slice<'a> {
             leading: Wanted(vec![asked]),
             taken: Wanted(vec![asked]),
             known: Vec::new(),
+            few: Vec::new(),
             count: 0,
             last: 0,
         };
@@ -242,11 +257,15 @@ impl<'a> Slice<'a> {
     }
 
     /// Say which of the registers that the asked one is made from hold a number
-    /// that is known.
-    pub fn settle(&mut self, number: impl Fn(&Varnode) -> Option<Number>) {
+    /// that is known, or one of a few.
+    pub fn settle(&mut self, numbers: impl Fn(&Varnode) -> Option<Few>) {
+        let leading = &self.leading.0;
         for (register, value) in &mut self.known {
-            if self.leading.0.contains(register) {
-                *value = number(register).map(Value::known).or(*value);
+            let few = leading.contains(register).then(|| numbers(register));
+            match few.flatten().as_deref() {
+                Some([only]) => *value = Some(Value::known(*only)),
+                Some(few) => self.few.push((*register, few.into())),
+                None => {}
             }
         }
     }
@@ -283,15 +302,51 @@ impl<'a> Slice<'a> {
 
     /// Go along the way as far as to where this place gets what it holds.
     pub fn up_to(&self, place: Given) -> Halted<'_> {
-        let mut run = Run::new(self);
-        let (place, next) = match place {
-            Given::Before(place) => (Some(place), 0),
+        let (place, stop, next) = match place {
+            Given::Before(place) => (Some(place), 0, 0),
             Given::Made(index) => {
-                run.go(0..index + 1);
-                (self.ground.target.made_by(self.steps[index].op), index + 1)
+                let made = self.ground.target.made_by(self.steps[index].op);
+                (made, index, index + 1)
             }
+            Given::Asked(index) => (self.steps[index].op.inputs.get(1).copied(), index, index),
         };
+        let mut run = Run::new(self);
+        run.go(0..stop);
         Halted { run, place, next }
+    }
+
+    /// The few numbers that the register may hold at the end: the one that it
+    /// does, or one for each way that it can go.
+    pub fn numbers(&self) -> Option<Few> {
+        let only = self.run().number().map(|number| smallvec![number]);
+        only.or_else(|| self.few_runs()?.into_iter().map(Ran::number).collect())
+    }
+
+    /// How it goes where nobody knows one thing that the register hangs on, but
+    /// this is one of a few: a run for each. None where more is not known.
+    pub fn few_runs(&self) -> Option<Vec<Ran>> {
+        self.open().find_map(|(place, few)| self.each(place, &few))
+    }
+
+    /// What is not known but is one of a few numbers: what a register holds
+    /// where the way starts, and the answer to what a jump within an
+    /// instruction asks.
+    fn open(&self) -> impl Iterator<Item = (Given, Few)> {
+        let few = self.few.iter().cloned();
+        let few = few.map(|(register, numbers)| (Given::Before(register), numbers));
+        let asks = |index: &usize| matches!(self.steps[*index].turn, Some(Turn::Skips(_)));
+        let asked = (0..self.steps.len()).filter(asks).map(Given::Asked);
+        few.chain(asked.map(|asked| (asked, smallvec![ZERO, ONE])))
+    }
+
+    /// The run for each of these numbers in a place, if all of them get to the
+    /// end and say what the register holds there.
+    fn each(&self, place: Given, numbers: &[Number]) -> Option<Vec<Ran>> {
+        let halted = self.up_to(place);
+        let numbers = numbers.iter().map(|number| u64::try_from(*number).ok());
+        let runs = numbers.map(|number| Some(halted.go_on(number?)));
+        runs.map(|ran| ran.filter(|ran| ran.number().is_some()))
+            .collect()
     }
 }
 

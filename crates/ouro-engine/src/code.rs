@@ -5,12 +5,15 @@ use ouro_sleigh::pcode::Varnode;
 
 use crate::body::Body;
 use crate::ground::Job;
-use crate::slice::{Piece, Ran, Slice};
+use crate::slice::{Few, Piece, Slice};
 use crate::way::{Passed, Ways, is_simple};
 
 /// A place in a function: the index of an instruction, and that of the
 /// operation in it that comes next.
 pub(crate) type At = (usize, usize);
+
+/// The most numbers that are few.
+const FEW: usize = 8;
 
 /// The code of a function, to ask what its registers hold.
 pub(crate) struct Code<'a> {
@@ -30,7 +33,7 @@ impl<'a> Code<'a> {
         let way = self.ways.to(at.0);
         let start = way.last().map_or(at.0, |first| first.row);
         let mut slice = self.along(&way, at, asked);
-        slice.settle(|register| self.always(start, register));
+        slice.settle(|register| self.before(start, register));
         slice
     }
 
@@ -39,24 +42,30 @@ impl<'a> Code<'a> {
         self.slice(at, register).run().held
     }
 
-    /// The number that a register holds before the instruction of index `to`,
-    /// if it is the same wherever control comes from.
-    fn always(&self, to: usize, register: &Varnode) -> Option<Number> {
-        let writers = self.ways.writers(to, register)?;
-        let mut numbers = writers.iter().map(|row| self.written(*row, *register));
-        let first = numbers.next()??;
-        numbers.all(|number| number == Some(first)).then_some(first)
+    /// The few numbers that a register may hold before the instruction of index
+    /// `to`: one is not known where control comes from.
+    fn before(&self, to: usize, register: &Varnode) -> Option<Few> {
+        let mut few = Few::new();
+        for row in self.ways.writers(to, register)? {
+            few.extend(self.written(row, *register)?);
+            few.sort_unstable();
+            few.dedup();
+            if few.len() > FEW {
+                return None;
+            }
+        }
+        (!few.is_empty()).then_some(few)
     }
 
-    /// The number that a register holds after the instruction that wrote it.
-    fn written(&self, row: usize, register: Varnode) -> Option<Number> {
+    /// The few numbers that a register may hold after the instruction that wrote
+    /// it.
+    fn written(&self, row: usize, register: Varnode) -> Option<Few> {
         let ops = self.body.ops_of(&self.body.rows[row]);
         if !is_simple(ops) {
             return None;
         }
         let way = self.ways.to(row);
-        let ran: Ran = self.along(&way, (row, ops.len()), register).run();
-        ran.held.filter(|_| !ran.is_turned_away)
+        self.along(&way, (row, ops.len()), register).numbers()
     }
 
     fn along(&self, way: &[Passed], (row, next): At, asked: Varnode) -> Slice<'a> {
@@ -84,16 +93,24 @@ mod tests {
 
     use super::*;
     use crate::ground::Jumps;
-    use crate::testing::{body, ground, op, varnode};
+    use crate::testing::{CODE, body, ground, op, varnode};
 
-    /// The number in a register before the last of these instructions.
-    fn number(code: &[&[PcodeOp]], register: &str) -> Option<u64> {
+    /// The few numbers that a register may hold before the last of these
+    /// instructions.
+    fn few(code: &[&[PcodeOp]], register: &str) -> Option<Vec<u64>> {
         let (ground, jumps) = (ground(b""), Jumps::default());
         let body = body(&ground, &jumps, code);
-        let job = ground.job(crate::testing::CODE, &jumps);
-        let code = Code::new(job, &body);
-        let number = code.number((body.rows.len() - 1, 0), varnode(register))?;
-        u64::try_from(number).ok()
+        let code = Code::new(ground.job(CODE, &jumps), &body);
+        let (at, register) = ((body.rows.len() - 1, 0), varnode(register));
+        let numbers = code.slice(at, register).numbers()?;
+        let only = numbers.first().filter(|_| numbers.len() == 1);
+        assert_eq!(code.number(at, register), only.copied());
+        numbers.into_iter().map(|one| one.try_into().ok()).collect()
+    }
+
+    /// The number that it holds, if there is only one.
+    fn number(code: &[&[PcodeOp]], register: &str) -> Option<u64> {
+        few(code, register).filter(|few| few.len() == 1)?.pop()
     }
 
     fn end() -> [PcodeOp; 1] {
@@ -168,6 +185,55 @@ mod tests {
         assert_eq!(code("r38:8", nothing()), None);
         // Whoever is called keeps register 18.
         assert_eq!(code("#1:8", op(Call, "", "@1800:8")), Some(1));
+    }
+
+    /// What a register may hold after an instruction to which control comes
+    /// from each of those that put these numbers into register 18.
+    fn few_after(numbers: &[&str], last: PcodeOp, register: &str) -> Option<Vec<u64>> {
+        let after = format!("@{:x}:8 r38:1", CODE + 8 * numbers.len() as u64);
+        let set = |number: &&str| [op(Copy, "r18:8", number), op(CBranch, "", &after)];
+        let mut code: Vec<PcodeOp> = numbers.iter().flat_map(set).collect();
+        code.extend([last, op(Return, "", "r0:8")]);
+        let code: Vec<&[PcodeOp]> = code.iter().map(std::slice::from_ref).collect();
+        few(&code, register)
+    }
+
+    #[test]
+    fn a_register_may_hold_one_of_a_few_numbers() {
+        let nothing = || op(Copy, "u0:1", "#0:1");
+        let after = |numbers: &[&str]| few_after(numbers, nothing(), "r18:8");
+        assert_eq!(after(&["#7:8", "#5:8", "#7:8"]), Some(vec![5, 7]));
+        assert_eq!(after(&["#5:8", "#5:8"]), Some(vec![5]));
+        assert_eq!(after(&["#5:8", "r38:8"]), None, "one is not known");
+        let many = [
+            "#1:8", "#2:8", "#3:8", "#4:8", "#5:8", "#6:8", "#7:8", "#8:8", "#9:8",
+        ];
+        assert_eq!(after(&many[1..]), Some((2..=9).collect()));
+        assert_eq!(after(&many), None, "too many");
+    }
+
+    #[test]
+    fn what_is_made_of_one_of_a_few_numbers_is_so_too() {
+        let after = |made: &str| few_after(&["#7:8", "#5:8"], op(IntMult, "r8:8", made), "r8:8");
+        assert_eq!(after("r18:8 #4:8"), Some(vec![20, 28]));
+        assert_eq!(after("r18:8 r38:8"), None, "of one more that is not known");
+    }
+
+    #[test]
+    fn an_instruction_may_write_one_of_two_numbers() {
+        let set = [op(Copy, "r8:8", "#1:8")];
+        let pick = |condition: &str| {
+            let skip = op(CBranch, "", &format!("#2:4 {condition}"));
+            [skip, op(Copy, "r8:8", "#2:8")]
+        };
+        let (one, other, always) = (pick("r38:1"), pick("r30:1"), pick("#1:1"));
+        let code: [&[PcodeOp]; 3] = [&set, &one, &end()];
+        assert_eq!(few(&code, "r8:8"), Some(vec![2, 1]));
+        assert_eq!(few(&code[1..], "r8:8"), None, "one is not known");
+        // Two conditions that nobody knows are too much to ask.
+        assert_eq!(few(&[&set, &one, &other, &end()], "r8:8"), None);
+        let sure = few(&[&set, &one, &always, &end()], "r8:8");
+        assert_eq!(sure, Some(vec![2, 1]));
     }
 
     #[test]

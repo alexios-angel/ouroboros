@@ -7,6 +7,9 @@
 //!
 //! There is no test where the compiler knows that every number has a case. The
 //! table then goes on as long as what it holds can lead into the function.
+//!
+//! A jump can do without a table, where a test picks its address from a few
+//! that the code names. The code before it is run for each of them then.
 
 use std::cell::OnceCell;
 use std::ops::Range;
@@ -15,7 +18,7 @@ use ouro_core::Opcode;
 use ouro_ir::objects::Reference;
 use rustc_hash::FxHashSet;
 
-use crate::body::Body;
+use crate::body::{Body, Row};
 use crate::code::Code;
 use crate::ground::{Ground, Job, Jumps, next_named};
 use crate::slice::{Given, Halted, Ran, Slice};
@@ -127,6 +130,18 @@ impl Around<'_> {
         self.extent.contains(&address) || self.body.index_of(address).is_some()
     }
 
+    /// Whether an instruction of the function may start at an address: it is
+    /// inside, and not in the middle of one that is known.
+    fn may_start(&self, address: u64) -> bool {
+        let rows = &self.body.rows;
+        let before = rows.partition_point(|row| row.address < address);
+        let is_over = |row: &Row| row.end() > address;
+        let is_within = before.checked_sub(1).is_some_and(|row| is_over(&rows[row]));
+        self.ground.is_code(address)
+            && self.is_inside(address)
+            && (!is_within || self.body.index_of(address).is_some())
+    }
+
     /// Where something else begins after a table that starts at an address, as
     /// far as this function and those that were looked at before name it.
     fn border(&self, start: u64) -> u64 {
@@ -158,14 +173,39 @@ impl<'a> Switch<'a> {
         if let Way::To(only) = self.way(self.slice.run()) {
             return Some(Cases::from(vec![only]));
         }
-        let places = self.slice.places();
-        let mut cases = self.first_of(&places, Trial::up_to_test);
-        cases = cases.or_else(|| self.first_of(&places, Trial::along_table));
-        cases = cases.or_else(|| self.first_of(&places, Trial::round));
-        let mut cases = cases?;
+        let mut cases = self.choices()?;
         cases.ways.sort_unstable();
         cases.ways.dedup();
         Some(cases)
+    }
+
+    /// Where it goes, if there is more than one way.
+    fn choices(&self) -> Option<Cases> {
+        let few = self.slice.few_runs().unwrap_or_default();
+        let is_table = few.iter().any(|ran| ran.entry.is_some());
+        let few = self.one_of(&few);
+        // A table says more than the numbers that are known to be looked up in
+        // it: there may be code yet that looks up another.
+        if few.is_some() && !is_table {
+            return few;
+        }
+        let places = self.slice.places();
+        let cases = self.first_of(&places, Trial::up_to_test);
+        let cases = cases.or_else(|| self.first_of(&places, Trial::along_table));
+        let cases = cases.or_else(|| self.first_of(&places, Trial::round));
+        cases.or(few)
+    }
+
+    /// Where these few runs lead, as where a test picks one of two addresses.
+    /// No table speaks for them, so each has to be where the function may have
+    /// an instruction.
+    fn one_of(&self, few: &[Ran]) -> Option<Cases> {
+        let ways = few.iter().map(|ran| match self.way(*ran) {
+            Way::To(way) if self.around.may_start(way) => Some(way),
+            _ => None,
+        });
+        let ways: Vec<u64> = ways.collect::<Option<_>>()?;
+        (!ways.is_empty()).then(|| ways.into())
     }
 
     /// What the first of these places gives that holds more than one number.
@@ -335,8 +375,8 @@ impl Trial<'_> {
 #[cfg(test)]
 mod tests {
     use ouro_core::Opcode::{
-        Branch, BranchInd, CBranch, Copy, IntAdd, IntAnd, IntEqual, IntLess, IntMult, IntZExt,
-        Load, Return,
+        Branch, BranchInd, CBranch, CallOther, Copy, IntAdd, IntAnd, IntEqual, IntLess, IntMult,
+        IntZExt, Load, Return,
     };
     use ouro_sleigh::pcode::PcodeOp;
 
@@ -402,9 +442,58 @@ mod tests {
 
     #[test]
     fn a_table_ends_where_an_entry_leads_out_of_the_function() {
-        let constants = entries(&[3, 1, 0x100, 5]);
-        let found = found(&constants, &[], &[jump(CONSTANTS)]);
-        assert_eq!(found, Some((vec![1, 3], true)));
+        // One leads to no code at all, the other to that of another function.
+        for out in [0x100, 0x8C] {
+            let constants = entries(&[3, 1, out, 5]);
+            let found = found(&constants, &[], &[jump(CONSTANTS)]);
+            assert_eq!(found, Some((vec![1, 3], true)), "{out:x}");
+        }
+    }
+
+    #[test]
+    fn the_number_can_come_from_what_nobody_can_run() {
+        let constants = entries(&[3, 1, 2, 5, 6]);
+        let ask = vec![op(CallOther, "r0:8", "#0:4")];
+        let found = found(&constants, &[], &[ask, test("2"), jump(CONSTANTS)]);
+        assert_eq!(found, Some((vec![1, 2, 3], false)));
+    }
+
+    /// Where a jump goes for which a condition that nobody knows picks one of
+    /// two addresses.
+    fn between(one: u64, other: u64) -> Option<Vec<u64>> {
+        let (ground, jumps) = (ground(&[0; 16]), Jumps::default());
+        let set = |address: u64| op(Copy, "r8:8", &format!("#{address:x}:8"));
+        let pick = vec![op(CBranch, "", "#2:4 r38:1"), set(other)];
+        let code = [vec![set(one)], pick, vec![op(BranchInd, "", "r8:8")]];
+        let body = body(&ground, &jumps, &code);
+        let (jump, cases) = find(ground.job(CODE, &jumps), &body).pop()?;
+        assert_eq!((jump, cases.unguarded), (CODE + 8, None));
+        Some(cases.ways)
+    }
+
+    #[test]
+    fn a_condition_can_pick_one_of_two_places() {
+        assert_eq!(between(way(3), way(1)), Some(vec![way(1), way(3)]));
+        assert_eq!(between(way(3), way(3)), Some(vec![way(3)]));
+        assert_eq!(between(way(3), CODE + 4), Some(vec![CODE + 4, way(3)]));
+        // In the middle of an instruction, in another function, no code at all.
+        for wrong in [CODE + 5, CODE + 0x900, CONSTANTS + 8] {
+            assert_eq!(between(way(3), wrong), None, "{wrong:x}");
+            assert_eq!(between(wrong, way(3)), None, "{wrong:x}");
+        }
+    }
+
+    #[test]
+    fn a_table_says_more_than_the_numbers_that_are_known() {
+        let constants = entries(&[3, 1, 2]);
+        let set = |number| vec![op(Copy, "r0:8", number)];
+        let ask = vec![op(CBranch, "", "@100c:8 r38:1")];
+        let code = [set("#0:8"), ask, set("#1:8"), jump(CONSTANTS)];
+        let whole = found(&constants, &[], &code);
+        assert_eq!(whole, Some((vec![1, 2, 3], true)));
+        // Of this one nobody knows more than that.
+        let cut = found(&constants, &[CONSTANTS + 2], &code);
+        assert_eq!(cut, Some((vec![1, 3], false)));
     }
 
     #[test]
