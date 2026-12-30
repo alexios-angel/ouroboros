@@ -19,7 +19,7 @@ use std::borrow::Cow;
 
 use object::{Endianness, FileKind};
 
-pub use facts::{Import, Pointer, Segment, Sources, Start};
+pub use facts::{Import, Pointer, Segment, Sources, Start, Unwound};
 
 /// What a program file says of the program in it.
 ///
@@ -40,6 +40,8 @@ pub struct Program<'data> {
     /// Each address the loader fills with an address of the program, and that.
     pointers: Vec<(u64, u64)>,
     imports: Vec<Import<'data>>,
+    /// How to leave each function, where an ELF file tells.
+    unwind: Option<unwind::Table<'data>>,
 }
 
 /// Why a file cannot be read.
@@ -172,6 +174,16 @@ impl<'data> Program<'data> {
     #[must_use]
     pub fn functions(&self) -> &[Start] {
         &self.starts
+    }
+
+    /// The entries of the table that tells how to leave each function while it
+    /// runs, in its order. Only an ELF file is asked for it.
+    ///
+    /// They are read anew each time, which takes longer than the other answers.
+    #[must_use]
+    pub fn unwound(&self) -> Vec<Unwound> {
+        let table = self.unwind.as_ref();
+        table.map_or_else(Vec::new, unwind::Table::unwound)
     }
 
     /// What the file calls an address. The place where the program starts has

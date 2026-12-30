@@ -106,6 +106,21 @@ impl fmt::Debug for Sources {
     }
 }
 
+/// An entry of the table that tells how to leave each function while it runs.
+///
+/// A linker takes the entries of one object file after the other, so those of a
+/// file stand together.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Unwound {
+    /// Where its function starts.
+    pub start: u64,
+    /// The part that it shares with other entries, by its place in the table. A
+    /// linker can sort the entries by it.
+    pub shared: usize,
+    /// Whether it is the last one of its object file, for sure.
+    pub last: bool,
+}
+
 /// Something another program has, and where the loader puts its address.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Import<'data> {

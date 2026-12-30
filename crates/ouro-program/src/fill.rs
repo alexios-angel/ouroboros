@@ -69,6 +69,7 @@ impl<'data> Program<'data> {
             names: Vec::new(),
             pointers: Vec::new(),
             imports: Vec::new(),
+            unwind: None,
         }
     }
 

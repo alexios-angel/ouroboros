@@ -1,13 +1,14 @@
 //! Where functions start in an ELF program that no symbol and no stub names:
 //! what the system calls, and what the table for exceptions says.
 
-use gimli::BaseAddresses;
+use gimli::{BaseAddresses, Vendor};
 use object::Endianness;
 use object::elf;
 use object::read::elf::{FileHeader, SectionHeader};
 
 use super::Reader;
-use crate::{Pointer, Sources, Start, Unreadable, unwind};
+use crate::unwind::Table;
+use crate::{Pointer, Sources, Start, Unreadable};
 
 /// The sections of pointers to what runs before `main` and after it.
 const STARTERS: [elf::SectionType; 3] = [
@@ -15,6 +16,15 @@ const STARTERS: [elf::SectionType; 3] = [
     elf::SHT_INIT_ARRAY,
     elf::SHT_FINI_ARRAY,
 ];
+
+/// Whose instructions the table for exceptions has.
+fn vendor(machine: elf::Machine) -> Vendor {
+    if machine == elf::EM_AARCH64 {
+        Vendor::AArch64
+    } else {
+        Vendor::Default
+    }
+}
 
 impl<Elf: FileHeader<Endian = Endianness>> Reader<'_, Elf> {
     /// The functions that run before `main` and after it.
@@ -57,21 +67,27 @@ impl<Elf: FileHeader<Endian = Endianness>> Reader<'_, Elf> {
     /// The functions that the table for exceptions names.
     pub(super) fn unwind(&mut self) {
         let find = |name| self.sections.section_by_name(self.endian, name);
-        let Some((_, table)) = find(b".eh_frame") else {
+        let Some((_, section)) = find(b".eh_frame") else {
             return;
         };
         let address = |name| find(name).map_or(0, |(_, s)| s.sh_addr(self.endian).into());
         let bases = BaseAddresses::default()
-            .set_eh_frame(table.sh_addr(self.endian).into())
+            .set_eh_frame(section.sh_addr(self.endian).into())
             .set_text(address(b".text"))
             .set_got(address(b".got"));
-        let bytes = table.data(self.endian, self.data).unwrap_or_default();
-        for (start, end) in unwind::functions(bytes, self.endian, self.word, &bases) {
-            let (start, end) = (self.at(start), self.at(end));
-            self.program.starts.push(Start {
-                end: Some(end),
-                ..Start::at(start, Sources::UNWIND)
-            });
-        }
+        let table = Table {
+            bytes: section.data(self.endian, self.data).unwrap_or_default(),
+            endian: self.endian,
+            word: self.word,
+            vendor: vendor(self.machine),
+            bases,
+            base: self.program.base,
+        };
+        let starts = table.functions().map(|(start, end)| Start {
+            end: Some(end),
+            ..Start::at(start, Sources::UNWIND)
+        });
+        self.program.starts.extend(starts);
+        self.program.unwind = Some(table);
     }
 }

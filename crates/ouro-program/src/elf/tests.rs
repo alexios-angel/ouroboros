@@ -3,7 +3,7 @@
 use object::elf;
 
 use super::names::{is_cold, is_mark};
-use crate::{Pointer, Program, Sources, Unreadable};
+use crate::{Pointer, Program, Sources, Unreadable, Unwound};
 
 /// How a file writes its numbers.
 #[derive(Clone, Copy)]
@@ -309,4 +309,35 @@ fn a_mark_of_the_assembler_is_no_name() {
     for name in ["$s4main", "$dx", "$", "", "x", "a$d"] {
         assert!(!is_mark(name.as_bytes()), "{name}");
     }
+}
+
+#[test]
+fn the_table_for_exceptions_is_told_in_its_order() {
+    let shared = LITTLE.halves(&[12, 0, 0x7c01_0001, 8]);
+    // How long an entry is, how far back the shared part is, a function, how
+    // long that is, and an instruction that only this processor has.
+    let entry = |back: u64, start: u64, spare: &[u64]| {
+        let head = LITTLE.halves(&[24 + 4 * spare.len() as u64, back]);
+        let instructions = LITTLE.halves(&[&[0x2d], spare].concat());
+        [head, LITTLE.words(&[start, 8]), instructions].concat()
+    };
+    let first = [shared.clone(), entry(20, 0x1010, &[0])].concat();
+    let second = [shared, entry(20, 0x1000, &[])].concat();
+    let table = part(
+        ".eh_frame",
+        elf::SHT_PROGBITS,
+        0x2000,
+        [&first[..], &second].concat(),
+    );
+    let file = LITTLE.file(elf::EM_AARCH64, vec![code(), table]);
+    let program = Program::read(&file).unwrap();
+    let entry = |start, shared, last| Unwound {
+        start: program.base() + start,
+        shared,
+        last,
+    };
+    assert_eq!(
+        program.unwound(),
+        [entry(0x1010, 0, true), entry(0x1000, first.len(), false)]
+    );
 }
