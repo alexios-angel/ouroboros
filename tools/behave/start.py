@@ -7,7 +7,7 @@ import struct
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, lru_cache
 
 from .listing import Kind
 from .program import PAGE
@@ -54,7 +54,8 @@ def store(seed: int) -> list[bytes]:
     return [struct.pack(f"<{WORDS}Q", *(word(dice) for _ in range(WORDS))) for _ in range(16)]
 
 
-def filled(seed: int, start: int, hints: Sequence[int] = ()) -> bytes:
+@lru_cache(maxsize=4096)
+def filled(seed: int, start: int, hints: tuple[int, ...] = ()) -> bytes:
     """What a page holds that nobody has written to: one of the store, begun at some word of
     it, and here and there a number that the function knows."""
     dice = random.Random(f"memory {seed} {start}")
