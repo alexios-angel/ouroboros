@@ -158,6 +158,11 @@ pub struct Op {
     pub(crate) block: Option<BlockId>,
     pub(crate) prev: Option<OpId>,
     pub(crate) next: Option<OpId>,
+    /// The groups of rules, a bit each, that had no answer for it when they were
+    /// last asked. The methods of [`Function`] that have it, or what it reads,
+    /// read something else see to it that they are asked again. A `kind` changed
+    /// in place is not noticed, so that is for what no rule looks at.
+    pub(crate) quiet: u8,
 }
 
 /// A block of a [`Function`].
@@ -173,6 +178,9 @@ pub struct Block {
     pub(crate) region: Option<RegionId>,
     /// The newest of the branches that lead to it.
     first_use: Option<UseId>,
+    /// The groups of rules that have an answer for none of its operations, as in
+    /// [`Op::quiet`].
+    pub(crate) quiet: u8,
 }
 
 /// A list of blocks: xDSL's `Region`.
@@ -266,6 +274,11 @@ pub struct Function {
     pub(crate) erased_reads: usize,
     /// The plain integer type of each width met so far.
     type_of_width: FxHashMap<i32, TypeId>,
+    /// How often a computation was made, or given something else to read.
+    pub(crate) changes: usize,
+    /// The computations that were given something else to read since the rules
+    /// last heard of it. None as long as no rule was ever asked.
+    pub(crate) changed: Option<Vec<OpId>>,
 }
 
 /// Lets a list of a [`Function`] be reached as `function[id]`.
@@ -387,6 +400,8 @@ impl Function {
             written: Written::default(),
             erased_reads: 0,
             type_of_width,
+            changes: 0,
+            changed: None,
         }
     }
 
@@ -662,6 +677,7 @@ impl Function {
             block: Some(block),
             prev: before,
             next: None,
+            quiet: 0,
         });
         self[op].operand_uses = self.new_uses(op, written.operands.len());
         self[op].successor_uses = self.new_uses(op, written.successors.len());
@@ -740,6 +756,7 @@ impl Function {
                 slot,
             );
         }
+        self.changes += usize::from(new.kind.opcode().is_some());
         self.ops.push(Op {
             kind: new.kind,
             operands: new.operands.into(),
@@ -754,6 +771,7 @@ impl Function {
             block: None,
             prev: None,
             next: None,
+            quiet: 0,
         });
         op
     }
@@ -768,6 +786,20 @@ impl Function {
         self.make(Pcode::Const { value: number }, &[], ty)
     }
 
+    /// The rules may have an answer for an operation.
+    pub(crate) fn is_quiet_no_more(&mut self, op: OpId) {
+        self[op].quiet = 0;
+        if let Some(block) = self[op].block {
+            self[block].quiet = 0;
+        }
+    }
+
+    /// An operation comes to be part of a block.
+    fn comes_in(&mut self, op: OpId, block: BlockId) {
+        self[op].block = Some(block);
+        self.is_quiet_no_more(op);
+    }
+
     /// `block.insert_op_before(new, existing)`.
     pub(crate) fn insert_before(&mut self, new: OpId, existing: OpId) -> Result<(), Stop> {
         let Some(block) = self[existing].block else {
@@ -775,8 +807,8 @@ impl Function {
                 "an operation is put before one that is in no block",
             ));
         };
+        self.comes_in(new, block);
         let before = self[existing].prev;
-        self[new].block = Some(block);
         self[new].prev = before;
         self[new].next = Some(existing);
         self[existing].prev = Some(new);
@@ -794,8 +826,8 @@ impl Function {
                 "an operation is put after one that is in no block",
             ));
         };
+        self.comes_in(new, block);
         let after = self[existing].next;
-        self[new].block = Some(block);
         self[new].prev = Some(existing);
         self[new].next = after;
         self[existing].next = Some(new);
@@ -824,8 +856,8 @@ impl Function {
 
     /// `block.add_op(op)`: an operation in no block becomes the block's last.
     pub(crate) fn add_last(&mut self, block: BlockId, op: OpId) {
+        self.comes_in(op, block);
         let before = self[block].last_op;
-        self[op].block = Some(block);
         self[op].prev = before;
         self[op].next = None;
         match before {
@@ -838,8 +870,8 @@ impl Function {
     /// An operation in no block becomes the block's first:
     /// `InsertPoint.at_start(block)`.
     pub(crate) fn add_first(&mut self, block: BlockId, op: OpId) {
+        self.comes_in(op, block);
         let after = self[block].first_op;
-        self[op].block = Some(block);
         self[op].prev = None;
         self[op].next = after;
         match after {
@@ -871,6 +903,7 @@ impl Function {
             next: None,
             region: None,
             first_use: None,
+            quiet: 0,
         });
         block
     }
@@ -951,6 +984,21 @@ impl Function {
         let old = std::mem::replace(&mut self[op].operands[index], value);
         self.unread(old, slot);
         self.read(value, slot);
+        self.reads_anew(op);
+    }
+
+    /// Remember an operation that reads something else than before, if it is one
+    /// the rules look at.
+    fn reads_anew(&mut self, op: OpId) {
+        if self[op].kind.opcode().is_none() {
+            return;
+        }
+        self.changes += 1;
+        if let Some(changed) = &mut self.changed
+            && changed.last() != Some(&op)
+        {
+            changed.push(op);
+        }
     }
 
     /// `op.set_operands(new)`: every old operand stops reading, the first
@@ -966,6 +1014,7 @@ impl Function {
         }
         self[op].operands = new.into();
         self[op].operand_uses = fresh;
+        self.reads_anew(op);
     }
 
     /// `old.replace_all_uses_with(new)`: the readers of `old`, newest first,

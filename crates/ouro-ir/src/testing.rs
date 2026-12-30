@@ -8,6 +8,8 @@ use crate::function::Function;
 use crate::text;
 use crate::{Called, Calls, Conventions, Count, Gives, Place, Runs, Stop};
 
+pub(crate) mod made_up;
+
 /// The spaces of the language these tests make their functions in.
 pub(crate) const TEMPORARY: u32 = 1;
 pub(crate) const REGISTER: u32 = 2;

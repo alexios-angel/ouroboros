@@ -1,50 +1,72 @@
 //! The operations still to be looked at, and the values.
-//!
-//! The last put on is the first taken off, and an operation is on the list
-//! once at most.
 
 use rustc_hash::FxHashSet;
 
-use crate::function::{OpId, ValueId};
+use crate::function::{BlockId, Function, OpId, ValueId};
 
+/// The operations still to be looked at in one pass over a function.
+///
+/// Every block has its turn, and in it every operation of the block, the first
+/// first. What is put on the list meanwhile comes before the next turn, the last
+/// put on first. An operation waits once at most, for its turn or on the list.
 #[derive(Default)]
 pub(crate) struct Worklist {
-    /// The operations, the next to be taken last. An operation that was taken
-    /// off before its turn leaves `None` in its place, so that taking one off
-    /// never moves the others.
-    stack: Vec<Option<OpId>>,
-    /// Where in the stack each operation waits, by the operation's number.
-    place: Vec<Option<u32>>,
+    /// What was put on the list, the next to be taken last.
+    stack: Vec<OpId>,
+    /// The operation of the block at hand that has the next turn.
+    next: Option<OpId>,
+    /// Whether an operation waits, on the list or for its turn in the block at
+    /// hand, by its number.
+    waits: Vec<bool>,
+    /// Whether a block had its turn, by its number.
+    had_its_turn: Vec<bool>,
 }
 
 impl Worklist {
-    /// Put an operation on the list, unless it is on it already.
-    pub(crate) fn push(&mut self, op: OpId) {
-        if self.place.len() <= op.index() {
-            self.place.resize(op.index() + 1, None);
-        }
-        if self.place[op.index()].is_none() {
-            self.place[op.index()] = Some(self.stack.len() as u32);
-            self.stack.push(Some(op));
+    /// Begin a pass over a function.
+    pub(crate) fn begin(&mut self, function: &Function) {
+        self.had_its_turn.clear();
+        self.had_its_turn.resize(function.blocks.len(), false);
+    }
+
+    /// It is a block's turn. Nothing in it is looked at for that alone.
+    pub(crate) fn pass_over(&mut self, block: BlockId) {
+        self.had_its_turn[block.index()] = true;
+    }
+
+    /// It is a block's turn, and that of each operation in it.
+    pub(crate) fn enter(&mut self, function: &Function, block: BlockId) {
+        self.pass_over(block);
+        self.next = function[block].first_op;
+        self.waits.resize(function.ops.len(), false);
+        for op in function.ops_of(block) {
+            self.waits[op.index()] = true;
         }
     }
 
-    /// Take off the operation put on last, if any is left.
-    pub(crate) fn pop(&mut self) -> Option<OpId> {
-        loop {
-            if let Some(op) = self.stack.pop()? {
-                self.place[op.index()] = None;
-                return Some(op);
-            }
+    /// Put an operation on the list, unless it waits already.
+    pub(crate) fn push(&mut self, function: &Function, op: OpId) {
+        let had_its_turn = |block: BlockId| self.had_its_turn[block.index()];
+        if !function[op].block.is_some_and(had_its_turn) {
+            return;
+        }
+        if self.waits.len() <= op.index() {
+            self.waits.resize(op.index() + 1, false);
+        }
+        if !std::mem::replace(&mut self.waits[op.index()], true) {
+            self.stack.push(op);
         }
     }
 
-    /// Take an operation off the list wherever it waits.
-    pub(crate) fn remove(&mut self, op: OpId) {
-        let waits = self.place.get_mut(op.index()).and_then(Option::take);
-        if let Some(place) = waits {
-            self.stack[place as usize] = None;
+    /// Take the next to be looked at, if any is left. Whatever is done to it
+    /// must leave the operations after it in their places.
+    pub(crate) fn pop(&mut self, function: &Function) -> Option<OpId> {
+        let op = self.stack.pop().or(self.next)?;
+        if self.next == Some(op) {
+            self.next = function[op].next;
         }
+        self.waits[op.index()] = false;
+        Some(op)
     }
 }
 
@@ -83,22 +105,43 @@ impl Iterator for Values {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::function::TypeId;
+    use crate::function::testing::Build;
+    use ouro_core::Number;
 
     #[test]
-    fn the_last_put_on_is_the_first_taken_off() {
+    fn what_is_put_on_the_list_comes_before_the_next_turn() {
+        let mut build = Build::new(&[32]);
+        let blocks = [(); 3].map(|()| build.block(&[]));
+        let [a, b] = [1, 2].map(|number| build.constant(blocks[0], number, 0));
+        let c = build.constant(blocks[2], 3, 0);
+        let mut function = build.done();
+        let [a, b, c] = [a, b, c].map(|value| function.maker(value).unwrap());
+
         let mut list = Worklist::default();
-        let [a, b, c] = [3, 1, 2].map(OpId::new);
-        list.push(a);
-        list.push(b);
-        list.push(a);
-        list.push(c);
-        list.remove(b);
-        list.remove(b);
-        assert_eq!(list.pop(), Some(c));
-        assert_eq!(list.pop(), Some(a));
-        assert_eq!(list.pop(), None);
-        // What was taken off may be put on again.
-        list.push(b);
-        assert_eq!(list.pop(), Some(b));
+        list.begin(&function);
+        list.enter(&function, blocks[0]);
+        assert_eq!(list.pop(&function), Some(a));
+        // The last put on is the first taken. What waits for its turn keeps it.
+        let [new, newer] =
+            [4_u32, 5].map(|number| function.make_constant(TypeId::new(0), Number::from(number)));
+        for op in [new, newer] {
+            function.insert_before(op, b).unwrap();
+        }
+        for op in [new, b, c, newer, a, new] {
+            list.push(&function, op);
+        }
+        assert_eq!(
+            [(); 5].map(|()| list.pop(&function)),
+            [Some(a), Some(newer), Some(new), Some(b), None]
+        );
+        // What had its turn may be put on again, and so may what is in a block
+        // that was passed over.
+        list.push(&function, b);
+        assert_eq!(list.pop(&function), Some(b));
+        list.pass_over(blocks[2]);
+        assert_eq!(list.pop(&function), None);
+        list.push(&function, c);
+        assert_eq!(list.pop(&function), Some(c));
     }
 }

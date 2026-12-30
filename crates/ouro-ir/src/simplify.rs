@@ -34,6 +34,9 @@ pub(crate) fn simplify(function: &mut Function, apply: &mut Apply) -> Result<boo
 }
 
 #[cfg(test)]
+mod again;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Group;
@@ -101,7 +104,7 @@ mod tests {
     }
 
     /// Every rule there is.
-    const EVERY: [Group; 4] = [
+    pub(super) const EVERY: [Group; 4] = [
         Group::Simplify,
         Group::KnownBits,
         Group::Mba { variables: 3 },

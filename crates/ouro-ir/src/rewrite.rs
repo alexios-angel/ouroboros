@@ -9,8 +9,25 @@ use smallvec::SmallVec;
 use crate::function::{Function, OpId, RegionId, ValueId};
 use crate::worklist::Worklist;
 use crate::{Group, Stop, known_bits, mba, nested};
-use ouro_core::Opcode;
-use ouro_core::number::{Number, mask};
+use ouro_core::Opcode::{self, IntSub, IntXor};
+use ouro_core::number::{Number, ZERO, mask};
+
+/// How many computations back a rule may look at what is read, when its group
+/// has a bit in [`Op::quiet`]: at what is read by the maker of an operand of the
+/// maker of an operand of the maker of an operand of the one it is given.
+const REACH: usize = 3;
+
+impl Group {
+    /// The bit of the group in [`Op::quiet`]. The rules of `known_bits` and
+    /// `mba` look back further than [`REACH`], so theirs is none.
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Simplify => 1,
+            Self::DoublePrec => 2,
+            Self::KnownBits | Self::Mba { .. } => 0,
+        }
+    }
+}
 
 /// What rules have worked out about the function as it stands, for the next
 /// rule that asks. Each group keeps its own.
@@ -112,6 +129,9 @@ pub(crate) struct Apply {
     /// What the group `mba` was told, if it is one of them.
     variables: usize,
     kept: Kept,
+    /// How often the function had changed when no rule had an answer for any of
+    /// its computations.
+    rested: Option<usize>,
 }
 
 impl Apply {
@@ -125,7 +145,20 @@ impl Apply {
             // Without the group, no rule reads it.
             variables: variables.unwrap_or(0),
             kept: Kept::default(),
+            rested: None,
         }
+    }
+
+    /// Whether it is known that no rule has an answer for an operation, or for
+    /// any in a block, by what is noted there.
+    fn is_quiet(&self, noted: u8) -> bool {
+        self.groups.iter().all(|group| noted & group.bit() != 0)
+    }
+
+    /// What is noted where no rule has an answer.
+    fn quiet(&self) -> u8 {
+        let bits = self.groups.iter().map(|group| group.bit());
+        bits.fold(0, |all, bit| all | bit)
     }
 
     /// The computation an operation is, when a group asked has a rule for
@@ -165,13 +198,18 @@ impl Apply {
         worklist: &mut Worklist,
         op: OpId,
     ) -> Result<bool, Stop> {
+        if self.is_quiet(function[op].quiet) {
+            return Ok(false);
+        }
         let Some(opcode) = self.asks_of(function, op) else {
             return Ok(false);
         };
         let result = function.result(op);
+        let quiet = function[op].quiet;
         let asked = (op, opcode);
         let mut builder = Builder::of(function, &mut self.kept, self.variables, asked)?;
-        for rule in self.groups.iter().flat_map(|group| group.rules(opcode)) {
+        let groups = self.groups.iter().filter(|group| quiet & group.bit() == 0);
+        for rule in groups.flat_map(|group| group.rules(opcode)) {
             let Some(answer) = rule(&mut builder, op)? else {
                 builder.take_back()?;
                 continue;
@@ -191,6 +229,7 @@ impl Apply {
             kept.clear();
             return Ok(true);
         }
+        function[op].quiet |= self.quiet();
         Ok(false)
     }
 }
@@ -212,43 +251,73 @@ pub(crate) fn any_fits(function: &mut Function, groups: &[Group]) -> Result<bool
 /// Apply the rules of the groups asked all over the function until none
 /// fits. True if any did.
 pub(crate) fn run_rules(function: &mut Function, apply: &mut Apply) -> Result<bool, Stop> {
+    if apply.rested == Some(function.changes) {
+        return Ok(false);
+    }
     // The function may have changed since something was kept of it.
     apply.kept.clear();
+    ask_again(function);
     let mut worklist = Worklist::default();
     let any_fitted = one_pass(function, apply, &mut worklist)?;
     let mut fitted = any_fitted;
     while fitted {
         fitted = one_pass(function, apply, &mut worklist)?;
     }
+    apply.rested = Some(function.changes);
     Ok(any_fitted)
 }
 
-/// Look at every operation once, and at whatever a change brings up again.
+/// Have the rules asked again of each computation that may look at one that was
+/// given something else to read: at most [`REACH`] computations after it.
+fn ask_again(function: &mut Function) {
+    let mut changed = function.changed.take().unwrap_or_default();
+    let still_there = |op: &OpId| function.is_in_a_block(*op);
+    let started = changed.drain(..).filter(still_there).map(|op| (op, 0));
+    let mut waiting: SmallVec<[(OpId, usize); 16]> = started.collect();
+    function.changed = Some(changed);
+    while let Some((op, away)) = waiting.pop() {
+        function.is_quiet_no_more(op);
+        // `is_equality` of the rules goes on through these as far as they go.
+        let away = away + usize::from(!is_less_or_other_than_nothing(function, op));
+        if away <= REACH {
+            let readers = function.readers(function.result(op));
+            let computing = readers.filter(|reader| function[reader.op].kind.opcode().is_some());
+            waiting.extend(computing.map(|reader| (reader.op, away)));
+        }
+    }
+}
+
+/// Whether an operation is `x - 0`, `0 - x`, `x ^ 0` or `0 ^ x`.
+fn is_less_or_other_than_nothing(function: &Function, op: OpId) -> bool {
+    let held = &function[op];
+    let is_zero = |value: &ValueId| function.constant(*value) == Some(ZERO);
+    (held.kind == IntSub || held.kind == IntXor) && held.operands.iter().any(is_zero)
+}
+
+/// Look at every operation a rule may have an answer for once, and at whatever
+/// a change brings up again.
 fn one_pass(
     function: &mut Function,
     apply: &mut Apply,
     worklist: &mut Worklist,
 ) -> Result<bool, Stop> {
-    put_every_operation_on(function, worklist);
+    worklist.begin(function);
     let mut fitted = false;
-    while let Some(op) = worklist.pop() {
-        fitted |= apply.match_and_rewrite(function, worklist, op)?;
+    let mut turn = function.entry();
+    while let Some(block) = turn {
+        turn = function[block].next;
+        if apply.is_quiet(function[block].quiet) {
+            worklist.pass_over(block);
+            continue;
+        }
+        // None in it will have an answer when it had its turn, or it is told of.
+        function[block].quiet |= apply.quiet();
+        worklist.enter(function, block);
+        while let Some(op) = worklist.pop(function) {
+            fitted |= apply.match_and_rewrite(function, worklist, op)?;
+        }
     }
     Ok(fitted)
-}
-
-/// Put every operation on the list, from the last of the last block back to
-/// the first of the first, so that the first is taken off first.
-fn put_every_operation_on(function: &Function, worklist: &mut Worklist) {
-    let mut block = function[RegionId::TOP].last_block;
-    while let Some(at) = block {
-        let mut op = function[at].last_op;
-        while let Some(found) = op {
-            worklist.push(found);
-            op = function[found].prev;
-        }
-        block = function[at].prev;
-    }
 }
 
 /// Put `answer`, and what was made for it, in the place of an operation, and on
@@ -265,14 +334,15 @@ fn replace(
         function.insert_before(*new, op)?;
     }
     for new in made {
-        worklist.push(*new);
+        worklist.push(function, *new);
     }
     // Whoever read the old result reads something new, and is looked at again.
     let old = function.result(op);
     for reader in function.readers(old) {
-        worklist.push(reader.op);
+        worklist.push(function, reader.op);
     }
     function.replace_all_uses_with(old, answer);
+    ask_again(function);
     // What only this operation read may now be dead or simpler. That is asked
     // while the operation still reads it.
     for index in 0..function[op].operands.len() {
@@ -281,9 +351,74 @@ fn replace(
             && function.has_one_reader(operand)
             && let Some(maker) = function.maker(operand)
         {
-            worklist.push(maker);
+            worklist.push(function, maker);
         }
     }
-    worklist.remove(op);
     function.erase_op(op, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::function::testing::Build;
+    use ouro_core::Opcode::IntNegative;
+
+    /// Which of a row of computations, each of the one before, the rules are asked
+    /// of again when the first reads something else. `kinds` are those of the
+    /// computations, and each reads a zero besides.
+    fn asked_again(kinds: &[Opcode]) -> Vec<bool> {
+        let mut build = Build::new(&[32]);
+        let block = build.block(&[0, 0]);
+        let zero = build.constant(block, 0, 0);
+        let mut row = vec![build.argument(block, 0)];
+        for kind in kinds {
+            let reads = [row[row.len() - 1], zero];
+            row.push(build.op(block, *kind, &reads, 0));
+        }
+        let other = build.argument(block, 1);
+        let mut function = build.done();
+        let ops: Vec<OpId> = row
+            .iter()
+            .filter_map(|value| function.maker(*value))
+            .collect();
+        for op in &ops {
+            function[*op].quiet = Group::Simplify.bit();
+        }
+        function.changed = Some(Vec::new());
+        function.set_operand(ops[0], 0, other);
+        ask_again(&mut function);
+        ops.iter().map(|op| function[*op].quiet == 0).collect()
+    }
+
+    #[test]
+    fn the_rules_are_asked_again_as_far_as_they_look_back() {
+        let far = |kinds: &[Opcode]| asked_again(kinds).iter().filter(|asked| **asked).count();
+        assert_eq!(
+            asked_again(&[IntNegative; 6]),
+            [true, true, true, true, false, false]
+        );
+        // What is less nothing is looked through.
+        assert_eq!(
+            far(&[
+                IntNegative,
+                IntSub,
+                IntXor,
+                IntNegative,
+                IntNegative,
+                IntNegative
+            ]),
+            6
+        );
+        assert_eq!(
+            far(&[
+                IntSub,
+                IntSub,
+                IntNegative,
+                IntNegative,
+                IntNegative,
+                IntNegative
+            ]),
+            6
+        );
+    }
 }

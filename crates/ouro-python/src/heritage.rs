@@ -28,6 +28,7 @@ pub struct Described {
 
 /// The function itself.
 #[derive(IntoPyObject)]
+#[expect(clippy::large_enum_variant, reason = "one is made for each call")]
 enum Handed {
     /// As the list `rebuild.build` takes.
     Written(Vec<i64>),
