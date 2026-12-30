@@ -33,6 +33,7 @@ mod groups;
 mod links;
 mod names;
 mod order;
+mod origins;
 mod paths;
 mod pointers;
 mod reached;
@@ -100,16 +101,17 @@ impl Facts<'_> {
         let evidence = Evidence::of(self, &starts, &order);
         let mut begins = evidence.files();
         begins.extend(&order.begins[order.count..]);
-        names::join_same(&evidence.said, &order.begins, &mut begins);
+        let mut sure = order.begins;
+        origins::mark(&evidence.known, &begins, &mut sure);
+        names::join_same(&evidence.said, &sure, &mut begins);
         let numbers = names::numbers(&begins);
         let mut of = vec![0; self.starts.len()];
         for (function, file) in order.functions.iter().zip(&numbers) {
             of[*function as usize] = *file;
         }
-        let called = names::called(&evidence.said, &numbers);
         Files {
             of,
-            names: names::paths(&called, names::ending(self.program)),
+            names: names::all(self.program, &evidence, &numbers),
         }
     }
 }

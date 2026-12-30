@@ -39,8 +39,12 @@ pub(crate) const BOTH: usize = 40;
 pub(crate) const SAME_NAME: usize = 45;
 /// They say the names of two source files.
 pub(crate) const OTHER_NAME: usize = 46;
+/// Both are of the same source file for sure. What is between them is too.
+pub(crate) const SAME_SOURCE: usize = 47;
+/// They are of two source files for sure.
+pub(crate) const OTHER_SOURCE: usize = 48;
 /// How many rows there are.
-pub(crate) const ROWS: usize = 47;
+pub(crate) const ROWS: usize = 49;
 
 /// The class of each distance, from one on.
 const CLASSES: [u8; FAR] = {

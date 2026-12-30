@@ -32,6 +32,19 @@ pub(crate) fn source_name(bytes: &[u8], length: Option<usize>) -> Option<&str> {
     (is_named && is_source(ending)).then_some(name)
 }
 
+/// What a symbol for a source file calls it. GNU's linker makes one with the
+/// name of the object file where that has none, and then the ending is not
+/// known: it is left out.
+pub(crate) fn name_in_symbol(symbol: &str) -> Option<&str> {
+    let bytes = symbol.as_bytes();
+    let Some(stem) = symbol.strip_suffix(".o") else {
+        return source_name(bytes, Some(bytes.len()));
+    };
+    let is_name = bytes.len() <= LONGEST && bytes.iter().all(|byte| is_plain(*byte));
+    // All that LLVM optimizes as one is called `ld-temp.o`.
+    (is_name && !["", "ld-temp"].contains(&stem)).then_some(stem)
+}
+
 /// Whether source files end so.
 pub(crate) fn is_source(ending: &str) -> bool {
     C_FAMILY.contains(&ending) || is_of_other_language(ending)
@@ -52,6 +65,24 @@ mod tests {
 
     fn name(text: &str) -> Option<&str> {
         source_name(text.as_bytes(), None)
+    }
+
+    #[test]
+    fn a_symbol_calls_a_source_file_or_an_object_file() {
+        let named = ["a.cc", "malloc.o", "x.cpp.o"].map(name_in_symbol);
+        assert_eq!(named, [Some("a.cc"), Some("malloc"), Some("x.cpp")]);
+        let long = format!("{}.o", "a".repeat(LONGEST));
+        let others = [
+            "",
+            ".o",
+            "ld-temp.o",
+            "<artificial>",
+            "a b.o",
+            "a.5bd-cgu.6",
+        ];
+        for other in others.into_iter().chain([&long[..]]) {
+            assert_eq!(name_in_symbol(other), None, "{other}");
+        }
     }
 
     #[test]

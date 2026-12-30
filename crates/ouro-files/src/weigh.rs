@@ -6,7 +6,7 @@
 //! expected, the link says less than elsewhere.
 
 use crate::groups::Groups;
-use crate::links::{DISTANCES, Link, ROWS};
+use crate::links::{DISTANCES, Link, ROWS, SAME_SOURCE};
 use crate::weights::LINKS;
 
 /// How much is needed to change what is known from other programs.
@@ -20,6 +20,9 @@ const NEAR: usize = 6;
 const MOST: f64 = 4.0;
 
 const CELLS: usize = ROWS * DISTANCES.len();
+
+/// The cells from here on are sure: they say the same in every program.
+const SURE: usize = SAME_SOURCE * DISTANCES.len();
 
 /// How many pairs of functions there are, for each class of distances.
 pub(crate) type Pairs = [f64; DISTANCES.len()];
@@ -99,8 +102,9 @@ impl Rates {
             links: [0.0; CELLS],
             missing: [0.0; DISTANCES[NEAR] + 1],
         };
+        weights.links[SURE..].copy_from_slice(LINKS[SAME_SOURCE..].as_flattened());
         let mut missing = Pairs::default();
-        for cell in (0..CELLS).filter(|cell| self.links[*cell] > 0) {
+        for cell in (0..SURE).filter(|cell| self.links[*cell] > 0) {
             let class = cell % DISTANCES.len();
             let share = same[class] / self.all[class];
             let says = self.says(cell, share);
@@ -169,6 +173,15 @@ mod tests {
             .sum();
         assert_pairs(&pairs(600, |_| 1.0)[10..], &[far]);
         assert_pairs(&usual_pairs(3), &[2.0 * 0.95, 0.95 * 0.95]);
+    }
+
+    #[test]
+    fn what_is_sure_says_more_than_all_else() {
+        let weights = rates(|_| false).weigh(&usual_pairs(FUNCTIONS));
+        let (same, other) = weights.links[SURE..].split_at(DISTANCES.len());
+        let all = MOST * 20_000.0;
+        assert!(same.iter().all(|says| f64::from(*says) > all));
+        assert!(other.iter().all(|says| f64::from(*says) < -all));
     }
 
     #[test]

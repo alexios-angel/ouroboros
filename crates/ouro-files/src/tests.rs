@@ -229,6 +229,54 @@ fn stubs_are_in_a_file_of_their_own() {
     }
 }
 
+/// Where a program has these bytes first.
+fn address_of(program: &Program<'_>, bytes: &[u8]) -> Option<u64> {
+    let mut segments = program.segments().iter();
+    segments.find_map(|segment| {
+        let mut places = segment.bytes.windows(bytes.len());
+        Some(segment.start + places.position(|place| place == bytes)? as u64)
+    })
+}
+
+/// Whether each function is in a file that is called as its symbols say.
+fn is_as_told(files: &Files, facts: &Facts<'_>) -> bool {
+    let names = facts.program.source_files();
+    facts.program.origins().iter().all(|(address, origin)| {
+        let Ok(function) = facts.starts.binary_search(address) else {
+            return true;
+        };
+        let told = names[origin.file as usize].split('.').next().unwrap();
+        files.names[files.of[function] as usize].starts_with(told)
+    })
+}
+
+#[test]
+fn files_are_those_that_the_symbols_tell() {
+    let bytes = fs::read(Path::new(CORPUS).join("elf-x86_64/basic.static")).unwrap();
+    let program = &Program::read(&bytes).unwrap();
+    let functions = program.functions().iter();
+    let starts: Vec<u64> = functions.map(|start| start.address).collect();
+    let number = |name| {
+        starts
+            .iter()
+            .position(|at| program.name_at(*at) == Some(name))
+    };
+    // The last function of a file and the first of the next say the same name.
+    let name = address_of(program, b"malloc.c\0").unwrap();
+    let who = ["fatal_error", "length_mismatch"];
+    let facts = Facts {
+        program,
+        starts: &starts,
+        calls: &[],
+        refers: &who.map(|who| (number(who).unwrap() as u32, name)),
+    };
+    let files = facts.files();
+    assert!(is_as_told(&files, &facts));
+    for name in ["dl-catch.c", "dl-exception.c", "malloc.c"] {
+        assert!(files.names.iter().any(|other| other == name), "{name}");
+    }
+}
+
 /// The files of a program in which twelve functions say each of these names.
 fn files_that_say(names: &[&str]) -> Files {
     let mut source = Source::default();

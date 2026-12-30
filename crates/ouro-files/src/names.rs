@@ -4,8 +4,11 @@ use std::cmp::Reverse;
 
 use ouro_program::Program;
 
+use crate::evidence::Evidence;
+use crate::origins::Known;
 use crate::paths::{Paths, clean};
 use crate::said::Said;
+use crate::source_name::{is_source, name_in_symbol};
 
 /// How many functions of a file say its name, and that name.
 type Called<'a> = Option<(usize, &'a str)>;
@@ -19,8 +22,15 @@ pub(crate) fn numbers(begins: &[bool]) -> Vec<u32> {
     numbers.collect()
 }
 
+/// A path for each file of a program.
+pub(crate) fn all(program: &Program<'_>, evidence: &Evidence<'_>, numbers: &[u32]) -> Vec<String> {
+    let called = called(&evidence.said, numbers);
+    let told = told(&evidence.known, program.source_files(), numbers);
+    paths(&called, &told, ending(program))
+}
+
 /// The name that most functions of each file say.
-pub(crate) fn called<'a>(said: &[Said<'a>], numbers: &[u32]) -> Vec<Called<'a>> {
+fn called<'a>(said: &[Said<'a>], numbers: &[u32]) -> Vec<Called<'a>> {
     let files = numbers.last().map_or(0, |last| *last as usize + 1);
     let mut called = vec![None; files];
     let names = said.iter();
@@ -33,6 +43,17 @@ pub(crate) fn called<'a>(said: &[Said<'a>], numbers: &[u32]) -> Vec<Called<'a>> 
         *called = (*called).max(Some((same.len(), name)));
     }
     called
+}
+
+/// The name that the symbols give each file, without its folder and perhaps
+/// without its ending.
+fn told<'a>(known: &[Known], names: &[&'a str], numbers: &[u32]) -> Vec<Option<&'a str>> {
+    let files = numbers.last().map_or(0, |last| *last as usize + 1);
+    let mut told = vec![None; files];
+    for (place, name) in known {
+        told[numbers[*place as usize] as usize] = name_in_symbol(names[*name as usize]);
+    }
+    told
 }
 
 /// Join files that say the same name, and those without one between them, unless
@@ -55,11 +76,13 @@ pub(crate) fn join_same(said: &[Said<'_>], sure: &[bool], begins: &mut [bool]) {
     }
 }
 
-/// A path for each file. One without a name gets its number, and has the ending
-/// of the named file before it, or of the next one, or this.
-pub(crate) fn paths(called: &[Called<'_>], ending: &str) -> Vec<String> {
+/// A path for each file, by what its functions say and by what the symbols do.
+/// One without a name gets its number, and has the ending of the named file
+/// before it, or of the next one, or this.
+fn paths(called: &[Called<'_>], told: &[Option<&str>], ending: &str) -> Vec<String> {
     let mut taken = Paths::default();
-    let mut paths = named(called, &mut taken);
+    let called = agreed(called, told);
+    let mut paths = named(&called, &mut taken);
     let named: Vec<usize> = (0..paths.len())
         .filter(|file| called[*file].is_some())
         .collect();
@@ -71,10 +94,22 @@ pub(crate) fn paths(called: &[Called<'_>], ending: &str) -> Vec<String> {
         let near = path(before.or(after)).rsplit_once('.');
         let ending = near.map_or(ending, |(_, ending)| ending).to_owned();
         for file in before.map_or(0, |file| file + 1)..after.unwrap_or(paths.len()) {
-            paths[file] = taken.take(&format!("{folder}file_{file:05}.{ending}"));
+            paths[file] = taken.take(&(folder.clone() + &silent(told[file], file, &ending)));
         }
     }
     paths
+}
+
+/// What a file is called whose functions do not say its name, where its
+/// neighbours have this ending.
+fn silent(told: Option<&str>, file: usize, ending: &str) -> String {
+    let name = told.map_or_else(|| format!("file_{file:05}"), clean);
+    let own = name.rsplit_once('.').map(|(_, own)| own);
+    if own.is_some_and(is_source) {
+        name
+    } else {
+        format!("{name}.{ending}")
+    }
 }
 
 /// A path for the header of each file.
@@ -87,6 +122,19 @@ pub(crate) fn headers(names: &[String], taken: &[&str]) -> Vec<String> {
     let stems = names.iter();
     let stems = stems.map(|name| name.rsplit_once('.').map_or(&name[..], |(stem, _)| stem));
     stems.map(|stem| paths.take(&format!("{stem}.h"))).collect()
+}
+
+/// What the functions of each file say, unless the symbols say that it is the
+/// name of another one, as that of a file which this one includes.
+fn agreed<'a>(called: &[Called<'a>], told: &[Option<&str>]) -> Vec<Called<'a>> {
+    let is_of = |path: &str, told: &str| {
+        let last = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        last == told || last.rsplit_once('.').is_some_and(|(stem, _)| stem == told)
+    };
+    let files = called.iter().zip(told);
+    let agreed = files
+        .map(|(called, told)| called.filter(|(_, name)| told.is_none_or(|told| is_of(name, told))));
+    agreed.collect()
 }
 
 /// The paths of the files that have a name. Where several say the same one, it
@@ -113,7 +161,7 @@ fn common_folder<'a>(one: &'a str, other: &str) -> &'a str {
 
 /// How the source files of a program end that says no name of one: does it have
 /// names as C++ makes them?
-pub(crate) fn ending(program: &Program<'_>) -> &'static str {
+fn ending(program: &Program<'_>) -> &'static str {
     let imports = program.imports().iter().map(|import| &import.name[..]);
     let starts = program.functions().iter();
     let mut names = imports.chain(starts.filter_map(|start| program.name_at(start.address)));
@@ -173,9 +221,38 @@ mod tests {
             "core/str.rs.c",
             "file_00009.c",
         ];
-        assert_eq!(paths(&called, "c"), wanted);
-        assert_eq!(paths(&[None], "c"), ["file_00000.c"]);
-        assert_eq!(paths(&[], "c"), [""; 0]);
+        assert_eq!(paths(&called, &[None; 10], "c"), wanted);
+        assert_eq!(paths(&[None], &[None], "c"), ["file_00000.c"]);
+        assert_eq!(paths(&[], &[], "c"), [""; 0]);
+    }
+
+    #[test]
+    fn a_file_is_called_as_its_symbols_do() {
+        let known = [(0, 2), (1, 2), (3, 0)];
+        let names = ["b.c", "", "a.o"];
+        let wanted = [Some("a"), None, Some("b.c")];
+        assert_eq!(told(&known, &names, &[0, 0, 1, 2]), wanted);
+        assert_eq!(told(&[], &names, &[]), []);
+    }
+
+    #[test]
+    fn what_functions_say_is_the_folder_of_a_name() {
+        let called = [
+            Some((3, "net/a/x.cc")),
+            Some((2, "net/a/part.cc")),
+            Some((1, "net/b/z.cc")),
+            None,
+            None,
+        ];
+        let told = [
+            Some("x.cc"),
+            Some("y.c"),
+            Some("z"),
+            Some("../w.x"),
+            Some("v.rs"),
+        ];
+        let wanted = ["net/a/x.cc", "net/y.c", "net/b/z.cc", "w.x.cc", "v.rs.c"];
+        assert_eq!(paths(&called, &told, "c"), wanted);
     }
 
     #[test]

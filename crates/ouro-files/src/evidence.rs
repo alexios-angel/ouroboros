@@ -4,6 +4,7 @@ use crate::data::{Data, Use, uses};
 use crate::groups::Groups;
 use crate::links::{Found, Link};
 use crate::order::Order;
+use crate::origins::{self, Known, known};
 use crate::pointers::Pointers;
 use crate::said::{self, Said, said};
 use crate::starts::Starts;
@@ -31,6 +32,8 @@ pub(crate) struct Evidence<'a> {
     pub costs: Vec<f32>,
     /// The names of source files that functions use.
     pub said: Vec<Said<'a>>,
+    /// The functions whose source file the symbols tell.
+    pub known: Vec<Known>,
 }
 
 impl<'a> Evidence<'a> {
@@ -38,6 +41,7 @@ impl<'a> Evidence<'a> {
         let callers = callers(facts, order);
         let pointers = Pointers::of(facts);
         let mut uses = uses(facts, order);
+        let known = known(facts, order, &uses);
         let said = said(facts, &pointers, &mut uses);
         let tables = Tables::of(&pointers, starts, order);
         let mut found = Found::new(order.count);
@@ -45,6 +49,7 @@ impl<'a> Evidence<'a> {
         Data { facts, order }.join(&uses, &mut found);
         tables.join(&uses, &mut found);
         said::join(&said, &mut found);
+        origins::join(&known, &mut found);
 
         let taken = taken(&uses, starts, order);
         let pointed = taken.chain(tables.slots.iter().map(|(_, place)| *place));
@@ -55,6 +60,7 @@ impl<'a> Evidence<'a> {
             ready: ready(&found.few),
             costs: costs(&ways, &filling::weights(facts, starts, order)),
             said,
+            known,
         }
     }
 

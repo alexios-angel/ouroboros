@@ -8,6 +8,9 @@
 
 use crate::links::{DISTANCES, ROWS};
 
+/// More than all other links of a file say together.
+const SURE: f32 = 1e5;
+
 /// What a link says for one file, by its row and the class of its distance.
 #[rustfmt::skip]
 pub(crate) const LINKS: [[f32; DISTANCES.len()]; ROWS] = [
@@ -73,6 +76,9 @@ pub(crate) const LINKS: [[f32; DISTANCES.len()]; ROWS] = [
     // They say the names of two. It was seldom seen as near as in the first four
     // classes, so these have the number of the fifth.
     [-2.92, -2.92, -2.92, -2.92, -2.92, -3.05, -4.24, -4.22, -4.22, -3.20, -2.52],
+    // The symbols say that both are of one source file, or that they are not.
+    [SURE; DISTANCES.len()],
+    [-SURE; DISTANCES.len()],
 ];
 
 /// What it says for a border how the functions before and after a gap are

@@ -159,6 +159,7 @@ mod tests {
             costs: (0..functions).map(|_| number(24) - 0.5).collect(),
             begins: (0..functions).map(|_| number(7) == 0.0).collect(),
             said: Vec::new(),
+            known: Vec::new(),
         };
         (evidence, weights)
     }
@@ -203,6 +204,7 @@ mod tests {
             costs: vec![1.0; 3000],
             begins: vec![false; 3000],
             said: Vec::new(),
+            known: Vec::new(),
         };
         let weights = Weights {
             links: [2.0; _],
