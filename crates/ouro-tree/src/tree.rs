@@ -703,15 +703,18 @@ impl Tree {
     }
 
     /// The whole number an expression is, read with the sign its type has.
-    /// None for one of more than 64 bits.
+    /// None for one of more than 64 bits, and for a floating-point number.
     #[must_use]
     pub fn number_of(&self, expr: ExprId) -> Option<i128> {
         let Expr { kind, ty } = self[expr];
         let ExprKind::Const(number) = kind else {
             return None;
         };
-        let signed = self.types.bare(ty).whole();
-        Some(match signed {
+        let ty = self.types.bare(ty);
+        if ty.real_bits().is_some() {
+            return None;
+        }
+        Some(match ty.whole() {
             Some((bits @ 1..=64, true)) => {
                 let above = 64 - bits;
                 i128::from((number << above) as i64 >> above)
@@ -737,5 +740,23 @@ impl Tree {
     /// of `expr`. It must not be read from where it was any more.
     pub fn put(&mut self, expr: ExprId, other: ExprId) {
         self.exprs[expr.index()] = self.exprs[other.index()];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_is_read_as_its_type_says() {
+        let mut tree = Tree::default();
+        let mut read = |bits, ty| {
+            let number = tree.number(bits, ty);
+            tree.number_of(number)
+        };
+        assert_eq!(read(0xff, Ty::int(8, true)), Some(-1));
+        assert_eq!(read(0xff, Ty::BYTE), Some(255));
+        assert_eq!(read(0xffff_ffff, Ty::INT), Some(-1));
+        assert_eq!(read(0, Ty::real(64)), None);
     }
 }
