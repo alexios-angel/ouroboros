@@ -39,7 +39,7 @@ pub type Taker<'a> = &'a (dyn Fn(Made<'_>) + Sync);
 /// How a run went.
 #[derive(Clone, Copy, Debug)]
 pub struct Report {
-    /// How many functions the program has.
+    /// How many functions there were to decompile.
     pub functions: usize,
     /// How many call each other in a circle that had to be cut there.
     pub cut: usize,
@@ -59,19 +59,22 @@ impl fmt::Display for Report {
     }
 }
 
-/// A whole program to decompile.
+/// A program to decompile.
 #[derive(Clone, Copy)]
 pub struct Whole<'a> {
     /// The program.
     pub program: &'a Program<'a>,
     /// Its processor.
     pub target: &'a Target,
+    /// Where the functions start that are wanted. What they call is decompiled
+    /// too. With none named, all functions are wanted.
+    pub only: &'a [u64],
     /// How many threads to use: with 0, as many as the processor has.
     pub threads: usize,
 }
 
 impl Whole<'_> {
-    /// Decompile every function, and hand each to `take`. What comes out is
+    /// Decompile the functions, and hand each to `take`. What comes out is
     /// the same with any number of threads. Only the order is not.
     ///
     /// # Errors
@@ -90,24 +93,30 @@ impl Whole<'_> {
         let looking = began.elapsed();
         let work = Work {
             ground: &ground,
-            jumps: looks.into_iter().map(|look| look.jumps).collect(),
+            jumps: looks.into_iter().map(|look| Some(look?.jumps)).collect(),
             order,
             take,
         };
         work.make_all();
         Report {
-            functions: ground.functions.starts().len(),
+            functions: work.jumps.iter().flatten().count(),
             cut: work.order.cut.len(),
             looking,
             making: began.elapsed().saturating_sub(looking),
         }
     }
 
-    /// Look at each function once. What is called and was not known to be a
-    /// function is one too, and is looked at after the others.
-    fn look_at_all(&self) -> (Ground<'_>, Vec<Look>) {
+    /// Look at each function that is wanted once, and at what those call. What
+    /// is called and was not known to be a function is one too.
+    fn look_at_all(&self) -> (Ground<'_>, Vec<Option<Look>>) {
         let known = self.program.functions().iter();
-        let mut starts: Vec<u64> = known.map(|start| start.address).collect();
+        let known = known.map(|start| start.address);
+        let mut starts: Vec<u64> = known.chain(self.only.iter().copied()).collect();
+        let mut wanted = if self.only.is_empty() {
+            starts.clone()
+        } else {
+            self.only.to_vec()
+        };
         let mut looks = FxHashMap::default();
         loop {
             let ground = Ground {
@@ -115,16 +124,17 @@ impl Whole<'_> {
                 target: self.target,
                 functions: Functions::new(starts),
             };
+            wanted.sort_unstable();
+            wanted.dedup();
+            wanted.retain(|entry| !looks.contains_key(entry));
             let all = ground.functions.starts();
-            let fresh = all.iter().filter(|entry| !looks.contains_key(*entry));
-            let found = ground.look_at(fresh.copied().collect());
-            if found.is_empty() {
-                let looks = all.iter().filter_map(|entry| looks.remove(entry));
-                let looks = looks.collect();
+            if wanted.is_empty() {
+                let looks = all.iter().map(|entry| looks.remove(entry)).collect();
                 return (ground, looks);
             }
-            starts = all.to_vec();
-            starts.extend(ground.called_in(&found));
+            let found = ground.look_at(wanted);
+            wanted = ground.called_in(&found);
+            starts = [all, &wanted].concat();
             looks.extend(found);
         }
     }
@@ -146,10 +156,11 @@ impl Ground<'_> {
 }
 
 /// Whom each function calls, by their numbers.
-fn calls_of(functions: &Functions, looks: &[Look]) -> Lists {
+fn calls_of(functions: &Functions, looks: &[Option<Look>]) -> Lists {
     let mut calls = Lists::new();
     for look in looks {
-        let called = look.calls.iter().filter_map(|to| functions.index_of(*to));
+        let called = look.iter().flat_map(|look| &look.calls);
+        let called = called.filter_map(|to| functions.index_of(*to));
         calls.push(called.map(|index| index as u32));
     }
     calls
@@ -158,8 +169,8 @@ fn calls_of(functions: &Functions, looks: &[Look]) -> Lists {
 /// The work on all functions.
 struct Work<'a> {
     ground: &'a Ground<'a>,
-    /// Where the computed jumps go, for each function.
-    jumps: Vec<Jumps>,
+    /// Where the computed jumps go, for each function that is wanted.
+    jumps: Vec<Option<Jumps>>,
     order: Order,
     take: Taker<'a>,
 }
@@ -194,10 +205,13 @@ impl Work<'_> {
     }
 
     fn make(&self, index: usize, maker: &mut Maker) {
+        let Some(jumps) = &self.jumps[index] else {
+            return;
+        };
         let entry = self.ground.functions.starts()[index];
         let (found, text) = maker.make(Job {
             entry,
-            jumps: &self.jumps[index],
+            jumps,
             ground: self.ground,
         });
         self.ground.functions.tell(index, found);

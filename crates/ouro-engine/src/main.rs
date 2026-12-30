@@ -25,6 +25,10 @@ struct Arguments {
     /// The folder to write the C to. Without it nothing is written.
     #[arg(long)]
     out: Option<PathBuf>,
+    /// Only the function that starts here, and those it calls. May be given
+    /// more than once.
+    #[arg(long, value_parser = address)]
+    only: Vec<u64>,
     /// How many threads to use: with 0, as many as the processor has.
     #[arg(long, default_value_t = 0)]
     threads: usize,
@@ -43,6 +47,7 @@ fn main() -> Result<(), Failure> {
     let whole = Whole {
         program: &program,
         target: &target,
+        only: &arguments.only,
         threads: arguments.threads,
     };
     let report = whole.decompile(&|made| output.take(&made))?;
@@ -52,6 +57,11 @@ fn main() -> Result<(), Failure> {
         began.elapsed()
     );
     Ok(())
+}
+
+/// An address: a hexadecimal number, with or without `0x`.
+fn address(text: &str) -> Result<u64, std::num::ParseIntError> {
+    u64::from_str_radix(text.trim_start_matches("0x"), 16)
 }
 
 /// The processor that a folder tells of.
