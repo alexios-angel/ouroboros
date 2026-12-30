@@ -45,6 +45,12 @@ impl Kept {
         self.bits.clear();
         self.shapes.clear();
     }
+
+    /// Forget what was worked out from a value, whose readers are to read another.
+    fn forget(&mut self, function: &Function, value: ValueId) {
+        self.bits.forget(function, value);
+        self.shapes.clear();
+    }
 }
 
 /// What a rule answers: a value to stand in for the computation, or nothing.
@@ -231,8 +237,8 @@ impl Apply {
                     "a rule answers with a value of another type",
                 ));
             }
+            kept.forget(function, result);
             replace(function, worklist, op, &made, answer)?;
-            kept.clear();
             return Ok(true);
         }
         function[op].quiet |= self.quiet();

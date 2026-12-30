@@ -116,6 +116,19 @@ impl Kept {
         self.rows.clear();
     }
 
+    /// Forget what is known of a value, and with it all that was worked out from
+    /// that.
+    pub(crate) fn forget(&mut self, function: &Function, value: ValueId) {
+        let mut waiting: SmallVec<[ValueId; 16]> = smallvec![value];
+        while let Some(value) = waiting.pop() {
+            // Whatever was worked out from it has a row only while it has one.
+            if self.rows.remove(&value).is_some() {
+                let readers = function.readers(value);
+                waiting.extend(readers.flat_map(|reader| function.results(reader.op)));
+            }
+        }
+    }
+
     /// The row of a computation's input. An input it does not have is one that
     /// nothing is known of.
     fn of_input(&self, input: Option<&ValueId>) -> &[Bits] {
@@ -653,6 +666,34 @@ mod tests {
                 if let Some(worth) = worth {
                     prop_assert_eq!(worth & found.zeros, ZERO);
                     prop_assert_eq!(worth & found.ones, found.ones);
+                }
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn what_is_kept_after_a_change_is_what_would_be_found_then(
+            made in prop::collection::vec(
+                (prop::sample::select(Opcode::ALL), 0..6_usize, any::<usize>()), 1..40),
+            changes in prop::collection::vec(any::<(usize, usize)>(), 1..6),
+        ) {
+            let (mut function, values) = computed([1, 2], &made);
+            let values: Vec<ValueId> = values.into_iter().map(|(value, _)| value).collect();
+            let mut kept = Kept::default();
+            for (place, other) in changes {
+                for value in &values {
+                    search(&function, &mut kept).by_depth(*value, DEPTH).unwrap();
+                }
+                // Whoever reads one of them reads one that comes before it.
+                let place = 1 + place % (values.len() - 1);
+                kept.forget(&function, values[place]);
+                function.replace_all_uses_with(values[place], values[other % place]);
+                prop_assert!(values[..place].iter().all(|value| kept.rows.contains_key(value)));
+                for (value, row) in &kept.rows {
+                    let mut alone = Kept::default();
+                    search(&function, &mut alone).by_depth(*value, DEPTH).unwrap();
+                    prop_assert_eq!(row, &alone.rows[value]);
                 }
             }
         }
