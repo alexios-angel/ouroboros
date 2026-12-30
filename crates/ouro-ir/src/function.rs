@@ -520,11 +520,11 @@ impl Function {
         blocks.flat_map(|block| self.ops_of(block)).collect()
     }
 
-    /// The returns among them.
+    /// The returns, each of which ends its block.
     pub(crate) fn exits(&self) -> Vec<OpId> {
-        let mut ops = self.ops_in_order();
-        ops.retain(|op| matches!(self[*op].kind, Kind::Pcode(Pcode::Return { .. })));
-        ops
+        let ends = self.blocks_in_order().map(|block| self[block].last_op);
+        let is_return = |op: &OpId| matches!(self[*op].kind, Kind::Pcode(Pcode::Return { .. }));
+        ends.flatten().filter(is_return).collect()
     }
 
     pub(crate) fn blocks_of(&self, region: RegionId) -> BlocksOf<'_> {

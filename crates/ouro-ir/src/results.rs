@@ -36,13 +36,13 @@ fn callee(function: &Function, call: OpId, known: &dyn Known) -> Option<u64> {
 /// The program's functions whose result is read where they are called, each by
 /// where it is entered.
 fn read_results(function: &Function, known: &dyn Known) -> BTreeSet<u64> {
-    let mut calls = function.ops_in_order();
-    calls.retain(|op| {
+    let calls = function.every_op().filter(|op| {
         let mut results = function.results(*op);
         function[*op].kind.is_call() && results.next().is_some_and(|value| function.is_read(value))
     });
-    let callees = calls.into_iter().map(|call| callee(function, call, known));
-    callees.flatten().collect()
+    calls
+        .filter_map(|call| callee(function, call, known))
+        .collect()
 }
 
 /// `values`, and what may arrive as one of them: for an argument of a block,

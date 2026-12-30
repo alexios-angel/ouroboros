@@ -25,6 +25,7 @@ use crate::make::constant_of;
 use crate::prototype::Signature;
 use crate::rules::sides;
 use crate::widths::Narrowing;
+use crate::worklist::Walk;
 
 /// A constant further than this is not taken for how far a field of anything
 /// is from its start.
@@ -118,21 +119,22 @@ impl Naming<'_, '_> {
     /// Call an address no function was found at as the memory that is there: a
     /// program may write code to it before it calls it.
     fn call_through_pointers(&mut self) -> Result<(), Stop> {
-        for call in self.function.ops_in_order() {
+        let mut walk = Walk::over(self.function);
+        while let Some(call) = walk.next(self.function) {
             let Kind::Pcode(Pcode::Call {
                 target,
-                inputs,
-                outputs,
-                reals,
+                ref inputs,
+                ref outputs,
+                ref reals,
                 returns_real,
-            }) = self.function[call].kind.clone()
+            }) = self.function[call].kind
             else {
                 continue;
             };
             let through = Pcode::CallInd {
-                inputs,
-                outputs,
-                reals,
+                inputs: inputs.clone(),
+                outputs: outputs.clone(),
+                reals: reals.clone(),
                 returns_real,
             };
             self.call_through(call, (target, through))?;
@@ -221,7 +223,8 @@ impl Naming<'_, '_> {
     /// each that is stored or handed to a call.
     fn name_what_is_reached(&mut self) -> Result<bool, Stop> {
         let mut changed = false;
-        for op in self.function.ops_in_order() {
+        let mut walk = Walk::over(self.function);
+        while let Some(op) = walk.next(self.function) {
             changed |= match self.function[op].kind {
                 Kind::Pcode(Pcode::Load) => self.name_reached(op, self.function.result(op))?,
                 Kind::Pcode(Pcode::Store) => {
@@ -390,8 +393,11 @@ mod tests {
     #[test]
     fn a_call_of_what_is_no_function_goes_through_a_pointer() {
         let call = |to: &str| {
-            let inputs = "inputs = [#pcode.varnode<\"register\", 56, 8>]";
-            format!("%c = \"pcode.call{to}{inputs}}}> : (")
+            let place = "[#pcode.varnode<\"register\", 56, 8>]";
+            format!(
+                "%c = \"pcode.call{to}inputs = {place}, outputs = {place}, \
+                 reals = array<i32: 0>, returns_real}}> : ("
+            )
         };
         let direct = call(&format!("\"(%rdi) <{{target = {TABLE} : ui64, ")) + "i64) -> i64\n";
         let through = call("ind\"(%to, %rdi) <{") + "i64, i64) -> i64\n";

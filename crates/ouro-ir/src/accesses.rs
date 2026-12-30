@@ -119,17 +119,25 @@ impl Naming<'_, '_> {
         Ok(halves)
     }
 
+    /// The access an operation is, where it is to be made in halves.
+    fn to_split(&self, op: OpId) -> Result<Option<Access>, Stop> {
+        let access = Access::of(self.function, op)?;
+        Ok(access.filter(|access| self.is_split(access)))
+    }
+
     /// Read and write in halves what is to be, and the halves again. Says
     /// whether anything is.
     pub(crate) fn split_accesses(&mut self) -> Result<bool, Stop> {
-        let mut changed = false;
-        let mut work = self.function.ops_in_order();
+        let mut work = Vec::new();
+        for op in self.function.every_op() {
+            if self.to_split(op)?.is_some() {
+                work.push(op);
+            }
+        }
+        let changed = !work.is_empty();
         while let Some(op) = work.pop() {
-            if let Some(access) = Access::of(self.function, op)?
-                && self.is_split(&access)
-            {
+            if let Some(access) = self.to_split(op)? {
                 work.extend(self.split(&access)?);
-                changed = true;
             }
         }
         Ok(changed)
@@ -138,9 +146,10 @@ impl Naming<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::back;
+    use crate::testing::{back, printed, x86_function};
     use crate::told::{
-        COUNTS, LIMIT, assert_named, field, load, number, part, program, store, sum,
+        COUNTS, LIMIT, assert_named, field, load, name_in, number, part, program, store, sum,
+        untold,
     };
 
     /// Read four bytes at each of two places. The second has the upper ones.
@@ -220,5 +229,17 @@ mod tests {
             back(&["rax"]),
         ];
         assert_named(&program(&[]), &given, &wanted);
+    }
+
+    #[test]
+    fn nothing_is_left_of_what_is_written_in_halves() {
+        // Nothing is named here, as the address has a name.
+        let at = "%at = \"high.var\"() <{offset = -24 : i64, size = 16 : i64}> : () -> i64\n";
+        let wide = [number("n", 5, 128), store("at", "n", 128)].concat();
+        let mut function = x86_function(&[at, &wide, &back(&["rax"])].concat());
+        name_in(&program(&[]), &mut function, &mut untold());
+        let left = printed(&function);
+        assert!(left.contains("(i64, i64) -> ()") && !left.contains("i128) -> ()"));
+        assert!(!left.contains("value = 5 : i128"), "{left}");
     }
 }

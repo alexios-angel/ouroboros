@@ -14,6 +14,7 @@ use crate::make::{Before, int_type};
 use crate::place::Place;
 use crate::prototype::Signature;
 use crate::types::Naming;
+use crate::worklist::Walk;
 
 /// How many bytes an `int` has.
 const INT: u32 = 4;
@@ -75,7 +76,8 @@ impl Naming<'_, '_> {
     pub(crate) fn narrow_calls(&mut self) -> Result<bool, Stop> {
         let known = self.known.known;
         let mut changed = false;
-        for op in self.function.ops_in_order() {
+        let mut walk = Walk::over(self.function);
+        while let Some(op) = walk.next(self.function) {
             let Kind::High(High::Call { callee, .. }) = &self.function[op].kind else {
                 continue;
             };
@@ -173,7 +175,8 @@ impl Narrowing<'_> {
     /// reads.
     fn narrow_parameters(&mut self) -> Result<bool, Stop> {
         let mut changed = false;
-        for op in self.function.ops_in_order() {
+        let mut walk = Walk::over(self.function);
+        while let Some(op) = walk.next(self.function) {
             let Kind::Pcode(Pcode::Input { varnode }) = self.function[op].kind else {
                 continue;
             };

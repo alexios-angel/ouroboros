@@ -1,5 +1,7 @@
 //! The operations still to be looked at, and the values.
 
+use std::iter::{from_fn, successors};
+
 use rustc_hash::FxHashSet;
 
 use crate::function::{BlockId, Function, OpId, ValueId};
@@ -70,6 +72,42 @@ impl Worklist {
     }
 }
 
+/// The operations of a function one after another, for one who changes it on
+/// the way. Which comes next is settled when one is given: that one may be
+/// taken out, and what is then put in before the next is not met.
+pub(crate) struct Walk {
+    next: Option<OpId>,
+}
+
+impl Walk {
+    pub(crate) fn over(function: &Function) -> Self {
+        let next = first_from(function, function.entry());
+        Self { next }
+    }
+
+    pub(crate) fn next(&mut self, function: &Function) -> Option<OpId> {
+        let op = self.next?;
+        let given = &function[op];
+        self.next = given
+            .next
+            .or_else(|| first_from(function, function[given.block?].next));
+        Some(op)
+    }
+}
+
+/// The first operation of a block, or of those after it where it has none.
+fn first_from(function: &Function, block: Option<BlockId>) -> Option<OpId> {
+    successors(block, |block| function[*block].next).find_map(|block| function[block].first_op)
+}
+
+impl Function {
+    /// The operations of its blocks, in order.
+    pub(crate) fn every_op(&self) -> impl Iterator<Item = OpId> {
+        let mut walk = Walk::over(self);
+        from_fn(move || walk.next(self))
+    }
+}
+
 /// Values still to be looked at, each of them once. The last found is the
 /// next.
 #[derive(Default)]
@@ -104,10 +142,35 @@ impl Iterator for Values {
 
 #[cfg(test)]
 mod tests {
+    use ouro_core::Number;
+    use ouro_core::Opcode::{Copy, IntNot};
+
     use super::*;
     use crate::function::TypeId;
     use crate::function::testing::Build;
-    use ouro_core::Number;
+
+    #[test]
+    fn a_walk_meets_what_was_there_though_each_is_replaced() {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0]);
+        let x = build.argument(entry, 0);
+        // The block in the middle holds nothing.
+        let [_, last] = [build.block(&[]), build.block(&[])];
+        for block in [entry, entry, last] {
+            build.op(block, Copy, &[x], 0);
+        }
+        let mut function = build.done();
+        let ops = function.ops_in_order();
+        let mut walk = Walk::over(&function);
+        for old in ops {
+            assert_eq!(walk.next(&function), Some(old));
+            let new = function.make(IntNot, &[x], function[x].ty);
+            function.insert_before(new, old).unwrap();
+            function.erase_op(old, true).unwrap();
+        }
+        assert_eq!(walk.next(&function), None);
+        assert!(function.every_op().eq(function.ops_in_order()));
+    }
 
     #[test]
     fn what_is_put_on_the_list_comes_before_the_next_turn() {

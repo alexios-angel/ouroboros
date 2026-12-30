@@ -36,8 +36,8 @@ fn read_part(function: &Function, whole: ValueId, read: u32) -> Result<Option<Va
 /// Make a value put together of two parts its lower one alone, where no more
 /// of it is read. Says whether there was one.
 fn forget_upper(function: &mut Function) -> Result<bool, Stop> {
-    let mut joined = function.ops_in_order();
-    joined.retain(|op| function[*op].kind == Piece);
+    let joined = function.every_op();
+    let joined: Vec<_> = joined.filter(|op| function[*op].kind == Piece).collect();
     if joined.is_empty() {
         return Ok(false);
     }
@@ -58,7 +58,7 @@ fn forget_upper(function: &mut Function) -> Result<bool, Stop> {
 /// How many of `registers`, in their order, there are up to the last one the
 /// function reads as its caller left it.
 fn registers_read(function: &Function, registers: &[Place]) -> usize {
-    let read = function.ops_in_order().into_iter().filter_map(|op| {
+    let read = function.every_op().filter_map(|op| {
         let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind else {
             return None;
         };

@@ -4,6 +4,7 @@
 //! whose end it is, and not from whatever lies after it.
 
 use ouro_core::Opcode::{IntAdd, IntEqual, IntLess, IntLessEqual, IntNotEqual, IntSub};
+use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::addresses::Role;
@@ -12,7 +13,7 @@ use crate::kinds::{High, Kind, Pcode};
 use crate::objects::{NEAR, Object};
 use crate::rules::sides;
 use crate::types::{Naming, Slot, Stands};
-use crate::worklist::Values;
+use crate::worklist::{Values, Walk};
 
 /// Whether an operation compares two addresses.
 fn compares(kind: &Kind) -> bool {
@@ -202,9 +203,9 @@ impl Naming<'_, '_> {
     }
 
     /// Which operands of an operation are numbers as wide as an address.
-    fn numbers(&self, op: OpId) -> Result<Vec<usize>, Stop> {
+    fn numbers(&self, op: OpId) -> Result<SmallVec<[usize; 2]>, Stop> {
         let function = &*self.function;
-        let mut found = Vec::new();
+        let mut found = SmallVec::new();
         for (index, value) in function[op].operands.iter().enumerate() {
             if function.constant(*value).is_some() && function.size_of(*value)? == self.pointer {
                 found.push(index);
@@ -228,7 +229,7 @@ impl Naming<'_, '_> {
     /// twice may be in two places, and where a walk begins and ends is in one.
     fn place_texts(&mut self) {
         let mut names = Vec::new();
-        for op in self.function.ops_in_order() {
+        for op in self.function.every_op() {
             names.extend(self.home(op).map(|home| (home.address, home, op)));
         }
         names.sort_by_key(|(address, ..)| *address);
@@ -245,7 +246,8 @@ impl Naming<'_, '_> {
     pub(crate) fn name_places(&mut self) -> Result<bool, Stop> {
         let mut changed = false;
         let mut compared = Vec::new();
-        for op in self.function.ops_in_order() {
+        let mut walk = Walk::over(self.function);
+        while let Some(op) = walk.next(self.function) {
             let numbers = self.numbers(op)?;
             if compares(&self.function[op].kind) {
                 compared.extend(numbers.into_iter().map(|index| (op, index)));
@@ -258,7 +260,8 @@ impl Naming<'_, '_> {
         for slot in compared {
             changed |= self.name_end(slot)?;
         }
-        for op in self.function.ops_in_order() {
+        let mut walk = Walk::over(self.function);
+        while let Some(op) = walk.next(self.function) {
             changed |= self.name_difference(op)?;
         }
         self.place_texts();
