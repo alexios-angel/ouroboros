@@ -16,6 +16,7 @@
 //! What the Python raises when it is asked something is raised again as it is,
 //! once the compiled side has stopped.
 
+mod attributes;
 mod calls;
 mod contexts;
 mod decoder;
@@ -40,11 +41,13 @@ mod module {
     use pyo3::prelude::*;
 
     #[pymodule_export]
+    use crate::attributes::Bytes;
+    #[pymodule_export]
     use crate::contexts::ContextDatabase;
     #[pymodule_export]
     use crate::decoder::{Decoded, Decoder, Handle, Image, Operand};
     #[pymodule_export]
-    use crate::errors::{DecodeError, IrError};
+    use crate::errors::{DecodeError, IrError, RemovedError};
     #[pymodule_export]
     use crate::exprs::{Expr, Exprs};
     #[pymodule_export]
@@ -61,6 +64,46 @@ mod module {
     use crate::simplify::{promote, settle, simplify, structure};
     #[pymodule_export]
     use crate::valuesets::value_sets;
+
+    /// What a class of `ouroboros.ir` is made from: an operation's name in
+    /// the text form and in its enum, what it reads, makes and carries, how
+    /// wide its result is, and what is said of it.
+    type Class = (
+        String,
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+        Vec<(&'static str, &'static str, bool)>,
+        &'static str,
+        &'static str,
+    );
+
+    /// One for each computation, and then one for each entry of a table.
+    fn classes() -> Vec<Class> {
+        let computations = Opcode::ALL.iter().filter(|opcode| opcode.is_computation());
+        let computations = computations.map(|opcode| {
+            let name = Kind::from(*opcode).called().into_owned();
+            let result: &[_] = &["result"];
+            let (variant, about) = (opcode.variant(), opcode.about());
+            let (reads, width) = (opcode.inputs(), opcode.width());
+            (name, variant, reads, result, Vec::new(), width, about)
+        });
+        let described = Kind::described().map(|held| {
+            let carried = held.properties.iter();
+            let carried = carried.map(|one| (one.name, one.holds, one.optional));
+            let (name, carried) = (held.name.to_owned(), carried.collect());
+            (
+                name,
+                held.variant,
+                held.operands,
+                held.results,
+                carried,
+                if held.name == "pcode.bool" { "bit" } else { "" },
+                held.about,
+            )
+        });
+        computations.chain(described).collect()
+    }
 
     /// Tell the Python the operations of p-code, each with its number.
     ///
@@ -84,6 +127,7 @@ mod module {
                 held.does.name(),
             )
         });
-        module.add("OPERATIONS", operations.collect::<Vec<_>>())
+        module.add("OPERATIONS", operations.collect::<Vec<_>>())?;
+        module.add("CLASSES", classes())
     }
 }

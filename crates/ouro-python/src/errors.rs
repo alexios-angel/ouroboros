@@ -7,11 +7,20 @@ use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 
+use ouro_ir::edit::Refusal;
+
 create_exception!(
     _ouro,
     IrError,
     PyException,
     "A compiled pass could not go on with a function, which is still as it was."
+);
+
+create_exception!(
+    _ouro,
+    RemovedError,
+    IrError,
+    "What was asked for is no longer part of its function."
 );
 
 create_exception!(
@@ -32,5 +41,14 @@ pub fn run<T, E: Display>(pass: impl FnOnce() -> Result<T, E>) -> PyResult<T> {
         Err(_) => Err(IrError::new_err(
             "a compiled pass failed: a fault of its own",
         )),
+    }
+}
+
+/// What was asked of a function and refused, as Python raises it.
+#[expect(clippy::needless_pass_by_value, reason = "it is what `map_err` gives")]
+pub fn refused(why: Refusal) -> PyErr {
+    match why {
+        Refusal::Removed(_) => RemovedError::new_err(why.to_string()),
+        Refusal::Wrong(_) | Refusal::Stopped(_) => IrError::new_err(why.to_string()),
     }
 }

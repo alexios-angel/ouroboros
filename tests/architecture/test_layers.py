@@ -16,7 +16,7 @@ PACKAGE = SRC / "ouroboros"
 
 # A package may import its own layer and the layers before it.
 LAYERS = [
-    {"_ouro", "core", "db", "solver"},
+    {"_ouro", "core", "db", "ir", "solver"},
     {"sleigh", "loaders", "abi"},
     {"analysis", "emulation", "symbolic"},
     {"dialects", "passes"},
