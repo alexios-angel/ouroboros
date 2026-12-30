@@ -1,14 +1,14 @@
-crypto-elf-aarch64/digest.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010998, 18 segments, 6 functions, 2 imports
+crypto-elf-aarch64/digest.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010998, 18 segments, 9 functions, 2 imports
 crypto-elf-x86_64/digest.O1: Elf x86:LE:64:default at 0x100000, entry 0x101060, 26 segments, 12 functions, 6 imports
 dbg-x86_64/info.O0g: Elf x86:LE:64:default at 0x100000, entry 0x101060, 26 segments, 16 functions, 6 imports
-elf-aarch64/basic.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x10105e8, 18 segments, 9 functions, 4 imports
-elf-aarch64/data.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010688, 20 segments, 12 functions, 4 imports
-elf-aarch64/wide.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x101065c, 18 segments, 14 functions, 3 imports
+elf-aarch64/basic.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x10105e8, 18 segments, 14 functions, 4 imports
+elf-aarch64/data.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010688, 20 segments, 17 functions, 4 imports
+elf-aarch64/wide.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x101065c, 18 segments, 18 functions, 3 imports
 elf-i386/rawsys.O1: Elf x86:LE:32:default at 0x0, entry 0x8049000, 6 segments, 2 functions, 0 imports
 elf-i386/stubs.O1: Elf x86:LE:32:default at 0x0, entry 0x8049030, 13 segments, 4 functions, 2 imports
 elf-x86_64/basic.O0: Elf x86:LE:64:default at 0x100000, entry 0x101080, 26 segments, 19 functions, 7 imports
 elf-x86_64/basic.O2: Elf x86:LE:64:default at 0x100000, entry 0x1011c0, 26 segments, 19 functions, 7 imports
-elf-x86_64/basic.static: Elf x86:LE:64:default at 0x0, entry 0x401880, 21 segments, 1015 functions, 0 imports
+elf-x86_64/basic.static: Elf x86:LE:64:default at 0x0, entry 0x401880, 21 segments, 1037 functions, 0 imports
 elf-x86_64/basic.stripped: Elf x86:LE:64:default at 0x100000, entry 0x1011c0, 26 segments, 17 functions, 7 imports
 elf-x86_64/data.O0: Elf x86:LE:64:default at 0x100000, entry 0x1010a0, 26 segments, 24 functions, 8 imports
 elf-x86_64/data.O2: Elf x86:LE:64:default at 0x100000, entry 0x1011d0, 26 segments, 24 functions, 8 imports
@@ -24,16 +24,16 @@ emu-elf-x86_64/pthreads.O1: Elf x86:LE:64:default at 0x100000, entry 0x101120, 2
 emu-elf-x86_64/watched.O1: Elf x86:LE:64:default at 0x0, entry 0x401000, 5 segments, 1 functions, 0 imports
 env-elf-x86_64/envlinux.O1: Elf x86:LE:64:default at 0x100000, entry 0x101140, 26 segments, 29 functions, 13 imports
 lang-elf-x86_64/shapes.cpp.O1: Elf x86:LE:64:default at 0x100000, entry 0x1011a0, 28 segments, 38 functions, 21 imports
-lang-elf-x86_64/shapes.rs.O1: Elf x86:LE:64:default at 0x100000, entry 0x102340, 27 segments, 20 functions, 25 imports
-lib-elf-aarch64/calls.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010710, 18 segments, 8 functions, 9 imports
+lang-elf-x86_64/shapes.rs.O1: Elf x86:LE:64:default at 0x100000, entry 0x102340, 27 segments, 23 functions, 25 imports
+lib-elf-aarch64/calls.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010710, 18 segments, 18 functions, 9 imports
 lib-elf-x86_64/calls.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010e0, 26 segments, 24 functions, 10 imports
 libs-elf-x86_64/levels.O1: Elf x86:LE:64:default at 0x100000, entry 0x101120, 26 segments, 26 functions, 12 imports
 libs-elf-x86_64/packs.O1: Elf x86:LE:64:default at 0x100000, entry 0x101120, 27 segments, 78 functions, 12 imports
-mt-elf-aarch64/atomic.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010640, 19 segments, 8 functions, 5 imports
-mt-elf-aarch64/forked.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x10105c8, 18 segments, 4 functions, 7 imports
-mt-elf-aarch64/locked.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010688, 19 segments, 5 functions, 7 imports
-mt-elf-aarch64/threads.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x10105d8, 19 segments, 5 functions, 5 imports
-mt-elf-aarch64/tls.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010628, 19 segments, 6 functions, 5 imports
+mt-elf-aarch64/atomic.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010640, 19 segments, 14 functions, 5 imports
+mt-elf-aarch64/forked.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x10105c8, 18 segments, 12 functions, 7 imports
+mt-elf-aarch64/locked.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010688, 19 segments, 13 functions, 7 imports
+mt-elf-aarch64/threads.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x10105d8, 19 segments, 11 functions, 5 imports
+mt-elf-aarch64/tls.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010628, 19 segments, 12 functions, 5 imports
 mt-elf-x86_64/atomic.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010c0, 26 segments, 22 functions, 9 imports
 mt-elf-x86_64/forked.O1: Elf x86:LE:64:default at 0x100000, entry 0x101100, 26 segments, 22 functions, 11 imports
 mt-elf-x86_64/locked.O1: Elf x86:LE:64:default at 0x100000, entry 0x101100, 26 segments, 23 functions, 11 imports
@@ -46,32 +46,32 @@ obf-x86_64/mba.O0: Elf x86:LE:64:default at 0x100000, entry 0x101080, 26 segment
 obf-x86_64/mba.O1: Elf x86:LE:64:default at 0x100000, entry 0x101080, 26 segments, 22 functions, 7 imports
 obf-x86_64/vm.O0: Elf x86:LE:64:default at 0x100000, entry 0x1010a0, 26 segments, 23 functions, 8 imports
 obf-x86_64/vm.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010a0, 26 segments, 23 functions, 8 imports
-os-elf-aarch64/rawsys.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x10104f0, 18 segments, 8 functions, 2 imports
+os-elf-aarch64/rawsys.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x10104f0, 18 segments, 11 functions, 2 imports
 os-elf-x86_64/rawsys.O1: Elf x86:LE:64:default at 0x100000, entry 0x101040, 24 segments, 14 functions, 5 imports
 packing-elf-x86_64/noisy.O1: Elf x86:LE:64:default at 0x100000, entry 0x101060, 27 segments, 12 functions, 6 imports
-sym-elf-aarch64/gate.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010578, 18 segments, 7 functions, 4 imports
-sym-elf-aarch64/table.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010560, 18 segments, 6 functions, 4 imports
+sym-elf-aarch64/gate.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010578, 18 segments, 12 functions, 4 imports
+sym-elf-aarch64/table.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010560, 18 segments, 11 functions, 4 imports
 sym-elf-x86_64/gate.O1: Elf x86:LE:64:default at 0x100000, entry 0x101080, 26 segments, 17 functions, 7 imports
 sym-elf-x86_64/table.O1: Elf x86:LE:64:default at 0x100000, entry 0x101080, 26 segments, 16 functions, 7 imports
 tramp-elf-x86_64/retpoline.O1: Elf x86:LE:64:default at 0x0, entry 0x401040, 25 segments, 14 functions, 3 imports
 tramp-elf-x86_64/stubs.O1: Elf x86:LE:64:default at 0x0, entry 0x401050, 26 segments, 21 functions, 3 imports
-unpack-elf-aarch64/selfdecode.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010498, 19 segments, 4 functions, 2 imports
+unpack-elf-aarch64/selfdecode.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010498, 19 segments, 7 functions, 2 imports
 unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x101040, 24 segments, 10 functions, 5 imports
 
 === elf-aarch64/basic.O1
-0x1000270 r-- .interp, 27 bytes, 27 in the file
-0x100028c r-- .note.ABI-tag, 32 bytes, 32 in the file
-0x10002b0 r-- .dynsym, 120 bytes, 120 in the file
-0x1000328 r-- .gnu.version, 10 bytes, 10 in the file
-0x1000334 r-- .gnu.version_r, 32 bytes, 32 in the file
-0x1000358 r-- .gnu.hash, 28 bytes, 28 in the file
-0x1000374 r-- .hash, 48 bytes, 48 in the file
-0x10003a4 r-- .dynstr, 60 bytes, 60 in the file
-0x10003e0 r-- .rela.plt, 96 bytes, 96 in the file
-0x1000440 r-- .rodata, 76 bytes, 76 in the file
-0x100048c r-- .eh_frame_hdr, 76 bytes, 76 in the file
-0x10004d8 r-- .eh_frame, 272 bytes, 272 in the file
-0x10105e8 r-x .text, 668 bytes, 668 in the file
+0x1000270 r--- .interp, 27 bytes, 27 in the file
+0x100028c r--- .note.ABI-tag, 32 bytes, 32 in the file
+0x10002b0 r--- .dynsym, 120 bytes, 120 in the file
+0x1000328 r--- .gnu.version, 10 bytes, 10 in the file
+0x1000334 r--- .gnu.version_r, 32 bytes, 32 in the file
+0x1000358 r--- .gnu.hash, 28 bytes, 28 in the file
+0x1000374 r--- .hash, 48 bytes, 48 in the file
+0x10003a4 r--- .dynstr, 60 bytes, 60 in the file
+0x10003e0 r--- .rela.plt, 96 bytes, 96 in the file
+0x1000440 r--- .rodata, 76 bytes, 76 in the file
+0x100048c r--- .eh_frame_hdr, 76 bytes, 76 in the file
+0x10004d8 r--- .eh_frame, 272 bytes, 272 in the file
+0x10105e8 r--x .text, 668 bytes, 668 in the file
   0x10105e8 _start (function: ENTRY | SYMBOL)
   0x1010620 gcd (function of 32 bytes: SYMBOL | UNWIND)
   0x1010640 fib (function of 80 bytes: SYMBOL | UNWIND)
@@ -81,65 +81,70 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
   0x1010710 main (function of 252 bytes: SYMBOL | UNWIND)
   0x101080c __libc_csu_init (function of 116 bytes: SYMBOL | UNWIND)
   0x1010880 __libc_csu_fini (function of 4 bytes: SYMBOL | UNWIND)
-0x1010890 r-x .plt, 96 bytes, 96 in the file
-0x10208f0 rw- .dynamic, 288 bytes, 288 in the file
+0x1010890 r--x .plt, 96 bytes, 96 in the file
+  0x1010890 (function of 32 bytes: STUB)
+  0x10108b0 __libc_start_main (function of 16 bytes: STUB)
+  0x10108c0 abort (function of 16 bytes: STUB)
+  0x10108d0 strtol (function of 16 bytes: STUB)
+  0x10108e0 printf (function of 16 bytes: STUB)
+0x10208f0 rws- .dynamic, 288 bytes, 288 in the file
   0x10208f0 _DYNAMIC
-0x1020a10 rw- .got, 24 bytes, 24 in the file
-0x1020a28 rw- .got.plt, 56 bytes, 56 in the file
+0x1020a10 rws- .got, 24 bytes, 24 in the file
+0x1020a28 rws- .got.plt, 56 bytes, 56 in the file
   0x1020a40 -> __libc_start_main
   0x1020a48 -> abort
   0x1020a50 -> strtol
   0x1020a58 -> printf
-0x1020a60 rw- .relro_padding, 1440 bytes, 0 in the file
+0x1020a60 rws- .relro_padding, 1440 bytes, 0 in the file
 
 === elf-i386/stubs.O1
-0x80481d4 r-- .note.gnu.build-id, 36 bytes, 36 in the file
-0x80481f8 r-- .interp, 19 bytes, 19 in the file
-0x804820c r-- .gnu.hash, 24 bytes, 24 in the file
-0x8048224 r-- .dynsym, 48 bytes, 48 in the file
-0x8048254 r-- .dynstr, 25 bytes, 25 in the file
-0x8048270 r-- .rel.plt, 16 bytes, 16 in the file
-0x8049000 r-x .plt, 48 bytes, 48 in the file
+0x80481d4 r--- .note.gnu.build-id, 36 bytes, 36 in the file
+0x80481f8 r--- .interp, 19 bytes, 19 in the file
+0x804820c r--- .gnu.hash, 24 bytes, 24 in the file
+0x8048224 r--- .dynsym, 48 bytes, 48 in the file
+0x8048254 r--- .dynstr, 25 bytes, 25 in the file
+0x8048270 r--- .rel.plt, 16 bytes, 16 in the file
+0x8049000 r--x .plt, 48 bytes, 48 in the file
   0x8049000 (function of 16 bytes: UNWIND | STUB)
-  0x8049010 (function of 16 bytes: STUB)
-  0x8049020 (function of 16 bytes: STUB)
-0x8049030 r-x .text, 61 bytes, 61 in the file
+  0x8049010 helper (function of 16 bytes: STUB)
+  0x8049020 other (function of 16 bytes: STUB)
+0x8049030 r--x .text, 61 bytes, 61 in the file
   0x8049030 _start (function of 61 bytes: ENTRY | SYMBOL | UNWIND)
-0x804a000 r-- .eh_frame_hdr, 28 bytes, 28 in the file
+0x804a000 r--- .eh_frame_hdr, 28 bytes, 28 in the file
   0x804a000 __GNU_EH_FRAME_HDR
-0x804a01c r-- .eh_frame, 92 bytes, 92 in the file
-0x804a078 r-- .note.gnu.property, 40 bytes, 40 in the file
-0x804bf6c rw- .dynamic, 136 bytes, 136 in the file
+0x804a01c r--- .eh_frame, 92 bytes, 92 in the file
+0x804a078 r--- .note.gnu.property, 40 bytes, 40 in the file
+0x804bf6c rws- .dynamic, 136 bytes, 136 in the file
   0x804bf6c _DYNAMIC
-0x804bff4 rw- .got.plt, 20 bytes, 20 in the file
+0x804bff4 rw-- .got.plt, 20 bytes, 20 in the file
   0x804bff4 _GLOBAL_OFFSET_TABLE_
   0x804c000 -> helper
   0x804c004 -> other
 
 === elf-x86_64/data.O2
-0x100350 r-- .note.gnu.build-id, 36 bytes, 36 in the file
-0x100374 r-- .interp, 28 bytes, 28 in the file
-0x100390 r-- .gnu.hash, 36 bytes, 36 in the file
-0x1003b8 r-- .dynsym, 216 bytes, 216 in the file
-0x100490 r-- .dynstr, 195 bytes, 195 in the file
-0x100554 r-- .gnu.version, 18 bytes, 18 in the file
-0x100568 r-- .gnu.version_r, 80 bytes, 80 in the file
-0x1005b8 r-- .rela.dyn, 288 bytes, 288 in the file
-0x1006d8 r-- .rela.plt, 72 bytes, 72 in the file
-0x101000 r-x .init, 27 bytes, 27 in the file
+0x100350 r--- .note.gnu.build-id, 36 bytes, 36 in the file
+0x100374 r--- .interp, 28 bytes, 28 in the file
+0x100390 r--- .gnu.hash, 36 bytes, 36 in the file
+0x1003b8 r--- .dynsym, 216 bytes, 216 in the file
+0x100490 r--- .dynstr, 195 bytes, 195 in the file
+0x100554 r--- .gnu.version, 18 bytes, 18 in the file
+0x100568 r--- .gnu.version_r, 80 bytes, 80 in the file
+0x1005b8 r--- .rela.dyn, 288 bytes, 288 in the file
+0x1006d8 r--- .rela.plt, 72 bytes, 72 in the file
+0x101000 r--x .init, 27 bytes, 27 in the file
   0x101000 _init (function: SYMBOL | STARTER)
-0x101020 r-x .plt, 64 bytes, 64 in the file
+0x101020 r--x .plt, 64 bytes, 64 in the file
   0x101020 (function of 16 bytes: UNWIND | STUB)
   0x101030 (function of 16 bytes: STUB)
   0x101040 (function of 16 bytes: STUB)
   0x101050 (function of 16 bytes: STUB)
-0x101060 r-x .plt.got, 16 bytes, 16 in the file
-  0x101060 (function of 16 bytes: UNWIND | STUB)
-0x101070 r-x .plt.sec, 48 bytes, 48 in the file
-  0x101070 (function of 16 bytes: UNWIND | STUB)
-  0x101080 (function of 16 bytes: STUB)
-  0x101090 (function of 16 bytes: STUB)
-0x1010a0 r-x .text, 994 bytes, 994 in the file
+0x101060 r--x .plt.got, 16 bytes, 16 in the file
+  0x101060 __cxa_finalize (function of 16 bytes: UNWIND | STUB)
+0x101070 r--x .plt.sec, 48 bytes, 48 in the file
+  0x101070 strlen (function of 16 bytes: UNWIND | STUB)
+  0x101080 __stack_chk_fail (function of 16 bytes: STUB)
+  0x101090 __printf_chk (function of 16 bytes: STUB)
+0x1010a0 r--x .text, 994 bytes, 994 in the file
   0x1010a0 main (function of 295 bytes: SYMBOL | UNWIND)
   0x1011d0 _start (function of 38 bytes: ENTRY | SYMBOL | UNWIND)
   0x101200 deregister_tm_clones (function: SYMBOL)
@@ -154,24 +159,24 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
   0x101360 reverse (function of 59 bytes: SYMBOL | UNWIND)
   0x1013a0 apply (function of 138 bytes: SYMBOL | UNWIND)
   0x101430 max_of (function of 82 bytes: SYMBOL | UNWIND)
-0x101484 r-x .fini, 13 bytes, 13 in the file
+0x101484 r--x .fini, 13 bytes, 13 in the file
   0x101484 _fini (function: SYMBOL | STARTER)
-0x102000 r-- .rodata, 88 bytes, 88 in the file
+0x102000 r--- .rodata, 88 bytes, 88 in the file
   0x102000 _IO_stdin_used
-0x102058 r-- .eh_frame_hdr, 116 bytes, 116 in the file
+0x102058 r--- .eh_frame_hdr, 116 bytes, 116 in the file
   0x102058 __GNU_EH_FRAME_HDR
-0x1020d0 r-- .eh_frame, 444 bytes, 444 in the file
+0x1020d0 r--- .eh_frame, 444 bytes, 444 in the file
   0x102288 __FRAME_END__
-0x102290 r-- .note.gnu.property, 48 bytes, 48 in the file
-0x1022c0 r-- .note.ABI-tag, 32 bytes, 32 in the file
+0x102290 r--- .note.gnu.property, 48 bytes, 48 in the file
+0x1022c0 r--- .note.ABI-tag, 32 bytes, 32 in the file
   0x1022c0 __abi_tag
-0x103da8 rw- .init_array, 8 bytes, 8 in the file
+0x103da8 rws- .init_array, 8 bytes, 8 in the file
   0x103da8 __frame_dummy_init_array_entry -> 0x1012b0
-0x103db0 rw- .fini_array, 8 bytes, 8 in the file
+0x103db0 rws- .fini_array, 8 bytes, 8 in the file
   0x103db0 __do_global_dtors_aux_fini_array_entry -> 0x101270
-0x103db8 rw- .dynamic, 496 bytes, 496 in the file
+0x103db8 rws- .dynamic, 496 bytes, 496 in the file
   0x103db8 _DYNAMIC
-0x103fa8 rw- .got, 88 bytes, 88 in the file
+0x103fa8 rws- .got, 88 bytes, 88 in the file
   0x103fa8 _GLOBAL_OFFSET_TABLE_
   0x103fc0 -> strlen
   0x103fc8 -> __stack_chk_fail
@@ -181,7 +186,7 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
   0x103fe8 -> __gmon_start__
   0x103ff0 -> _ITM_registerTMCloneTable
   0x103ff8 -> __cxa_finalize
-0x104000 rw- .data, 96 bytes, 96 in the file
+0x104000 rw-- .data, 96 bytes, 96 in the file
   0x104000 data_start
   0x104008 __dso_handle -> 0x104008
   0x104020 points
@@ -189,13 +194,13 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
   0x104038 -> 0x10201a
   0x104048 -> 0x10201d
   0x104058 -> 0x102021
-0x104060 rw- .bss, 8 bytes, 0 in the file
+0x104060 rw-- .bss, 8 bytes, 0 in the file
   0x104060 completed.0
   0x104064 counter
 
 === nosh-elf-x86_64/basic.O1
-0x400000 r-- load0, 1336 bytes, 1336 in the file
-0x401000 r-x load1, 805 bytes, 805 in the file
+0x400000 r--- load0, 1336 bytes, 1336 in the file
+0x401000 r--x load1, 805 bytes, 805 in the file
   0x401070 (function: ENTRY)
-0x402000 r-- load2, 576 bytes, 576 in the file
-0x403df8 rw- load3, 560 bytes, 552 in the file
+0x402000 r--- load2, 576 bytes, 576 in the file
+0x403df8 rw-- load3, 560 bytes, 552 in the file

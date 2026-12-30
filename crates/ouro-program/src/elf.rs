@@ -4,6 +4,7 @@
 mod loader;
 mod names;
 mod starts;
+mod stubs;
 #[cfg(test)]
 mod tests;
 
@@ -140,12 +141,29 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             // the system maps is still in the program headers.
             segments = self.loads()?;
         }
+        self.seal(&mut segments)?;
         self.program.base = self.base(&segments)?;
         for segment in &mut segments {
             segment.start = self.at(segment.start);
         }
         self.program.set_segments(segments);
         self.entry();
+        Ok(())
+    }
+
+    /// Mark what the loader fills and then forbids to write to.
+    fn seal(&self, segments: &mut [Segment<'_>]) -> Result<(), Unreadable> {
+        let mut parts = self.header.program_headers(self.endian, self.data)?.iter();
+        let sealed = parts.find(|part| part.p_type(self.endian) == elf::PT_GNU_RELRO);
+        let Some(sealed) = sealed else {
+            return Ok(());
+        };
+        let start: u64 = sealed.p_vaddr(self.endian).into();
+        let end = start.saturating_add(sealed.p_memsz(self.endian).into());
+        for segment in segments {
+            let last = segment.start.saturating_add(segment.size);
+            segment.sealed = segment.start >= start && last <= end;
+        }
         Ok(())
     }
 
@@ -181,11 +199,6 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
         flags.contains(elf::SHF_ALLOC) && !copied && section.sh_size(self.endian).into() > 0
     }
 
-    fn is_code(&self, section: &Elf::SectionHeader) -> bool {
-        let flags = section.sh_flags(self.endian);
-        self.is_memory(section) && flags.contains(elf::SHF_EXECINSTR)
-    }
-
     fn segment(&self, section: &Elf::SectionHeader) -> Result<Segment<'data>, Unreadable> {
         let flags = section.sh_flags(self.endian);
         Ok(Segment {
@@ -195,6 +208,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             bytes: section.data(self.endian, self.data)?,
             readable: true,
             writable: flags.contains(elf::SHF_WRITE),
+            sealed: false,
             executable: flags.contains(elf::SHF_EXECINSTR),
         })
     }
@@ -221,6 +235,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             bytes: &bytes[..bytes.len().min(size as usize)],
             readable: flags.contains(elf::PF_R),
             writable: flags.contains(elf::PF_W),
+            sealed: false,
             executable: flags.contains(elf::PF_X),
         })
     }

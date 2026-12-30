@@ -70,6 +70,7 @@ fn segment(program: &Program<'_>, segment: &Segment<'_>) -> String {
     let rights = [
         (segment.readable, 'r'),
         (segment.writable, 'w'),
+        (segment.sealed, 's'),
         (segment.executable, 'x'),
     ];
     let rights: String = rights

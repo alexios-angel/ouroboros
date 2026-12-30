@@ -1,4 +1,5 @@
-//! Where functions start in an ELF program, by all that says so but symbols.
+//! Where functions start in an ELF program that no symbol and no stub names:
+//! what the system calls, and what the table for exceptions says.
 
 use gimli::BaseAddresses;
 use object::Endianness;
@@ -45,33 +46,12 @@ impl<Elf: FileHeader<Endian = Endianness>> Reader<'_, Elf> {
 
     fn gathered(&mut self, section: &[u8], name: &'static str) {
         let found = self.sections.section_by_name(self.endian, section);
-        if let Some((_, section)) = found.filter(|(_, section)| self.is_code(section)) {
+        if let Some((_, section)) = found {
             let address = self.address_of(section);
             let start = Start::at(address, Sources::STARTER);
             self.program.starts.push(start);
             self.program.add_name(address, name);
         }
-    }
-
-    /// Each entry of a procedure linkage table is a stub of its own, and
-    /// nothing in the file points at those that are bound when first called.
-    pub(super) fn stubs(&mut self) -> Result<(), Unreadable> {
-        for section in self.sections.iter() {
-            let stub: u64 = section.sh_entsize(self.endian).into();
-            let stubs = self.is_code(section) && self.name_of(section).starts_with(b".plt");
-            if !stubs || stub == 0 {
-                continue;
-            }
-            // A 32-bit x86 file says that a stub has 4 bytes. None has under
-            // 8, and those have 16 as the others do.
-            let stub = if stub < 8 { 16 } else { stub };
-            let starts = self.entries(section, stub as usize)?.map(|at| Start {
-                end: Some(at.wrapping_add(stub)),
-                ..Start::at(at, Sources::STUB)
-            });
-            self.program.starts.extend(starts);
-        }
-        Ok(())
     }
 
     /// The functions that the table for exceptions names.

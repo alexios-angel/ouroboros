@@ -154,8 +154,18 @@ fn a_library_that_has_a_place_of_its_own_stays_there() {
     );
 }
 
-/// A 32-bit program whose relocations leave the number to add in memory.
-fn small_program() -> Vec<u8> {
+/// The code all stubs share, and two that jump through the slots which are 8
+/// and 12 bytes into the table. The first has a mark that jumps may lead to it.
+fn stubs() -> Vec<u8> {
+    let shared = b"\xff\xb3\x04\0\0\0\xff\xa3\x08\0\0\0\xcc\xcc\xcc\xcc";
+    let marked = b"\xf3\x0f\x1e\xfb\xff\xa3\x08\0\0\0\xcc\xcc\xcc\xcc\xcc\xcc";
+    let plain = b"\xff\xa3\x0c\0\0\0\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc";
+    [&shared[..], marked, plain].concat()
+}
+
+/// A 32-bit program whose relocations leave the number to add in memory, and
+/// whose stubs find their slots by a table of that name.
+fn small_program(table: &'static str) -> Vec<u8> {
     let form = Form {
         wide: false,
         ..LITTLE
@@ -176,7 +186,7 @@ fn small_program() -> Vec<u8> {
     let data = form.halves(&[0x1004, u64::from(u32::MAX) - 3, 0x99, 0x99]);
     let parts = vec![
         code(),
-        part(".data", elf::SHT_PROGBITS, 0x2000, data),
+        part(table, elf::SHT_PROGBITS, 0x2000, data),
         Part {
             link: 4,
             ..part(".dynsym", elf::SHT_DYNSYM, 0x3000, symbols)
@@ -191,13 +201,14 @@ fn small_program() -> Vec<u8> {
             link: 3,
             ..part(".rel.dyn", elf::SHT_REL, 0x5000, relocations)
         },
+        part(".plt", elf::SHT_PROGBITS, 0x6000, stubs()),
     ];
     form.file(elf::EM_386, parts)
 }
 
 #[test]
 fn a_relocation_without_a_number_adds_the_one_in_memory() {
-    let file = small_program();
+    let file = small_program(".got");
     let program = Program::read(&file).unwrap();
     let at = |address| match program.pointer_at(address)? {
         Pointer::Address(to) => Some(format!("{to:#x}")),
@@ -210,6 +221,23 @@ fn a_relocation_without_a_number_adds_the_one_in_memory() {
     // What the slot of a stub holds before is no number to add.
     assert_eq!(at(0x10_200c).as_deref(), Some("0x101010"));
     assert_eq!(program.name_at(0x10_1010), Some("there"));
+}
+
+#[test]
+fn stubs_are_found_where_the_file_does_not_say_how_long_they_are() {
+    for table in [".got", ".got.plt"] {
+        let file = small_program(table);
+        let program = Program::read(&file).unwrap();
+        let starts = program.functions().iter();
+        let stubs = starts.filter(|start| start.said_by.has(Sources::STUB));
+        let stubs = stubs.map(|s| (s.address, s.end, program.name_at(s.address)));
+        let wanted = [
+            (0x10_6000, Some(0x10_6010), None),
+            (0x10_6010, Some(0x10_6020), Some("away")),
+            (0x10_6020, Some(0x10_6030), None),
+        ];
+        assert_eq!(stubs.collect::<Vec<_>>(), wanted, "{table}");
+    }
 }
 
 #[test]

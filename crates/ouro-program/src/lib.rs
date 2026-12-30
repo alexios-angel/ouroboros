@@ -183,6 +183,7 @@ mod tests {
             bytes,
             readable: true,
             writable: false,
+            sealed: false,
             executable: false,
         }
     }

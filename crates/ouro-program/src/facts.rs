@@ -6,6 +6,7 @@ use std::fmt;
 
 /// A piece of memory that the file describes.
 #[derive(Clone, PartialEq, Eq, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "any of them can go together")]
 pub struct Segment<'data> {
     /// What the file calls it.
     pub name: Cow<'data, str>,
@@ -19,8 +20,19 @@ pub struct Segment<'data> {
     pub readable: bool,
     /// Whether the program may write to it.
     pub writable: bool,
+    /// Whether the loader writes there and then forbids it, before the program
+    /// starts. That can be so although it is `writable`.
+    pub sealed: bool,
     /// Whether the program may run it.
     pub executable: bool,
+}
+
+impl Segment<'_> {
+    /// Whether nothing there ever changes while the program runs.
+    #[must_use]
+    pub const fn is_constant(&self) -> bool {
+        self.sealed || !self.writable
+    }
 }
 
 /// Where a function starts.
@@ -108,4 +120,30 @@ pub enum Pointer<'a> {
     Address(u64),
     /// The address of something another program has.
     Import(&'a Import<'a>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_sealed_is_constant_although_it_is_writable() {
+        for (writable, sealed, constant) in [
+            (false, false, true),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            let segment = Segment {
+                name: "s".into(),
+                start: 0,
+                size: 1,
+                bytes: b"",
+                readable: true,
+                writable,
+                sealed,
+                executable: false,
+            };
+            assert_eq!(segment.is_constant(), constant);
+        }
+    }
 }
