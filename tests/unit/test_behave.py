@@ -83,6 +83,21 @@ void copies(uint64_t *to, const uint64_t *from) { for (int i = 0; i < 9; i++) to
 ASKS(asks, 1)
 ASKS(asks_sched_getparam, 143)
 ASKS(asks_modify_ldt, 154)
+uint64_t unlocks(uint32_t *a)
+{
+    uint64_t said;
+    __asm__ volatile("syscall" : "=a"(said) : "a"(202), "D"(a), "S"(0x87)
+                     : "rcx", "r11", "memory");
+    return said;
+}
+uint64_t wakes(uint32_t *a, uint32_t b)
+{
+    register uint64_t none __asm__("r10") = 0;
+    uint64_t said;
+    __asm__ volatile("syscall" : "=a"(said) : "a"(202), "D"(a), "S"(b ^ 0x81), "d"(1), "r"(none)
+                     : "rcx", "r11", "memory");
+    return said;
+}
 uint64_t guard(void) { uint64_t a; __asm__("mov %%fs:40, %0" : "=r"(a)); return a; }
 __attribute__((naked)) void leaves_all(void) { __asm__("ret"); }
 CALLED unsigned __int128 both(uint64_t a) { count++; return (unsigned __int128)a << 60; }
@@ -420,6 +435,14 @@ BARE_RIGHT = {
     "a service that only a header knows": (
         "uint64_t FUN_{asks_sched_getparam}(uint64_t param_1, uint64_t param_2)\n"
         "{\n    return syscall(143, param_1, param_2, 5);\n}"
+    ),
+    "a service that takes less for what it is to do": (
+        "uint64_t FUN_{unlocks}(uint64_t param_1)\n"
+        "{\n    uint64_t local_1;\n\n    return syscall(202, param_1, 0x87, local_1);\n}"
+    ),
+    "a service that is asked for what no caller would": (
+        "uint64_t FUN_{wakes}(uint64_t param_1, uint32_t param_2)\n"
+        "{\n    return syscall(202, param_1, param_2 ^ 0x81, 1, 0);\n}"
     ),
     "a copy onto the stack": (
         "uint64_t FUN_{picked}(uint64_t param_1, uint64_t param_2)\n"

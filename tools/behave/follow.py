@@ -28,8 +28,10 @@ NOTHING = 0x2B2B_2B2B_2B2B_2B2B
 DEEPEST, CONVINCED = 6, 20
 # How many of the calls that are still to come one of the C may be.
 NEAR = 8
-# How much `futex` takes for each thing it can do, where that is not all: to wait, to wake.
-FUTEX = {0: 4, 1: 3}
+# How much `futex` takes for what it can do, by its manual page: to wait, to wake, to tell a
+# file, and to take, leave and try a lock that lends its priority. The rest takes more, and a
+# start can ask for it with a number that no caller would give, so nothing is said of that.
+FUTEX = {0: 4, 1: 3, 2: 3, 6: 4, 7: 2, 8: 2, 13: 4}
 
 
 class UnknownError(Exception):
@@ -48,7 +50,7 @@ def asked(call: Call) -> tuple[str, int | None, tuple[int, ...]]:
         count = dict(services().values()).get(name)
     if name == "futex":
         # What this one takes depends on what is to be done.
-        count = FUTEX.get(words[1] & 0x7F, count)
+        count = FUTEX.get(words[1] & 0x7F)
     return name, count, words[: len(INTEGER) if count is None else count]
 
 
