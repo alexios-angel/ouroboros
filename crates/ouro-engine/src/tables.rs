@@ -65,7 +65,7 @@ impl Search<'_> {
             return false;
         };
         let before = wanted.len();
-        wanted.retain(|held| !overlap(held, made));
+        wanted.retain(|held| !held.overlaps(made));
         if wanted.len() == before {
             return false;
         }
@@ -81,7 +81,7 @@ impl Search<'_> {
         let mut named = ops.filter(|op| op.inputs.iter().any(|held| self.is_address(held)));
         named.any(|op| {
             let made = op.output.as_ref();
-            made.is_some_and(|made| wanted.iter().any(|held| overlap(held, made)))
+            made.is_some_and(|made| wanted.iter().any(|held| held.overlaps(made)))
         })
     }
 
@@ -93,11 +93,4 @@ impl Search<'_> {
         (is_constant || held.space == target.machine.ram)
             && self.ground.program.segment_at(held.offset).is_some()
     }
-}
-
-/// Whether two places share a byte.
-const fn overlap(one: &Varnode, other: &Varnode) -> bool {
-    one.space == other.space
-        && one.offset < other.offset + other.size as u64
-        && other.offset < one.offset + one.size as u64
 }
