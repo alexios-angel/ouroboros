@@ -25,6 +25,7 @@ impl Tree {
         self.params.clear();
         self.takes_more = false;
         self.body = None;
+        self.called.clear();
     }
 
     /// An expression.

@@ -72,7 +72,7 @@ fn tidy(tree: &mut Tree, entry: u64, here: &Here<'_>) {
     passes::copies(tree, entry);
     passes::returns(tree, here);
     passes::coalesce(tree);
-    passes::pointers(tree);
+    passes::pointers(tree, entry, here);
     passes::narrow(tree);
     passes::c_library(tree, here);
     passes::operators(tree);

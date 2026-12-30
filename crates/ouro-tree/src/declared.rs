@@ -12,6 +12,7 @@ use crate::tree::{Callee, ExprKind, Exprs, Tree};
 use crate::ty::{Ty, Type, Types};
 
 /// What a function gives and takes.
+#[derive(Clone, Debug)]
 pub(crate) struct Declared {
     pub gives: Ty,
     pub takes: SmallVec<[Ty; 6]>,
@@ -48,6 +49,15 @@ impl Tree {
 
     /// What a function takes and gives. None where nobody declares it.
     pub(crate) fn declared(&mut self, callee: Callee, around: &dyn Around) -> Option<Declared> {
+        if let Some(known) = self.called.get(&callee) {
+            return known.clone();
+        }
+        let found = self.find_declared(callee, around);
+        self.called.insert(callee, found.clone());
+        found
+    }
+
+    fn find_declared(&mut self, callee: Callee, around: &dyn Around) -> Option<Declared> {
         let name = callee.library(&self.texts, around);
         if let Some(function) = name.and_then(ouro_library::function) {
             return Some(self.by_header(function));
@@ -101,7 +111,7 @@ impl Tree {
         let to = to.strip_suffix(" const").unwrap_or(to);
         let to = match to {
             "void" => Ty::VOID,
-            "char" => Ty::int(8, true),
+            "char" => self.named_type(to, Ty::int(8, true)),
             _ if to.ends_with('*') => self.header_pointer(to),
             _ => self.named_type(to, Ty::VOID),
         };

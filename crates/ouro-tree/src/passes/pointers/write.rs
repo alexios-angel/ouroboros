@@ -1,0 +1,278 @@
+//! How each use of a variable is written once it has its type.
+
+use super::{Pointers, Use};
+use crate::tree::{Expr, ExprId, ExprKind, Operator, Tree, VarId};
+use crate::ty::{Ty, Type};
+use crate::uses::Above;
+
+impl Pointers<'_> {
+    /// Give each variable that holds addresses its type, with what reads and
+    /// sets it.
+    pub(super) fn retype(&mut self) {
+        for at in 0..self.edit.uses.declared().len() {
+            self.change(self.edit.uses.declared()[at]);
+        }
+        for used in std::mem::take(&mut self.uses) {
+            if let Some(to) = self.known[used.var.index()].to {
+                self.use_as(&used, to);
+            }
+        }
+        for assign in std::mem::take(&mut self.kept) {
+            self.keep(assign);
+        }
+        self.give();
+    }
+
+    /// Give a variable its type, and say so wherever it stands.
+    fn change(&mut self, var: VarId) {
+        let Some(to) = self.known_of(var).to else {
+            return;
+        };
+        let size = self.size_of(to).unwrap_or(1);
+        let tree = &mut *self.edit.tree;
+        let pointer = tree.types.pointer(to);
+        let held = match tree.types.get(tree[var].ty) {
+            Type::Array(_, count) => {
+                let count = count / size;
+                tree.types.add(Type::Array(to, count))
+            }
+            _ => pointer,
+        };
+        tree[var].ty = held;
+        for at in 0..self.edit.uses.of_var(var).len() {
+            let place = self.edit.uses.of_var(var)[at];
+            self.edit.tree[place].ty = held;
+            if let Some(assign) = self.edit.set_alone(place) {
+                self.set(assign, pointer);
+            } else if let Some(read) = self.edit.read_of(place) {
+                self.edit.tree[read].ty = pointer;
+            }
+        }
+    }
+
+    /// Have an assignment set a variable to an address of this type.
+    fn set(&mut self, assign: ExprId, pointer: Ty) {
+        if let ExprKind::Assign(_, _, value) = self.edit.tree[assign].kind
+            && self.given_to(value).is_some()
+        {
+            self.edit.tree[value].ty = pointer;
+        }
+        self.edit.set_as(assign, pointer);
+        self.kept.push(assign);
+    }
+
+    /// Write one use of a variable that is the address of what has type `to`:
+    /// what is added to it in elements of that type, in place of bytes.
+    fn use_as(&mut self, used: &Use, to: Ty) {
+        let size = self.size_of(to);
+        if used.is_number(size) {
+            if !self.is_array(used.read) {
+                self.make_number(used.read);
+            }
+            return;
+        }
+        let mut value = used.read;
+        while value != used.value
+            && let Some((sum, added)) = self.sum_of(value)
+        {
+            self.rescale(sum, value, added, size.unwrap_or(1));
+            value = sum;
+        }
+        let Above::Expr(user) = self.edit.uses.above(value) else {
+            return;
+        };
+        match self.edit.tree[user].kind {
+            ExprKind::Cast(_) | ExprKind::Implied(_) => self.reach(used.read, value, user),
+            ExprKind::Binary(_, left, right) => {
+                self.compare(value, if left == value { right } else { left });
+            }
+            ExprKind::Assign(_, _, set) if set == value => self.kept.push(user),
+            _ => {}
+        }
+    }
+
+    /// Whether what is read is an array.
+    fn is_array(&self, read: ExprId) -> bool {
+        let tree = &*self.edit.tree;
+        let ExprKind::Read(place) = tree[read].kind else {
+            return false;
+        };
+        matches!(tree.types.get(tree[place].ty), Type::Array(..))
+    }
+
+    /// Have an address be a number where it stands.
+    fn make_number(&mut self, value: ExprId) {
+        let Expr { kind, ty } = self.edit.tree[value];
+        let address = self.edit.tree.expr(kind, ty);
+        self.edit.tree[value] = Expr {
+            kind: ExprKind::Cast(address),
+            ty: Ty::unsigned(self.word),
+        };
+        self.edit.hold_parts(address);
+        self.edit.hold_parts(value);
+    }
+
+    /// Leave out the cast of an address to its own type, and write what is
+    /// there as `p[i]`.
+    fn reach(&mut self, read: ExprId, value: ExprId, cast: ExprId) {
+        let to = |expr: ExprId| self.edit.tree.types.pointee(self.edit.tree[expr].ty);
+        let (given, wanted) = (to(value), to(cast));
+        if !given
+            .zip(wanted)
+            .is_some_and(|(given, wanted)| self.is_same(given, wanted))
+        {
+            return;
+        }
+        let Above::Expr(place) = self.edit.uses.above(cast) else {
+            return self.edit.put(cast, value);
+        };
+        let index = match self.edit.tree[place].kind {
+            ExprKind::Deref(_) => self.index_from(read, value),
+            ExprKind::Element(_, index) => self.index_past(read, value, index),
+            _ => None,
+        };
+        if let Some(index) = index {
+            self.edit.tree[place].kind = ExprKind::Element(read, index);
+            self.edit.hold_parts(place);
+        } else {
+            self.edit.put(cast, value);
+        }
+    }
+
+    /// Have an address that memory is set to, or that comes from there, be one
+    /// there as well: `p = *(uint8_t **)(q + 8)` needs no other cast.
+    fn keep(&mut self, assign: ExprId) {
+        let tree = &mut *self.edit.tree;
+        let ExprKind::Assign(_, set, value) = tree[assign].kind else {
+            return;
+        };
+        let ty = tree[value].ty;
+        let read = tree.before_cast(value);
+        let place = match (tree.var_of(set), read.map(|read| tree[read].kind)) {
+            (None, _) => set,
+            (_, Some(ExprKind::Read(place))) => place,
+            _ => return,
+        };
+        let Some(cast) = tree.cast_to(place) else {
+            if place == set {
+                self.make_number(value);
+            }
+            return;
+        };
+        tree[cast].ty = tree.types.pointer(ty);
+        tree[place].ty = ty;
+        if place == set {
+            tree[assign].ty = ty;
+        } else if let Some(read) = read {
+            tree[read].ty = ty;
+            self.edit.put(value, read);
+        }
+    }
+
+    /// Have both sides of a comparison be addresses, or both be numbers: `other`
+    /// may become an address later, and be compared again then.
+    fn compare(&mut self, value: ExprId, other: ExprId) {
+        let tree = &*self.edit.tree;
+        let is_address = |expr: ExprId| tree.types.pointee(tree[expr].ty).is_some();
+        if is_address(other) || tree.number_of(other) == Some(0) {
+            return;
+        }
+        match tree.before_cast(other).filter(|inner| is_address(*inner)) {
+            Some(address) => self.edit.put(other, address),
+            None => self.make_number(value),
+        }
+    }
+
+    /// Have a sum add elements of so many bytes to an address `value`, in place
+    /// of bytes, and that address stand first.
+    fn rescale(&mut self, sum: ExprId, value: ExprId, added: ExprId, size: u64) {
+        let tree = &mut *self.edit.tree;
+        let ExprKind::Binary(mut op, ..) = tree[sum].kind else {
+            return;
+        };
+        let mut index = added;
+        if let Some(number) = tree.signed(index) {
+            let is_down = (op == Operator::Sub) != (number < 0) && number != 0;
+            op = if is_down {
+                Operator::Sub
+            } else {
+                Operator::Add
+            };
+            tree[index].kind = ExprKind::Const(number.unsigned_abs() as u64 / size);
+        } else {
+            index = tree.counted_in(index, size);
+        }
+        tree[sum].kind = ExprKind::Binary(op, value, index);
+        tree[sum].ty = tree[value].ty;
+        self.edit.hold_parts(sum);
+    }
+
+    /// The index of the element of what a variable points to that is at an
+    /// address: of `p + i`, and of an array itself. None where it is written
+    /// better without.
+    fn index_from(&mut self, read: ExprId, address: ExprId) -> Option<ExprId> {
+        let tree = &mut *self.edit.tree;
+        match tree[address].kind {
+            ExprKind::Binary(Operator::Add, base, index) if base == read => Some(index),
+            ExprKind::Binary(Operator::Sub, base, index) if base == read => {
+                tree.signed(index)?;
+                tree.negate(index);
+                Some(index)
+            }
+            ExprKind::Binary(Operator::Add, base, index) => self.index_past(read, base, index),
+            ExprKind::Read(place) => {
+                let is_array = matches!(tree.types.get(tree[place].ty), Type::Array(..));
+                is_array.then(|| tree.number(0, Ty::unsigned(32)))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Pointers<'_> {
+    /// The index of what is `index` elements after `p + 1` or `p - 1`, where `p`
+    /// is what is read: `i + 1` or `i - 1`.
+    fn index_past(&mut self, read: ExprId, base: ExprId, index: ExprId) -> Option<ExprId> {
+        let tree = &*self.edit.tree;
+        let ExprKind::Binary(op, start, first) = tree[base].kind else {
+            return None;
+        };
+        // What is narrower than an address would need a cast of its own.
+        let is_wide =
+            |index| tree.whole_bits(index) == self.word && tree.before_cast(index).is_none();
+        let is_whole = start == read && is_wide(index) && is_wide(first);
+        if !is_whole || !self.edit.may_trade(first, index) {
+            return None;
+        }
+        let ty = tree[index].ty;
+        let sum = self.edit.tree.binary(op, index, first, ty);
+        self.edit.hold_parts(sum);
+        Some(sum)
+    }
+}
+
+impl Tree {
+    /// Have `i * k` and `i << k`, which are a number of bytes, be how many times
+    /// `size` bytes that is. Any other value is that already.
+    fn counted_in(&mut self, value: ExprId, size: u64) -> ExprId {
+        let ExprKind::Binary(op, counted, by) = self[value].kind else {
+            return value;
+        };
+        match self.scale(value).map(|step| step / size) {
+            Some(1) => return counted,
+            Some(left) if op == Operator::Mul => self[by].kind = ExprKind::Const(left),
+            Some(left) => self[by].kind = ExprKind::Const(left.ilog2().into()),
+            None => {}
+        }
+        value
+    }
+
+    /// Make a number the one that is as far below zero.
+    fn negate(&mut self, number: ExprId) {
+        let bits = self.whole_bits(number);
+        if let ExprKind::Const(value) = &mut self[number].kind {
+            *value = value.wrapping_neg() & u64::MAX >> 64_u32.saturating_sub(bits);
+        }
+        self[number].ty = Ty::int(bits, true);
+    }
+}

@@ -2,8 +2,9 @@
 //!
 //! `passes/<pass>.txt` holds the tree of each function before the pass, how
 //! that reads as C, and how it reads after the pass, which is what the Python
-//! pass of that name made of it. With `OURO_RECORD=1` set, what comes out now
-//! is written there: for a change that is meant to change it.
+//! pass of that name made of it. Only `pointers` is meant to do more than that
+//! one, and its record is of its own making. With `OURO_RECORD=1` set, what
+//! comes out now is written there: for a change that is meant to change it.
 
 mod around;
 mod run;
@@ -236,7 +237,9 @@ fn copies() {
 
 #[test]
 fn pointers() {
-    check("pointers", |tree, _| passes::pointers(tree));
+    check("pointers", |tree, around| {
+        passes::pointers(tree, around.entry, around);
+    });
 }
 
 #[test]

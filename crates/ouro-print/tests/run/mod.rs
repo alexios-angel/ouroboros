@@ -119,12 +119,16 @@ pub fn difference(before: &Tree, after: &Tree, around: &dyn Around) -> Option<St
 
 /// A function as it was before a pass, with what the pass found out: a call that
 /// changes nothing did not do so before, and a parameter that is an address was
-/// given one.
+/// given one, as what a call gives was.
 fn as_found(before: &Tree, after: &Tree) -> Tree {
     let mut before = before.clone();
     for expr in before.all_exprs() {
-        if let ExprKind::Call(call) = before[expr].kind {
-            before[call].pure |= after[call].pure;
+        let ExprKind::Call(call) = before[expr].kind else {
+            continue;
+        };
+        before[call].pure |= after[call].pure;
+        if after.types.pointee(after[expr].ty).is_some() {
+            before[expr].ty = after[expr].ty;
         }
     }
     // A pass adds types, and leaves those that are there at their places.

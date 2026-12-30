@@ -1,43 +1,67 @@
 //! Gives a variable that holds an address the type of what is there.
 //!
-//! | There                      | Written    |
-//! |----------------------------|------------|
-//! | `*(uint8_t *)(p + 1)`      | `p[1]`     |
-//! | `*(uint32_t *)(p + i * 4)` | `p[i]`     |
-//! | `f((uint32_t *)(p + 8))`   | `f(p + 2)` |
+//! | There                      | Written            |
+//! |----------------------------|--------------------|
+//! | `*(uint8_t *)(p + 1)`      | `p[1]`             |
+//! | `*(uint32_t *)(p + i * 4)` | `p[i]`             |
+//! | `f((uint32_t *)(p + 8))`   | `f(p + 2)`         |
+//! | `q = *(uint64_t *)(p + 8)` | `q = p[1]`         |
+//! | `p & 7`                    | `(uint64_t)p & 7`  |
+//!
+//! A processor keeps an address in a register like any other number. What a
+//! program does with it says what it is: something is read or written there, or
+//! a function takes or gives it that is known to take or give an address. But
+//! what is there may have several types, and the address is worked with as a
+//! number too, to align it or to tell how far apart two are. So each type is
+//! tried, and the one is taken that most casts go with. Whatever is chosen, the
+//! C does the same.
+//!
+//! What has more than two things of several sizes, each at a place of its own,
+//! is a structure and no array of anything: its address stays a number here.
 //!
 //! After rev.ng's analysis of data layouts, read for its ideas. None of its
 //! code is here.
+//!
+//! | Module  | What it is                                                  |
+//! |---------|-------------------------------------------------------------|
+//! | `asked` | what each use of a variable says of what it holds           |
+//! | `calls` | what those that take and give an address say of it          |
+//! | `write` | how each use is written once the variable has its type      |
 
-use num_integer::Integer;
+mod asked;
+mod calls;
+mod write;
 
+use smallvec::SmallVec;
+
+use crate::around::Around;
 use crate::editor::Editor;
-use crate::tree::{Callee, ExprId, ExprKind, Operator, Tree, VarId};
+use crate::tree::{ExprId, Tree, VarId};
 use crate::ty::{Ty, Type};
-use crate::uses::Above;
 
-/// A number added to an address that is this large is taken for where a table
-/// begins that the variable is an index of, and not for where a field is.
-// ponytail: a structure of 4096 bytes or more is not seen through. The map of
-// the program's memory would tell the two apart.
-const FIELDS: i128 = 4096;
-
-/// Make a variable a pointer that only ever holds the address of what is read
-/// and written at one type.
+/// Make a variable a pointer to the type that most of what is read and written
+/// at the addresses it holds has, where that saves casts.
 ///
-/// What is copied into such a variable or compared with it goes with it. An
-/// array of bytes that is read and written at one type becomes an array of
-/// that type.
-pub fn pointers(tree: &mut Tree) {
+/// What is copied into such a variable or compared with it goes with it, and so
+/// does what the function gives. An array of bytes becomes an array of that
+/// type. `entry` is where the function begins.
+pub fn pointers<'t>(tree: &'t mut Tree, entry: u64, around: &'t dyn Around) {
     let vars = (0..tree.var_count()).map(VarId::new);
     let mut pass = Pointers {
         known: vars.map(Known::under).collect(),
-        numbers: vec![false; tree.var_count()],
+        sure: Vec::new(),
+        uses: Vec::new(),
         waiting: Vec::new(),
+        given: Vec::new(),
+        gives: None,
+        kept: Vec::new(),
+        word: around.widths().address,
         edit: Editor::new(tree),
+        entry,
+        around,
     };
     pass.gather();
-    pass.follow_waiting();
+    pass.choose();
     pass.retype();
     debug_assert!(pass.edit.uses.are_of(pass.edit.tree));
 }
@@ -47,14 +71,14 @@ pub fn pointers(tree: &mut Tree) {
 struct Known {
     /// The one that stands for them all, or one that is nearer to it.
     above: VarId,
-    /// The type of what is at the addresses.
-    to: Option<Ty>,
-    /// What every number of bytes that is added to them is a multiple of.
-    step: u64,
-    /// Whether there are two such types, or variables of two types.
-    is_mixed: bool,
+    /// Whether something is read or written at such an address.
+    is_address: bool,
     /// Whether one is used as only a number can be.
     is_number: bool,
+    /// Whether this variable may get another type.
+    is_free: bool,
+    /// The type of what is there, once it is chosen.
+    to: Option<Ty>,
 }
 
 impl Known {
@@ -62,150 +86,193 @@ impl Known {
     const fn under(above: VarId) -> Self {
         Self {
             above,
-            to: None,
-            step: 0,
-            is_mixed: false,
+            is_address: false,
             is_number: false,
+            is_free: false,
+            to: None,
         }
-    }
-
-    /// Something of type `to` is at such an address, multiples of `step` bytes
-    /// further on.
-    fn add(&mut self, to: Option<Ty>, step: u64) {
-        self.is_mixed |= to.is_some() && self.to.is_some() && self.to != to;
-        self.to = self.to.or(to);
-        self.step = self.step.gcd(&step);
     }
 }
 
-/// An address that is worked out from a variable.
+/// What is done with an address.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// What has this type is read or written there.
+    Reached(Ty),
+    /// A function takes or gives it as the address of what has this type, or of
+    /// anything, where that is `void`.
+    Taken(Ty),
+    /// It goes where an address of any type does, and a number too.
+    Handed,
+    /// It is worked with as only a number is.
+    Worked,
+    /// It comes from or goes to where a number is.
+    Passed,
+}
+
+/// One use of what a variable holds.
 #[derive(Clone, Copy)]
-struct Worked {
+struct Use {
+    /// The variable, and later the one that stands for all that hold the same.
     var: VarId,
+    /// What reads it.
+    read: ExprId,
+    /// The address that is worked out from it, by adding numbers to it.
     value: ExprId,
     /// What every number of bytes added on the way is a multiple of.
     step: u64,
+    /// How many bytes further on it is. None where that is not known.
+    offset: Option<i64>,
+    way: Way,
 }
 
-/// A sum that an address goes into.
-struct Sum {
-    expr: ExprId,
-    added: ExprId,
-    /// How many bytes that is, or each step of what is counted there.
-    step: u64,
+impl Use {
+    /// The use of what an expression gives, as it is.
+    const fn of(var: VarId, value: ExprId, way: Way) -> Self {
+        Self {
+            var,
+            read: value,
+            value,
+            step: 0,
+            offset: Some(0),
+            way,
+        }
+    }
+
+    /// Whether it needs a number where the variable is the address of things of
+    /// so many bytes: nothing else is a part of one away, and nothing at all is
+    /// away from what has no size.
+    fn is_number(&self, size: Option<u64>) -> bool {
+        let is_whole = |size| self.step.is_multiple_of(size);
+        self.way == Way::Worked || self.step != 0 && !size.is_some_and(is_whole)
+    }
 }
 
 struct Pointers<'t> {
     edit: Editor<'t>,
+    /// Where the function begins.
+    entry: u64,
+    around: &'t dyn Around,
+    /// How many bits an address has.
+    word: u32,
     /// What is known of each variable, by its place in the tree.
     known: Vec<Known>,
-    /// Whether each is sure to be a number, once all uses were seen.
-    numbers: Vec<bool>,
-    /// The addresses that something is added to which may be one as well.
-    waiting: Vec<Worked>,
+    /// Whether each is an address, once all plain uses were seen. None where
+    /// they do not tell.
+    sure: Vec<Option<bool>>,
+    uses: Vec<Use>,
+    /// The uses that say something only once more is known of others.
+    waiting: Vec<Use>,
+    /// What the function gives at each way out, where all of it may be an
+    /// address.
+    given: Vec<ExprId>,
+    /// A variable that it gives there.
+    gives: Option<VarId>,
+    /// What sets memory to an address, or a variable to one from there.
+    kept: Vec<ExprId>,
 }
 
-/// What the uses of the variables say of them.
+/// What the variables are the addresses of.
 impl Pointers<'_> {
-    /// Look at each use of each variable.
-    fn gather(&mut self) {
-        for at in 0..self.edit.uses.declared().len() {
-            let var = self.edit.uses.declared()[at];
-            if self.edit.tree[var].first.is_some() {
-                self.known_of(var).is_number = true;
-            }
-            for at in 0..self.edit.uses.of_var(var).len() {
-                self.see(var, self.edit.uses.of_var(var)[at]);
-            }
+    /// Choose the type of what is at the addresses that each variable holds.
+    fn choose(&mut self) {
+        let mut uses = std::mem::take(&mut self.uses);
+        for used in &mut uses {
+            used.var = self.root(used.var);
         }
+        uses.sort_by_key(|used| used.var);
+        for same in uses.chunk_by(|one, other| one.var == other.var) {
+            self.known[same[0].var.index()].to = self.best(same);
+        }
+        self.uses = uses;
     }
 
-    /// See what one use of a variable says of it, at `place`.
-    fn see(&mut self, var: VarId, place: ExprId) {
-        if let Some(value) = self.edit.read_of(place) {
-            let step = 0;
-            self.follow(Worked { var, value, step });
-        } else if self.edit.set_alone(place).is_none() {
-            self.known_of(var).is_number = true;
-        }
-    }
-
-    /// See what is done with an address. Where something is added to it that
-    /// may be one as well, it waits until that is known.
-    fn follow(&mut self, mut worked: Worked) {
-        while let Some(sum) = self.sum_of(worked.value) {
-            let may_be_address = |var: VarId| !self.numbers[var.index()];
-            if self.edit.tree.any_added(sum.added, &may_be_address) {
-                self.waiting.push(worked);
-                return;
-            }
-            worked.value = sum.expr;
-            worked.step = worked.step.gcd(&sum.step);
-        }
-        let to = self.cast_to(worked.value).map(|(_, to)| to);
-        self.known_of(worked.var).add(to, worked.step);
-        if to.is_none() {
-            self.see_last(worked.var, worked.value);
-        }
-    }
-
-    /// Of two variables added one to the other, the address is the one whose
-    /// other side is a number by all else that is done with it.
-    fn follow_waiting(&mut self) {
-        let waiting = std::mem::take(&mut self.waiting);
-        if waiting.is_empty() {
-            return;
-        }
-        for at in 0..self.known.len() {
-            self.numbers[at] = self.known_of(VarId::new(at)).is_number;
-        }
-        for worked in waiting {
-            self.follow(worked);
-        }
-        for worked in std::mem::take(&mut self.waiting) {
-            self.known_of(worked.var).is_number = true;
-        }
-    }
-
-    /// See what is done with an address that is worked out from a variable,
-    /// where nothing is read or written there.
-    fn see_last(&mut self, var: VarId, value: ExprId) {
+    /// The type that most casts go with, by all uses of some variables. None
+    /// where more would come than go, and for a structure.
+    fn best(&self, uses: &[Use]) -> Option<Ty> {
         let tree = &*self.edit.tree;
-        let user = match self.edit.uses.above(value) {
-            Above::Expr(user) => tree[user].kind,
-            _ => ExprKind::Undefined,
-        };
-        let other = match user {
-            ExprKind::Call(call) if !matches!(tree[call].callee, Callee::Value(_)) => return,
-            ExprKind::Binary(op, left, right) if op.compares() => {
-                let other = if left == value { right } else { left };
-                let is_equal = matches!(op, Operator::Equal | Operator::NotEqual);
-                if is_equal && tree.number_of(other) == Some(0) {
-                    return;
-                }
-                tree.base_of(other)
-            }
-            ExprKind::Assign(_, place, _) => tree.var_of(place),
+        let count = match tree.types.get(tree[uses[0].var].ty) {
+            Type::Array(_, count) => Some(count),
             _ => None,
         };
-        match other {
-            Some(other) => self.join(var, other),
-            None => self.known_of(var).is_number = true,
+        if count.is_none() && self.is_structure(uses) {
+            return None;
+        }
+        let mut asked = SmallVec::<[Ty; 8]>::new();
+        for used in uses {
+            if let Way::Reached(to) | Way::Taken(to) = used.way
+                && !asked.contains(&to)
+            {
+                asked.push(to);
+            }
+        }
+        // A variable that is an address says more as one, and an array is one of
+        // bytes already.
+        let least = count.map_or(0, |_| self.saved(uses, Ty::BYTE, count) + 1);
+        // Where two save as much, the one is taken that is asked for first.
+        let saved = asked.iter().rev();
+        let saved = saved.map(|to| (self.saved(uses, *to, count), *to));
+        let best = saved.max_by_key(|(saved, _)| *saved);
+        best.filter(|(saved, _)| *saved >= least).map(|(_, to)| to)
+    }
+
+    /// Whether things of several sizes are at an address, each at a place of
+    /// its own. Two of them are no reason to leave the casts of both.
+    fn is_structure(&self, uses: &[Use]) -> bool {
+        let field = |used: &Use| match used.way {
+            Way::Reached(to) => Some((used.offset?, self.size_of(to)? as i64)),
+            _ => None,
+        };
+        let mut fields: SmallVec<[(i64, i64); 8]> = uses.iter().filter_map(field).collect();
+        fields.sort_unstable();
+        fields.dedup();
+        let is_mixed = fields.iter().any(|(_, size)| *size != fields[0].1);
+        let is_apart = |two: &[(i64, i64)]| two[0].0.saturating_add(two[0].1) <= two[1].0;
+        fields.len() > 2 && is_mixed && fields.windows(2).all(is_apart)
+    }
+
+    /// How many casts fewer there are where a variable is the address of what
+    /// has type `to`, or an array of so many bytes is one of that type.
+    ///
+    /// Where an array is worked with as a number it has a cast already.
+    fn saved(&self, uses: &[Use], to: Ty, count: Option<u64>) -> i32 {
+        let size = self.size_of(to);
+        let is_whole = |count: u64| size.is_some_and(|size| count.is_multiple_of(size));
+        if count.is_some_and(|count| !is_whole(count)) {
+            return i32::MIN;
+        }
+        let cost = i32::from(count.is_none());
+        let each = uses.iter().map(|used| match used.way {
+            _ if used.is_number(size) => -cost,
+            Way::Reached(there) => i32::from(self.is_same(there, to)),
+            Way::Taken(there) => i32::from(self.goes_for(to, there)),
+            Way::Passed => -cost,
+            Way::Handed | Way::Worked => 0,
+        });
+        each.sum()
+    }
+
+    /// How many bytes what has a type takes. None where that is not known.
+    fn size_of(&self, ty: Ty) -> Option<u64> {
+        let types = &self.edit.tree.types;
+        match types.get(types.bare(ty)) {
+            Type::Pointer(_) => Some(u64::from(self.word / 8)),
+            _ => types.bare(ty).bytes().map(u64::from),
         }
     }
 
-    /// Say that two variables hold the same addresses.
-    fn join(&mut self, one: VarId, two: VarId) {
-        let (one, two) = (self.root(one), self.root(two));
-        if one == two {
-            return;
-        }
-        let is_alike = self.edit.tree[one].ty == self.edit.tree[two].ty;
-        let other = std::mem::replace(&mut self.known[two.index()], Known::under(one));
-        let known = &mut self.known[one.index()];
-        known.add(other.to, other.step);
-        known.is_mixed |= other.is_mixed || !is_alike;
-        known.is_number |= other.is_number;
+    /// Whether two types are the same but for their names.
+    fn is_same(&self, one: Ty, other: Ty) -> bool {
+        let types = &self.edit.tree.types;
+        one == other || types.bare(one) != Ty::VOID && types.bare(one) == types.bare(other)
+    }
+
+    /// Whether the address of what has one type goes where that of another
+    /// does without a cast: C asks only for as many bits.
+    fn goes_for(&self, to: Ty, wanted: Ty) -> bool {
+        let bits = |ty| self.edit.tree.types.bare(ty).whole().map(|(bits, _)| bits);
+        let is_as_wide = bits(to).is_some() && bits(to) == bits(wanted);
+        wanted == Ty::VOID || is_as_wide || self.is_same(to, wanted)
     }
 
     /// What is known of a variable, and of all that hold the same addresses.
@@ -223,243 +290,5 @@ impl Pointers<'_> {
             var = next;
         }
         var
-    }
-
-    /// The sum that an address goes into as it is.
-    fn sum_of(&self, value: ExprId) -> Option<Sum> {
-        let Above::Expr(expr) = self.edit.uses.above(value) else {
-            return None;
-        };
-        let tree = &*self.edit.tree;
-        let ExprKind::Binary(op, left, right) = tree[expr].kind else {
-            return None;
-        };
-        let added = if left == value { right } else { left };
-        let step = tree.distance(op, right).or_else(|| {
-            let is_index = op == Operator::Add && tree.is_counted(added);
-            is_index.then(|| tree.scale(added).unwrap_or(1))
-        })?;
-        Some(Sum { expr, added, step })
-    }
-
-    /// What makes a value the address of something whose size is known, and the
-    /// type of that.
-    fn cast_to(&self, value: ExprId) -> Option<(ExprId, Ty)> {
-        let cast = self.edit.cast_of(value)?;
-        let Type::Pointer(to) = self.edit.tree.types.get(self.edit.tree[cast].ty) else {
-            return None;
-        };
-        to.bytes().map(|_| (cast, to))
-    }
-}
-
-/// The variables with their new types.
-impl Pointers<'_> {
-    /// Give each variable that holds addresses its type, with what reads and
-    /// sets it.
-    fn retype(&mut self) {
-        for at in 0..self.edit.uses.declared().len() {
-            let var = self.edit.uses.declared()[at];
-            let Some((to, held)) = self.new_type(var) else {
-                continue;
-            };
-            self.edit.tree[var].ty = held;
-            for at in 0..self.edit.uses.of_var(var).len() {
-                let place = self.edit.uses.of_var(var)[at];
-                self.edit.tree[place].ty = held;
-                self.use_as(place, to);
-            }
-        }
-    }
-
-    /// Have what reads or sets a variable at `place` do so with the address of
-    /// what has type `to`.
-    fn use_as(&mut self, place: ExprId, to: Ty) {
-        let pointer = self.edit.tree.types.pointer(to);
-        if let Some(assign) = self.edit.set_alone(place) {
-            self.edit.set_as(assign, pointer);
-        } else if let Some(read) = self.edit.read_of(place) {
-            self.edit.tree[read].ty = pointer;
-            self.read_as(read, to);
-        }
-    }
-
-    /// The type of what is at the addresses that a variable holds, and the type
-    /// that it gets by that. None where it stays what it is.
-    fn new_type(&mut self, var: VarId) -> Option<(Ty, Ty)> {
-        let known = *self.known_of(var);
-        let to = known.to.filter(|_| !known.is_mixed && !known.is_number)?;
-        let size = u64::from(to.bytes()?);
-        let tree = &mut *self.edit.tree;
-        let held = match tree.types.get(tree[var].ty) {
-            Type::Array(Ty::BYTE, count) if count.is_multiple_of(size) => {
-                Type::Array(to, count / size)
-            }
-            Type::Int { signed: false, .. } => Type::Pointer(to),
-            _ => return None,
-        };
-        known
-            .step
-            .is_multiple_of(size)
-            .then(|| (to, tree.types.add(held)))
-    }
-
-    /// Write what is done with an address in bytes, from where a variable is
-    /// read on, as it is done with one of what has type `to`.
-    fn read_as(&mut self, read: ExprId, to: Ty) {
-        let mut value = read;
-        while let Some(sum) = self.sum_of(value) {
-            self.rescale(&sum, value, to);
-            value = sum.expr;
-        }
-        let Some((cast, _)) = self.cast_to(value) else {
-            return;
-        };
-        let place = match self.edit.uses.above(cast) {
-            Above::Expr(place) if matches!(self.edit.tree[place].kind, ExprKind::Deref(_)) => {
-                self.index_from(read, value).map(|index| (place, index))
-            }
-            _ => None,
-        };
-        if let Some((place, index)) = place {
-            self.edit.tree[place].kind = ExprKind::Element(read, index);
-            self.edit.hold_parts(place);
-        } else {
-            self.edit.put(cast, value);
-        }
-    }
-
-    /// Have a sum add elements of type `to` to an address `value`, in place of
-    /// bytes, and that address stand first.
-    fn rescale(&mut self, sum: &Sum, value: ExprId, to: Ty) {
-        let size = u64::from(to.bytes().unwrap_or(1));
-        let tree = &mut *self.edit.tree;
-        let ExprKind::Binary(mut op, ..) = tree[sum.expr].kind else {
-            return;
-        };
-        let mut index = sum.added;
-        if let Some(number) = tree.signed(index) {
-            let is_down = (op == Operator::Sub) != (number < 0) && number != 0;
-            op = if is_down {
-                Operator::Sub
-            } else {
-                Operator::Add
-            };
-            tree[index].kind = ExprKind::Const(number.unsigned_abs() as u64 / size);
-        } else {
-            index = tree.counted_in(index, size);
-        }
-        tree[sum.expr].kind = ExprKind::Binary(op, value, index);
-        tree[sum.expr].ty = tree[value].ty;
-        self.edit.hold_parts(sum.expr);
-    }
-
-    /// The index of the element of what a variable points to that is at an
-    /// address: of `p + i`, and of an array itself. None where it is written
-    /// better without.
-    fn index_from(&mut self, read: ExprId, address: ExprId) -> Option<ExprId> {
-        let tree = &mut *self.edit.tree;
-        match tree[address].kind {
-            ExprKind::Binary(op, base, index) if base == read => {
-                if op == Operator::Sub {
-                    tree.negate(index);
-                }
-                Some(index)
-            }
-            ExprKind::Read(place) => {
-                let is_array = matches!(tree.types.get(tree[place].ty), Type::Array(..));
-                is_array.then(|| tree.number(0, Ty::unsigned(32)))
-            }
-            _ => None,
-        }
-    }
-}
-
-impl Tree {
-    /// The whole number that an expression is, with its highest bit for a sign.
-    fn signed(&self, expr: ExprId) -> Option<i128> {
-        let ExprKind::Const(number) = self[expr].kind else {
-            return None;
-        };
-        let (bits, _) = self[expr].ty.whole()?;
-        let above = 128_u32.saturating_sub(bits);
-        Some(i128::from(number) << above >> above)
-    }
-
-    /// Whether a value is a whole number that is not known.
-    fn is_counted(&self, value: ExprId) -> bool {
-        let is_known = matches!(self[value].kind, ExprKind::Const(_) | ExprKind::Wide(_));
-        self[value].ty.whole().is_some() && !is_known
-    }
-
-    /// How many bytes each step of `i` adds in `i * k` and `i << k`.
-    fn scale(&self, value: ExprId) -> Option<u64> {
-        let ExprKind::Binary(op, _, by) = self[value].kind else {
-            return None;
-        };
-        match (op, self.signed(by)?) {
-            (Operator::Mul, by @ 1..) => u64::try_from(by).ok(),
-            (Operator::Left, by @ 0..8) => Some(1 << by),
-            _ => None,
-        }
-    }
-
-    /// Have `i * k` and `i << k`, which are a number of bytes, be how many times
-    /// `size` bytes that is. Any other value is that already.
-    fn counted_in(&mut self, value: ExprId, size: u64) -> ExprId {
-        let ExprKind::Binary(op, counted, by) = self[value].kind else {
-            return value;
-        };
-        match self.scale(value).map(|step| step / size) {
-            Some(1) => return counted,
-            Some(left) if op == Operator::Mul => self[by].kind = ExprKind::Const(left),
-            Some(left) => self[by].kind = ExprKind::Const(left.ilog2().into()),
-            None => {}
-        }
-        value
-    }
-
-    /// How many bytes `p + k` and `p - k` are away from `p`, and each step of
-    /// `i` moves `p + i * k`.
-    fn distance(&self, op: Operator, by: ExprId) -> Option<u64> {
-        match (op, self.signed(by)) {
-            (Operator::Add | Operator::Sub, Some(number)) => {
-                (number.abs() < FIELDS).then_some(number.unsigned_abs() as u64)
-            }
-            (Operator::Add, None) => self.scale(by),
-            _ => None,
-        }
-    }
-
-    /// The variable that an address is worked out from: `p` in `p`, `p + k` and
-    /// `p + i * k`.
-    fn base_of(&self, address: ExprId) -> Option<VarId> {
-        match self[address].kind {
-            ExprKind::Binary(op, base, by) if self.distance(op, by).is_some() => {
-                self.read_var_of(base)
-            }
-            _ => self.read_var_of(address),
-        }
-    }
-
-    /// Whether a variable of some kind may be what makes a value an address:
-    /// one that is read, or that something is added to or taken from.
-    fn any_added(&self, value: ExprId, test: &impl Fn(VarId) -> bool) -> bool {
-        match self[value].kind {
-            ExprKind::Binary(Operator::Add, left, right) => {
-                self.any_added(left, test) || self.any_added(right, test)
-            }
-            ExprKind::Binary(Operator::Sub, left, _) => self.any_added(left, test),
-            _ => self.read_var_of(value).is_some_and(test),
-        }
-    }
-
-    /// Make a number the one that is as far below zero.
-    fn negate(&mut self, number: ExprId) {
-        let bits = self.whole_bits(number);
-        if let ExprKind::Const(value) = &mut self[number].kind {
-            *value = value.wrapping_neg() & u64::MAX >> 64_u32.saturating_sub(bits);
-        }
-        self[number].ty = Ty::int(bits, true);
     }
 }

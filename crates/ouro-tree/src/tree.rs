@@ -23,9 +23,11 @@ use std::ops::{Index, IndexMut};
 
 use ouro_core::Opcode;
 use ouro_core::number::Number;
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
+use crate::declared::Declared;
 use crate::text::{Text, Texts};
 use crate::ty::{Ty, Types};
 
@@ -484,6 +486,10 @@ pub struct Tree {
     pub takes_more: bool,
     /// Its statements. None while the tree is empty.
     pub body: Option<BlockId>,
+    /// What each function it calls takes and gives, once a pass asked: two of
+    /// them do, of each call.
+    #[serde(skip)]
+    pub(crate) called: FxHashMap<Callee, Option<Declared>>,
 }
 
 impl Default for Ty {
