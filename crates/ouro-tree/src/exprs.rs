@@ -2,7 +2,7 @@
 
 use crate::raise::Around;
 use crate::text::Texts;
-use crate::tree::{Callee, Expr, ExprId, ExprKind, Prefix, Tree, VarId};
+use crate::tree::{Callee, ExprId, ExprKind, Prefix, Tree, VarId};
 use crate::ty::Ty;
 
 impl Callee {
@@ -41,6 +41,11 @@ impl Tree {
             ExprKind::Cast(inner) | ExprKind::Implied(inner) => Some(inner),
             _ => None,
         }
+    }
+
+    /// Whether an expression gives a floating-point number.
+    pub(crate) fn is_real(&self, expr: ExprId) -> bool {
+        self.types.bare(self[expr].ty).real_bits().is_some()
     }
 
     /// The variable that an assignment `x = y` copies, as it is or as a whole
@@ -87,9 +92,7 @@ impl Tree {
             let (left, right) = (self.negated(left), self.negated(right));
             return Some(ExprKind::Binary(op.flipped(), left, right));
         }
-        let Expr { ty, .. } = self[left];
-        let is_real = self.types.bare(ty).real_bits().is_some();
-        let op = op.opposite().filter(|_| !is_real)?;
+        let op = op.opposite().filter(|_| !self.is_real(left))?;
         Some(ExprKind::Binary(op, left, right))
     }
 

@@ -90,6 +90,11 @@ fn c_library() {
 }
 
 #[test]
+fn operators() {
+    check("operators", |tree, _| passes::operators(tree));
+}
+
+#[test]
 fn c_casts() {
     check("c_casts", |tree, around| passes::c_casts(tree, around));
 }
