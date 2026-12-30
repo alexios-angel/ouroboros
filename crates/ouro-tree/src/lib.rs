@@ -4,28 +4,32 @@
 //! What reads a program ends in this tree, and what writes C, C++ or another
 //! such language starts from it, so the passes between are shared.
 //!
-//! | Module     | What it is                                              |
-//! |------------|---------------------------------------------------------|
-//! | `text`     | names, strings and comments, each kept once             |
-//! | `ty`       | types                                                   |
-//! | `tree`     | variables, statements and expressions, in lists         |
-//! | `walk`     | going through them                                      |
-//! | `uses`     | where each part stands, and where each variable is used |
-//! | `exprs`    | what several passes ask of an expression                |
-//! | `editor`   | a tree while a pass changes it                          |
-//! | `liveness` | which variables are read later than one is set          |
-//! | `language` | what C reads in the text of a number and an operator    |
-//! | `raise`    | a function in SSA form made a tree                      |
-//! | `shape`    | its blocks and branches as loops, `if` and `switch`     |
-//! | `passes`   | what makes a tree read better, one file for each pass   |
+//! | Module      | What it is                                              |
+//! |-------------|---------------------------------------------------------|
+//! | `text`      | names, strings and comments, each kept once             |
+//! | `ty`        | types                                                   |
+//! | `tree`      | variables, statements and expressions, in lists         |
+//! | `walk`      | going through them                                      |
+//! | `uses`      | where each part stands, and where each variable is used |
+//! | `exprs`     | what several passes ask of an expression                |
+//! | `editor`    | a tree while a pass changes it                          |
+//! | `liveness`  | which variables are read later than one is set          |
+//! | `language`  | what C reads in the text of a number and an operator    |
+//! | `prototype` | what a function takes and gives, apart from its tree    |
+//! | `declared`  | what a function that is called takes and gives          |
+//! | `raise`     | a function in SSA form made a tree                      |
+//! | `shape`     | its blocks and branches as loops, `if` and `switch`     |
+//! | `passes`    | what makes a tree read better, one file for each pass   |
 
 #![forbid(unsafe_code)]
 
+mod declared;
 mod editor;
 mod exprs;
 mod language;
 mod liveness;
 pub mod passes;
+mod prototype;
 mod raise;
 mod shape;
 #[cfg(test)]
@@ -38,6 +42,8 @@ mod walk;
 
 pub use editor::Editor;
 pub use language::{Digits, Language, is_unset};
+pub use ouro_library::printf::Widths;
+pub use prototype::Prototype;
 pub use raise::{Around, Called, raise};
 pub use shape::Unshaped;
 pub use text::{Text, Texts};

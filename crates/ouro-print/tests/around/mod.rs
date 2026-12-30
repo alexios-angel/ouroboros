@@ -1,20 +1,40 @@
 //! What is known of the program around a function, as the Python wrote it down.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ouro_ir::Place;
 use ouro_print::{Language, Names, fitting};
-use ouro_tree::Called;
+use ouro_tree::{Called, Prototype, Widths};
 
 /// What is known of the program around a function.
 #[derive(serde::Deserialize)]
 pub struct Around {
     names: BTreeMap<u64, String>,
     /// Its functions that only hand on to one of a library.
-    library: Vec<u64>,
+    library: BTreeSet<u64>,
+    /// What its own functions take and give.
+    #[serde(default)]
+    prototypes: BTreeMap<u64, Prototype>,
+    /// How many bytes an address has.
+    word: u32,
+    os: String,
+    /// Where the function starts.
+    #[serde(default)]
+    pub entry: u64,
+    #[serde(default)]
+    pub is_cxx: bool,
 }
 
 impl Around {
+    /// The language that the function is written in.
+    pub fn language(&self) -> Language {
+        if self.is_cxx {
+            Language::Cxx
+        } else {
+            Language::C
+        }
+    }
+
     fn named(&self, address: u64, out: &mut String) {
         out.push_str(&fitting(&self.names[&address], Language::C));
     }
@@ -51,5 +71,15 @@ impl ouro_tree::Around for Around {
     fn library(&self, address: u64) -> Option<&str> {
         let known = self.library.contains(&address);
         known.then(|| &*self.names[&address])
+    }
+
+    fn prototype(&self, address: u64) -> Option<&Prototype> {
+        self.prototypes.get(&address)
+    }
+
+    fn widths(&self) -> Widths {
+        let address = 8 * self.word;
+        let long = if self.os == "windows" { 32 } else { address };
+        Widths { address, long }
     }
 }

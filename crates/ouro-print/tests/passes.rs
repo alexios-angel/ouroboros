@@ -89,11 +89,18 @@ fn c_library() {
     check("c_library", |tree, around| passes::c_library(tree, around));
 }
 
+#[test]
+fn c_convert() {
+    check("c_convert", |tree, around| {
+        passes::c_convert(tree, around.entry, around, around.language());
+    });
+}
+
 /// What the pass leaves of a call that gives and takes these, where a number of
 /// 32 bits is read of it. Without a name, the program's own `sqrt` is called.
 fn after_c_library(callee: &str, gives: Ty, takes: &[(u64, Ty)]) -> Expr {
-    let around: Around =
-        serde_json::from_str(r#"{"names": {"16": "sqrt"}, "library": []}"#).unwrap();
+    let around = r#"{"names": {"16": "sqrt"}, "library": [], "word": 8, "os": "linux"}"#;
+    let around: Around = serde_json::from_str(around).unwrap();
     let mut tree = Tree::default();
     let given = takes.iter().map(|(number, ty)| tree.number(*number, *ty));
     let given: Vec<_> = given.collect();

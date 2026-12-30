@@ -16,8 +16,10 @@ mod values;
 use ouro_ir as ir;
 use ouro_ir::kinds::{Cf, Kind, Pcode};
 use ouro_ir::{Function, OpId, Place, Signature, ValueId};
+use ouro_library::printf::Widths;
 use rustc_hash::FxHashMap;
 
+use crate::prototype::Prototype;
 use crate::shape::Unshaped;
 use crate::tree::{BlockId, ExprId, ExprKind, StmtKind, Tree, VarId, VarName};
 use crate::ty::Ty;
@@ -51,6 +53,15 @@ pub trait Around {
     /// The library function that the program's function at an address hands on
     /// to. None for one of the program's own.
     fn library(&self, address: u64) -> Option<&str>;
+
+    /// What the program's own function at an address takes and gives. None
+    /// where that is not known.
+    fn prototype(&self, _: u64) -> Option<&Prototype> {
+        None
+    }
+
+    /// How wide two types of C are for the program.
+    fn widths(&self) -> Widths;
 }
 
 /// Raises one function. It has what all parts of the work need.

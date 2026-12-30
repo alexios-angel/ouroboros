@@ -11,7 +11,7 @@ use ouro_ir::{Function, Place, Signature};
 use ouro_print::{Language, Names, write_function};
 use ouro_tree::{
     Arm, Around, BlockId, CallId, Called, ExprId, ExprKind, Label, Operator, Prefix, StmtId,
-    StmtKind, SwitchId, Tree, VarId,
+    StmtKind, SwitchId, Tree, VarId, Widths,
 };
 
 /// How many questions a run asks before it is cut off: a loop may go round
@@ -181,6 +181,11 @@ impl Around for Nowhere {
 
     fn library(&self, _: u64) -> Option<&str> {
         None
+    }
+
+    fn widths(&self) -> Widths {
+        let (address, long) = (64, 64);
+        Widths { address, long }
     }
 }
 

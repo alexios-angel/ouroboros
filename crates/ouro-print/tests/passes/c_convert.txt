@@ -1,0 +1,1612 @@
+=== c_convert C++ compares an address of anything, is_same
+{"entry":150994944,"is_cxx":true,"library":[],"names":{"150994944":"is_same"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":12},{"kind":{"Read":0},"ty":12},{"kind":{"Var":1},"ty":16},{"kind":{"Read":2},"ty":16},{"kind":{"Binary":["Equal",1,3]},"ty":5}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":4}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":12,"first":null,"constant":false},{"name":{"Known":4},"ty":16,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":3},{"Pointer":130}],"lists":[]},"texts":["","code","int","p1","p2"],"gives":5,"params":[0,1],"body":0}
+--- before
+bool is_same(void *p1, int32_t *p2)
+{
+    return p1 == p2;
+}
+--- after
+bool is_same(void *p1, int32_t *p2)
+{
+    return p1 == p2;
+}
+=== c_convert C++ takes an address of anything for no other, set_bytes
+{"entry":150994944,"is_cxx":true,"library":[],"names":{"150994944":"set_bytes"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":16},{"kind":{"Var":0},"ty":12},{"kind":{"Read":1},"ty":12},{"kind":{"Assign":[null,0,2]},"ty":16}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":1}},{"kind":{"Expr":3}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":12,"first":null,"constant":false},{"name":{"Known":4},"ty":16,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":3},{"Pointer":33}],"lists":[]},"texts":["","code","int","p1","p"],"gives":3,"params":[0],"body":0}
+--- before
+void set_bytes(void *p1)
+{
+    uint8_t *p;
+
+    p = p1;
+}
+--- after
+void set_bytes(void *p1)
+{
+    uint8_t *p;
+
+    p = (uint8_t *)p1;
+}
+=== c_convert a bit that an int does not have, bit_of
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"bit_of"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":1},"ty":257},{"kind":{"Var":0},"ty":257},{"kind":{"Read":1},"ty":257},{"kind":{"Const":63},"ty":257},{"kind":{"Binary":["And",2,3]},"ty":257},{"kind":{"Binary":["Left",0,4]},"ty":257}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":5}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1"],"gives":257,"params":[0],"body":0}
+--- before
+uint64_t bit_of(uint64_t p1)
+{
+    return 1 << (p1 & 0x3f);
+}
+--- after
+uint64_t bit_of(uint64_t p1)
+{
+    return (uint64_t)1 << (p1 & 0x3f);
+}
+=== c_convert a bit that an int has, bit_of
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"bit_of"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":1},"ty":129},{"kind":{"Var":0},"ty":257},{"kind":{"Read":1},"ty":257},{"kind":{"Const":31},"ty":257},{"kind":{"Binary":["And",2,3]},"ty":257},{"kind":{"Binary":["Left",0,4]},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":5}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1"],"gives":129,"params":[0],"body":0}
+--- before
+uint32_t bit_of(uint64_t p1)
+{
+    return 1 << (p1 & 0x1f);
+}
+--- after
+uint32_t bit_of(uint64_t p1)
+{
+    return 1 << (p1 & 0x1f);
+}
+=== c_convert a byte below a digit is none, is_digit
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"is_digit"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":34},{"kind":{"Read":0},"ty":34},{"kind":{"Cast":1},"ty":33},{"kind":{"Const":48},"ty":33},{"kind":{"Binary":["Sub",2,3]},"ty":33},{"kind":{"Const":9},"ty":33},{"kind":{"Binary":["LessEqual",4,5]},"ty":5}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":6}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":34,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1"],"gives":5,"params":[0],"body":0}
+--- before
+bool is_digit(int8_t p1)
+{
+    return (uint8_t)p1 - 48 <= 9;
+}
+--- after
+bool is_digit(int8_t p1)
+{
+    return (uint8_t)((uint8_t)p1 - 48) <= 9;
+}
+=== c_convert a byte without a sign below a digit is none, is_digit
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"is_digit"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":33},{"kind":{"Read":0},"ty":33},{"kind":{"Const":48},"ty":33},{"kind":{"Binary":["Sub",1,2]},"ty":33},{"kind":{"Const":9},"ty":33},{"kind":{"Binary":["LessEqual",3,4]},"ty":5}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":5}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1"],"gives":5,"params":[0],"body":0}
+--- before
+bool is_digit(uint8_t p1)
+{
+    return p1 - 48 <= 9;
+}
+--- after
+bool is_digit(uint8_t p1)
+{
+    return (uint8_t)(p1 - 48) <= 9;
+}
+=== c_convert a constant may be a float, more_than_one
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"more_than_one"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":131},{"kind":{"Read":0},"ty":131},{"kind":{"Const":1065353216},"ty":131},{"kind":{"Binary":["Greater",1,2]},"ty":5}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":3}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":131,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1"],"gives":5,"params":[0],"body":0}
+--- before
+bool more_than_one(float p1)
+{
+    return p1 > 1.0f;
+}
+--- after
+bool more_than_one(float p1)
+{
+    return p1 > 1.0f;
+}
+=== c_convert a double is chosen from floats, choice
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"choice"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":5},{"kind":{"Read":0},"ty":5},{"kind":{"Var":1},"ty":131},{"kind":{"Read":2},"ty":131},{"kind":{"Var":2},"ty":131},{"kind":{"Read":4},"ty":131},{"kind":{"Choose":[1,3,5]},"ty":259}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":6}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":5,"first":null,"constant":false},{"name":{"Known":4},"ty":131,"first":null,"constant":false},{"name":{"Known":5},"ty":131,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","p2","p3"],"gives":259,"params":[0,1,2],"body":0}
+--- before
+double choice(bool p1, float p2, float p3)
+{
+    return p1 ? p2 : p3;
+}
+--- after
+double choice(bool p1, float p2, float p3)
+{
+    return p1 ? p2 : p3;
+}
+=== c_convert a float is made of the low half, low_half
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"low_half"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":131},{"kind":{"Var":0},"ty":257},{"kind":{"Read":1},"ty":257},{"kind":{"Implied":2},"ty":129},{"kind":{"Implied":3},"ty":131},{"kind":{"Assign":[null,0,4]},"ty":131}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":1}},{"kind":{"Expr":5}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false},{"name":{"Known":4},"ty":131,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","x"],"gives":3,"params":[0],"body":0}
+--- before
+void low_half(uint64_t p1)
+{
+    float x;
+
+    x = p1;
+}
+--- after
+void low_half(uint64_t p1)
+{
+    float x;
+
+    x = (uint32_t)p1;
+}
+=== c_convert a float with a sign is still one, root_below
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"root_below"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":131},{"kind":{"Read":0},"ty":131},{"kind":{"Call":0},"ty":259},{"kind":{"Unary":["Minus",2]},"ty":259}],"lists":[1],"wide":[],"calls":[{"callee":{"Named":4},"arguments":{"start":0,"count":1},"pure":false}],"stmts":[{"kind":{"Return":3}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":131,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","sqrtf"],"gives":259,"params":[0],"body":0}
+--- before
+double root_below(float p1)
+{
+    return -sqrtf(p1);
+}
+--- after
+double root_below(float p1)
+{
+    return -sqrtf(p1);
+}
+=== c_convert a function calls itself, again
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"again"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":4096},"ty":257},{"kind":{"Call":0},"ty":3}],"lists":[0],"wide":[],"calls":[{"callee":{"Function":150994944},"arguments":{"start":0,"count":1},"pure":false}],"stmts":[{"kind":{"Expr":1}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":12,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33}],"lists":[]},"texts":["","code","int","p1","again"],"gives":3,"params":[0],"body":0}
+--- before
+void again(uint8_t *p1)
+{
+    again(0x1000);
+}
+--- after
+void again(uint8_t *p1)
+{
+    again((uint8_t *)0x1000);
+}
+=== c_convert a function goes where only the like of it does, set_handler
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"set_handler"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":4},"ty":52},{"kind":{"Var":0},"ty":16},{"kind":{"Read":1},"ty":16},{"kind":{"Assign":[null,0,2]},"ty":52},{"kind":{"Var":4},"ty":52},{"kind":{"Var":1},"ty":28},{"kind":{"Read":5},"ty":28},{"kind":{"Assign":[null,4,6]},"ty":52},{"kind":{"Var":4},"ty":52},{"kind":{"Var":2},"ty":36},{"kind":{"Read":9},"ty":36},{"kind":{"Assign":[null,8,10]},"ty":52},{"kind":{"Var":4},"ty":52},{"kind":{"Var":3},"ty":44},{"kind":{"Read":13},"ty":44},{"kind":{"Assign":[null,12,14]},"ty":52}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":4}},{"kind":{"Expr":3}},{"kind":{"Expr":7}},{"kind":{"Expr":11}},{"kind":{"Expr":15}}],"blocks":[[0,1,2,3,4]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":16,"first":null,"constant":false},{"name":{"Known":4},"ty":28,"first":null,"constant":false},{"name":{"Known":5},"ty":36,"first":null,"constant":false},{"name":{"Known":6},"ty":44,"first":null,"constant":false},{"name":{"Known":7},"ty":52,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Function":[3,0]},{"Pointer":12},{"Pointer":130},{"Function":[130,1]},{"Pointer":24},{"Function":[130,2]},{"Pointer":32},{"Function":[130,3]},{"Pointer":40},{"Function":[130,0]},{"Pointer":48}],"lists":[[130],[20],[130,130],[129]]},"texts":["","code","int","p1","p2","p3","p4","handler"],"gives":3,"params":[0,1,2,3],"body":0}
+--- before
+void set_handler(void (*p1)(int32_t), int32_t (*p2)(int32_t *), int32_t (*p3)(int32_t, int32_t), int32_t (*p4)(uint32_t))
+{
+    int32_t (*handler)(int32_t);
+
+    handler = p1;
+    handler = p2;
+    handler = p3;
+    handler = p4;
+}
+--- after
+void set_handler(void (*p1)(int32_t), int32_t (*p2)(int32_t *), int32_t (*p3)(int32_t, int32_t), int32_t (*p4)(uint32_t))
+{
+    int32_t (*handler)(int32_t);
+
+    handler = (int32_t (*)(int32_t))p1;
+    handler = (int32_t (*)(int32_t))p2;
+    handler = (int32_t (*)(int32_t))p3;
+    handler = (int32_t (*)(int32_t))p4;
+}
+=== c_convert a function is called by its address, call_it
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"call_it"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":16},{"kind":{"Read":0},"ty":16},{"kind":{"Const":5},"ty":130},{"kind":{"Call":0},"ty":130}],"lists":[2],"wide":[],"calls":[{"callee":{"Value":1},"arguments":{"start":0,"count":1},"pure":false}],"stmts":[{"kind":{"Return":3}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":16,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Function":[130,0]},{"Pointer":12}],"lists":[[130]]},"texts":["","code","int","p1"],"gives":130,"params":[0],"body":0}
+--- before
+int32_t call_it(int32_t (*p1)(int32_t))
+{
+    return p1(5);
+}
+--- after
+int32_t call_it(int32_t (*p1)(int32_t))
+{
+    return p1(5);
+}
+=== c_convert a function is handed to a call of an address, at_exit
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"at_exit"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":257},{"kind":{"Read":0},"ty":257},{"kind":{"Name":4},"ty":4},{"kind":{"Call":0},"ty":3}],"lists":[2],"wide":[],"calls":[{"callee":{"Value":1},"arguments":{"start":0,"count":1},"pure":false}],"stmts":[{"kind":{"Expr":3}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","leave"],"gives":3,"params":[0],"body":0}
+--- before
+void at_exit(uint64_t p1)
+{
+    (*p1)(leave);
+}
+--- after
+void at_exit(uint64_t p1)
+{
+    ((void (*)(void *))p1)(leave);
+}
+=== c_convert a function of a library is not just any, set_order
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"set_order"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":4},{"kind":{"Name":4},"ty":4},{"kind":{"Assign":[null,0,1]},"ty":4}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Expr":2}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":4,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","order","strcmp"],"gives":3,"params":[],"body":0}
+--- before
+void set_order(void)
+{
+    code *order;
+
+    order = strcmp;
+}
+--- after
+void set_order(void)
+{
+    code *order;
+
+    order = (code *)strcmp;
+}
+=== c_convert a mask is written in hexadecimal, masked
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"masked"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":258},{"kind":{"Var":0},"ty":130},{"kind":{"Read":1},"ty":130},{"kind":{"Implied":2},"ty":258},{"kind":{"Const":4000000000},"ty":258},{"kind":{"Binary":["And",3,4]},"ty":258},{"kind":{"Assign":[null,0,5]},"ty":258},{"kind":{"Var":2},"ty":258},{"kind":{"Var":0},"ty":130},{"kind":{"Read":8},"ty":130},{"kind":{"Implied":9},"ty":258},{"kind":{"Const":4000000000},"ty":258},{"kind":{"Binary":["Or",10,11]},"ty":258},{"kind":{"Assign":[null,7,12]},"ty":258},{"kind":{"Var":3},"ty":258},{"kind":{"Var":0},"ty":130},{"kind":{"Read":15},"ty":130},{"kind":{"Implied":16},"ty":258},{"kind":{"Const":4000000000},"ty":258},{"kind":{"Binary":["Xor",17,18]},"ty":258},{"kind":{"Assign":[null,14,19]},"ty":258}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Expr":6}},{"kind":{"Expr":13}},{"kind":{"Expr":20}}],"blocks":[[0,1,2,3,4,5]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":130,"first":null,"constant":false},{"name":{"Known":4},"ty":258,"first":null,"constant":false},{"name":{"Known":5},"ty":258,"first":null,"constant":false},{"name":{"Known":6},"ty":258,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","a","b","c"],"gives":3,"params":[0],"body":0}
+--- before
+void masked(int32_t p1)
+{
+    int64_t a;
+    int64_t b;
+    int64_t c;
+
+    a = p1 & 0xee6b2800;
+    b = p1 | 0xee6b2800;
+    c = p1 ^ 0xee6b2800;
+}
+--- after
+void masked(int32_t p1)
+{
+    int64_t a;
+    int64_t b;
+    int64_t c;
+
+    a = (int64_t)p1 & 0xee6b2800;
+    b = (int64_t)p1 | 0xee6b2800;
+    c = (int64_t)p1 ^ 0xee6b2800;
+}
+=== c_convert a number stands on the left, before
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"before"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":1},"ty":257},{"kind":{"Var":0},"ty":129},{"kind":{"Read":1},"ty":129},{"kind":{"Implied":2},"ty":257},{"kind":{"Binary":["Sub",0,3]},"ty":257}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":4}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":129,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1"],"gives":257,"params":[0],"body":0}
+--- before
+uint64_t before(uint32_t p1)
+{
+    return 1 - p1;
+}
+--- after
+uint64_t before(uint32_t p1)
+{
+    return 1 - (uint64_t)p1;
+}
+=== c_convert a number with a sign compared without one, is_category
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"is_category"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":12},"ty":257},{"kind":{"Var":0},"ty":130},{"kind":{"Read":1},"ty":130},{"kind":{"Cast":2},"ty":258},{"kind":{"Binary":["GreaterEqual",0,3]},"ty":5}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":4}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":130,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1"],"gives":5,"params":[0],"body":0}
+--- before
+bool is_category(int32_t p1)
+{
+    return 12 >= (int64_t)p1;
+}
+--- after
+bool is_category(int32_t p1)
+{
+    return (uint64_t)12 >= (int64_t)p1;
+}
+=== c_convert a number without a sign is divided by one with, divide
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"divide"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":129},{"kind":{"Var":0},"ty":130},{"kind":{"Read":1},"ty":130},{"kind":{"Assign":["Div",0,2]},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":1}},{"kind":{"Expr":3}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":130,"first":null,"constant":false},{"name":{"Known":4},"ty":129,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","n"],"gives":3,"params":[0],"body":0}
+--- before
+void divide(int32_t p1)
+{
+    uint32_t n;
+
+    n /= p1;
+}
+--- after
+void divide(int32_t p1)
+{
+    uint32_t n;
+
+    n /= (uint32_t)p1;
+}
+=== c_convert a shift goes by no more than a byte, shift
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"shift"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":3},"ty":129},{"kind":{"Var":0},"ty":33},{"kind":{"Read":1},"ty":33},{"kind":{"Var":1},"ty":33},{"kind":{"Read":3},"ty":33},{"kind":{"Binary":["Add",2,4]},"ty":33},{"kind":{"Assign":["Left",0,5]},"ty":129},{"kind":{"Var":3},"ty":129},{"kind":{"Var":2},"ty":130},{"kind":{"Read":8},"ty":130},{"kind":{"Assign":["Left",7,9]},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":3}},{"kind":{"Expr":6}},{"kind":{"Expr":10}}],"blocks":[[0,1,2]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":33,"first":null,"constant":false},{"name":{"Known":5},"ty":130,"first":null,"constant":false},{"name":{"Known":6},"ty":129,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","p2","p3","n"],"gives":3,"params":[0,1,2],"body":0}
+--- before
+void shift(uint8_t p1, uint8_t p2, int32_t p3)
+{
+    uint32_t n;
+
+    n <<= p1 + p2;
+    n <<= p3;
+}
+--- after
+void shift(uint8_t p1, uint8_t p2, int32_t p3)
+{
+    uint32_t n;
+
+    n <<= (uint8_t)(p1 + p2);
+    n <<= p3;
+}
+=== c_convert a variable starts as no more than it holds, left_of
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"left_of"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":129},{"kind":{"Read":0},"ty":129},{"kind":{"Const":4095},"ty":129},{"kind":{"Binary":["And",1,2]},"ty":129},{"kind":{"Const":255},"ty":33},{"kind":{"Var":1},"ty":33},{"kind":{"Read":5},"ty":33},{"kind":{"Binary":["Sub",4,6]},"ty":33},{"kind":{"Cast":7},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":1}},{"kind":{"Return":8}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":129,"first":null,"constant":false},{"name":{"Known":4},"ty":33,"first":3,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","n"],"gives":129,"params":[0],"body":0}
+--- before
+uint32_t left_of(uint32_t p1)
+{
+    uint8_t n = p1 & 0xfff;
+    return (uint32_t)(255 - n);
+}
+--- after
+uint32_t left_of(uint32_t p1)
+{
+    uint8_t n = p1 & 0xfff;
+    return (uint32_t)(255 - n);
+}
+=== c_convert a variable starts as what fits into it, start
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"start"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":33},{"kind":{"Read":0},"ty":33},{"kind":{"Var":1},"ty":33},{"kind":{"Read":2},"ty":33},{"kind":{"Binary":["Add",1,3]},"ty":33},{"kind":{"Var":0},"ty":33},{"kind":{"Read":5},"ty":33},{"kind":{"Var":1},"ty":33},{"kind":{"Read":7},"ty":33},{"kind":{"Binary":["Add",6,8]},"ty":33},{"kind":{"Const":3},"ty":129},{"kind":{"List":{"start":0,"count":2}},"ty":12}],"lists":[9,10],"wide":[],"calls":[],"stmts":[{"kind":{"Local":2}},{"kind":{"Local":3}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":33,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":4,"constant":false},{"name":{"Known":6},"ty":12,"first":11,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Array":[129,2]}],"lists":[]},"texts":["","code","int","p1","p2","n","all"],"gives":3,"params":[0,1],"body":0}
+--- before
+void start(uint8_t p1, uint8_t p2)
+{
+    uint32_t n = p1 + p2;
+    uint32_t all[2] = {p1 + p2, 3};
+}
+--- after
+void start(uint8_t p1, uint8_t p2)
+{
+    uint32_t n = (uint8_t)(p1 + p2);
+    uint32_t all[2] = {(uint8_t)(p1 + p2), 3};
+}
+=== c_convert a variable starts as what may be below zero, left_of
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"left_of"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":34},{"kind":{"Read":0},"ty":34},{"kind":{"Const":127},"ty":33},{"kind":{"Var":1},"ty":33},{"kind":{"Read":3},"ty":33},{"kind":{"Binary":["Sub",2,4]},"ty":33},{"kind":{"Cast":5},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":1}},{"kind":{"Return":6}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":34,"first":null,"constant":false},{"name":{"Known":4},"ty":33,"first":1,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","n"],"gives":129,"params":[0],"body":0}
+--- before
+uint32_t left_of(int8_t p1)
+{
+    uint8_t n = p1;
+    return (uint32_t)(127 - n);
+}
+--- after
+uint32_t left_of(int8_t p1)
+{
+    uint8_t n = p1;
+    return (uint32_t)(uint8_t)(127 - n);
+}
+=== c_convert an address goes on by no more than a byte, go_on
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"go_on"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":2},"ty":12},{"kind":{"Var":0},"ty":33},{"kind":{"Read":1},"ty":33},{"kind":{"Var":1},"ty":33},{"kind":{"Read":3},"ty":33},{"kind":{"Binary":["Add",2,4]},"ty":33},{"kind":{"Assign":["Add",0,5]},"ty":12}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":2}},{"kind":{"Expr":6}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":33,"first":null,"constant":false},{"name":{"Known":5},"ty":12,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33}],"lists":[]},"texts":["","code","int","p1","p2","p"],"gives":3,"params":[0,1],"body":0}
+--- before
+void go_on(uint8_t p1, uint8_t p2)
+{
+    uint8_t *p;
+
+    p += p1 + p2;
+}
+--- after
+void go_on(uint8_t p1, uint8_t p2)
+{
+    uint8_t *p;
+
+    p += (uint8_t)(p1 + p2);
+}
+=== c_convert an address is added to a number, add_to
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"add_to"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":257},{"kind":{"Const":8},"ty":257},{"kind":{"Call":0},"ty":257},{"kind":{"Assign":["Add",0,2]},"ty":257}],"lists":[1],"wide":[],"calls":[{"callee":{"Named":4},"arguments":{"start":0,"count":1},"pure":false}],"stmts":[{"kind":{"Local":0}},{"kind":{"Expr":3}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","n","malloc"],"gives":3,"params":[],"body":0}
+--- before
+void add_to(void)
+{
+    uint64_t n;
+
+    n += malloc(8);
+}
+--- after
+void add_to(void)
+{
+    uint64_t n;
+
+    n += (uint64_t)malloc(8);
+}
+=== c_convert an address is asked for whole, is_there
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"is_there"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":8},"ty":257},{"kind":{"Call":0},"ty":257},{"kind":{"Implied":1},"ty":129}],"lists":[0],"wide":[],"calls":[{"callee":{"Named":3},"arguments":{"start":0,"count":1},"pure":false}],"stmts":[{"kind":{"Return":null}},{"kind":{"If":[2,1,2]}}],"blocks":[[1],[0],[]],"blocks_used":3,"switches":[],"vars":[],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","malloc"],"gives":3,"params":[],"body":0}
+--- before
+void is_there(void)
+{
+    if (malloc(8)) return;
+}
+--- after
+void is_there(void)
+{
+    if (malloc(8)) return;
+}
+=== c_convert an address is found in 16 bits, in_segment
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"in_segment"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":65},{"kind":{"Read":0},"ty":65},{"kind":{"Var":1},"ty":65},{"kind":{"Read":2},"ty":65},{"kind":{"Binary":["Add",1,3]},"ty":65},{"kind":{"Deref":4},"ty":33},{"kind":{"Read":5},"ty":33}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":6}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":65,"first":null,"constant":false},{"name":{"Known":4},"ty":65,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","p2"],"gives":33,"params":[0,1],"body":0}
+--- before
+uint8_t in_segment(uint16_t p1, uint16_t p2)
+{
+    return *(p1 + p2);
+}
+--- after
+uint8_t in_segment(uint16_t p1, uint16_t p2)
+{
+    return *(uint8_t *)(uint16_t)(p1 + p2);
+}
+=== c_convert an address is made without a word, set_start
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"set_start"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":2},"ty":12},{"kind":{"Var":0},"ty":65},{"kind":{"Read":1},"ty":65},{"kind":{"Var":1},"ty":65},{"kind":{"Read":3},"ty":65},{"kind":{"Binary":["Add",2,4]},"ty":65},{"kind":{"Implied":5},"ty":12},{"kind":{"Assign":[null,0,6]},"ty":12}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":2}},{"kind":{"Expr":7}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":65,"first":null,"constant":false},{"name":{"Known":4},"ty":65,"first":null,"constant":false},{"name":{"Known":5},"ty":12,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33}],"lists":[]},"texts":["","code","int","p1","p2","p"],"gives":3,"params":[0,1],"body":0}
+--- before
+void set_start(uint16_t p1, uint16_t p2)
+{
+    uint8_t *p;
+
+    p = p1 + p2;
+}
+--- after
+void set_start(uint16_t p1, uint16_t p2)
+{
+    uint8_t *p;
+
+    p = (uint8_t *)(p1 + p2);
+}
+=== c_convert an address is more than 0 as a number, is_set
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"is_set"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":12},{"kind":{"Read":0},"ty":12},{"kind":{"Const":0},"ty":257},{"kind":{"Binary":["Greater",1,2]},"ty":5}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":3}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":12,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33}],"lists":[]},"texts":["","code","int","p1"],"gives":5,"params":[0],"body":0}
+--- before
+bool is_set(uint8_t *p1)
+{
+    return p1 > 0;
+}
+--- after
+bool is_set(uint8_t *p1)
+{
+    return (uint64_t)p1 > 0;
+}
+=== c_convert an address the program keeps is no array, start_of
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"start_of"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":12},{"kind":{"Outside":4},"ty":12},{"kind":{"Read":1},"ty":12},{"kind":{"Assign":[null,0,2]},"ty":12}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Expr":3}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":12,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33}],"lists":[]},"texts":["","code","int","p","environment"],"gives":3,"params":[],"body":0}
+--- before
+void start_of(void)
+{
+    uint8_t *p;
+
+    p = environment;
+}
+--- after
+void start_of(void)
+{
+    uint8_t *p;
+
+    p = environment;
+}
+=== c_convert an address there may have a name, set_list
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"set_list"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":32},{"kind":{"Var":0},"ty":24},{"kind":{"Read":1},"ty":24},{"kind":{"Assign":[null,0,2]},"ty":32}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":1}},{"kind":{"Expr":3}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":24,"first":null,"constant":false},{"name":{"Known":5},"ty":32,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Named":[4,12]},{"Pointer":16},{"Pointer":20},{"Pointer":12},{"Pointer":28}],"lists":[]},"texts":["","code","int","p1","bytes","p"],"gives":3,"params":[0],"body":0}
+--- before
+void set_list(bytes **p1)
+{
+    uint8_t ***p;
+
+    p = p1;
+}
+--- after
+void set_list(bytes **p1)
+{
+    uint8_t ***p;
+
+    p = p1;
+}
+=== c_convert numbers with a sign are divided, divide
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"divide"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":130},{"kind":{"Var":0},"ty":130},{"kind":{"Read":1},"ty":130},{"kind":{"Assign":["Div",0,2]},"ty":130}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":1}},{"kind":{"Expr":3}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":130,"first":null,"constant":false},{"name":{"Known":4},"ty":130,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p1","n"],"gives":3,"params":[0],"body":0}
+--- before
+void divide(int32_t p1)
+{
+    int32_t n;
+
+    n /= p1;
+}
+--- after
+void divide(int32_t p1)
+{
+    int32_t n;
+
+    n /= p1;
+}
+=== c_convert seed_1495 f1495
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f1495"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":66},{"kind":{"Read":0},"ty":66},{"kind":{"Var":1},"ty":257},{"kind":{"Read":2},"ty":257},{"kind":{"Binary":["Either",1,3]},"ty":5},{"kind":{"Cast":4},"ty":257},{"kind":{"Const":100},"ty":257},{"kind":{"Binary":["Div",5,6]},"ty":257},{"kind":{"Const":9223372036854775807},"ty":257},{"kind":{"Var":2},"ty":66},{"kind":{"Read":9},"ty":66},{"kind":{"Binary":["GreaterEqual",8,10]},"ty":5},{"kind":{"Var":0},"ty":66},{"kind":{"Read":12},"ty":66},{"kind":{"Var":0},"ty":66},{"kind":{"Read":14},"ty":66},{"kind":{"Var":1},"ty":257},{"kind":{"Read":16},"ty":257},{"kind":{"Cast":17},"ty":66},{"kind":{"Binary":["Add",15,18]},"ty":66},{"kind":{"Choose":[11,13,19]},"ty":257},{"kind":{"Binary":["Both",7,20]},"ty":5},{"kind":{"Cast":21},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":22}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":66,"first":null,"constant":false},{"name":{"Known":4},"ty":257,"first":null,"constant":false},{"name":{"Known":5},"ty":66,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":257,"params":[0,1,2],"body":0}
+--- before
+uint64_t f1495(int16_t p0, uint64_t p1, int16_t p2)
+{
+    return (uint32_t)((uint64_t)(p0 || p1) / 100 && (0x7fffffffffffffff >= p2 ? p0 : p0 + (int16_t)p1));
+}
+--- after
+uint64_t f1495(int16_t p0, uint64_t p1, int16_t p2)
+{
+    return (uint32_t)((uint64_t)(p0 || p1) / 100 && ((uint64_t)0x7fffffffffffffff >= p2 ? (uint64_t)p0 : (int16_t)(p0 + (int16_t)p1)));
+}
+=== c_convert seed_1602 f1602
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f1602"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":34},{"kind":{"Read":0},"ty":34},{"kind":{"Const":255},"ty":34},{"kind":{"Const":7},"ty":34},{"kind":{"Cast":3},"ty":33},{"kind":{"Choose":[1,2,4]},"ty":33},{"kind":{"Const":6},"ty":130},{"kind":{"Binary":["Right",5,6]},"ty":33},{"kind":{"Cast":7},"ty":66},{"kind":{"Var":0},"ty":34},{"kind":{"Read":9},"ty":34},{"kind":{"Cast":10},"ty":66},{"kind":{"Const":4},"ty":130},{"kind":{"Binary":["Left",11,12]},"ty":66},{"kind":{"Binary":["Or",8,13]},"ty":66},{"kind":{"Const":127},"ty":34},{"kind":{"Const":1},"ty":33},{"kind":{"Cast":16},"ty":34},{"kind":{"Binary":["And",15,17]},"ty":34},{"kind":{"Var":2},"ty":33},{"kind":{"Read":19},"ty":33},{"kind":{"Cast":20},"ty":66},{"kind":{"Const":12},"ty":130},{"kind":{"Binary":["Left",21,22]},"ty":66},{"kind":{"Var":2},"ty":33},{"kind":{"Read":24},"ty":33},{"kind":{"Cast":25},"ty":66},{"kind":{"Const":128},"ty":33},{"kind":{"Cast":27},"ty":66},{"kind":{"Binary":["Xor",26,28]},"ty":66},{"kind":{"Choose":[18,23,29]},"ty":66},{"kind":{"Const":32768},"ty":66},{"kind":{"Cast":31},"ty":33},{"kind":{"Const":3},"ty":33},{"kind":{"Binary":["Rem",32,33]},"ty":33},{"kind":{"Const":3},"ty":33},{"kind":{"Binary":["Rem",34,35]},"ty":33},{"kind":{"Binary":["Either",30,36]},"ty":5},{"kind":{"Binary":["LessEqual",14,37]},"ty":5}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":38}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":34,"first":null,"constant":false},{"name":{"Known":4},"ty":66,"first":null,"constant":false},{"name":{"Known":5},"ty":33,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":129,"params":[0,1,2],"body":0}
+--- before
+uint32_t f1602(int8_t p0, int16_t p1, uint8_t p2)
+{
+    return ((int16_t)((p0 ? -1 : (uint8_t)7) >> 6) | ((int16_t)p0 << 4)) <= ((127 & ((int8_t)1) ? (int16_t)p2 << 12 : (int16_t)p2 ^ ((int16_t)128)) || (uint8_t)-0x8000 % 3 % 3);
+}
+--- after
+uint32_t f1602(int8_t p0, int16_t p1, uint8_t p2)
+{
+    return (int16_t)((int16_t)((uint8_t)(p0 ? -1 : (uint8_t)7) >> 6) | ((int16_t)p0 << 4)) <= ((int16_t)(127 & ((int8_t)1) ? (int16_t)p2 << 12 : (int16_t)p2 ^ ((int16_t)128)) || (uint8_t)-0x8000 % 3 % 3);
+}
+=== c_convert seed_1652 f1652
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f1652"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":18446744073709551615},"ty":258},{"kind":{"Unary":["Minus",0]},"ty":258},{"kind":{"Const":1},"ty":258},{"kind":{"Var":1},"ty":258},{"kind":{"Read":3},"ty":258},{"kind":{"Binary":["Either",2,4]},"ty":5},{"kind":{"Binary":["NotEqual",1,5]},"ty":5},{"kind":{"Const":32767},"ty":66},{"kind":{"Unary":["Minus",7]},"ty":66},{"kind":{"Unary":["Not",8]},"ty":66},{"kind":{"Binary":["Either",6,9]},"ty":5},{"kind":{"Implied":10},"ty":130}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":11}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":66,"first":null,"constant":false},{"name":{"Known":4},"ty":258,"first":null,"constant":false},{"name":{"Known":5},"ty":66,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":130,"params":[0,1,2],"body":0}
+--- before
+int32_t f1652(int16_t p0, int64_t p1, int16_t p2)
+{
+    return -(-1) != (1 || p1) || ~-0x7fff;
+}
+--- after
+int32_t f1652(int16_t p0, int64_t p1, int16_t p2)
+{
+    return -(int64_t)-1 != (1 || p1) || (int16_t)~-0x7fff;
+}
+=== c_convert seed_1696 f1696
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f1696"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":2},"ty":33},{"kind":{"Read":0},"ty":33},{"kind":{"Cast":1},"ty":65},{"kind":{"Var":2},"ty":33},{"kind":{"Read":3},"ty":33},{"kind":{"Cast":4},"ty":65},{"kind":{"Binary":["Add",2,5]},"ty":65},{"kind":{"Const":1},"ty":65},{"kind":{"Binary":["Rem",6,7]},"ty":65},{"kind":{"Var":0},"ty":129},{"kind":{"Read":9},"ty":129},{"kind":{"Var":2},"ty":33},{"kind":{"Read":11},"ty":33},{"kind":{"Binary":["Either",10,12]},"ty":5},{"kind":{"Cast":13},"ty":33},{"kind":{"Const":5},"ty":130},{"kind":{"Binary":["Right",14,15]},"ty":33},{"kind":{"Cast":16},"ty":65},{"kind":{"Binary":["Add",8,17]},"ty":65},{"kind":{"Cast":18},"ty":129},{"kind":{"Const":3},"ty":130},{"kind":{"Binary":["Left",19,20]},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":21}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":129,"first":null,"constant":false},{"name":{"Known":4},"ty":65,"first":null,"constant":false},{"name":{"Known":5},"ty":33,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":33,"params":[0,1,2],"body":0}
+--- before
+uint8_t f1696(uint32_t p0, uint16_t p1, uint8_t p2)
+{
+    return (uint32_t)(((uint16_t)p2 + (uint16_t)p2) % 1 + (uint16_t)((uint8_t)(p0 || p2) >> 5)) << 3;
+}
+--- after
+uint8_t f1696(uint32_t p0, uint16_t p1, uint8_t p2)
+{
+    return (uint32_t)((uint16_t)((uint16_t)p2 + (uint16_t)p2) % 1 + (uint16_t)((uint8_t)(p0 || p2) >> 5)) << 3;
+}
+=== c_convert seed_2309 f2309
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f2309"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":130},{"kind":{"Read":0},"ty":130},{"kind":{"Const":1},"ty":130},{"kind":{"Binary":["And",1,2]},"ty":130},{"kind":{"Const":2147483647},"ty":130},{"kind":{"Var":2},"ty":34},{"kind":{"Read":5},"ty":34},{"kind":{"Const":1},"ty":130},{"kind":{"Choose":[4,6,7]},"ty":34},{"kind":{"Const":1},"ty":130},{"kind":{"Var":0},"ty":130},{"kind":{"Read":10},"ty":130},{"kind":{"Binary":["Both",9,11]},"ty":5},{"kind":{"Cast":12},"ty":34},{"kind":{"Choose":[3,8,13]},"ty":34},{"kind":{"Var":2},"ty":34},{"kind":{"Read":15},"ty":34},{"kind":{"Binary":["Both",14,16]},"ty":5},{"kind":{"Implied":17},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":18}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":130,"first":null,"constant":false},{"name":{"Known":4},"ty":130,"first":null,"constant":false},{"name":{"Known":5},"ty":34,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":129,"params":[0,1,2],"body":0}
+--- before
+uint32_t f2309(int32_t p0, int32_t p1, int8_t p2)
+{
+    return (p0 & 0x1 ? 0x7fffffff ? p2 : 1 : (int8_t)(1 && p0)) && p2;
+}
+--- after
+uint32_t f2309(int32_t p0, int32_t p1, int8_t p2)
+{
+    return (int8_t)(p0 & 0x1 ? 0x7fffffff ? p2 : 1 : (int8_t)(1 && p0)) && p2;
+}
+=== c_convert seed_3006 f3006
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f3006"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":2},"ty":130},{"kind":{"Read":0},"ty":130},{"kind":{"Var":0},"ty":66},{"kind":{"Read":2},"ty":66},{"kind":{"Const":0},"ty":66},{"kind":{"Choose":[1,3,4]},"ty":66},{"kind":{"Var":1},"ty":66},{"kind":{"Read":6},"ty":66},{"kind":{"Var":0},"ty":66},{"kind":{"Read":8},"ty":66},{"kind":{"Binary":["Or",7,9]},"ty":66},{"kind":{"Binary":["Either",5,10]},"ty":5},{"kind":{"Cast":11},"ty":66},{"kind":{"Const":8},"ty":130},{"kind":{"Binary":["Left",12,13]},"ty":66},{"kind":{"Unary":["IsFalse",14]},"ty":5}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":15}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":66,"first":null,"constant":false},{"name":{"Known":4},"ty":66,"first":null,"constant":false},{"name":{"Known":5},"ty":130,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":34,"params":[0,1,2],"body":0}
+--- before
+int8_t f3006(int16_t p0, int16_t p1, int32_t p2)
+{
+    return !((int16_t)((p2 ? p0 : 0) || p1 | p0) << 8);
+}
+--- after
+int8_t f3006(int16_t p0, int16_t p1, int32_t p2)
+{
+    return !(int16_t)((int16_t)((p2 ? p0 : 0) || (int16_t)(p1 | p0)) << 8);
+}
+=== c_convert seed_3216 f3216
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f3216"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":1},"ty":258},{"kind":{"Cast":0},"ty":129},{"kind":{"Const":100},"ty":129},{"kind":{"Binary":["Rem",1,2]},"ty":129},{"kind":{"Const":6},"ty":130},{"kind":{"Binary":["Left",3,4]},"ty":129},{"kind":{"Cast":5},"ty":257},{"kind":{"Cast":6},"ty":129},{"kind":{"Unary":["Not",7]},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":8}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":258,"first":null,"constant":false},{"name":{"Known":4},"ty":129,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":65,"params":[0,1,2],"body":0}
+--- before
+uint16_t f3216(int64_t p0, uint32_t p1, uint32_t p2)
+{
+    return ~(uint32_t)(uint64_t)(((uint32_t)1 % 100) << 6);
+}
+--- after
+uint16_t f3216(int64_t p0, uint32_t p1, uint32_t p2)
+{
+    return ~(uint32_t)(uint64_t)(((uint32_t)1 % 100) << 6);
+}
+=== c_convert seed_3339 f3339
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f3339"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":65},{"kind":{"Read":0},"ty":65},{"kind":{"Cast":1},"ty":33},{"kind":{"Const":0},"ty":33},{"kind":{"Binary":["Add",2,3]},"ty":33},{"kind":{"Cast":4},"ty":66},{"kind":{"Const":128},"ty":33},{"kind":{"Cast":6},"ty":66},{"kind":{"Binary":["Xor",5,7]},"ty":66},{"kind":{"Cast":8},"ty":5},{"kind":{"Unary":["IsFalse",9]},"ty":5}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":10}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":66,"first":null,"constant":false},{"name":{"Known":4},"ty":65,"first":null,"constant":false},{"name":{"Known":5},"ty":33,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":258,"params":[0,1,2],"body":0}
+--- before
+int64_t f3339(int16_t p0, uint16_t p1, uint8_t p2)
+{
+    return !(bool)((int16_t)((uint8_t)p1 + 0) ^ ((int16_t)128));
+}
+--- after
+int64_t f3339(int16_t p0, uint16_t p1, uint8_t p2)
+{
+    return !(bool)(int16_t)((int16_t)((uint8_t)p1 + 0) ^ ((int16_t)128));
+}
+=== c_convert seed_3614 f3614
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f3614"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":1},"ty":34},{"kind":{"Cast":0},"ty":33},{"kind":{"Const":128},"ty":34},{"kind":{"Unary":["Minus",2]},"ty":34},{"kind":{"Var":1},"ty":34},{"kind":{"Read":4},"ty":34},{"kind":{"Const":4},"ty":130},{"kind":{"Binary":["Left",5,6]},"ty":34},{"kind":{"Const":1},"ty":34},{"kind":{"Binary":["Div",7,8]},"ty":34},{"kind":{"Var":0},"ty":33},{"kind":{"Read":10},"ty":33},{"kind":{"Choose":[3,9,11]},"ty":33},{"kind":{"Binary":["Or",1,12]},"ty":33}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":13}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":130,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":129,"params":[0,1,2],"body":0}
+--- before
+uint32_t f3614(uint8_t p0, int8_t p1, int32_t p2)
+{
+    return (uint8_t)1 | (-(-128) ? (p1 << 4) / 1 : p0);
+}
+--- after
+uint32_t f3614(uint8_t p0, int8_t p1, int32_t p2)
+{
+    return (uint8_t)((uint8_t)1 | ((int8_t)-(-128) ? (int8_t)(p1 << 4) / 1 : p0));
+}
+=== c_convert seed_3796 f3796
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f3796"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":0},"ty":65},{"kind":{"Var":1},"ty":258},{"kind":{"Read":1},"ty":258},{"kind":{"Cast":2},"ty":65},{"kind":{"Const":1},"ty":65},{"kind":{"Binary":["Mul",3,4]},"ty":65},{"kind":{"Cast":5},"ty":258},{"kind":{"Const":100},"ty":258},{"kind":{"Binary":["Rem",6,7]},"ty":258},{"kind":{"Binary":["Both",0,8]},"ty":5},{"kind":{"Cast":9},"ty":65},{"kind":{"Const":14},"ty":130},{"kind":{"Binary":["Right",10,11]},"ty":65}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":12}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":65,"first":null,"constant":false},{"name":{"Known":4},"ty":258,"first":null,"constant":false},{"name":{"Known":5},"ty":65,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":129,"params":[0,1,2],"body":0}
+--- before
+uint32_t f3796(uint16_t p0, int64_t p1, uint16_t p2)
+{
+    return (uint16_t)(0 && (int64_t)((uint16_t)p1 * 1) % 100) >> 14;
+}
+--- after
+uint32_t f3796(uint16_t p0, int64_t p1, uint16_t p2)
+{
+    return (uint16_t)(0 && (int64_t)((uint16_t)p1 * 1) % 100) >> 14;
+}
+=== c_convert twist 0 elf-x86_64/basic.O2 classify
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"1056832":"CSWTCH.6","150994944":"classify"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":129},{"kind":{"Read":0},"ty":129},{"kind":{"Const":7},"ty":129},{"kind":{"Binary":["LessEqual",1,2]},"ty":5},{"kind":{"Const":4294967295},"ty":257},{"kind":{"Global":1056832},"ty":12},{"kind":{"Read":5},"ty":16},{"kind":{"Cast":6},"ty":20},{"kind":{"Var":0},"ty":129},{"kind":{"Read":8},"ty":129},{"kind":{"Element":[7,9]},"ty":129},{"kind":{"Read":10},"ty":129},{"kind":{"Cast":11},"ty":33},{"kind":{"Choose":[3,4,12]},"ty":258}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":13}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Param":1},"ty":129,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Array":[33,32]},{"Pointer":33},{"Pointer":129}],"lists":[]},"texts":["","code","int"],"gives":257,"params":[0],"body":0}
+--- before
+uint64_t classify(uint32_t param_1)
+{
+    return param_1 <= 7 ? 0xffffffff : (uint8_t)((uint32_t *)CSWTCH_6)[param_1];
+}
+--- after
+uint64_t classify(uint32_t param_1)
+{
+    return param_1 <= 7 ? (int64_t)0xffffffff : (uint8_t)((uint32_t *)CSWTCH_6)[param_1];
+}
+=== c_convert twist 0 elf-x86_64/data.O2 total_name_length
+{"entry":150994944,"is_cxx":false,"library":[1052784],"names":{"1052784":"strlen","150994944":"total_name_length"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":130},{"kind":{"Read":0},"ty":129},{"kind":{"Const":0},"ty":130},{"kind":{"Binary":["LessEqual",1,2]},"ty":5},{"kind":{"Const":0},"ty":257},{"kind":{"Var":0},"ty":12},{"kind":{"Read":5},"ty":12},{"kind":{"Const":1},"ty":257},{"kind":{"Var":2},"ty":12},{"kind":{"Read":8},"ty":12},{"kind":{"Const":10},"ty":257},{"kind":{"Element":[9,10]},"ty":257},{"kind":{"Read":11},"ty":257},{"kind":{"Call":0},"ty":257},{"kind":{"Var":2},"ty":12},{"kind":{"Const":2},"ty":257},{"kind":{"Assign":["Add",14,15]},"ty":12},{"kind":{"Var":3},"ty":66},{"kind":{"Var":4},"ty":257},{"kind":{"Read":18},"ty":257},{"kind":{"Assign":["Add",17,19]},"ty":257},{"kind":{"Var":2},"ty":12},{"kind":{"Read":21},"ty":12},{"kind":{"Var":0},"ty":12},{"kind":{"Read":23},"ty":12},{"kind":{"Var":1},"ty":130},{"kind":{"Read":25},"ty":130},{"kind":{"Cast":26},"ty":258},{"kind":{"Const":2147483647},"ty":129},{"kind":{"Binary":["Left",27,28]},"ty":130},{"kind":{"Binary":["Add",24,29]},"ty":12},{"kind":{"Binary":["NotEqual",22,30]},"ty":5},{"kind":{"Var":3},"ty":66},{"kind":{"Read":32},"ty":257}],"lists":[12],"wide":[],"calls":[{"callee":{"Function":1052784},"arguments":{"start":0,"count":1},"pure":false}],"stmts":[{"kind":{"Return":4}},{"kind":{"If":[3,1,2]}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Expr":16}},{"kind":{"Expr":20}},{"kind":{"Do":[3,31]}},{"kind":{"Return":33}}],"blocks":[[1,2,3,7,8],[0],[],[4,5,6]],"blocks_used":4,"switches":[],"vars":[{"name":{"Param":1},"ty":12,"first":null,"constant":false},{"name":{"Param":2},"ty":130,"first":null,"constant":false},{"name":{"Local":1},"ty":12,"first":6,"constant":false},{"name":{"Local":2},"ty":66,"first":7,"constant":false},{"name":{"Local":3},"ty":257,"first":13,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":257}],"lists":[]},"texts":["","code","int"],"gives":257,"params":[0,1],"body":0}
+--- before
+uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
+{
+    if (param_2 <= 0) return 0;
+    uint64_t *local_1 = param_1;
+    int16_t local_2 = 1;
+    do {
+        uint64_t local_3 = strlen(local_1[10]);
+        local_1 += 2;
+        local_2 += local_3;
+    } while (local_1 != param_1 + ((int64_t)param_2 << 0x7fffffff));
+    return local_2;
+}
+--- after
+uint64_t total_name_length(uint64_t *param_1, int32_t param_2)
+{
+    if ((uint32_t)param_2 <= 0) return 0;
+    uint64_t *local_1 = param_1;
+    int16_t local_2 = 1;
+    do {
+        uint64_t local_3 = strlen((const char *)local_1[10]);
+        local_1 += 2;
+        local_2 += local_3;
+    } while (local_1 != param_1 + (int32_t)((int64_t)param_2 << 0x7fffffff));
+    return local_2;
+}
+=== c_convert twist 0 mt-elf-x86_64/atomic.O1 _init
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"1064976":"completed.0","150994944":"_init"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Global":1064976},"ty":33},{"kind":{"Address":0},"ty":12},{"kind":{"Cast":1},"ty":16},{"kind":{"Cast":2},"ty":20},{"kind":{"Const":4294967291},"ty":130},{"kind":{"Element":[3,4]},"ty":257},{"kind":{"Read":5},"ty":257},{"kind":{"Var":0},"ty":257},{"kind":{"Read":7},"ty":257},{"kind":{"Cast":8},"ty":34},{"kind":{"Const":256},"ty":258},{"kind":{"Binary":["Equal",9,10]},"ty":5},{"kind":{"Var":0},"ty":257},{"kind":{"Read":12},"ty":257},{"kind":{"Call":0},"ty":257},{"kind":{"Choose":[11,13,14]},"ty":257}],"lists":[],"wide":[],"calls":[{"callee":{"Named":3},"arguments":{"start":0,"count":0},"pure":false}],"stmts":[{"kind":{"Local":0}},{"kind":{"Return":15}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Local":1},"ty":257,"first":6,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":257},{"Pointer":3}],"lists":[]},"texts":["","code","int","__gmon_start__"],"gives":257,"params":[],"body":0}
+--- before
+uint64_t _init(void)
+{
+    uint64_t local_1 = ((void *)(uint64_t *)&completed_0)[-5];
+    return (int8_t)local_1 == 256 ? local_1 : __gmon_start__();
+}
+--- after
+uint64_t _init(void)
+{
+    uint64_t local_1 = ((uint64_t *)(uint64_t *)&completed_0)[-5];
+    return (int8_t)local_1 == 256 ? local_1 : __gmon_start__();
+}
+=== c_convert twist 0 mt-elf-x86_64/locked.O1 main
+{"entry":150994944,"is_cxx":false,"library":[1052880,1052896],"names":{"1052880":"pthread_create","1052896":"pthread_join","1053161":"deposit","1065064":"balance","150994944":"main"},"os":"linux","prototypes":{"1053161":"u64u64"},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":257},{"kind":{"Address":0},"ty":12},{"kind":{"Const":0},"ty":257},{"kind":{"Function":1053161},"ty":4},{"kind":{"Const":5},"ty":257},{"kind":{"Call":0},"ty":258},{"kind":{"Var":1},"ty":257},{"kind":{"Address":6},"ty":12},{"kind":{"Const":0},"ty":257},{"kind":{"Function":1053161},"ty":4},{"kind":{"Const":9223372036854775807},"ty":257},{"kind":{"Call":1},"ty":258},{"kind":{"Var":0},"ty":257},{"kind":{"Read":12},"ty":257},{"kind":{"Const":0},"ty":257},{"kind":{"Call":2},"ty":258},{"kind":{"Var":1},"ty":257},{"kind":{"Read":16},"ty":257},{"kind":{"Const":0},"ty":257},{"kind":{"Call":3},"ty":258},{"kind":{"String":4},"ty":16},{"kind":{"Global":1065064},"ty":257},{"kind":{"Read":21},"ty":323},{"kind":{"Call":4},"ty":258},{"kind":{"Const":0},"ty":257}],"lists":[1,2,3,4,7,8,9,10,13,14,17,18,20,22],"wide":[],"calls":[{"callee":{"Function":1052880},"arguments":{"start":0,"count":4},"pure":false},{"callee":{"Function":1052880},"arguments":{"start":4,"count":4},"pure":false},{"callee":{"Function":1052896},"arguments":{"start":8,"count":2},"pure":false},{"callee":{"Function":1052896},"arguments":{"start":10,"count":2},"pure":false},{"callee":{"Named":3},"arguments":{"start":12,"count":2},"pure":false}],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Expr":5}},{"kind":{"Expr":11}},{"kind":{"Expr":15}},{"kind":{"Expr":19}},{"kind":{"Expr":23}},{"kind":{"Return":24}}],"blocks":[[0,1,2,3,4,5,6,7]],"blocks_used":1,"switches":[],"vars":[{"name":{"Frame":32},"ty":257,"first":null,"constant":false},{"name":{"Frame":24},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":257},{"Pointer":33}],"lists":[]},"texts":["","code","int","printf","%ld\n"],"gives":8,"params":[],"body":0}
+--- before
+int main(void)
+{
+    uint64_t frame_20;
+    uint64_t frame_18;
+
+    pthread_create(&frame_20, 0, deposit, 5);
+    pthread_create(&frame_18, 0, deposit, 0x7fffffffffffffff);
+    pthread_join(frame_20, 0);
+    pthread_join(frame_18, 0);
+    printf("%ld\n", balance);
+    return 0;
+}
+--- after
+int main(void)
+{
+    uint64_t frame_20;
+    uint64_t frame_18;
+
+    pthread_create((pthread_t *)&frame_20, 0, (void *(*)(void *))deposit, (void *)5);
+    pthread_create((pthread_t *)&frame_18, 0, (void *(*)(void *))deposit, (void *)0x7fffffffffffffff);
+    pthread_join(frame_20, 0);
+    pthread_join(frame_18, 0);
+    printf("%ld\n", (long double)balance);
+    return 0;
+}
+=== c_convert twist 1 elf-aarch64/data.O1 total_name_length
+{"entry":150994944,"is_cxx":false,"library":[16845312],"names":{"150994944":"total_name_length","16845312":"strlen"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":130},{"kind":{"Read":0},"ty":130},{"kind":{"Const":1},"ty":130},{"kind":{"Binary":["Less",1,2]},"ty":5},{"kind":{"Const":18446744073709551615},"ty":258},{"kind":{"Const":0},"ty":257},{"kind":{"Var":1},"ty":130},{"kind":{"Read":6},"ty":130},{"kind":{"Cast":7},"ty":129},{"kind":{"Implied":8},"ty":257},{"kind":{"Var":0},"ty":12},{"kind":{"Read":10},"ty":16},{"kind":{"Const":127},"ty":257},{"kind":{"Binary":["Add",11,12]},"ty":16},{"kind":{"Var":2},"ty":257},{"kind":{"Var":4},"ty":16},{"kind":{"Read":15},"ty":16},{"kind":{"Deref":16},"ty":257},{"kind":{"Read":17},"ty":258},{"kind":{"Call":0},"ty":257},{"kind":{"Assign":["Add",14,19]},"ty":257},{"kind":{"Var":3},"ty":257},{"kind":{"Step":{"place":21,"down":true,"after":true}},"ty":257},{"kind":{"Var":4},"ty":16},{"kind":{"Const":127},"ty":257},{"kind":{"Assign":["Add",23,24]},"ty":16},{"kind":{"Var":3},"ty":257},{"kind":{"Read":26},"ty":257},{"kind":{"Const":0},"ty":257},{"kind":{"Binary":["NotEqual",27,28]},"ty":5},{"kind":{"Var":2},"ty":257},{"kind":{"Read":30},"ty":257}],"lists":[18],"wide":[],"calls":[{"callee":{"Function":16845312},"arguments":{"start":0,"count":1},"pure":false}],"stmts":[{"kind":{"Return":4}},{"kind":{"If":[3,1,2]}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Expr":20}},{"kind":{"Expr":22}},{"kind":{"Expr":25}},{"kind":{"Do":[3,29]}},{"kind":{"Return":31}}],"blocks":[[1,2,3,4,8,9],[0],[],[5,6,7]],"blocks_used":4,"switches":[],"vars":[{"name":{"Param":1},"ty":12,"first":null,"constant":false},{"name":{"Param":2},"ty":130,"first":null,"constant":false},{"name":{"Local":1},"ty":257,"first":5,"constant":false},{"name":{"Local":2},"ty":257,"first":9,"constant":false},{"name":{"Local":3},"ty":16,"first":13,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":66},{"Pointer":257}],"lists":[]},"texts":["","code","int"],"gives":258,"params":[0,1],"body":0}
+--- before
+int64_t total_name_length(int16_t *param_1, int32_t param_2)
+{
+    if (param_2 < 1) return -1;
+    uint64_t local_1 = 0;
+    uint64_t local_2 = (uint32_t)param_2;
+    uint64_t *local_3 = param_1 + 127;
+    do {
+        local_1 += strlen(*local_3);
+        local_2--;
+        local_3 += 127;
+    } while (local_2 != 0);
+    return local_1;
+}
+--- after
+int64_t total_name_length(int16_t *param_1, int32_t param_2)
+{
+    if (param_2 < 1) return -1;
+    uint64_t local_1 = 0;
+    uint64_t local_2 = (uint32_t)param_2;
+    uint64_t *local_3 = (uint64_t *)param_1 + 127;
+    do {
+        local_1 += strlen((const char *)*local_3);
+        local_2--;
+        local_3 += 127;
+    } while (local_2 != 0);
+    return local_1;
+}
+=== c_convert twist 1 elf-x86_64/wide.O0 scale
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"scale"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":1056964608},"ty":131},{"kind":{"Var":1},"ty":130},{"kind":{"Read":1},"ty":130},{"kind":{"Cast":2},"ty":131},{"kind":{"Var":0},"ty":131},{"kind":{"Read":4},"ty":131},{"kind":{"Binary":["Or",3,5]},"ty":131},{"kind":{"Binary":["Add",0,6]},"ty":131}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":7}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Param":1},"ty":131,"first":null,"constant":false},{"name":{"Param":2},"ty":130,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int"],"gives":131,"params":[0,1],"body":0}
+--- before
+float scale(float param_1, int32_t param_2)
+{
+    return 0.5f + ((float)param_2 | param_1);
+}
+--- after
+float scale(float param_1, int32_t param_2)
+{
+    return 0.5f + ((float)param_2 | param_1);
+}
+=== c_convert twist 1 elf-x86_64/wide.O2 popcount
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"popcount"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":2147483649},"ty":129},{"kind":{"Var":0},"ty":258},{"kind":{"Read":1},"ty":8},{"kind":{"Const":0},"ty":257},{"kind":{"Binary":["Less",2,3]},"ty":5},{"kind":{"Var":1},"ty":129},{"kind":{"Step":{"place":5,"down":false,"after":true}},"ty":129},{"kind":{"Var":0},"ty":258},{"kind":{"Var":0},"ty":258},{"kind":{"Read":8},"ty":257},{"kind":{"Const":18446744073709551615},"ty":257},{"kind":{"Binary":["Sub",9,10]},"ty":257},{"kind":{"Assign":["And",7,11]},"ty":257},{"kind":{"Var":1},"ty":129},{"kind":{"Read":13},"ty":257},{"kind":{"Cast":14},"ty":257}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":1}},{"kind":{"Expr":6}},{"kind":{"Expr":12}},{"kind":{"While":[4,1]}},{"kind":{"Return":15}}],"blocks":[[0,3,4],[1,2]],"blocks_used":2,"switches":[],"vars":[{"name":{"Param":1},"ty":258,"first":null,"constant":false},{"name":{"Local":1},"ty":129,"first":0,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int"],"gives":129,"params":[0],"body":0}
+--- before
+uint32_t popcount(int64_t param_1)
+{
+    uint32_t local_1 = 0x80000001;
+    while (param_1 < 0) {
+        local_1++;
+        param_1 &= param_1 - 0xffffffffffffffff;
+    }
+    return (uint64_t)local_1;
+}
+--- after
+uint32_t popcount(int64_t param_1)
+{
+    uint32_t local_1 = 0x80000001;
+    while ((uint64_t)param_1 < 0) {
+        local_1++;
+        param_1 &= param_1 - 0xffffffffffffffff;
+    }
+    return (uint64_t)local_1;
+}
+=== c_convert twist 1 os-elf-aarch64/rawsys.O1 thread_block
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"thread_block"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Name":3},"ty":257}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":0}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","__builtin_thread_pointer()"],"gives":259,"params":[],"body":0}
+--- before
+double thread_block(void)
+{
+    return __builtin_thread_pointer();
+}
+--- after
+double thread_block(void)
+{
+    return (double)__builtin_thread_pointer();
+}
+=== c_convert twist 2 elf-x86_64/basic.O2 collatz
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"collatz"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":0},"ty":129},{"kind":{"Var":0},"ty":131},{"kind":{"Read":1},"ty":257},{"kind":{"Const":18446744073709551615},"ty":257},{"kind":{"Binary":["NotEqual",2,3]},"ty":5},{"kind":{"Var":1},"ty":129},{"kind":{"Step":{"place":5,"down":false,"after":true}},"ty":129},{"kind":{"Var":0},"ty":131},{"kind":{"Read":7},"ty":258},{"kind":{"Cast":8},"ty":33},{"kind":{"Const":1},"ty":33},{"kind":{"Binary":["And",9,10]},"ty":33},{"kind":{"Const":127},"ty":66},{"kind":{"Binary":["NotEqual",11,12]},"ty":5},{"kind":{"Var":0},"ty":131},{"kind":{"Var":0},"ty":131},{"kind":{"Read":15},"ty":257},{"kind":{"Const":3},"ty":257},{"kind":{"Binary":["Div",16,17]},"ty":257},{"kind":{"Const":10},"ty":258},{"kind":{"Binary":["Add",18,19]},"ty":257},{"kind":{"Assign":[null,14,20]},"ty":257},{"kind":{"Cast":21},"ty":66},{"kind":{"Var":0},"ty":131},{"kind":{"Const":1},"ty":129},{"kind":{"Assign":["Right",23,24]},"ty":257},{"kind":{"Cast":25},"ty":258},{"kind":{"Var":1},"ty":129},{"kind":{"Read":27},"ty":129},{"kind":{"Implied":28},"ty":257}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":1}},{"kind":{"Expr":6}},{"kind":{"Expr":22}},{"kind":{"Expr":26}},{"kind":{"If":[13,2,3]}},{"kind":{"While":[4,1]}},{"kind":{"Return":29}}],"blocks":[[0,5,6],[1,4],[2],[3]],"blocks_used":4,"switches":[],"vars":[{"name":{"Param":1},"ty":131,"first":null,"constant":false},{"name":{"Local":1},"ty":129,"first":0,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int"],"gives":257,"params":[0],"body":0}
+--- before
+uint64_t collatz(float param_1)
+{
+    uint32_t local_1 = 0;
+    while (param_1 != 0xffffffffffffffff) {
+        local_1++;
+        if (((uint8_t)param_1 & 0x1) != 127) {
+            (int16_t)(param_1 = param_1 / 3 + 10);
+        } else {
+            (int64_t)(param_1 >>= 1);
+        }
+    }
+    return local_1;
+}
+--- after
+uint64_t collatz(float param_1)
+{
+    uint32_t local_1 = 0;
+    while ((uint64_t)param_1 != 0xffffffffffffffff) {
+        local_1++;
+        if (((uint8_t)param_1 & 0x1) != 127) {
+            (int16_t)(param_1 = (uint64_t)param_1 / 3 + 10);
+        } else {
+            (int64_t)(param_1 >>= 1);
+        }
+    }
+    return local_1;
+}
+=== c_convert twist 2 os-elf-x86_64/rawsys.O1 thread_block
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"thread_block"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Outside":3},"ty":257},{"kind":{"Read":0},"ty":257}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":1}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","__builtin_thread_pointer()"],"gives":258,"params":[],"body":0}
+--- before
+int64_t thread_block(void)
+{
+    return __builtin_thread_pointer();
+}
+--- after
+int64_t thread_block(void)
+{
+    return (int64_t)__builtin_thread_pointer();
+}
+=== c_convert twist 2 sym-elf-aarch64/gate.O1 entry
+{"entry":150994944,"is_cxx":false,"library":[16844656],"names":{"150994944":"entry","16844316":"main","16844500":"__libc_csu_init","16844616":"__libc_csu_fini","16844656":"__libc_start_main"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Function":16844316},"ty":4},{"kind":{"Name":3},"ty":257},{"kind":{"Outside":4},"ty":12},{"kind":{"Read":2},"ty":16},{"kind":{"Function":16844500},"ty":4},{"kind":{"Function":16844616},"ty":4},{"kind":{"Call":0},"ty":257}],"lists":[0,1,3,4,5],"wide":[],"calls":[{"callee":{"Function":16844656},"arguments":{"start":0,"count":5},"pure":false}],"stmts":[{"kind":{"Expr":6}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Array":[33,2147483640]},{"Pointer":33}],"lists":[]},"texts":["","code","int","stack_0","stack_8"],"gives":34,"params":[],"body":0}
+--- before
+int8_t entry(void)
+{
+    uint64_t stack_0;
+    uint8_t stack_8[2147483640];
+
+    __libc_start_main(main, stack_0, stack_8, __libc_csu_init, __libc_csu_fini);
+}
+--- after
+int8_t entry(void)
+{
+    uint64_t stack_0;
+    uint8_t stack_8[2147483640];
+
+    __libc_start_main((uint64_t)main, stack_0, (uint64_t)stack_8, (uint64_t)__libc_csu_init, (uint64_t)__libc_csu_fini);
+}
+=== c_convert test_c_convert.py::test_a_statement_asks_for_no_more_of_its_value_than_there_is f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":33},{"kind":{"Read":0},"ty":33},{"kind":{"Const":1},"ty":33},{"kind":{"Binary":["Add",1,2]},"ty":33},{"kind":{"Var":8},"ty":16},{"kind":{"Read":4},"ty":16},{"kind":{"Var":1},"ty":33},{"kind":{"Read":6},"ty":33},{"kind":{"Const":1},"ty":33},{"kind":{"Binary":["Add",7,8]},"ty":33},{"kind":{"Var":1},"ty":33},{"kind":{"Read":10},"ty":33},{"kind":{"Const":1},"ty":33},{"kind":{"Binary":["Add",11,12]},"ty":33},{"kind":{"Binary":["Both",9,13]},"ty":5},{"kind":{"Var":1},"ty":33},{"kind":{"Read":15},"ty":33},{"kind":{"Const":1},"ty":33},{"kind":{"Binary":["Add",16,17]},"ty":33},{"kind":{"Var":5},"ty":257},{"kind":{"Read":19},"ty":257},{"kind":{"Call":0},"ty":257},{"kind":{"Var":5},"ty":257},{"kind":{"Read":22},"ty":257}],"lists":[20],"wide":[],"calls":[{"callee":{"Function":150994944},"arguments":{"start":0,"count":1},"pure":false}],"stmts":[{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Local":11}},{"kind":{"Return":5}},{"kind":{"If":[3,1,2]}},{"kind":"Break"},{"kind":{"While":[14,3]}},{"kind":"Break"},{"kind":{"Switch":[18,0]}},{"kind":{"Expr":21}},{"kind":{"Jump":23}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,12,14,16,17,18],[11],[],[13],[15],[]],"blocks_used":6,"switches":[{"arms":[{"numbers":[1],"body":4}],"default":5}],"vars":[{"name":{"Known":3},"ty":12,"first":null,"constant":false},{"name":{"Known":4},"ty":33,"first":null,"constant":false},{"name":{"Known":5},"ty":34,"first":null,"constant":false},{"name":{"Known":6},"ty":129,"first":null,"constant":false},{"name":{"Known":7},"ty":130,"first":null,"constant":false},{"name":{"Known":8},"ty":257,"first":null,"constant":false},{"name":{"Known":9},"ty":258,"first":null,"constant":false},{"name":{"Known":10},"ty":131,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":12,"first":null,"constant":false},{"name":{"Known":3},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":129},{"Pointer":33},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24}],"lists":[[12,33]]},"texts":["","code","int","a","byte","low","n","s","x","y","real","p","q","to","f"],"gives":257,"params":[0],"body":0}
+--- before
+uint64_t f(uint32_t *a)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    /* not structured: a jump leaves several loops or passes what comes next */
+    if (byte + 1) return p;
+    while (byte + 1 && byte + 1) {
+        break;
+    }
+    switch (byte + 1) {
+    case 1:
+        break;
+    }
+    f(x);
+    goto *x;
+}
+--- after
+uint64_t f(uint32_t *a)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    /* not structured: a jump leaves several loops or passes what comes next */
+    if ((uint8_t)(byte + 1)) return (uint64_t)p;
+    while ((uint8_t)(byte + 1) && (uint8_t)(byte + 1)) {
+        break;
+    }
+    switch ((uint8_t)(byte + 1)) {
+    case 1:
+        break;
+    }
+    f((uint32_t *)x);
+    goto *(void *)x;
+}
+=== c_convert test_c_convert.py::test_a_statement_is_written_as_the_compiler_takes_it[a f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":8},"ty":16},{"kind":{"Var":3},"ty":130},{"kind":{"Read":1},"ty":130},{"kind":{"Const":1},"ty":130},{"kind":{"Binary":["Less",2,3]},"ty":5},{"kind":{"Var":8},"ty":16},{"kind":{"Read":5},"ty":16},{"kind":{"Var":7},"ty":12},{"kind":{"Read":7},"ty":12},{"kind":{"Choose":[4,6,8]},"ty":16},{"kind":{"Assign":[null,0,9]},"ty":16}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Expr":10}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,11]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false},{"name":{"Known":6},"ty":130,"first":null,"constant":false},{"name":{"Known":7},"ty":257,"first":null,"constant":false},{"name":{"Known":8},"ty":258,"first":null,"constant":false},{"name":{"Known":9},"ty":131,"first":null,"constant":false},{"name":{"Known":10},"ty":12,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":129},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24}],"lists":[[16,33]]},"texts":["","code","int","byte","low","n","s","x","y","real","p","q","a","to"],"gives":3,"params":[],"body":0}
+--- before
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    q = s < 1 ? q : p;
+}
+--- after
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    q = s < 1 ? q : (uint32_t *)p;
+}
+=== c_convert test_c_convert.py::test_a_statement_is_written_as_the_compiler_takes_it[a f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f","4096":"own"},"os":"linux","prototypes":{"4096":"u32*u32u8"},"word":8}
+{"exprs":[{"kind":{"Var":10},"ty":28},{"kind":{"Function":4096},"ty":4},{"kind":{"Assign":[null,0,1]},"ty":28}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Expr":2}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,11]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false},{"name":{"Known":6},"ty":130,"first":null,"constant":false},{"name":{"Known":7},"ty":257,"first":null,"constant":false},{"name":{"Known":8},"ty":258,"first":null,"constant":false},{"name":{"Known":9},"ty":131,"first":null,"constant":false},{"name":{"Known":10},"ty":12,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":129},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24}],"lists":[[16,33]]},"texts":["","code","int","byte","low","n","s","x","y","real","p","q","a","to","own"],"gives":3,"params":[],"body":0}
+--- before
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    to = own;
+}
+--- after
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    to = own;
+}
+=== c_convert test_c_convert.py::test_a_statement_is_written_as_the_compiler_takes_it[a f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":3},"ty":130},{"kind":{"Var":2},"ty":129},{"kind":{"Read":1},"ty":129},{"kind":{"Assign":["Div",0,2]},"ty":130}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Expr":3}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,11]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false},{"name":{"Known":6},"ty":130,"first":null,"constant":false},{"name":{"Known":7},"ty":257,"first":null,"constant":false},{"name":{"Known":8},"ty":258,"first":null,"constant":false},{"name":{"Known":9},"ty":131,"first":null,"constant":false},{"name":{"Known":10},"ty":12,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":129},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24}],"lists":[[16,33]]},"texts":["","code","int","byte","low","n","s","x","y","real","p","q","a","to"],"gives":3,"params":[],"body":0}
+--- before
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    s /= n;
+}
+--- after
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    s /= (int32_t)n;
+}
+=== c_convert test_c_convert.py::test_a_statement_is_written_as_the_compiler_takes_it[a f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":5},"ty":258},{"kind":{"Var":3},"ty":130},{"kind":{"Read":1},"ty":130},{"kind":{"Const":1},"ty":130},{"kind":{"Binary":["Less",2,3]},"ty":5},{"kind":{"Var":2},"ty":129},{"kind":{"Read":5},"ty":129},{"kind":{"Implied":6},"ty":258},{"kind":{"Const":18446744073709551615},"ty":258},{"kind":{"Choose":[4,7,8]},"ty":258},{"kind":{"Assign":[null,0,9]},"ty":258}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Expr":10}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,11]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false},{"name":{"Known":6},"ty":130,"first":null,"constant":false},{"name":{"Known":7},"ty":257,"first":null,"constant":false},{"name":{"Known":8},"ty":258,"first":null,"constant":false},{"name":{"Known":9},"ty":131,"first":null,"constant":false},{"name":{"Known":10},"ty":12,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":129},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24}],"lists":[[16,33]]},"texts":["","code","int","byte","low","n","s","x","y","real","p","q","a","to"],"gives":3,"params":[],"body":0}
+--- before
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    y = s < 1 ? n : -1;
+}
+--- after
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    y = s < 1 ? (int64_t)n : -1;
+}
+=== c_convert test_c_convert.py::test_a_statement_is_written_as_the_compiler_takes_it[a f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":4},"ty":257},{"kind":{"Name":14},"ty":257},{"kind":{"Const":40},"ty":257},{"kind":{"Binary":["Left",1,2]},"ty":257},{"kind":{"Assign":[null,0,3]},"ty":257}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Expr":4}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,11]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false},{"name":{"Known":6},"ty":130,"first":null,"constant":false},{"name":{"Known":7},"ty":257,"first":null,"constant":false},{"name":{"Known":8},"ty":258,"first":null,"constant":false},{"name":{"Known":9},"ty":131,"first":null,"constant":false},{"name":{"Known":10},"ty":12,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":129},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24}],"lists":[[16,33]]},"texts":["","code","int","byte","low","n","s","x","y","real","p","q","a","to","FLAG"],"gives":3,"params":[],"body":0}
+--- before
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    x = FLAG << 40;
+}
+--- after
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    x = (uint64_t)FLAG << 40;
+}
+=== c_convert test_c_convert.py::test_a_statement_is_written_as_the_compiler_takes_it[a f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"String":15},"ty":32},{"kind":{"Var":5},"ty":258},{"kind":{"Read":1},"ty":257},{"kind":{"Call":0},"ty":257}],"lists":[0,2],"wide":[],"calls":[{"callee":{"Named":14},"arguments":{"start":0,"count":2},"pure":false}],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Expr":3}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,11]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false},{"name":{"Known":6},"ty":130,"first":null,"constant":false},{"name":{"Known":7},"ty":257,"first":null,"constant":false},{"name":{"Known":8},"ty":258,"first":null,"constant":false},{"name":{"Known":9},"ty":131,"first":null,"constant":false},{"name":{"Known":10},"ty":12,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":129},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24},{"Pointer":34}],"lists":[[16,33]]},"texts":["","code","int","byte","low","n","s","x","y","real","p","q","a","to","printf","%d"],"gives":3,"params":[],"body":0}
+--- before
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    printf("%d", y);
+}
+--- after
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    printf("%d", (uint32_t)y);
+}
+=== c_convert test_c_convert.py::test_a_statement_is_written_as_the_compiler_takes_it[a f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":4},"ty":257},{"kind":{"Var":4},"ty":257},{"kind":{"Read":1},"ty":257},{"kind":{"Intrinsic":[{"Computed":73},{"start":0,"count":1}]},"ty":257},{"kind":{"Const":40},"ty":257},{"kind":{"Binary":["Left",3,4]},"ty":257},{"kind":{"Assign":[null,0,5]},"ty":257}],"lists":[2],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Expr":6}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,11]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false},{"name":{"Known":6},"ty":130,"first":null,"constant":false},{"name":{"Known":7},"ty":257,"first":null,"constant":false},{"name":{"Known":8},"ty":258,"first":null,"constant":false},{"name":{"Known":9},"ty":131,"first":null,"constant":false},{"name":{"Known":10},"ty":12,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":129},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24}],"lists":[[16,33]]},"texts":["","code","int","byte","low","n","s","x","y","real","p","q","a","to"],"gives":3,"params":[],"body":0}
+--- before
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    x = lzcount64(x) << 40;
+}
+--- after
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    x = (uint64_t)lzcount64(x) << 40;
+}
+=== c_convert test_c_convert.py::test_a_statement_is_written_as_the_compiler_takes_it[an f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":4},"ty":257},{"kind":{"Var":7},"ty":12},{"kind":{"Read":1},"ty":257},{"kind":{"Unary":["Minus",2]},"ty":257},{"kind":{"Assign":[null,0,3]},"ty":257}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Expr":4}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,11]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false},{"name":{"Known":6},"ty":130,"first":null,"constant":false},{"name":{"Known":7},"ty":257,"first":null,"constant":false},{"name":{"Known":8},"ty":258,"first":null,"constant":false},{"name":{"Known":9},"ty":131,"first":null,"constant":false},{"name":{"Known":10},"ty":12,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":129},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24}],"lists":[[16,33]]},"texts":["","code","int","byte","low","n","s","x","y","real","p","q","a","to"],"gives":3,"params":[],"body":0}
+--- before
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    x = -p;
+}
+--- after
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    x = -(uint64_t)p;
+}
+=== c_convert test_c_convert.py::test_a_statement_is_written_as_the_compiler_takes_it[an f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":2},"ty":129},{"kind":{"Var":7},"ty":12},{"kind":{"Read":1},"ty":257},{"kind":{"Var":4},"ty":257},{"kind":{"Read":3},"ty":257},{"kind":{"Intrinsic":[{"Computed":21},{"start":0,"count":2}]},"ty":5},{"kind":{"Assign":[null,0,5]},"ty":129}],"lists":[2,4],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Expr":6}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,11]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false},{"name":{"Known":6},"ty":130,"first":null,"constant":false},{"name":{"Known":7},"ty":257,"first":null,"constant":false},{"name":{"Known":8},"ty":258,"first":null,"constant":false},{"name":{"Known":9},"ty":131,"first":null,"constant":false},{"name":{"Known":10},"ty":12,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":129},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24}],"lists":[[16,33]]},"texts":["","code","int","byte","low","n","s","x","y","real","p","q","a","to"],"gives":3,"params":[],"body":0}
+--- before
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    n = carry64(p, x);
+}
+--- after
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    n = carry64((uint64_t)p, x);
+}
+=== c_convert test_c_convert.py::test_a_variable_that_is_only_read_is_no_larger_than_it_starts f
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":3},"ty":33},{"kind":{"Var":11},"ty":33},{"kind":{"Var":0},"ty":33},{"kind":{"Read":2},"ty":33},{"kind":{"Assign":[null,1,3]},"ty":33},{"kind":{"Var":4},"ty":257},{"kind":{"Var":11},"ty":33},{"kind":{"Read":6},"ty":33},{"kind":{"Const":250},"ty":33},{"kind":{"Binary":["Add",7,8]},"ty":33},{"kind":{"Cast":9},"ty":257},{"kind":{"Assign":[null,5,10]},"ty":257}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Local":4}},{"kind":{"Local":5}},{"kind":{"Local":6}},{"kind":{"Local":7}},{"kind":{"Local":8}},{"kind":{"Local":9}},{"kind":{"Local":10}},{"kind":{"Local":11}},{"kind":{"Expr":4}},{"kind":{"Expr":11}}],"blocks":[[0,1,2,3,4,5,6,7,8,9,10,11,12,13]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":33,"first":null,"constant":false},{"name":{"Known":4},"ty":34,"first":null,"constant":false},{"name":{"Known":5},"ty":129,"first":null,"constant":false},{"name":{"Known":6},"ty":130,"first":null,"constant":false},{"name":{"Known":7},"ty":257,"first":null,"constant":false},{"name":{"Known":8},"ty":258,"first":null,"constant":false},{"name":{"Known":9},"ty":131,"first":null,"constant":false},{"name":{"Known":10},"ty":12,"first":null,"constant":false},{"name":{"Known":11},"ty":16,"first":null,"constant":false},{"name":{"Known":12},"ty":20,"first":null,"constant":false},{"name":{"Known":13},"ty":28,"first":null,"constant":false},{"name":{"Known":14},"ty":33,"first":0,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":33},{"Pointer":129},{"Array":[129,4]},{"Function":[129,0]},{"Pointer":24}],"lists":[[16,33]]},"texts":["","code","int","byte","low","n","s","x","y","real","p","q","a","to","few"],"gives":3,"params":[],"body":0}
+--- before
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    uint8_t few = 3;
+    few = byte;
+    x = (uint64_t)(few + 250);
+}
+--- after
+void f(void)
+{
+    uint8_t byte;
+    int8_t low;
+    uint32_t n;
+    int32_t s;
+    uint64_t x;
+    int64_t y;
+    float real;
+    uint8_t *p;
+    uint32_t *q;
+    uint32_t a[4];
+    uint32_t (*to)(uint32_t *, uint8_t);
+
+    uint8_t few = 3;
+    few = byte;
+    x = (uint64_t)(uint8_t)(few + 250);
+}
+=== c_convert test_c_convert.py::test_what_c_makes_of_the_text_is_what_the_tree_means[] f994
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f994"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":2147483648},"ty":129},{"kind":{"Cast":0},"ty":66},{"kind":{"Var":1},"ty":66},{"kind":{"Read":2},"ty":66},{"kind":{"Var":0},"ty":129},{"kind":{"Read":4},"ty":129},{"kind":{"Const":0},"ty":257},{"kind":{"Choose":[3,5,6]},"ty":129},{"kind":{"Cast":7},"ty":66},{"kind":{"Const":1},"ty":129},{"kind":{"Cast":9},"ty":66},{"kind":{"Unary":["Not",10]},"ty":66},{"kind":{"Binary":["Add",8,11]},"ty":66},{"kind":{"Const":32768},"ty":66},{"kind":{"Const":4},"ty":130},{"kind":{"Binary":["Left",13,14]},"ty":66},{"kind":{"Cast":15},"ty":65},{"kind":{"Var":1},"ty":66},{"kind":{"Read":17},"ty":66},{"kind":{"Cast":18},"ty":34},{"kind":{"Cast":19},"ty":129},{"kind":{"Unary":["Minus",20]},"ty":129},{"kind":{"Choose":[12,16,21]},"ty":257},{"kind":{"Cast":22},"ty":66},{"kind":{"Binary":["Mul",1,23]},"ty":66}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":24}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":129,"first":null,"constant":false},{"name":{"Known":4},"ty":66,"first":null,"constant":false},{"name":{"Known":5},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":65,"params":[0,1,2],"body":0}
+--- before
+uint16_t f994(uint32_t p0, int16_t p1, uint64_t p2)
+{
+    return (int16_t)0x80000000 * (int16_t)((int16_t)(p1 ? p0 : 0) + ~(int16_t)1 ? (uint16_t)(-0x8000 << 4) : -(uint32_t)(int8_t)p1);
+}
+--- after
+uint16_t f994(uint32_t p0, int16_t p1, uint64_t p2)
+{
+    return (int16_t)0x80000000 * (int16_t)((int16_t)((int16_t)(p1 ? p0 : 0) + ~(int16_t)1) ? (uint16_t)(-0x8000 << 4) : -(uint32_t)(int8_t)p1);
+}
+=== c_convert test_c_convert.py::test_what_c_makes_of_the_text_is_what_the_tree_means[with f147
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"f147"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":65},{"kind":{"Read":0},"ty":65},{"kind":{"Var":0},"ty":257},{"kind":{"Read":2},"ty":257},{"kind":{"Cast":3},"ty":65},{"kind":{"Binary":["Sub",1,4]},"ty":65},{"kind":{"Var":2},"ty":66},{"kind":{"Read":6},"ty":66},{"kind":{"Binary":["LessEqual",5,7]},"ty":5},{"kind":{"Cast":8},"ty":65},{"kind":{"Const":32767},"ty":66},{"kind":{"Var":0},"ty":257},{"kind":{"Read":11},"ty":257},{"kind":{"Cast":12},"ty":65},{"kind":{"Const":32767},"ty":66},{"kind":{"Choose":[10,13,14]},"ty":65},{"kind":{"Var":1},"ty":65},{"kind":{"Read":16},"ty":65},{"kind":{"Const":1},"ty":257},{"kind":{"Binary":["LessEqual",17,18]},"ty":5},{"kind":{"Var":1},"ty":65},{"kind":{"Read":20},"ty":65},{"kind":{"Cast":21},"ty":257},{"kind":{"Var":2},"ty":66},{"kind":{"Read":23},"ty":66},{"kind":{"Cast":24},"ty":257},{"kind":{"Binary":["Xor",22,25]},"ty":257},{"kind":{"Choose":[15,19,26]},"ty":257},{"kind":{"Cast":27},"ty":65},{"kind":{"Binary":["Or",9,28]},"ty":65},{"kind":{"Cast":29},"ty":5}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":30}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Known":3},"ty":257,"first":null,"constant":false},{"name":{"Known":4},"ty":65,"first":null,"constant":false},{"name":{"Known":5},"ty":66,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","p0","p1","p2"],"gives":65,"params":[0,1,2],"body":0}
+--- before
+uint16_t f147(uint64_t p0, uint16_t p1, int16_t p2)
+{
+    return (bool)((uint16_t)(p1 - (uint16_t)p0 <= p2) | ((uint16_t)((0x7fff ? (uint16_t)p0 : 0x7fff) ? p1 <= 1 : (uint64_t)p1 ^ ((uint64_t)p2))));
+}
+--- after
+uint16_t f147(uint64_t p0, uint16_t p1, int16_t p2)
+{
+    return (bool)((uint16_t)((uint16_t)(p1 - (uint16_t)p0) <= p2) | ((uint16_t)((0x7fff ? (uint16_t)p0 : 0x7fff) ? p1 <= 1 : (uint64_t)p1 ^ ((uint64_t)p2))));
+}
+=== c_convert twist 0 lib-elf-x86_64/calls.O1 fresh
+{"entry":150994944,"is_cxx":true,"library":[1052848,1052816],"names":{"1052816":"free","1052848":"malloc","150994944":"fresh"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":0},"ty":257},{"kind":{"Call":0},"ty":257},{"kind":{"Cast":1},"ty":12},{"kind":{"Const":4},"ty":257},{"kind":{"Cast":3},"ty":5},{"kind":{"Call":1},"ty":8},{"kind":{"Cast":5},"ty":12},{"kind":{"Var":0},"ty":12},{"kind":{"Read":7},"ty":16},{"kind":{"Deref":8},"ty":129},{"kind":{"Const":1},"ty":129},{"kind":{"Assign":[null,9,10]},"ty":129},{"kind":{"Var":1},"ty":12},{"kind":{"Read":12},"ty":12},{"kind":{"Deref":13},"ty":129},{"kind":{"Const":31},"ty":129},{"kind":{"Assign":[null,14,15]},"ty":129},{"kind":{"Cast":16},"ty":5},{"kind":{"Var":0},"ty":12},{"kind":{"Read":18},"ty":12},{"kind":{"Call":2},"ty":257},{"kind":{"Var":1},"ty":12},{"kind":{"Read":21},"ty":12},{"kind":{"Call":3},"ty":257},{"kind":{"Const":3},"ty":257}],"lists":[0,4,19,22],"wide":[],"calls":[{"callee":{"Named":3},"arguments":{"start":0,"count":1},"pure":false},{"callee":{"Function":1052848},"arguments":{"start":1,"count":1},"pure":false},{"callee":{"Function":1052816},"arguments":{"start":2,"count":1},"pure":false},{"callee":{"Function":1052816},"arguments":{"start":3,"count":1},"pure":false}],"stmts":[{"kind":{"Local":0}},{"kind":{"Local":1}},{"kind":{"Expr":11}},{"kind":{"Expr":17}},{"kind":{"Expr":20}},{"kind":{"Expr":23}},{"kind":{"Return":24}}],"blocks":[[0,1,2,3,4,5,6]],"blocks_used":1,"switches":[],"vars":[{"name":{"Local":1},"ty":12,"first":2,"constant":false},{"name":{"Local":2},"ty":12,"first":6,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":129},{"Pointer":3}],"lists":[]},"texts":["","code","int","qsort"],"gives":257,"params":[],"body":0}
+--- before
+uint64_t fresh(void)
+{
+    uint32_t *local_1 = (uint32_t *)qsort(0);
+    uint32_t *local_2 = (uint32_t *)malloc((bool)4);
+    *local_1 = 1;
+    (bool)(*local_2 = 31);
+    free(local_1);
+    free(local_2);
+    return 3;
+}
+--- after
+uint64_t fresh(void)
+{
+    uint32_t *local_1 = (uint32_t *)qsort(0);
+    uint32_t *local_2 = (uint32_t *)malloc((bool)4);
+    *local_1 = 1;
+    (bool)(*local_2 = 31);
+    free(local_1);
+    free(local_2);
+    return 3;
+}
+=== c_convert twist 0 lib-elf-x86_64/calls.O1 stops
+{"entry":150994944,"is_cxx":false,"library":[1052880],"names":{"1052880":"exit","150994944":"stops"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":65},{"kind":{"Read":0},"ty":129},{"kind":{"Const":7},"ty":129},{"kind":{"Binary":["Equal",1,2]},"ty":5},{"kind":{"Const":1},"ty":129},{"kind":{"Call":0},"ty":257},{"kind":{"Var":0},"ty":65},{"kind":{"Read":6},"ty":129},{"kind":{"Implied":7},"ty":257}],"lists":[4],"wide":[],"calls":[{"callee":{"Function":1052880},"arguments":{"start":0,"count":1},"pure":false}],"stmts":[{"kind":{"Expr":5}},{"kind":{"If":[3,1,2]}},{"kind":{"Return":8}}],"blocks":[[1,2],[0],[]],"blocks_used":3,"switches":[],"vars":[{"name":{"Param":1},"ty":65,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int"],"gives":259,"params":[0],"body":0}
+--- before
+double stops(uint16_t param_1)
+{
+    if (param_1 == 7) {
+        exit(1);
+    }
+    return param_1;
+}
+--- after
+double stops(uint16_t param_1)
+{
+    if (param_1 == 7) {
+        exit(1);
+    }
+    return (uint32_t)param_1;
+}
+=== c_convert twist 0 obf-x86_64/mba.O0 __do_global_dtors_aux
+{"entry":150994944,"is_cxx":true,"library":[],"names":{"1052848":"deregister_tm_clones","1064968":"__dso_handle","1064976":"completed.0","150994944":"__do_global_dtors_aux"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Global":1064976},"ty":33},{"kind":{"Read":0},"ty":33},{"kind":{"Name":3},"ty":12},{"kind":{"Binary":["NotEqual",1,2]},"ty":5},{"kind":{"Name":4},"ty":257},{"kind":{"Global":1064976},"ty":33},{"kind":{"Address":5},"ty":16},{"kind":{"Cast":6},"ty":20},{"kind":{"Const":255},"ty":129},{"kind":{"Element":[7,8]},"ty":257},{"kind":{"Read":9},"ty":257},{"kind":{"Const":0},"ty":257},{"kind":{"Binary":["NotEqual",10,11]},"ty":5},{"kind":{"Global":1064968},"ty":257},{"kind":{"Read":13},"ty":34},{"kind":{"Call":0},"ty":257},{"kind":{"Call":1},"ty":257},{"kind":{"Global":1064976},"ty":33},{"kind":{"Const":1},"ty":33},{"kind":{"Assign":[null,17,18]},"ty":33},{"kind":{"Var":0},"ty":5},{"kind":{"Read":20},"ty":258},{"kind":{"Cast":21},"ty":5}],"lists":[14],"wide":[],"calls":[{"callee":{"Named":5},"arguments":{"start":0,"count":1},"pure":false},{"callee":{"Function":1052848},"arguments":{"start":1,"count":0},"pure":false}],"stmts":[{"kind":{"Return":4}},{"kind":{"If":[3,1,2]}},{"kind":{"Expr":15}},{"kind":{"If":[12,3,4]}},{"kind":{"Local":0}},{"kind":{"Expr":19}},{"kind":{"Return":22}}],"blocks":[[1,3,4,5,6],[0],[],[2],[]],"blocks_used":5,"switches":[],"vars":[{"name":{"Local":1},"ty":5,"first":16,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":3},{"Pointer":33},{"Pointer":257}],"lists":[]},"texts":["","code","int","INT_MAX","in_RAX","signal"],"gives":257,"params":[],"body":0}
+--- before
+uint64_t __do_global_dtors_aux(void)
+{
+    uint64_t in_RAX;
+
+    if (completed_0 != INT_MAX) return in_RAX;
+    if (((uint64_t *)&completed_0)[255] != 0) {
+        signal(__dso_handle);
+    }
+    bool local_1 = deregister_tm_clones();
+    completed_0 = 1;
+    return (bool)local_1;
+}
+--- after
+uint64_t __do_global_dtors_aux(void)
+{
+    uint64_t in_RAX;
+
+    if (completed_0 != (uint64_t)INT_MAX) return in_RAX;
+    if (((uint64_t *)&completed_0)[255] != 0) {
+        signal((int8_t)__dso_handle);
+    }
+    bool local_1 = deregister_tm_clones();
+    completed_0 = 1;
+    return (bool)local_1;
+}
+=== c_convert twist 0 obf-x86_64/mba.O1 mba_sub
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"mba_sub"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":129},{"kind":{"Read":0},"ty":129},{"kind":{"Var":1},"ty":131},{"kind":{"Read":2},"ty":129},{"kind":{"Binary":["Sub",1,3]},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":4}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Param":1},"ty":129,"first":null,"constant":false},{"name":{"Param":2},"ty":131,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int"],"gives":129,"params":[0,1],"body":0}
+--- before
+uint32_t mba_sub(uint32_t param_1, float param_2)
+{
+    return param_1 - param_2;
+}
+--- after
+uint32_t mba_sub(uint32_t param_1, float param_2)
+{
+    return param_1 - (uint32_t)param_2;
+}
+=== c_convert twist 0 obf-x86_64/vm.O0 virt_triple
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"1056896":"code_triple","150994944":"virt_triple"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Global":1056896},"ty":16},{"kind":{"Read":0},"ty":20},{"kind":{"Var":0},"ty":12},{"kind":{"Read":2},"ty":129},{"kind":{"Const":0},"ty":129},{"kind":{"Call":0},"ty":257}],"lists":[1,3,4],"wide":[],"calls":[{"callee":{"Named":3},"arguments":{"start":0,"count":3},"pure":false}],"stmts":[{"kind":{"Return":5}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Param":1},"ty":12,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Array":[129,1]},{"Array":[33,22]},{"Pointer":33}],"lists":[]},"texts":["","code","int","sqrt"],"gives":257,"params":[0],"body":0}
+--- before
+uint64_t virt_triple(uint32_t param_1[1])
+{
+    return sqrt(code_triple, param_1, 0);
+}
+--- after
+uint64_t virt_triple(uint32_t param_1[1])
+{
+    return sqrt((double)code_triple, param_1, 0);
+}
+=== c_convert twist 0 obf-x86_64/vm.O1 plain_steps
+{"entry":150994944,"is_cxx":true,"library":[],"names":{"150994944":"plain_steps"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":129},{"kind":{"Read":0},"ty":130},{"kind":{"Compound":1},"ty":16},{"kind":{"Read":2},"ty":130},{"kind":{"Const":3},"ty":129},{"kind":{"Binary":["Mul",3,4]},"ty":33},{"kind":{"Const":4},"ty":129},{"kind":{"Binary":["And",5,6]},"ty":129},{"kind":{"Compound":7},"ty":129},{"kind":{"Read":8},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":9}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Param":1},"ty":129,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Function":[3,0]},{"Pointer":12}],"lists":[[]]},"texts":["","code","int"],"gives":129,"params":[0],"body":0}
+--- before
+uint32_t plain_steps(uint32_t param_1)
+{
+    return (uint32_t){((void (*)(void)){param_1} * 3) & 0x4};
+}
+--- after
+uint32_t plain_steps(uint32_t param_1)
+{
+    return (uint32_t){((uint8_t)(void (*)(void)){(void (*)(void))(int32_t)param_1} * 3) & 0x4};
+}
+=== c_convert twist 1 mt-elf-x86_64/forked.O1 main
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"main"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":12},{"kind":{"Read":0},"ty":16},{"kind":{"Compound":1},"ty":16},{"kind":{"Read":2},"ty":16},{"kind":{"Cast":3},"ty":20},{"kind":{"Deref":4},"ty":129},{"kind":{"Const":0},"ty":129},{"kind":{"Implied":6},"ty":257},{"kind":{"Assign":[null,5,7]},"ty":129},{"kind":{"Call":0},"ty":130},{"kind":{"Var":1},"ty":129},{"kind":{"Read":10},"ty":129},{"kind":{"Const":0},"ty":129},{"kind":{"Binary":["Equal",11,12]},"ty":5},{"kind":{"String":6},"ty":16},{"kind":{"String":7},"ty":16},{"kind":{"Const":0},"ty":257},{"kind":{"Call":1},"ty":258},{"kind":{"Const":127},"ty":129},{"kind":{"Call":2},"ty":257},{"kind":{"Var":1},"ty":129},{"kind":{"Read":20},"ty":129},{"kind":{"Var":0},"ty":12},{"kind":{"Read":22},"ty":16},{"kind":{"Const":0},"ty":129},{"kind":{"Call":3},"ty":258},{"kind":{"String":10},"ty":16},{"kind":{"Var":0},"ty":12},{"kind":{"Read":27},"ty":16},{"kind":{"Const":31},"ty":257},{"kind":{"Binary":["And",28,29]},"ty":257},{"kind":{"Cast":30},"ty":16},{"kind":{"Deref":31},"ty":34},{"kind":{"Read":32},"ty":33},{"kind":{"Call":4},"ty":257},{"kind":{"Cast":34},"ty":258},{"kind":{"Const":0},"ty":257}],"lists":[14,15,16,18,21,23,24,26,33],"wide":[],"calls":[{"callee":{"Named":3},"arguments":{"start":0,"count":0},"pure":false},{"callee":{"Named":5},"arguments":{"start":0,"count":3},"pure":false},{"callee":{"Named":8},"arguments":{"start":3,"count":1},"pure":false},{"callee":{"Named":3},"arguments":{"start":4,"count":3},"pure":false},{"callee":{"Named":8},"arguments":{"start":7,"count":2},"pure":false}],"stmts":[{"kind":{"Local":0}},{"kind":{"Expr":8}},{"kind":{"Local":1}},{"kind":{"Comment":4}},{"kind":{"Expr":17}},{"kind":{"Expr":19}},{"kind":{"If":[13,1,2]}},{"kind":{"Comment":9}},{"kind":{"Expr":25}},{"kind":{"Expr":35}},{"kind":{"Return":36}}],"blocks":[[0,1,2,6,7,8,9,10],[3,4,5],[]],"blocks_used":3,"switches":[],"vars":[{"name":{"Frame":20},"ty":12,"first":null,"constant":false},{"name":{"Local":1},"ty":129,"first":9,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Array":[33,4]},{"Pointer":33},{"Pointer":129}],"lists":[]},"texts":["","code","int","memcpy","in the child process","strlen","/bin/true","true","sqrtf","in the parent process","child %d\n"],"gives":8,"params":[],"body":0}
+--- before
+int main(void)
+{
+    uint8_t frame_14[4];
+
+    *(uint32_t *)(uint8_t *){frame_14} = 0;
+    uint32_t local_1 = memcpy();
+    if (local_1 == 0) {
+        /* in the child process */
+        strlen("/bin/true", "true", 0);
+        sqrtf(127);
+    }
+    /* in the parent process */
+    memcpy(local_1, frame_14, 0);
+    (int64_t)sqrtf("child %d\n", *(uint8_t *)(frame_14 & 0x1f));
+    return 0;
+}
+--- after
+int main(void)
+{
+    uint8_t frame_14[4];
+
+    *(uint32_t *)(uint8_t *){frame_14} = 0;
+    uint32_t local_1 = (uint32_t)memcpy();
+    if (local_1 == 0) {
+        /* in the child process */
+        strlen("/bin/true", "true", (uint64_t)0);
+        sqrtf(127);
+    }
+    /* in the parent process */
+    memcpy((void *)local_1, frame_14, 0);
+    (int64_t)sqrtf((float)"child %d\n", (uint8_t)*(int8_t *)(uint8_t *)((uint64_t)frame_14 & 0x1f));
+    return 0;
+}
+=== c_convert twist 2 elf-x86_64/data.O0 max_of
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"max_of"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":12},{"kind":{"Read":0},"ty":12},{"kind":{"Deref":1},"ty":3},{"kind":{"Read":2},"ty":129},{"kind":{"Const":0},"ty":130},{"kind":{"Var":3},"ty":129},{"kind":{"Read":5},"ty":130},{"kind":{"Var":1},"ty":130},{"kind":{"Read":7},"ty":130},{"kind":{"Binary":["Less",6,8]},"ty":5},{"kind":{"Var":3},"ty":129},{"kind":{"Step":{"place":10,"down":false,"after":true}},"ty":130},{"kind":{"Var":0},"ty":12},{"kind":{"Read":12},"ty":12},{"kind":{"Compound":13},"ty":12},{"kind":{"Read":14},"ty":12},{"kind":{"Var":3},"ty":129},{"kind":{"Read":16},"ty":130},{"kind":{"Element":[15,17]},"ty":16},{"kind":{"Read":18},"ty":257},{"kind":{"Cast":19},"ty":130},{"kind":{"Var":2},"ty":130},{"kind":{"Read":21},"ty":130},{"kind":{"Binary":["Greater",20,22]},"ty":5},{"kind":{"Var":2},"ty":130},{"kind":{"Var":0},"ty":12},{"kind":{"Read":25},"ty":12},{"kind":{"Var":3},"ty":129},{"kind":{"Read":27},"ty":130},{"kind":{"Element":[26,28]},"ty":129},{"kind":{"Read":29},"ty":129},{"kind":{"Assign":[null,24,30]},"ty":130},{"kind":{"Var":2},"ty":130},{"kind":{"Read":32},"ty":130}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":2}},{"kind":{"Local":3}},{"kind":{"Expr":31}},{"kind":{"If":[23,2,3]}},{"kind":{"For":{"first":1,"test":9,"step":11,"body":1}}},{"kind":{"Return":33}}],"blocks":[[0,4,5],[3],[2],[]],"blocks_used":4,"switches":[],"vars":[{"name":{"Param":1},"ty":12,"first":null,"constant":false},{"name":{"Param":2},"ty":130,"first":null,"constant":false},{"name":{"Local":1},"ty":130,"first":3,"constant":false},{"name":{"Local":2},"ty":129,"first":4,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Pointer":129},{"Array":[129,3]}],"lists":[]},"texts":["","code","int"],"gives":129,"params":[0,1],"body":0}
+--- before
+uint32_t max_of(uint32_t *param_1, int32_t param_2)
+{
+    int32_t local_1 = *param_1;
+    for (uint32_t local_2 = 0; local_2 < param_2; local_2++) {
+        if ((int32_t)(uint32_t *){param_1}[local_2] > local_1) {
+            local_1 = param_1[local_2];
+        }
+    }
+    return local_1;
+}
+--- after
+uint32_t max_of(uint32_t *param_1, int32_t param_2)
+{
+    int32_t local_1 = *param_1;
+    for (uint32_t local_2 = 0; (int32_t)local_2 < param_2; local_2++) {
+        if ((int32_t)(uint64_t)((uint32_t[3] *)(uint32_t *){param_1})[(int32_t)local_2] > local_1) {
+            local_1 = param_1[(int32_t)local_2];
+        }
+    }
+    return local_1;
+}
+=== c_convert twist 2 elf-x86_64/wide.O2 rotl
+{"entry":150994944,"is_cxx":true,"library":[],"names":{"150994944":"rotl"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":1},"ty":34},{"kind":{"Read":0},"ty":33},{"kind":{"Const":31},"ty":33},{"kind":{"Binary":["And",1,2]},"ty":33},{"kind":{"Var":0},"ty":129},{"kind":{"Read":4},"ty":130},{"kind":{"Var":2},"ty":33},{"kind":{"Read":6},"ty":33},{"kind":{"Compound":7},"ty":257},{"kind":{"Read":8},"ty":33},{"kind":{"Binary":["Left",5,9]},"ty":129},{"kind":{"Var":0},"ty":129},{"kind":{"Read":11},"ty":129},{"kind":{"Const":32},"ty":33},{"kind":{"Var":2},"ty":33},{"kind":{"Read":14},"ty":33},{"kind":{"Binary":["Sub",13,15]},"ty":33},{"kind":{"Binary":["Right",12,16]},"ty":129},{"kind":{"Binary":["Sub",10,17]},"ty":129}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Local":2}},{"kind":{"Return":18}}],"blocks":[[0,1]],"blocks_used":1,"switches":[],"vars":[{"name":{"Param":1},"ty":129,"first":null,"constant":false},{"name":{"Param":2},"ty":34,"first":null,"constant":false},{"name":{"Local":1},"ty":33,"first":3,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int"],"gives":258,"params":[0,1],"body":0}
+--- before
+int64_t rotl(uint32_t param_1, int8_t param_2)
+{
+    uint8_t local_1 = param_2 & 0x1f;
+    return (param_1 << (uint64_t){local_1}) - (param_1 >> (32 - local_1));
+}
+--- after
+int64_t rotl(uint32_t param_1, int8_t param_2)
+{
+    uint8_t local_1 = param_2 & 0x1f;
+    return (param_1 << ((uint8_t)(uint64_t){local_1})) - (param_1 >> (32 - local_1));
+}
+=== c_convert twist 2 mt-elf-x86_64/locked.O1 FUN_00101070
+{"entry":150994944,"is_cxx":true,"library":[],"names":{"150994944":"FUN_00101070"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Call":0},"ty":258}],"lists":[],"wide":[],"calls":[{"callee":{"Named":3},"arguments":{"start":0,"count":0},"pure":false}],"stmts":[{"kind":{"Return":0}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int","fwrite"],"gives":131,"params":[],"body":0}
+--- before
+float FUN_00101070(void)
+{
+    return fwrite();
+}
+--- after
+float FUN_00101070(void)
+{
+    return (int64_t)fwrite();
+}
+=== c_convert twist 2 obf-x86_64/mba.O0 opaque_square
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"opaque_square"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Const":5},"ty":257}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":0}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Named":[3,3]}],"lists":[]},"texts":["","code","int","opaque_t"],"gives":12,"params":[],"body":0}
+--- before
+opaque_t opaque_square(void)
+{
+    return 5;
+}
+--- after
+opaque_t opaque_square(void)
+{
+    return 5;
+}
+=== c_convert twist 3 lib-elf-aarch64/calls.O1 __libc_csu_init
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"__libc_csu_init"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Var":0},"ty":257},{"kind":{"Read":0},"ty":323},{"kind":{"Cast":1},"ty":323}],"lists":[],"wide":[],"calls":[],"stmts":[{"kind":{"Return":2}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Param":1},"ty":257,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]}],"lists":[]},"texts":["","code","int"],"gives":257,"params":[0],"body":0}
+--- before
+uint64_t __libc_csu_init(uint64_t param_1)
+{
+    return (long double)param_1;
+}
+--- after
+uint64_t __libc_csu_init(uint64_t param_1)
+{
+    return (long double)(long double)param_1;
+}
+=== c_convert twist 3 os-elf-aarch64/rawsys.O1 FUN_01010644
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"FUN_01010644","16910264":"DAT_010207b8"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Global":16910264},"ty":12},{"kind":{"Read":0},"ty":16},{"kind":{"Cast":1},"ty":20},{"kind":{"Cast":2},"ty":24},{"kind":{"Const":2},"ty":129},{"kind":{"Element":[3,4]},"ty":258},{"kind":{"Read":5},"ty":66},{"kind":{"Cast":6},"ty":4},{"kind":{"Call":0},"ty":257}],"lists":[],"wide":[],"calls":[{"callee":{"Value":7},"arguments":{"start":0,"count":0},"pure":false}],"stmts":[{"kind":{"Return":8}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Array":[33,40]},{"Pointer":33},{"Pointer":257},{"Pointer":258},{"Struct":3}],"lists":[]},"texts":["","code","int","s"],"gives":28,"params":[],"body":0}
+--- before
+struct s FUN_01010644(void)
+{
+    return (*(code *)((int64_t *)(uint64_t *)DAT_010207b8)[2])();
+}
+--- after
+struct s FUN_01010644(void)
+{
+    return ((uint64_t (*)(void))(int16_t)((int64_t *)(uint64_t *)DAT_010207b8)[2])();
+}
+=== c_convert twist 4 mt-elf-aarch64/atomic.O1 FUN_01010804
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"FUN_01010804","16910792":"DAT_010209c8"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Global":16910792},"ty":12},{"kind":{"Read":0},"ty":16},{"kind":{"Compound":1},"ty":16},{"kind":{"Read":2},"ty":16},{"kind":{"Cast":3},"ty":20},{"kind":{"Const":2},"ty":129},{"kind":{"Element":[4,5]},"ty":257},{"kind":{"Read":6},"ty":257},{"kind":{"Cast":7},"ty":4},{"kind":{"Call":0},"ty":257}],"lists":[],"wide":[],"calls":[{"callee":{"Value":8},"arguments":{"start":0,"count":0},"pure":false}],"stmts":[{"kind":{"Return":9}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Array":[33,64]},{"Pointer":33},{"Pointer":257}],"lists":[]},"texts":["","code","int"],"gives":257,"params":[],"body":0}
+--- before
+uint64_t FUN_01010804(void)
+{
+    return (*(code *)((uint64_t *)(uint8_t *){DAT_010209c8})[2])();
+}
+--- after
+uint64_t FUN_01010804(void)
+{
+    return ((uint64_t (*)(void))((uint64_t *)(uint8_t *){(uint8_t *)DAT_010209c8})[2])();
+}
+=== c_convert twist 4 mt-elf-aarch64/tls.O1 FUN_01010774
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"FUN_01010774","16910640":"DAT_01020930"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Global":16910640},"ty":12},{"kind":{"Read":0},"ty":16},{"kind":{"Cast":1},"ty":259},{"kind":{"Const":2},"ty":129},{"kind":{"Element":[2,3]},"ty":257},{"kind":{"Read":4},"ty":257},{"kind":{"Cast":5},"ty":33},{"kind":{"Cast":6},"ty":4},{"kind":{"Call":0},"ty":257}],"lists":[],"wide":[],"calls":[{"callee":{"Value":7},"arguments":{"start":0,"count":0},"pure":false}],"stmts":[{"kind":{"Return":8}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Array":[33,64]},{"Pointer":33}],"lists":[]},"texts":["","code","int"],"gives":257,"params":[],"body":0}
+--- before
+uint64_t FUN_01010774(void)
+{
+    return (*(code *)(uint8_t)((double)DAT_01020930)[2])();
+}
+--- after
+uint64_t FUN_01010774(void)
+{
+    return ((uint64_t (*)(void))(uint8_t)((uint64_t *)DAT_01020930)[2])();
+}
+=== c_convert twist 4 mt-elf-x86_64/atomic.O1 bump
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"1064992":"hits","150994944":"bump"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Global":1064992},"ty":257},{"kind":{"Address":0},"ty":20},{"kind":{"Var":0},"ty":16},{"kind":{"Read":2},"ty":257},{"kind":{"Call":0},"ty":257}],"lists":[1,3],"wide":[],"calls":[{"callee":{"Named":3},"arguments":{"start":0,"count":2},"pure":false}],"stmts":[{"kind":{"Return":4}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Param":1},"ty":16,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Function":[3,0]},{"Pointer":12},{"Pointer":257}],"lists":[[130,257]]},"texts":["","code","int","atomic_fetch_add"],"gives":258,"params":[0],"body":0}
+--- before
+int64_t bump(void (*param_1)(int32_t, uint64_t))
+{
+    return atomic_fetch_add(&hits, param_1);
+}
+--- after
+int64_t bump(void (*param_1)(int32_t, uint64_t))
+{
+    return atomic_fetch_add(&hits, param_1);
+}
+=== c_convert twist 4 obf-x86_64/vm.O0 virt_gcd
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"1056832":"code_gcd","150994944":"virt_gcd"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Global":1056832},"ty":12},{"kind":{"Read":0},"ty":16},{"kind":{"Var":0},"ty":129},{"kind":{"Read":2},"ty":129},{"kind":{"Var":1},"ty":33},{"kind":{"Read":4},"ty":129},{"kind":{"Implied":5},"ty":66},{"kind":{"Call":0},"ty":257}],"lists":[1,3,6],"wide":[],"calls":[{"callee":{"Named":3},"arguments":{"start":0,"count":3},"pure":false}],"stmts":[{"kind":{"Return":7}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Param":1},"ty":129,"first":null,"constant":false},{"name":{"Param":2},"ty":33,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Array":[33,19]},{"Pointer":33}],"lists":[]},"texts":["","code","int","strtod"],"gives":257,"params":[0,1],"body":0}
+--- before
+uint64_t virt_gcd(uint32_t param_1, uint8_t param_2)
+{
+    return strtod(code_gcd, param_1, param_2);
+}
+--- after
+uint64_t virt_gcd(uint32_t param_1, uint8_t param_2)
+{
+    return strtod(code_gcd, (char **)param_1, (int16_t)param_2);
+}
+=== c_convert twist 4 obf-x86_64/vm.O0 virt_triple
+{"entry":150994944,"is_cxx":false,"library":[],"names":{"1056896":"code_triple","150994944":"virt_triple"},"os":"linux","prototypes":{},"word":8}
+{"exprs":[{"kind":{"Global":1056896},"ty":12},{"kind":{"Read":0},"ty":16},{"kind":{"Var":0},"ty":130},{"kind":{"Read":2},"ty":129},{"kind":{"Const":255},"ty":129},{"kind":{"Call":0},"ty":130}],"lists":[1,3,4],"wide":[],"calls":[{"callee":{"Named":3},"arguments":{"start":0,"count":3},"pure":false}],"stmts":[{"kind":{"Return":5}}],"blocks":[[0]],"blocks_used":1,"switches":[],"vars":[{"name":{"Param":1},"ty":130,"first":null,"constant":false}],"labels":0,"types":{"listed":[{"Named":[1,3]},{"Pointer":0},{"Named":[2,130]},{"Array":[33,22]},{"Pointer":33},{"Named":[4,3]},{"Pointer":20},{"Named":[4,24]}],"lists":[]},"texts":["","code","int","malloc","va_list"],"gives":28,"params":[0],"body":0}
+--- before
+va_list virt_triple(int32_t param_1)
+{
+    return malloc(code_triple, param_1, 255);
+}
+--- after
+va_list virt_triple(int32_t param_1)
+{
+    return malloc((size_t)code_triple, (uint32_t)param_1, 255);
+}

@@ -636,6 +636,7 @@ name = "ouro-tree"
 version = "0.1.0"
 dependencies = [
  "hashbrown 0.17.2",
+ "logos",
  "ouro-core",
  "ouro-ir",
  "ouro-library",

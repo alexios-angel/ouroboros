@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use ouro_ir::{Function, Place, Signature};
 use ouro_print::{Language, Names, fitting, write_function};
-use ouro_tree::{Around, Called, Tree, Unshaped};
+use ouro_tree::{Around, Called, Tree, Unshaped, Widths};
 
 const RECORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/raised.txt");
 
@@ -80,6 +80,11 @@ impl Around for About {
 
     fn library(&self, _: u64) -> Option<&str> {
         None
+    }
+
+    fn widths(&self) -> Widths {
+        let (address, long) = (64, 64);
+        Widths { address, long }
     }
 }
 
