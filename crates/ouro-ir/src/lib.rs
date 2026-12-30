@@ -29,6 +29,7 @@
 //! | `lanes`        | such numbers taken out of the wide registers        |
 //! | `frame`        | the stack frame                                     |
 //! | `heritage`     | those steps in their order                          |
+//! | `unread`       | parts of registers forgotten that nothing reads     |
 //! | `simplify`     | the rules and the clean-ups, round after round      |
 //! | `rewrite`      | how the rules are applied all over a function       |
 //! | `worklist`     | the operations still to be looked at                |
@@ -120,6 +121,7 @@ mod switches;
 mod testing;
 mod text;
 mod tidy_scf;
+mod unread;
 mod wire;
 mod worklist;
 

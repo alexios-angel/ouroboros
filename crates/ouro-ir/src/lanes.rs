@@ -91,7 +91,7 @@ fn demand(
 
 /// How many of each value's low bytes something reads, other than to carry
 /// them on.
-fn demands(function: &Function) -> Result<FxHashMap<ValueId, u32>, Stop> {
+pub(crate) fn demands(function: &Function) -> Result<FxHashMap<ValueId, u32>, Stop> {
     let mut need = FxHashMap::default();
     let blocks = function.blocks_in_order();
     let mut pending: Vec<ValueId> = blocks

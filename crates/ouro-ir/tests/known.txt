@@ -1,0 +1,253 @@
+=== unread elf-x86_64/wide.O0 average
+{"params":2,"real_result":8,"registers":[[4,56,8],[4,48,8],[4,16,8],[4,8,8],[4,128,8],[4,136,8]],"returns":true,"spaces":["const","OTHER","unique","ram","register"]}
+---
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 4>}> : () -> i32
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %2 = "pcode.const"() <{value = 8 : i64}> : () -> i64
+  %3 = "pcode.const"() <{value = 0 : i32}> : () -> i32
+  %4 = "pcode.const"() <{value = 0 : i64}> : () -> i64
+  "cf.br"(%3, %4)[^bb3] {at = 1053311 : ui64} : (i32, i64) -> ()
+^bb2:
+  %5 = "pcode.int_sext"(%12) : (i32) -> i64
+  %6 = "pcode.int_mult"(%5, %2) : (i64, i64) -> i64
+  %7 = "pcode.int_add"(%1, %6) : (i64, i64) -> i64
+  %8 = "pcode.load"(%7) : (i64) -> i64
+  %9 = "pcode.float_add"(%8, %13) : (i64, i64) -> i64
+  %10 = "pcode.const"() <{value = 1 : i32}> : () -> i32
+  %11 = "pcode.int_add"(%12, %10) : (i32, i32) -> i32
+  "cf.br"(%11, %9)[^bb3] {at = 1053351 : ui64} : (i32, i64) -> ()
+^bb3(%12: i32, %13: i64):
+  %14 = "pcode.int_sless"(%12, %0) : (i32, i32) -> i8
+  %15 = "pcode.bool"(%14) : (i8) -> i1
+  "cf.cond_br"(%15)[^bb2, ^bb4] <{operandSegmentSizes = array<i32: 1, 0, 0>}> {at = 1053361 : ui64} : (i1) -> ()
+^bb4:
+  %16 = "pcode.int_equal"(%0, %3) : (i32, i32) -> i8
+  %17 = "pcode.bool"(%16) : (i8) -> i1
+  "cf.cond_br"(%17)[^bb6, ^bb5] <{operandSegmentSizes = array<i32: 1, 0, 0>}> {at = 1053367 : ui64} : (i1) -> ()
+^bb5:
+  %18 = "pcode.int2float"(%0) : (i32) -> i64
+  %19 = "pcode.float_div"(%13, %18) : (i64, i64) -> i64
+  "cf.br"(%19)[^bb7] {at = 1053387 : ui64} : (i64) -> ()
+^bb6:
+  "cf.br"(%4)[^bb7] {at = 1053389 : ui64} : (i64) -> ()
+^bb7(%20: i64):
+  "pcode.return"(%20) <{returns_real}> {at = 1053394 : ui64} : (i64) -> ()
+}) : () -> ()
+---
+Signature { params: 2, returns: true, gives_signed: false, real_result: Some(8), reals: [], second: Unsaid, registers: [] }
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 4>}> : () -> i32
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %2 = "pcode.const"() <{value = 8 : i64}> : () -> i64
+  %3 = "pcode.const"() <{value = 0 : i32}> : () -> i32
+  %4 = "pcode.const"() <{value = 0 : i64}> : () -> i64
+  "cf.br"(%3, %4)[^bb3] {at = 1053311 : ui64} : (i32, i64) -> ()
+^bb2:
+  %5 = "pcode.int_sext"(%12) : (i32) -> i64
+  %6 = "pcode.int_mult"(%5, %2) : (i64, i64) -> i64
+  %7 = "pcode.int_add"(%1, %6) : (i64, i64) -> i64
+  %8 = "pcode.load"(%7) : (i64) -> i64
+  %9 = "pcode.float_add"(%8, %13) : (i64, i64) -> i64
+  %10 = "pcode.const"() <{value = 1 : i32}> : () -> i32
+  %11 = "pcode.int_add"(%12, %10) : (i32, i32) -> i32
+  "cf.br"(%11, %9)[^bb3] {at = 1053351 : ui64} : (i32, i64) -> ()
+^bb3(%12: i32, %13: i64):
+  %14 = "pcode.int_sless"(%12, %0) : (i32, i32) -> i8
+  %15 = "pcode.bool"(%14) : (i8) -> i1
+  "cf.cond_br"(%15)[^bb2, ^bb4] <{operandSegmentSizes = array<i32: 1, 0, 0>}> {at = 1053361 : ui64} : (i1) -> ()
+^bb4:
+  %16 = "pcode.int_equal"(%0, %3) : (i32, i32) -> i8
+  %17 = "pcode.bool"(%16) : (i8) -> i1
+  "cf.cond_br"(%17)[^bb6, ^bb5] <{operandSegmentSizes = array<i32: 1, 0, 0>}> {at = 1053367 : ui64} : (i1) -> ()
+^bb5:
+  %18 = "pcode.int2float"(%0) : (i32) -> i64
+  %19 = "pcode.float_div"(%13, %18) : (i64, i64) -> i64
+  "cf.br"(%19)[^bb7] {at = 1053387 : ui64} : (i64) -> ()
+^bb6:
+  "cf.br"(%4)[^bb7] {at = 1053389 : ui64} : (i64) -> ()
+^bb7(%20: i64):
+  "pcode.return"(%20) <{returns_real}> {at = 1053394 : ui64} : (i64) -> ()
+}) : () -> ()
+=== unread elf-x86_64/wide.O2 add128
+{"gives_pair":true,"params":4,"registers":[[4,56,8],[4,48,8],[4,16,8],[4,8,8],[4,128,8],[4,136,8]],"returns":true,"spaces":["const","OTHER","unique","ram","register"]}
+---
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 8, 8>}> : () -> i64
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16, 8>}> : () -> i64
+  %2 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  %3 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %4 = "pcode.piece"(%0, %1) : (i64, i64) -> i128
+  %5 = "pcode.piece"(%3, %2) : (i64, i64) -> i128
+  %6 = "pcode.int_add"(%4, %5) : (i128, i128) -> i128
+  "pcode.return"(%6) {at = 1053369 : ui64} : (i128) -> ()
+}) : () -> ()
+---
+Signature { params: 4, returns: true, gives_signed: false, real_result: None, reals: [], second: Pair, registers: [] }
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 8, 8>}> : () -> i64
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16, 8>}> : () -> i64
+  %2 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  %3 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %4 = "pcode.piece"(%0, %1) : (i64, i64) -> i128
+  %5 = "pcode.piece"(%3, %2) : (i64, i64) -> i128
+  %6 = "pcode.int_add"(%4, %5) : (i128, i128) -> i128
+  "pcode.return"(%6) {at = 1053369 : ui64} : (i128) -> ()
+}) : () -> ()
+=== unread elf-x86_64/wide.O2 scale
+{"params":2,"real_result":4,"reals":[[0,4]],"registers":[[4,4608,8],[4,56,8],[4,48,8],[4,16,8],[4,8,8],[4,128,8],[4,136,8]],"returns":true,"spaces":["const","OTHER","unique","ram","register"]}
+---
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 4>}> : () -> i32
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 4608, 4>}> : () -> i32
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %2 = "pcode.int2float"(%0) : (i32) -> i32
+  %3 = "pcode.float_mult"(%2, %1) : (i32, i32) -> i32
+  %4 = "pcode.const"() <{value = 1056964608 : i32}> : () -> i32
+  %5 = "pcode.float_add"(%3, %4) : (i32, i32) -> i32
+  "pcode.return"(%5) <{returns_real}> {at = 1053499 : ui64} : (i32) -> ()
+}) : () -> ()
+---
+Signature { params: 2, returns: true, gives_signed: false, real_result: Some(4), reals: [(0, 4)], second: Unsaid, registers: [] }
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 4>}> : () -> i32
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 4608, 4>}> : () -> i32
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %2 = "pcode.int2float"(%0) : (i32) -> i32
+  %3 = "pcode.float_mult"(%2, %1) : (i32, i32) -> i32
+  %4 = "pcode.const"() <{value = 1056964608 : i32}> : () -> i32
+  %5 = "pcode.float_add"(%3, %4) : (i32, i32) -> i32
+  "pcode.return"(%5) <{returns_real}> {at = 1053499 : ui64} : (i32) -> ()
+}) : () -> ()
+=== unread small/byte entry
+{"params":2,"registers":[[4,56,8],[4,48,8],[4,16,8],[4,8,8],[4,128,8],[4,136,8]],"returns":true,"spaces":["const","OTHER","unique","ram","register"]}
+---
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 4>}> : () -> i32
+  %2 = "pcode.input"() <{varnode = #pcode.varnode<"register", 0, 8>}> : () -> i64
+  "cf.br"(%2, %1, %0)[^bb1] : (i64, i32, i64) -> ()
+^bb1(%3: i64, %4: i32, %5: i64):
+  %6 = "pcode.load"(%5) : (i64) -> i8
+  %7 = "pcode.const"() <{value = 1 : i32}> : () -> i32
+  %8 = "pcode.subpiece"(%3, %7) : (i64, i32) -> i56
+  %9 = "pcode.piece"(%8, %6) : (i56, i8) -> i64
+  %10 = "pcode.const"() <{value = 0 : i32}> : () -> i32
+  %11 = "pcode.const"() <{value = 5 : i8}> : () -> i8
+  %12 = "pcode.const"() <{value = 0 : i8}> : () -> i8
+  %13 = "pcode.int_equal"(%6, %11) : (i8, i8) -> i8
+  %14 = "pcode.subpiece"(%4, %7) : (i32, i32) -> i24
+  %15 = "pcode.piece"(%14, %13) : (i24, i8) -> i32
+  %16 = "pcode.int_2comp"(%15) : (i32) -> i32
+  %17 = "pcode.subpiece"(%16, %10) : (i32, i32) -> i8
+  "pcode.store"(%5, %17) {at = 4108 : ui64} : (i64, i8) -> ()
+  %18 = "pcode.const"() <{value = 1 : i64}> : () -> i64
+  %19 = "pcode.int_add"(%5, %18) : (i64, i64) -> i64
+  %20 = "pcode.int_notequal"(%6, %12) : (i8, i8) -> i8
+  %21 = "pcode.bool"(%20) : (i8) -> i1
+  "cf.cond_br"(%21, %9, %15, %19)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 3, 0>}> {at = 4115 : ui64} : (i1, i64, i32, i64) -> ()
+^bb2:
+  "pcode.return"(%9) {at = 4117 : ui64} : (i64) -> ()
+}) : () -> ()
+---
+Signature { params: 1, returns: true, gives_signed: false, real_result: None, reals: [], second: Unsaid, registers: [] }
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 0, 8>}> : () -> i64
+  "cf.br"(%1, %0)[^bb1] : (i64, i64) -> ()
+^bb1(%2: i64, %3: i64):
+  %4 = "pcode.load"(%3) : (i64) -> i8
+  %5 = "pcode.const"() <{value = 1 : i32}> : () -> i32
+  %6 = "pcode.subpiece"(%2, %5) : (i64, i32) -> i56
+  %7 = "pcode.piece"(%6, %4) : (i56, i8) -> i64
+  %8 = "pcode.const"() <{value = 0 : i32}> : () -> i32
+  %9 = "pcode.const"() <{value = 5 : i8}> : () -> i8
+  %10 = "pcode.const"() <{value = 0 : i8}> : () -> i8
+  %11 = "pcode.int_equal"(%4, %9) : (i8, i8) -> i8
+  %12 = "pcode.int_zext"(%11) : (i8) -> i32
+  %13 = "pcode.int_2comp"(%12) : (i32) -> i32
+  %14 = "pcode.subpiece"(%13, %8) : (i32, i32) -> i8
+  "pcode.store"(%3, %14) {at = 4108 : ui64} : (i64, i8) -> ()
+  %15 = "pcode.const"() <{value = 1 : i64}> : () -> i64
+  %16 = "pcode.int_add"(%3, %15) : (i64, i64) -> i64
+  %17 = "pcode.int_notequal"(%4, %10) : (i8, i8) -> i8
+  %18 = "pcode.bool"(%17) : (i8) -> i1
+  "cf.cond_br"(%18, %7, %16)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 2, 0>}> {at = 4115 : ui64} : (i1, i64, i64) -> ()
+^bb2:
+  "pcode.return"(%7) {at = 4117 : ui64} : (i64) -> ()
+}) : () -> ()
+=== unread sym-elf-aarch64/table.O1 __libc_start_main
+{"params":5,"registers":[[4,16384,8],[4,16392,8],[4,16400,8],[4,16408,8],[4,16416,8],[4,16424,8],[4,16432,8],[4,16440,8]],"returns":true,"spaces":["const","OTHER","unique","ram","register"]}
+---
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16416, 8>}> : () -> i64
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16408, 8>}> : () -> i64
+  %2 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16400, 8>}> : () -> i64
+  %3 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16392, 8>}> : () -> i64
+  %4 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16384, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %5:3 = "high.call"(%4, %3, %2, %1, %0) <{callee = "__libc_start_main"}> {at = 16844652 : ui64} : (i64, i64, i64, i64, i64) -> (i64, i128, i64)
+  "pcode.return"(%5#0) {at = 16844652 : ui64} : (i64) -> ()
+}) : () -> ()
+---
+Signature { params: 5, returns: true, gives_signed: false, real_result: None, reals: [], second: Unsaid, registers: [] }
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16416, 8>}> : () -> i64
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16408, 8>}> : () -> i64
+  %2 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16400, 8>}> : () -> i64
+  %3 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16392, 8>}> : () -> i64
+  %4 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16384, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %5:3 = "high.call"(%4, %3, %2, %1, %0) <{callee = "__libc_start_main"}> {at = 16844652 : ui64} : (i64, i64, i64, i64, i64) -> (i64, i128, i64)
+  "pcode.return"(%5#0) {at = 16844652 : ui64} : (i64) -> ()
+}) : () -> ()
+=== unread sym-elf-x86_64/table.O1 _fini
+{"registers":[[4,56,8],[4,48,8],[4,16,8],[4,8,8],[4,128,8],[4,136,8]],"spaces":["const","OTHER","unique","ram","register"]}
+---
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  "pcode.return"() {at = 1053360 : ui64} : () -> ()
+}) : () -> ()
+---
+Signature { params: 0, returns: false, gives_signed: false, real_result: None, reals: [], second: Unsaid, registers: [] }
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  "pcode.return"() {at = 1053360 : ui64} : () -> ()
+}) : () -> ()
+=== unread sym-elf-x86_64/table.O1 strtol
+{"params":3,"registers":[[4,56,8],[4,48,8],[4,16,8],[4,8,8],[4,128,8],[4,136,8]],"returns":true,"spaces":["const","OTHER","unique","ram","register"]}
+---
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16, 8>}> : () -> i64
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 8>}> : () -> i64
+  %2 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %3:3 = "high.call"(%2, %1, %0) <{callee = "strtol"}> {at = 1052772 : ui64} : (i64, i64, i64) -> (i64, i64, i64)
+  "pcode.return"(%3#0) {at = 1052772 : ui64} : (i64) -> ()
+}) : () -> ()
+---
+Signature { params: 3, returns: true, gives_signed: false, real_result: None, reals: [], second: Unsaid, registers: [] }
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16, 8>}> : () -> i64
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 8>}> : () -> i64
+  %2 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %3:3 = "high.call"(%2, %1, %0) <{callee = "strtol"}> {at = 1052772 : ui64} : (i64, i64, i64) -> (i64, i64, i64)
+  "pcode.return"(%3#0) {at = 1052772 : ui64} : (i64) -> ()
+}) : () -> ()

@@ -75,15 +75,15 @@ fn end(place: Place) -> u128 {
 }
 
 /// How many parameters there are if `read`, a register the function reads as
-/// its caller left it, holds one: the place of the last argument register it
-/// lies within, counted from one. Zero when it lies within none.
-fn parameters_up_to(conventions: &Conventions, read: Place) -> usize {
+/// its caller left it, holds one: the place of the last of the argument
+/// `registers` it lies within, counted from one. Zero when it lies within none.
+pub(crate) fn parameters_up_to(registers: &[Place], read: Place) -> usize {
     let within = |register: &Place| {
         read.space == register.space
             && register.offset <= read.offset
             && end(read) <= end(*register)
     };
-    let last = conventions.integers.iter().rposition(within);
+    let last = registers.iter().rposition(within);
     last.map_or(0, |index| index + 1)
 }
 
@@ -101,7 +101,7 @@ fn own_signature(
         if let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind
             && function.is_read(function.result(op))
         {
-            params = params.max(parameters_up_to(conventions, varnode));
+            params = params.max(parameters_up_to(&conventions.integers, varnode));
         }
     }
     let exits = function.exits();
@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn a_parameter_is_an_argument_register_the_function_reads() {
         let conventions = conventions();
-        let count = |place| parameters_up_to(&conventions, place);
+        let count = |place| parameters_up_to(&conventions.integers, place);
         assert_eq!(count(register(0, 8)), 1);
         assert_eq!(count(register(8, 8)), 2);
         // Part of a register is that register, wherever in it the part lies.

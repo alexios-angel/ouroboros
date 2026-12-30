@@ -504,6 +504,8 @@ dependencies = [
  "proptest",
  "ruint",
  "rustc-hash",
+ "serde",
+ "serde_json",
  "smallvec",
  "thiserror",
 ]
