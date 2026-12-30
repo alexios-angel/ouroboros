@@ -492,6 +492,13 @@ BARE_RIGHT |= {
     "a truth value that is passed": (
         "uint32_t FUN_{calls}(uint32_t param_1)\n{\n    return FUN_{note}(param_1 + true);\n}"
     ),
+    "a name of data": (
+        "extern uint32_t count;\n\nuint32_t FUN_{reads}(void)\n{\n    return count == 0 ? 2 : 1;\n}"
+    ),
+    "the place of a function": (
+        "uint128_t FUN_{length_of}(uint8_t *param_1)\n{\n    return *param_1;\n}\n\n"
+        "uint64_t FUN_{chooses}(void)\n{\n    return (uint64_t)FUN_{length_of};\n}"
+    ),
 }
 BARE_WRONG = {
     "an argument that is read": (

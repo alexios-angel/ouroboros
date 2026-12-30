@@ -10,9 +10,11 @@ from ouroboros.codegen.names import identifiers, tokens
 
 HEAD = """\
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef uint64_t code();
+typedef struct locale *locale_t;
 typedef unsigned _BitInt(256) uint256_t;
 typedef unsigned _BitInt(512) uint512_t;
 /* One code runs at a time, so nobody has to be kept out. */
@@ -37,8 +39,9 @@ def head_of(text: str, headings: Mapping[str, str]) -> tuple[str, set[str]]:
     } - NOT_CALLED
     operations = {name for name in called - headings.keys() if is_defined(name)}
     told = []
-    for name in sorted(called - operations):
+    for name in sorted((called | headings.keys()) - operations):
         # What is said to give nothing back may be used as if it did.
         gives = headings.get(name, "").partition(f"{name}(")[0].replace("void ", "uint64_t ")
         told.append(f"{gives or 'uint64_t '}{name}();")
-    return "\n".join([HEAD, *helpers(operations, set(identifiers(text))), *told]), operations
+    named = set(identifiers("\n".join([text, *told])))
+    return "\n".join([HEAD, *helpers(operations, named), *told]), operations

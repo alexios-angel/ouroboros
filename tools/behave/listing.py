@@ -196,7 +196,7 @@ class Listing:
             told = [f"{heading};" for heading in headings.values()]
             return Alone("\n".join([self.before, *told, text, ""]), self.helpers)
         before, operations = head_of(self.functions[name], headings)
-        return Alone(f"{before}\n{text}\n", operations, bare=True)
+        return Alone(f"{before}\n{self.before}\n{text}\n", operations, bare=True)
 
 
 def numbers_in(text: str) -> set[int]:
