@@ -536,10 +536,9 @@ mod tests {
         let two = written(b"four\0a\0\0\0");
         assert_eq!(two, format!("{start}[9] = \"four\\000a\";"));
         // One number has no letters, and letters are no numbers.
-        let word = defined(b"letters\0", &[(0, 8, None)]).remove(0);
-        assert!(
-            word.starts_with("static const uint64_t DAT_00002000 = "),
-            "{word}"
+        assert_eq!(
+            defined(b"letters\0", &[(0, 8, None)]),
+            ["static const uint64_t DAT_00002000 = 0x7372657474656c;"]
         );
         let taken = defined(b"text\0\0\0\0\0\0\0\0", &[(0, 12, Some(Ty::unsigned(32)))]);
         assert_eq!(taken, [format!("{start}[12] = \"text\";")]);
