@@ -181,7 +181,7 @@ impl Steps<'_> {
                 self.signature = Some(sign(function, conventions, found)?);
             }
             Upto::StackChecks => {
-                if drop_stack_checks(function, conventions)? {
+                if drop_stack_checks(function, conventions, self.calls)? {
                     simplify_once(function)?;
                 }
             }
@@ -467,7 +467,10 @@ mod tests {
             self.note(false);
             self.simplify();
             let (function, conventions) = (&mut self.function, &self.conventions);
-            assert_eq!(drop_stack_checks(function, conventions), Ok(true));
+            assert_eq!(
+                drop_stack_checks(function, conventions, &Callees::default()),
+                Ok(true)
+            );
             simplify_once(function).unwrap();
             self.note(false);
             let (function, conventions) = (&mut self.function, &self.conventions);

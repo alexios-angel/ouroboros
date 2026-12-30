@@ -211,6 +211,13 @@ impl Calls for Others<'_> {
         Ok(UNKNOWN)
     }
 
+    fn reports_the_guard(&self, target: u64) -> bool {
+        let ground = self.job.ground;
+        let name = ground.program.name_at(target).unwrap_or_default();
+        let mut reports = ground.target.conventions.guards.iter();
+        reports.any(|report| **report == *name)
+    }
+
     fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {
         Ok(self
             .found(target)
@@ -365,7 +372,7 @@ mod tests {
     use crate::ground::{Found, Functions, Jumps};
     use crate::known::Memory;
     use crate::order::Order;
-    use crate::testing::ground;
+    use crate::testing::{corpus, ground};
 
     #[test]
     fn what_most_of_those_take_that_may_be_chosen_counts() {
@@ -396,6 +403,28 @@ mod tests {
         };
         let through = |slot| others.through(slot).unwrap().count;
         assert_eq!([8, 16].map(through), [Count::Exactly(3), Count::AsSet]);
+    }
+
+    #[test]
+    fn a_program_without_libraries_reports_its_guard_itself() {
+        let bytes = corpus("basic.static");
+        let program = ouro_program::Program::read(&bytes).unwrap();
+        let ground = Ground {
+            program: &program,
+            ..ground(b"")
+        };
+        let (memory, jumps) = (Memory::of(&ground), Jumps::default());
+        let calls = crate::calls::Calls::of(&ground, &[None, None]);
+        let others = Others {
+            job: ground.job(16, &jumps),
+            body: &Body::default(),
+            known: &Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists)),
+        };
+        let reports = |name| {
+            let address = program.names().find(|one| one.1 == name).unwrap().0;
+            others.reports_the_guard(address)
+        };
+        assert!(reports("__stack_chk_fail_local") && !reports("main"));
     }
 
     #[test]

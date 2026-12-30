@@ -99,6 +99,8 @@ pub(crate) struct Callees {
     pub gives_pair: bool,
     pub handed: Option<(usize, usize)>,
     pub jumps_out: Vec<u64>,
+    /// The function that reports an overwritten stack guard.
+    pub report: Option<u64>,
     pub asked: Vec<Question>,
 }
 
@@ -116,6 +118,10 @@ impl Calls for Callees {
     fn nobody(&mut self) -> Result<Called, Stop> {
         self.asked.push(Question::Nobody);
         Ok(NOBODY)
+    }
+
+    fn reports_the_guard(&self, target: u64) -> bool {
+        self.report == Some(target)
     }
 
     fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {

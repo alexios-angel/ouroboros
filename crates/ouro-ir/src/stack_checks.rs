@@ -4,7 +4,8 @@
 //! between its arrays and the return address, and look before it returns
 //! whether it is still there. That is not the program's logic. So a branch
 //! one of whose ways starts by reporting the guard overwritten goes the other
-//! way.
+//! way. A program that takes nothing from libraries has the function that
+//! reports it itself.
 //!
 //! The check leaves the two numbers it compared, or their difference, in
 //! registers. Where one of those is the register for a result, the function
@@ -13,6 +14,7 @@
 
 use ouro_core::Opcode::{IntEqual, IntNotEqual, IntSub, IntXor};
 
+use crate::calls::Calls;
 use crate::conventions::Conventions;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::{Cf, High, Kind, Pcode};
@@ -24,11 +26,13 @@ use crate::stop::Stop;
 pub(crate) fn drop_stack_checks(
     function: &mut Function,
     conventions: &Conventions,
+    calls: &dyn Calls,
 ) -> Result<bool, Stop> {
     let mut changed = false;
     let blocks: Vec<BlockId> = function.blocks_in_order().collect();
     for source in blocks {
-        let Some((check, index)) = check_in(function, source, conventions) else {
+        let reports = |kind: &Kind| reports_the_guard(kind, conventions, calls);
+        let Some((check, index)) = check_in(function, source, &reports) else {
             continue;
         };
         forget_the_guard(function, check)?;
@@ -46,18 +50,26 @@ pub(crate) fn drop_stack_checks(
 }
 
 /// The branch at the end of a block, when it checks the guard, and which of
-/// its ways it goes when that is as it was.
+/// its ways it goes when that is as it was. The other way starts with an
+/// operation that `reports` the guard overwritten.
 fn check_in(
     function: &Function,
     block: BlockId,
-    conventions: &Conventions,
+    reports: &dyn Fn(&Kind) -> bool,
 ) -> Option<(OpId, usize)> {
     let branch = function[block].last_op?;
     if !matches!(function[branch].kind, Kind::Cf(Cf::CondBranch { .. })) {
         return None;
     }
     let mut ways = function.successors(block).iter();
-    let failing = ways.position(|way| reports_the_guard(function, *way, conventions))?;
+    let failing = ways.position(|way| {
+        // A call that gives nothing has the registers for results hold what
+        // nobody knows, which is written before it.
+        let mut kinds = function.ops_of(*way).map(|op| &function[op].kind);
+        kinds
+            .find(|kind| **kind != Pcode::Undef)
+            .is_some_and(reports)
+    })?;
     Some((branch, usize::from(failing == 0)))
 }
 
@@ -96,33 +108,48 @@ fn compared_by(function: &Function, branch: OpId) -> Option<Operands> {
     is_equality.then(|| function[test].operands.clone())
 }
 
-/// Whether a block starts with a call of one of `GUARD_FAILURES`: the
-/// functions a compiler calls when its stack guard was overwritten.
-fn reports_the_guard(function: &Function, block: BlockId, conventions: &Conventions) -> bool {
-    let first = function[block].first_op.map(|first| &function[first].kind);
-    matches!(first, Some(Kind::High(High::Call { callee, .. })) if conventions.guards.contains(callee))
+/// Whether an operation calls the function that a compiler has called when its
+/// stack guard was overwritten.
+fn reports_the_guard(kind: &Kind, conventions: &Conventions, calls: &dyn Calls) -> bool {
+    match kind {
+        Kind::High(High::Call { callee, .. }) => conventions.guards.contains(callee),
+        Kind::Pcode(Pcode::Call { target, .. }) => calls.reports_the_guard(*target),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use ouro_core::number::Number;
+
     use super::*;
     use crate::function::testing::{Build, readers, text};
-    use crate::testing::{GUARD, RDI, back, conventions, x86, x86_function};
+    use crate::testing::{Callees, GUARD, RDI, back, conventions, x86, x86_function};
 
     /// The one type the functions of these tests have: 64 bits.
     const QUAD: usize = 0;
 
-    /// A block that calls the function of a name and returns nothing.
-    fn calls(build: &mut Build, block: BlockId, name: &str) {
-        build.append(block, NewOp::reading(High::call(name.into()), &[]));
+    /// The call of a function by its name.
+    fn named(name: &str) -> Kind {
+        High::call(name.into()).into()
+    }
+
+    /// Take the checks out of a function that takes the report from a library.
+    fn taken_out(function: &mut Function) -> bool {
+        drop_stack_checks(function, &conventions(), &Callees::default()).unwrap()
+    }
+
+    /// A block that does a call and returns nothing.
+    fn calls(build: &mut Build, block: BlockId, call: Kind) {
+        build.append(block, NewOp::reading(call, &[]));
         build.append(block, NewOp::reading(Pcode::RETURN, &[]));
     }
 
-    /// A function that goes one of two ways by a flag: to a block that calls
-    /// the function named `name` and is handed the flag, or to one that
-    /// returns the five it is handed. `swapped` puts the call on the second
-    /// way, and `first` makes the call the first thing its block does.
-    fn guarded(name: &str, swapped: bool, first: bool) -> Function {
+    /// A function that goes one of two ways by a flag: to a block that does
+    /// `call` and is handed the flag, or to one that returns the five it is
+    /// handed. `swapped` puts the call on the second way, and `before` is what
+    /// its block does before that.
+    fn guarded(call: Kind, swapped: bool, before: Option<Kind>) -> Function {
         let mut build = Build::new(&[64]);
         let entry = build.block(&[]);
         let failed = build.block(&[QUAD]);
@@ -135,10 +162,10 @@ mod tests {
         } else {
             build.split(entry, flag, fails, goes_on);
         }
-        if !first {
-            build.constant(failed, 3, QUAD);
+        if let Some(before) = before {
+            build.op(failed, before, &[], QUAD);
         }
-        calls(&mut build, failed, name);
+        calls(&mut build, failed, call);
         let handed = build.argument(left, 0);
         build.append(left, NewOp::reading(Pcode::RETURN, &[handed]));
         build.done()
@@ -153,8 +180,8 @@ mod tests {
             "^2(v1): return(v1)",
         ];
         for swapped in [false, true] {
-            let mut function = guarded(GUARD, swapped, true);
-            assert_eq!(drop_stack_checks(&mut function, &conventions()), Ok(true));
+            let mut function = guarded(named(GUARD), swapped, None);
+            assert!(taken_out(&mut function));
             assert_eq!(text(&function), expected, "swapped: {swapped}");
             // The new branch is the only reader of what it hands on.
             let five = ValueId::new(3);
@@ -166,21 +193,41 @@ mod tests {
     fn any_other_branch_stays_as_it_is() {
         let untouched = |mut function: Function| {
             let before = text(&function);
-            assert_eq!(drop_stack_checks(&mut function, &conventions()), Ok(false));
+            assert!(!taken_out(&mut function));
             assert_eq!(text(&function), before);
         };
         // A call of a function that reports nothing of the guard.
-        untouched(guarded("abort", false, true));
+        untouched(guarded(named("abort"), false, None));
         // A block that does something before it reports.
-        untouched(guarded(GUARD, false, false));
-        untouched(guarded(GUARD, true, false));
+        let three = Kind::from(Pcode::Const {
+            value: Number::from(3_u64),
+        });
+        for swapped in [false, true] {
+            untouched(guarded(named(GUARD), swapped, Some(three.clone())));
+        }
 
         // A branch one way to the report.
         let mut build = Build::new(&[64]);
         let (entry, failed) = (build.block(&[]), build.block(&[]));
         build.branch(entry, failed, &[]);
-        calls(&mut build, failed, GUARD);
+        calls(&mut build, failed, named(GUARD));
         untouched(build.done());
+    }
+
+    #[test]
+    fn a_program_may_report_it_itself() {
+        let own = Callees {
+            report: Some(0x2000),
+            ..Callees::default()
+        };
+        for (target, expected) in [(0x2000, true), (0x3000, false)] {
+            // Nobody knows what it leaves in the register for a result.
+            let nothing = Some(Pcode::Undef.into());
+            let mut function = guarded(Pcode::call(target).into(), false, nothing);
+            let changed = drop_stack_checks(&mut function, &conventions(), &own);
+            assert_eq!(changed, Ok(expected));
+            assert_eq!(text(&function).join(" ").contains("call"), !expected);
+        }
     }
 
     #[test]
@@ -191,10 +238,10 @@ mod tests {
         let flag = build.constant(entry, 1, QUAD);
         build.split(entry, flag, (one, &[]), (other, &[]));
         for block in [one, other] {
-            calls(&mut build, block, GUARD);
+            calls(&mut build, block, named(GUARD));
         }
         let mut function = build.done();
-        drop_stack_checks(&mut function, &conventions()).unwrap();
+        assert!(taken_out(&mut function));
         let expected = [
             "^0(): v0 = const 1; br() -> ^2",
             "^2(): high.call[named#__stack_chk_fail](); return()",
@@ -225,7 +272,8 @@ mod tests {
     /// The same for another check.
     fn makers_in(check: &str, left: &str) -> [Kind; 2] {
         let mut function = x86_function(&(check.to_owned() + &back(&[left])));
-        assert_eq!(drop_stack_checks(&mut function, &x86()), Ok(true));
+        let changed = drop_stack_checks(&mut function, &x86(), &Callees::default());
+        assert_eq!(changed, Ok(true));
         let store = |op: &OpId| function[*op].kind == Pcode::Store;
         let stores = function.ops_in_order().into_iter().find(store).unwrap();
         let read = [

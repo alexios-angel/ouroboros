@@ -143,6 +143,12 @@ pub trait Calls {
     /// When the Python fails, or answers with what is no [`Called`].
     fn nobody(&mut self) -> Result<Called, Stop>;
 
+    /// Whether the function at `target` is the one that reports an overwritten
+    /// stack guard. The Python says so by the name that [`Calls::at`] gives.
+    fn reports_the_guard(&self, _target: u64) -> bool {
+        false
+    }
+
     /// Which registers a call of the function at `target` may leave changed.
     /// `None` where that is not known.
     ///
