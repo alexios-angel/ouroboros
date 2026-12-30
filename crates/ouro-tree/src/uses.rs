@@ -74,9 +74,7 @@ impl Uses {
         if let ExprKind::Var(var) = tree[expr].kind {
             self.of_var[var.index()].push(expr);
         }
-        for part in tree.parts(expr) {
-            self.add_expr(tree, part, Above::Expr(expr));
-        }
+        tree.each_part(expr, |part| self.add_expr(tree, part, Above::Expr(expr)));
     }
 
     /// What an expression stands right under.
