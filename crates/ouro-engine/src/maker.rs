@@ -48,6 +48,8 @@ pub(crate) struct Look {
     pub unguarded: Vec<Range<u64>>,
     /// The addresses in the program that it names, each once.
     pub names: Vec<Reference>,
+    /// Whether it never comes back to who called it.
+    pub ends: bool,
 }
 
 /// Works on one function after another. What it needs memory for it uses again
@@ -81,16 +83,14 @@ impl Maker {
             jumps,
             unguarded,
             names: self.body.names(ground),
+            ends: !self.body.comes_back() || !ground.returns_from_stub(entry),
         }
     }
 
     /// Decompile a function: give what those that call it have to know, and
     /// its C.
     pub fn make(&mut self, job: Job<'_>, known: &Surveyed<'_>) -> (Found, Result<&str, Refused>) {
-        let mut found = Found {
-            returns: true,
-            ..Found::default()
-        };
+        let mut found = Found::default();
         let made = catch_unwind(AssertUnwindSafe(|| {
             self.take_through(job, known, &mut found)
         }));
@@ -106,7 +106,6 @@ impl Maker {
         found: &mut Found,
     ) -> Result<(), Refused> {
         self.body.follow(job);
-        found.returns = self.body.comes_back();
         let mut done = self.lift(job)?;
         found.overwrites = done.overwrites;
         let signature = found.signature.insert(done.signature.unwrap_or_default());

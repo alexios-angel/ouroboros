@@ -5,10 +5,13 @@
 //! that begins is only known once all code was looked at, as code names it. So
 //! a function is looked at again if there turns out to be something else in
 //! such a table.
+//!
+//! So it is too if one that it calls turns out never to come back: what stands
+//! after the call is then no code of it, or is reached in another way.
 
 use ouro_program::Program;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ground::{Functions, Ground};
 use crate::library::Library;
@@ -26,6 +29,8 @@ struct Survey<'a> {
     /// The functions with a table that no test guards. Whom they call is not
     /// asked before all others are known.
     aside: Vec<u64>,
+    /// Those that never come back and were found since anybody asked.
+    ends: FxHashSet<u64>,
 }
 
 /// Look at the functions `only`, and at what those call, or at all functions if
@@ -52,6 +57,7 @@ pub(crate) fn survey<'a>(
         },
         looks: FxHashMap::default(),
         aside: Vec::new(),
+        ends: FxHashSet::default(),
     };
     survey.look_at_all(wanted);
     let Survey {
@@ -71,6 +77,7 @@ impl Survey<'_> {
             let found = self.look_at(wanted);
             self.ground.learn_names(&found);
             wanted = self.keep(found);
+            wanted.extend(self.misled());
             if wanted.is_empty() {
                 wanted = self.settle();
             }
@@ -81,6 +88,9 @@ impl Survey<'_> {
     fn keep(&mut self, found: Vec<(u64, Look)>) -> Vec<u64> {
         let mut called = Vec::new();
         for (entry, look) in found {
+            if look.ends && self.ground.functions.comes_back(entry) {
+                self.ends.insert(entry);
+            }
             if look.unguarded.is_empty() {
                 called.extend(self.new_in(&look));
             } else {
@@ -96,6 +106,24 @@ impl Survey<'_> {
         let look = |maker: &mut Maker, entry: u64| (entry, maker.look(entry, &self.ground));
         let entries = entries.into_par_iter();
         entries.map_init(Maker::default, look).collect()
+    }
+
+    /// Tell of the functions that never come back, as far as that is new. Give
+    /// those that call them: they are wanted again.
+    fn misled(&mut self) -> Vec<u64> {
+        let new = std::mem::take(&mut self.ends);
+        if new.is_empty() {
+            return Vec::new();
+        }
+        self.ground.functions.end_with(&new);
+        let looks = self.looks.par_iter();
+        let misled = looks.filter(|(_, look)| look.calls.iter().any(|call| new.contains(call)));
+        let misled: Vec<u64> = misled.map(|(entry, _)| *entry).collect();
+        for entry in &misled {
+            self.looks.remove(entry);
+        }
+        self.aside.retain(|entry| self.looks.contains_key(entry));
+        misled
     }
 
     /// Go through the functions that were put aside. Those with something else
@@ -126,7 +154,7 @@ impl Survey<'_> {
 
 #[cfg(test)]
 mod tests {
-    use ouro_core::Opcode::{Call, Copy, Return};
+    use ouro_core::Opcode::{Branch, Call, Copy, Return};
     use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
@@ -171,6 +199,23 @@ mod tests {
         assert_eq!(calls(0), Some(vec![SECOND, CONSTANTS]));
         assert_eq!(calls(1), Some(vec![THIRD]));
         assert_eq!(calls(2), Some(vec![]));
+    }
+
+    #[test]
+    fn nothing_is_read_after_a_call_that_never_comes_back() {
+        // The second calls the third, and that goes round and round.
+        let code: [(u64, &[_]); 3] = [
+            (CODE, &[call(SECOND), call(0x1300), back()]),
+            (SECOND, &[call(THIRD), call(0x1400), back()]),
+            (THIRD, &[vec![op(Branch, "", "@1900:8")]]),
+        ];
+        let (starts, looks) = surveyed(b"", &[], &code);
+        for (entry, callee) in [(CODE, SECOND), (SECOND, THIRD)] {
+            let index = starts.binary_search(&entry).unwrap();
+            let look = looks[index].as_ref().unwrap();
+            assert_eq!(look.calls, [callee]);
+            assert!(look.ends);
+        }
     }
 
     #[test]

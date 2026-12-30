@@ -9,7 +9,7 @@ use ouro_ir::{Runs, Signature};
 use ouro_program::{Pointer, Program, Sources};
 use ouro_tree::Prototype;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::body::join_same;
 use crate::library::{Header, Library};
@@ -65,6 +65,12 @@ impl<'a> Ground<'a> {
     /// Whether a call through a place in memory comes back.
     pub fn returns_from(&self, slot: u64) -> bool {
         self.imported(slot).is_none_or(|header| header.returns)
+    }
+
+    /// Whether the function at an address comes back, if it does nothing but
+    /// hand on to one of a library.
+    pub fn returns_from_stub(&self, address: u64) -> bool {
+        self.header(address).is_none_or(|header| header.returns)
     }
 
     /// The text at an address that a function may read as a format. An empty
@@ -175,8 +181,6 @@ pub(crate) struct Found {
     pub prototype: Option<Prototype>,
     /// Which registers a call of it may leave changed, where that is known.
     pub overwrites: Option<Runs>,
-    /// Whether it comes back to who called it.
-    pub returns: bool,
 }
 
 /// The functions of a program, and what is found of each.
@@ -185,6 +189,8 @@ pub(crate) struct Functions {
     /// Where each starts, the lowest first.
     starts: Vec<u64>,
     found: Vec<OnceLock<Box<Found>>>,
+    /// Those that never come back to who called them.
+    ends: FxHashSet<u64>,
 }
 
 impl Functions {
@@ -193,7 +199,11 @@ impl Functions {
         starts.sort_unstable();
         starts.dedup();
         let found = starts.iter().map(|_| OnceLock::new()).collect();
-        Self { starts, found }
+        Self {
+            starts,
+            found,
+            ends: FxHashSet::default(),
+        }
     }
 
     /// Add functions that start at these addresses.
@@ -231,7 +241,12 @@ impl Functions {
     /// Whether a call of the function at an address comes back, as far as
     /// anybody knows.
     pub fn comes_back(&self, address: u64) -> bool {
-        self.found(address).is_none_or(|found| found.returns)
+        !self.ends.contains(&address)
+    }
+
+    /// Say of some functions that they never come back.
+    pub fn end_with(&mut self, ends: &FxHashSet<u64>) {
+        self.ends.extend(ends);
     }
 }
 
@@ -267,17 +282,28 @@ mod tests {
     }
 
     #[test]
+    fn a_function_comes_back_as_long_as_nobody_says_no() {
+        let mut functions = Functions::new(vec![16, 32]);
+        functions.end_with(&std::iter::once(32).collect());
+        assert!(functions.comes_back(16) && functions.comes_back(33));
+        assert!(!functions.comes_back(32));
+    }
+
+    #[test]
     fn the_first_word_on_a_function_counts() {
         let functions = Functions::new(vec![32, 16, 32]);
         assert_eq!(functions.starts(), [16, 32]);
-        assert!(functions.comes_back(32) && functions.comes_back(33));
-        let found = |returns| Found {
-            returns,
+        let found = |params| Found {
+            signature: Some(Signature {
+                params,
+                ..Signature::default()
+            }),
             ..Found::default()
         };
-        functions.tell(1, found(false));
-        functions.tell(1, found(true));
-        assert!(!functions.comes_back(32));
-        assert!(functions.comes_back(16) && !functions.is_start(17));
+        functions.tell(1, found(3));
+        functions.tell(1, found(4));
+        let said = functions.found(32).unwrap().signature.as_ref();
+        assert_eq!(said.unwrap().params, 3);
+        assert!(functions.found(16).is_none() && !functions.is_start(17));
     }
 }
