@@ -312,6 +312,38 @@ fn a_mark_of_the_assembler_is_no_name() {
 }
 
 #[test]
+fn a_symbol_says_how_much_data_there_is() {
+    let symbol = |name: u64, kind: elf::SymbolType, address: u64, size: u64| {
+        let info = (u64::from(elf::STB_GLOBAL.0) << 4 | u64::from(kind.0)) | 1 << 16;
+        [LITTLE.halves(&[name, info]), LITTLE.words(&[address, size])].concat()
+    };
+    let symbols = [
+        vec![0; 24],
+        symbol(1, elf::STT_OBJECT, 0x2008, 4),
+        symbol(3, elf::STT_FUNC, 0x1000, 32),
+        symbol(1, elf::STT_OBJECT, 0x2000, 6),
+        // Two for one address, and one that does not say it.
+        symbol(3, elf::STT_OBJECT, 0x2000, 8),
+        symbol(1, elf::STT_NOTYPE, 0x200c, 0),
+    ];
+    let symbols = Part {
+        link: 4,
+        ..part(".symtab", elf::SHT_SYMTAB, 0, symbols.concat())
+    };
+    let names = part(".strtab", elf::SHT_STRTAB, 0, b"\0a\0b\0".to_vec());
+    let data = part(".data", elf::SHT_PROGBITS, 0x2000, vec![0; 16]);
+    let file = LITTLE.file(elf::EM_X86_64, vec![code(), data, symbols, names]);
+    let program = Program::read(&file).unwrap();
+    let sizes = program
+        .sizes()
+        .iter()
+        .map(|size| (size.0 - program.base(), size.1));
+    assert_eq!(sizes.collect::<Vec<_>>(), [(0x2000, 8), (0x2008, 4)]);
+    let names = program.names().map(|name| name.0 - program.base());
+    assert_eq!(names.collect::<Vec<_>>(), [0x1000, 0x2000, 0x2008, 0x200c]);
+}
+
+#[test]
 fn the_table_for_exceptions_is_told_in_its_order() {
     let shared = LITTLE.halves(&[12, 0, 0x7c01_0001, 8]);
     // How long an entry is, how far back the shared part is, a function, how

@@ -37,6 +37,8 @@ pub struct Program<'data> {
     /// there, whoever says so.
     parts: Vec<u64>,
     names: Vec<(u64, Cow<'data, str>)>,
+    /// Where a piece of data starts, and how many bytes it has.
+    sizes: Vec<(u64, u64)>,
     /// Each address the loader fills with an address of the program, and that.
     pointers: Vec<(u64, u64)>,
     imports: Vec<Import<'data>>,
@@ -199,6 +201,19 @@ impl<'data> Program<'data> {
     pub fn name_at(&self, address: u64) -> Option<&str> {
         let at = self.names.binary_search_by_key(&address, |n| n.0).ok()?;
         Some(&self.names[at].1)
+    }
+
+    /// What the file calls each address that has a name, the lowest first.
+    #[must_use]
+    pub fn names(&self) -> impl ExactSizeIterator<Item = (u64, &str)> {
+        self.names.iter().map(|(address, name)| (*address, &**name))
+    }
+
+    /// Where the data starts that a symbol says the size of, the lowest first,
+    /// and how many bytes it has. Only an ELF file is asked for it.
+    #[must_use]
+    pub fn sizes(&self) -> &[(u64, u64)] {
+        &self.sizes
     }
 
     /// What the program takes from others, in the order of the addresses it is

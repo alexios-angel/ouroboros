@@ -67,6 +67,7 @@ impl<'data> Program<'data> {
             starts: Vec::new(),
             parts: Vec::new(),
             names: Vec::new(),
+            sizes: Vec::new(),
             pointers: Vec::new(),
             imports: Vec::new(),
             unwind: None,
@@ -102,6 +103,8 @@ impl<'data> Program<'data> {
     pub(crate) fn settle(&mut self) {
         self.names.sort_by_key(|name| name.0);
         self.names.dedup_by_key(|name| name.0);
+        // Of two for one address the longer one counts.
+        keep_last(&mut self.sizes, |size| size.0);
         self.settle_starts();
         self.parts.sort_unstable();
         let parts = &self.parts;

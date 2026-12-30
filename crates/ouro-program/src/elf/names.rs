@@ -56,14 +56,17 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     fn symbol(&mut self, symbol: &Elf::Sym, name: &'data [u8]) {
         let address = self.at(symbol.st_value(self.endian).into());
         self.program.add_name(address, text(name));
+        let size: u64 = symbol.st_size(self.endian).into();
         if symbol.st_type() != elf::STT_FUNC {
+            self.program
+                .sizes
+                .extend((size > 0).then_some((address, size)));
             return;
         }
         if is_cold(name) {
             self.program.parts.push(address);
             return;
         }
-        let size: u64 = symbol.st_size(self.endian).into();
         self.program.starts.push(Start {
             end: (size > 0).then(|| address.wrapping_add(size)),
             ..Start::at(address, Sources::SYMBOL)
