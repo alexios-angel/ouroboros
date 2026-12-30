@@ -536,6 +536,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ouro-files"
+version = "0.1.0"
+dependencies = [
+ "ouro-program",
+ "rustc-hash",
+]
+
+[[package]]
 name = "ouro-ir"
 version = "0.1.0"
 dependencies = [

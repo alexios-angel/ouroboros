@@ -1,0 +1,15 @@
+[package]
+name = "ouro-files"
+version = "0.1.0"
+description = "Which source file each function of a program came from."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ouro-program.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

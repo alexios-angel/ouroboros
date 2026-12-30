@@ -1,0 +1,91 @@
+//! Which source file each function of a program came from.
+//!
+//! A compiler makes one object file of each source file, and a linker puts the
+//! object files one after the other. So the functions of a source file stand
+//! together, and what has to be found is where a file ends and the next one
+//! begins. Only a part of these borders can be seen for sure (`order`). But
+//! two functions of one file have more to do with each other than others: they
+//! call each other, use the same data, and their data stands in the order of
+//! the functions. Such links are gathered (`links`), and the program is
+//! divided so that as many as possible hold (`divide`).
+//!
+//! What each kind of link says was counted in programs whose files are known
+//! (`weights`). How often there are links is counted in the program at hand,
+//! and so is how many of them lead across a sure border (`weigh`).
+
+mod calls;
+mod data;
+mod divide;
+mod evidence;
+mod filling;
+mod groups;
+mod links;
+mod order;
+mod reached;
+mod starts;
+mod tables;
+#[cfg(test)]
+mod tests;
+mod weigh;
+mod weights;
+
+use ouro_program::Program;
+
+use evidence::Evidence;
+use order::Order;
+use starts::Starts;
+
+/// What is known of a program.
+///
+/// A function is meant by its number: its place in the list of starts.
+#[derive(Clone, Copy, Debug)]
+pub struct Facts<'a> {
+    /// What the file of the program says.
+    pub program: &'a Program<'a>,
+    /// Where the functions start: each address once, from low to high.
+    pub starts: &'a [u64],
+    /// Which function calls which other: each pair once, and sorted.
+    pub calls: &'a [(u32, u32)],
+    /// Which function uses which address of the data, or which function's
+    /// address it takes: each pair once, and sorted.
+    pub refers: &'a [(u32, u64)],
+}
+
+/// The source files of a program.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Files {
+    /// The file of each function: its place in the list of names. The stubs,
+    /// which only lead to other programs, have one of their own.
+    pub of: Vec<u32>,
+    /// What each file is called, in the order in which the files stand in the
+    /// program.
+    pub names: Vec<String>,
+}
+
+impl Facts<'_> {
+    /// Find out which functions came from one source file.
+    ///
+    /// # Panics
+    ///
+    /// When there is a number in `calls` or `refers` that no function has.
+    #[must_use]
+    pub fn files(&self) -> Files {
+        let starts = Starts::new(self.starts);
+        let order = Order::of(self, &starts);
+        let begins = Evidence::of(self, &starts, &order).files();
+        let mut files = Files {
+            of: vec![0; self.starts.len()],
+            names: Vec::new(),
+        };
+        let begins = begins.iter().chain(&order.begins[order.count..]);
+        for (function, begins) in order.functions.iter().zip(begins) {
+            if *begins {
+                files
+                    .names
+                    .push(format!("file_{:05}.cc", files.names.len()));
+            }
+            files.of[*function as usize] = files.names.len() as u32 - 1;
+        }
+        files
+    }
+}

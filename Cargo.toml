@@ -5,6 +5,7 @@ members = [
     "crates/ouro-analysis",
     "crates/ouro-core",
     "crates/ouro-engine",
+    "crates/ouro-files",
     "crates/ouro-ir",
     "crates/ouro-library",
     "crates/ouro-print",
@@ -25,6 +26,7 @@ publish = false
 ouro-analysis = { path = "crates/ouro-analysis" }
 ouro-core = { path = "crates/ouro-core" }
 ouro-engine = { path = "crates/ouro-engine" }
+ouro-files = { path = "crates/ouro-files" }
 ouro-ir = { path = "crates/ouro-ir" }
 ouro-library = { path = "crates/ouro-library" }
 ouro-print = { path = "crates/ouro-print" }
