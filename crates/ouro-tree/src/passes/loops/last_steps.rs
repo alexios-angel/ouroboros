@@ -372,10 +372,10 @@ impl Loops<'_> {
         let last = tree[way.body][way.at + 1..].iter();
         let mut beside = last.filter(|each| **each != stmt);
         let is_free = beside.all(|each| tree.leaves_alone(*each, var));
-        if !is_free || self.settable(place, place, made, way.test) != Some(read) {
+        if !is_free || self.edit.settable(place, place, made, way.test) != Some(read) {
             return false;
         }
-        self.set_at(stmt, made, read);
+        self.edit.set_at(stmt, made, read);
         true
     }
 }

@@ -236,7 +236,7 @@ impl Loops<'_> {
     pub(super) fn gathered(&mut self, stmt: StmtId) {
         if let Some(way) = self.early_way(stmt) {
             let before = self.edit.tree[way.body][..way.at].to_vec();
-            self.set_inside(&before, way.test);
+            self.edit.set_inside(&before, way.test);
         }
     }
 
@@ -268,7 +268,8 @@ impl Loops<'_> {
         }
         self.edit.tree[way.body][first..=way.at].rotate_right(1);
         if first == 1 {
-            self.asked_itself(self.edit.tree[way.body][0], way.test);
+            self.edit
+                .asked_itself(self.edit.tree[way.body][0], way.test);
         }
         self.gathered(stmt);
     }
@@ -280,7 +281,7 @@ impl Loops<'_> {
         let before = &tree[way.body][..first];
         let is_taken = match before {
             [] => true,
-            [only] => self.taken_in(*only, way.test).is_some(),
+            [only] => self.edit.taken_in(*only, way.test).is_some(),
             _ => false,
         };
         let leaving = tree[way.then].last();
