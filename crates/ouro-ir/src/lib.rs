@@ -145,6 +145,7 @@ mod regions;
 mod results;
 mod rewrite;
 mod rules;
+mod same_sum;
 mod simplify;
 mod ssa;
 mod stack_checks;

@@ -92,7 +92,7 @@ fn same(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
 
 /// `a - b` in a value of `size` bytes, when a number holds it. In a value wider
 /// than a number a difference below zero is longer than one.
-fn less(a: Number, b: Number, size: u32) -> Option<Number> {
+pub(crate) fn less(a: Number, b: Number, size: u32) -> Option<Number> {
     match mask(size) {
         Some(mask) => Some(a.wrapping_sub(b) & mask),
         None => a.checked_sub(b),
@@ -100,7 +100,7 @@ fn less(a: Number, b: Number, size: u32) -> Option<Number> {
 }
 
 /// `a + b` in a value of `size` bytes, when a number holds it.
-fn sum(a: Number, b: Number, size: u32) -> Option<Number> {
+pub(crate) fn sum(a: Number, b: Number, size: u32) -> Option<Number> {
     match mask(size) {
         Some(mask) => Some(a.wrapping_add(b) & mask),
         None => a.checked_add(b),

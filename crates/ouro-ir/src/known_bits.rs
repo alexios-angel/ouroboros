@@ -16,6 +16,7 @@ use crate::function::{Function, OpId, ValueId};
 use crate::inputs::{at, inputs_of};
 use crate::kinds::{Kind, Pcode, is_truth};
 use crate::rewrite::{Answer, Builder, Rule};
+use crate::same_sum::a_sum_and_itself;
 use ouro_core::Opcode::{
     self, Copy, IntAdd, IntAnd, IntEqual, IntLeft, IntMult, IntNot, IntNotEqual, IntOr, IntRight,
     IntSExt, IntSub, IntXor, IntZExt, Piece, SubPiece,
@@ -67,7 +68,11 @@ impl Kept {
 pub(crate) fn of(opcode: Opcode) -> &'static [Rule] {
     match opcode {
         IntAnd => &[every_bit_is_known, mask_that_clears_nothing],
-        IntEqual | IntNotEqual => &[every_bit_is_known, equal_to_what_it_cannot_be],
+        IntEqual | IntNotEqual => &[
+            every_bit_is_known,
+            equal_to_what_it_cannot_be,
+            a_sum_and_itself,
+        ],
         _ => &[every_bit_is_known],
     }
 }
@@ -128,6 +133,12 @@ fn known_bits(b: &mut Builder<'_>, value: ValueId) -> Result<Bits, Stop> {
     let kept = &mut b.kept.bits;
     by_depth(b.function, kept, value, DEPTH)?;
     Ok(kept.rows[&value][DEPTH])
+}
+
+/// Whether no bit may be set in both of two values. Then `|` and `^` add them up.
+pub(crate) fn share_no_bit(b: &mut Builder<'_>, x: ValueId, y: ValueId) -> Result<bool, Stop> {
+    let clear = known_bits(b, x)?.zeros | known_bits(b, y)?.zeros;
+    Ok(Some(clear) == mask(b.function.size_of(x)?))
 }
 
 /// See to it that the row kept for `value` says what is known of it at each
@@ -409,10 +420,11 @@ mod tests {
 
     #[test]
     fn every_computation_is_asked_whether_all_its_bits_are_known() {
-        let [plain, more] = [1, 2];
+        let [plain, more, most] = [1, 2, 3];
         for opcode in Opcode::ALL {
             let asked = match opcode {
-                IntAnd | IntEqual | IntNotEqual => more,
+                IntAnd => more,
+                IntEqual | IntNotEqual => most,
                 _ => plain,
             };
             assert_eq!(of(*opcode).len(), asked, "{opcode:?}");
