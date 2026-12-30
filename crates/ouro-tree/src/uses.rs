@@ -96,6 +96,41 @@ impl Uses {
         self.above[expr.index()] = above;
     }
 
+    /// Say again where an expression and all under it stand, once they were
+    /// changed.
+    pub(crate) fn set_under(&mut self, tree: &Tree, expr: ExprId, above: Above) {
+        self.set_above(expr, above);
+        let within = Above::Expr(expr);
+        tree.each_part(expr, |part| self.set_under(tree, part, within));
+    }
+
+    /// Whether this still says where everything in a tree stands, and that what
+    /// was taken out of it stands nowhere. For a pass to check at its end that
+    /// it kept this up to date.
+    pub(crate) fn are_of(&self, tree: &Tree) -> bool {
+        let now = Self::of(tree);
+        let is_known = |expr: &ExprId| match now.above(*expr) {
+            Above::Nothing => self.stmt_of(*expr).is_none(),
+            above => self.above(*expr) == above,
+        };
+        let uses_of = |uses: &Self, var: &VarId| {
+            let places = uses.of_var(*var).iter().copied();
+            let mut places: Vec<_> = places
+                .filter(|each| uses.stmt_of(*each).is_some())
+                .collect();
+            places.sort_unstable();
+            places
+        };
+        let stmts = tree.all_stmts();
+        let mut vars = now.declared.iter();
+        tree.all_exprs().iter().all(is_known)
+            && self.of_var.iter().flatten().all(is_known)
+            && stmts
+                .iter()
+                .all(|stmt| self.block_of(*stmt) == now.block_of(*stmt))
+            && vars.all(|var| uses_of(self, var) == uses_of(&now, var))
+    }
+
     /// Every expression that is a variable as a place, in the order they are
     /// worked out.
     #[must_use]

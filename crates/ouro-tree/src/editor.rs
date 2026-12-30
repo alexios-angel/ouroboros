@@ -108,6 +108,7 @@ impl<'t> Editor<'t> {
             (true, false) => {
                 let test = self.tree.negated(test);
                 self.tree[branch].kind = StmtKind::If(test, other, then);
+                self.uses.set_under(self.tree, test, Above::Stmt(branch));
             }
             (true, true) if self.tree.is_idle(test) => self.take_out(&[branch]),
             _ => {}
@@ -162,7 +163,9 @@ mod tests {
         let block = small.block([branch]);
         small.tree.body = Some(block);
         let held = small.tree[then][0];
-        Editor::new(&mut small.tree).take_out(&[held]);
+        let mut edit = Editor::new(&mut small.tree);
+        edit.take_out(&[held]);
+        assert!(edit.uses.are_of(edit.tree));
         let branch = small.tree[small.tree[block][0]].kind;
         assert!(matches!(branch, If(_, first, second) if (first, second) == (other, then)));
     }

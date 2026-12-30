@@ -16,6 +16,7 @@ pub fn coalesce(tree: &mut Tree) {
     let mut pass = Coalesce(Editor::new(tree));
     pass.join();
     pass.number_again();
+    debug_assert!(pass.0.uses.are_of(pass.0.tree));
 }
 
 struct Coalesce<'t>(Editor<'t>);
