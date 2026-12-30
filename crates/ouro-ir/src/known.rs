@@ -1,6 +1,7 @@
 //! What the passes that tell results, names and widths go by besides the
 //! function, and what they ask of the program.
 
+use crate::addresses::{Addresses, Role};
 use crate::conventions::Conventions;
 use crate::objects::Objects;
 use crate::prototype::Signature;
@@ -14,6 +15,15 @@ pub struct Context<'a> {
     pub conventions: &'a Conventions,
     /// Where the function is entered.
     pub entry: u64,
+}
+
+impl Context<'_> {
+    /// The text at an address that some data holds, where there is one. It is
+    /// told in the same way as for an address that the code hands on.
+    #[must_use]
+    pub fn text_at(&self, address: u64) -> Option<String> {
+        Addresses::of(self).text(address, Role::Value)
+    }
 }
 
 /// What is known of the program a function is in.
@@ -81,4 +91,23 @@ pub struct Referred<'a> {
     pub data: &'a [(u64, bool)],
     /// The pages an instruction makes the address of, for another to add to.
     pub pages: &'a [u64],
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Context;
+    use crate::testing::x86;
+    use crate::told::{ENTRY, TEXTS, program};
+
+    #[test]
+    fn the_text_that_data_holds_is_surely_one() {
+        let context = Context {
+            known: &program(&[]),
+            conventions: &x86(),
+            entry: ENTRY,
+        };
+        assert_eq!(context.text_at(TEXTS + 9).as_deref(), Some("no items"));
+        // A letter that a number follows may be a number too.
+        assert_eq!(context.text_at(TEXTS + 22), None);
+    }
 }
