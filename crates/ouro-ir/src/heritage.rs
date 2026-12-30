@@ -5,9 +5,9 @@
 //! |-------------------------------------------|--------------------------------------|
 //! | `to_cf` to `promote`, then `simplify`     | SSA form ([`crate::ssa`])            |
 //! | `trim_calls`, `join_returns`, `simplify`  | each call with the arguments it passes ([`crate::calls`]), and results that take two registers ([`crate::pairs`]) |
+//! | `drop_stack_checks`                       | no check of the stack guard ([`crate::stack_checks`]) |
 //! | `find_pairs`, `recover_signature`         | what the function itself takes ([`crate::prototype`]), its floating-point numbers among it ([`crate::reals`]) |
-//! | `take_from_lanes`                         | such numbers out of the wide registers they are kept in ([`crate::lanes`]) |
-//! | `drop_stack_checks`, `simplify`           | no check of the stack guard          |
+//! | `take_from_lanes`, `simplify`             | such numbers out of the wide registers they are kept in ([`crate::lanes`]) |
 //! | `recover_frame`, `simplify`               | the stack frame ([`crate::frame`])   |
 
 use crate::calls::{Calls, trim_calls};
@@ -44,12 +44,12 @@ pub enum Upto {
     TrimCalls,
     /// The `simplify` of `recover_prototypes`.
     Trimmed,
+    /// `drop_stack_checks`, and a `simplify` where it took one out.
+    StackChecks,
     /// `find_pairs`, `recover_signature` and `take_from_lanes`.
     Signature,
-    /// `drop_stack_checks`.
-    StackChecks,
     /// The `simplify` after it.
-    Checked,
+    Signed,
     /// `recover_frame`.
     Frame,
     /// The last `simplify`.
@@ -68,9 +68,9 @@ impl Upto {
         Self::Simplify,
         Self::TrimCalls,
         Self::Trimmed,
-        Self::Signature,
         Self::StackChecks,
-        Self::Checked,
+        Self::Signature,
+        Self::Signed,
         Self::Frame,
         Self::Framed,
     ];
@@ -161,7 +161,7 @@ impl Steps<'_> {
             Upto::Cover => self.places = ssa::cover(function, Variables::registers(conventions))?,
             Upto::Clobber => ssa::clobber(function, conventions, &self.places, &self.changes)?,
             Upto::Promote => ssa::promote(function, conventions, &self.places)?,
-            Upto::Simplify | Upto::Trimmed | Upto::Checked | Upto::Framed => {
+            Upto::Simplify | Upto::Trimmed | Upto::Signed | Upto::Framed => {
                 return simplify_once(function);
             }
             Upto::TrimCalls => {
@@ -173,7 +173,11 @@ impl Steps<'_> {
                 let found = (self.second, &self.pairs[..]);
                 self.signature = Some(sign(function, conventions, found)?);
             }
-            Upto::StackChecks => drop_stack_checks(function, conventions)?,
+            Upto::StackChecks => {
+                if drop_stack_checks(function, conventions)? {
+                    simplify_once(function)?;
+                }
+            }
             Upto::Frame => {
                 let frame = recover_frame(function, conventions, self.calls, &mut simplify_once)?;
                 self.frame = Some(frame);
@@ -384,17 +388,19 @@ mod tests {
             self.note(false);
             self.simplify();
             let (function, conventions) = (&mut self.function, &self.conventions);
+            assert_eq!(drop_stack_checks(function, conventions), Ok(true));
+            simplify_once(function).unwrap();
+            self.note(false);
+            let (function, conventions) = (&mut self.function, &self.conventions);
             let pairs = find_pairs(function, &targets).unwrap();
             let found = sign(function, conventions, (second, &pairs)).unwrap();
             self.note(false);
+            self.simplify();
             found
         }
 
         /// The steps to the stack frame. Gives the objects in it.
         fn frame(&mut self) -> Vec<(i64, i64)> {
-            drop_stack_checks(&mut self.function, &self.conventions).unwrap();
-            self.note(false);
-            self.simplify();
             let rests = &mut |_: &mut Function| Ok(false);
             let (function, conventions) = (&mut self.function, &self.conventions);
             let frame = recover_frame(function, conventions, &mut self.calls, rests).unwrap();

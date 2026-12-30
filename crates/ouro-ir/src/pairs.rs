@@ -114,7 +114,7 @@ pub(crate) fn is_untouched(function: &Function, value: ValueId, result: Option<P
 }
 
 /// A value nothing is known of in the place of `value`, made before `op`.
-fn lost(function: &mut Function, value: ValueId, op: OpId) -> Result<ValueId, Stop> {
+pub(crate) fn lost(function: &mut Function, value: ValueId, op: OpId) -> Result<ValueId, Stop> {
     let nothing = function.make(Pcode::Undef, &[], function[value].ty);
     function.insert_before(nothing, op)?;
     Ok(function.result(nothing))

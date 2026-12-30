@@ -5,24 +5,33 @@
 //! whether it is still there. That is not the program's logic. So a branch
 //! one of whose ways starts by reporting the guard overwritten goes the other
 //! way.
+//!
+//! The check leaves the two numbers it compared, or their difference, in
+//! registers. Where one of those is the register for a result, the function
+//! would seem to hand it back. So nothing is known of them once the check is
+//! gone.
+
+use ouro_core::Opcode::{IntEqual, IntNotEqual, IntSub, IntXor};
 
 use crate::conventions::Conventions;
-use crate::function::{BlockId, Edge, Function, NewOp, OpId};
-use crate::kinds::{Cf, High, Kind};
+use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
+use crate::kinds::{Cf, High, Kind, Pcode};
+use crate::pairs::lost;
 use crate::regions::erase_unreachable_blocks;
 use crate::stop::Stop;
 
-/// Take out every check of the stack guard.
+/// Take out every check of the stack guard. Says whether there were any.
 pub(crate) fn drop_stack_checks(
     function: &mut Function,
     conventions: &Conventions,
-) -> Result<(), Stop> {
+) -> Result<bool, Stop> {
     let mut changed = false;
     let blocks: Vec<BlockId> = function.blocks_in_order().collect();
     for source in blocks {
         let Some((check, index)) = check_in(function, source, conventions) else {
             continue;
         };
+        forget_the_guard(function, check)?;
         let left = Edge { source, index };
         let (next, passed) = (function.successor(left)?, function.edge_operands(left)?);
         let made = function.create(NewOp::reading(Cf::Branch, &passed).leading_to(&[next]));
@@ -33,7 +42,7 @@ pub(crate) fn drop_stack_checks(
     if changed {
         erase_unreachable_blocks(function)?;
     }
-    Ok(())
+    Ok(changed)
 }
 
 /// The branch at the end of a block, when it checks the guard, and which of
@@ -52,6 +61,41 @@ fn check_in(
     Some((branch, usize::from(failing == 0)))
 }
 
+/// Have what reads one of the two numbers a check compares, or their
+/// difference, read nothing known. Only what puts the guard on the stack
+/// keeps it, which may be one of the two.
+fn forget_the_guard(function: &mut Function, check: OpId) -> Result<(), Stop> {
+    let Some(sides) = compared_by(function, check) else {
+        return Ok(());
+    };
+    let differences = function.readers(sides[0]).filter(|reader| {
+        let op = &function[reader.op];
+        matches!(op.kind.opcode(), Some(IntSub | IntXor)) && op.operands.contains(&sides[1])
+    });
+    let differences = differences.map(|reader| function.result(reader.op));
+    let left: Vec<ValueId> = differences.chain(sides.iter().copied()).collect();
+    for value in left {
+        let Some(maker) = function.maker(value) else {
+            continue;
+        };
+        let nothing = lost(function, value, maker)?;
+        function.replace_uses_with_if(value, nothing, |function, reader| {
+            function[reader.op].kind != Pcode::Store
+        });
+    }
+    Ok(())
+}
+
+/// The two values a branch goes one way for when they are equal, and the
+/// other when they are not.
+fn compared_by(function: &Function, branch: OpId) -> Option<Operands> {
+    let maker_of = |op: OpId| function.maker(*function[op].operands.first()?);
+    let flag = maker_of(branch)?;
+    let test = maker_of(flag).filter(|_| function[flag].kind == Pcode::Bool)?;
+    let is_equality = matches!(function[test].kind.opcode(), Some(IntEqual | IntNotEqual));
+    is_equality.then(|| function[test].operands.clone())
+}
+
 /// Whether a block starts with a call of one of `GUARD_FAILURES`: the
 /// functions a compiler calls when its stack guard was overwritten.
 fn reports_the_guard(function: &Function, block: BlockId, conventions: &Conventions) -> bool {
@@ -62,10 +106,8 @@ fn reports_the_guard(function: &Function, block: BlockId, conventions: &Conventi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::function::ValueId;
     use crate::function::testing::{Build, readers, text};
-    use crate::kinds::Pcode;
-    use crate::testing::{GUARD, conventions};
+    use crate::testing::{GUARD, RDI, back, conventions, x86, x86_function};
 
     /// The one type the functions of these tests have: 64 bits.
     const QUAD: usize = 0;
@@ -112,7 +154,7 @@ mod tests {
         ];
         for swapped in [false, true] {
             let mut function = guarded(GUARD, swapped, true);
-            drop_stack_checks(&mut function, &conventions()).unwrap();
+            assert_eq!(drop_stack_checks(&mut function, &conventions()), Ok(true));
             assert_eq!(text(&function), expected, "swapped: {swapped}");
             // The new branch is the only reader of what it hands on.
             let five = ValueId::new(3);
@@ -124,7 +166,7 @@ mod tests {
     fn any_other_branch_stays_as_it_is() {
         let untouched = |mut function: Function| {
             let before = text(&function);
-            drop_stack_checks(&mut function, &conventions()).unwrap();
+            assert_eq!(drop_stack_checks(&mut function, &conventions()), Ok(false));
             assert_eq!(text(&function), before);
         };
         // A call of a function that reports nothing of the guard.
@@ -158,5 +200,47 @@ mod tests {
             "^2(): high.call[named#__stack_chk_fail](); return()",
         ];
         assert_eq!(text(&function), expected);
+    }
+
+    /// What a function loads from the stack, from where the guard is kept,
+    /// and what it makes of the two. It fails unless they are equal.
+    const CHECK: &str = "%kept = \"pcode.load\"(%rsp) : (i64) -> i64\n\
+        %guard = \"pcode.load\"(%address) : (i64) -> i64\n\
+        \"pcode.store\"(%rsp, %guard) : (i64, i64) -> ()\n\
+        %apart = \"pcode.int_sub\"(%kept, %guard) : (i64, i64) -> i64\n\
+        %mixed = \"pcode.int_xor\"(%guard, %kept) : (i64, i64) -> i64\n\
+        %next = \"pcode.int_sub\"(%kept, %rdi) : (i64, i64) -> i64\n\
+        %test = \"pcode.int_notequal\"(%kept, %guard) : (i64, i64) -> i8\n\
+        %fails = \"pcode.bool\"(%test) : (i8) -> i1\n\
+        cf.cond_br %fails, ^failed, ^left\n^failed:\n\
+        \"high.call\"() <{callee = \"__stack_chk_fail\"}> : () -> ()\n\
+        \"pcode.return\"() : () -> ()\n^left:\n";
+
+    /// What makes the value `left` of [`CHECK`], once that is taken out, and
+    /// what makes the one the function stores.
+    fn makers(left: &str) -> [Kind; 2] {
+        let mut function = x86_function(&(CHECK.to_owned() + &back(&[left])));
+        assert_eq!(drop_stack_checks(&mut function, &x86()), Ok(true));
+        let store = |op: &OpId| function[*op].kind == Pcode::Store;
+        let stores = function.ops_in_order().into_iter().find(store).unwrap();
+        let read = [
+            function[function.exits()[0]].operands[0],
+            function[stores].operands[1],
+        ];
+        read.map(|value| function[function.maker(value).unwrap()].kind.clone())
+    }
+
+    #[test]
+    fn nothing_is_known_of_what_a_check_leaves_behind() {
+        for left in ["kept", "guard", "apart", "mixed"] {
+            assert_eq!(makers(left)[0], Pcode::Undef, "{left}");
+        }
+        assert_eq!(makers("next")[0], IntSub);
+        assert_eq!(makers("rdi")[0], Pcode::Input { varnode: RDI });
+    }
+
+    #[test]
+    fn the_guard_is_still_put_on_the_stack() {
+        assert_eq!(makers("guard")[1], Pcode::Load);
     }
 }

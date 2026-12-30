@@ -95,7 +95,7 @@ FAR = 1 << 31
 STEPS = range(1, heritage.EVERY_STEP + 1)
 # The steps after which the function is in SSA form, its calls are cut down, its signature is
 # found, and its stack frame is.
-IN_SSA, TRIM, SIGNATURE, FRAME = 6, 7, 9, 12
+IN_SSA, TRIM, SIGNATURE, FRAME = 6, 7, 10, 12
 # Those that tidy the whole function up, after which it may be at rest.
 TIDYING = (IN_SSA, 8, 11, 13)
 # What is raised when the program answers with something else than was asked for.
@@ -226,7 +226,7 @@ def held(name: str, entry: int, stepped: Stepped, shape: Any) -> Stepped:
 
 # Each step changes at least this many functions of the corpus, so none is held to nothing.
 # The fewest are changed by taking out the checks of the stack guard, which few functions have.
-CHANGED_BY_AT_LEAST = dict.fromkeys(STEPS, 180) | {10: 9}
+CHANGED_BY_AT_LEAST = dict.fromkeys(STEPS, 180) | {9: 9}
 
 
 # The ways of counting arguments that functions of the corpus are witnesses for. The
@@ -1090,8 +1090,8 @@ def test_the_checks_built_by_hand_go_and_the_branch_that_is_none_stays() -> None
 
     analysis = machine_for(guarded)
     # Three of the five branches check the guard. Each goes, with the block it led to.
-    assert shape(after(guarded, analysis, 9)[0]) == (11, 5, 4)
-    checked, _ = after(guarded, analysis, 10)
+    assert shape(after(guarded, analysis, 8)[0]) == (11, 5, 4)
+    checked, _ = after(guarded, analysis, 9)
     assert shape(checked) == (8, 2, 1)
     # The way that is left is handed what the branch two ways handed it.
     assert "cf.br ^bb" in str(checked) and str(checked).count("cf.br") == 5
