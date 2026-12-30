@@ -5,7 +5,6 @@ use ouro_core::number::{Number, signed};
 use ouro_ir::Place;
 use ouro_ir::objects::Reference;
 use ouro_program::Program;
-use ouro_sleigh::decoder::decode;
 use ouro_sleigh::pcode::{CONST_SPACE, Inputs, PcodeOp, Varnode};
 use rustc_hash::FxHashMap;
 
@@ -64,8 +63,6 @@ pub(crate) struct Body {
     at: FxHashMap<u64, u32>,
     leaders: Vec<u64>,
     work: Vec<u64>,
-    /// The p-code of the instruction at hand.
-    fresh: Vec<PcodeOp>,
 }
 
 impl Body {
@@ -386,32 +383,29 @@ impl Walk<'_> {
         true
     }
 
-    /// Decode the instruction at an address: give how long it is, and its
-    /// p-code in `ops`.
+    /// Decode the instruction at an address: give how long it is, and add its
+    /// p-code to `ops`.
     fn decode(&self, address: u64, ops: &mut Vec<PcodeOp>) -> Option<u32> {
         let target = self.job.ground.target;
         #[cfg(test)]
         if let Some((length, told)) = target.code.get().and_then(|code| code.get(&address)) {
-            ops.clone_from(told);
+            ops.extend_from_slice(told);
             return Some(*length);
         }
         let bytes = self.job.ground.program.bytes_at(address);
         let bytes = &bytes[..bytes.len().min(WINDOW)];
-        let found = decode(&target.image, bytes, address, target.context).ok()?;
-        found.pcode(&target.image, bytes, address, ops).ok()?;
-        Some(found.length())
+        target.forms.pcode(bytes, address, ops).ok()
     }
 
     /// Take the instruction at an address, and note where it goes.
     fn take(&self, address: u64, body: &mut Body) -> Option<Row> {
-        let length = self.decode(address, &mut body.fresh)?;
-        let flow = Flow::of(&body.fresh, self.job.ground.target.machine.ram);
-        let from = body.ops.len() as u32;
-        body.ops.append(&mut body.fresh);
+        let from = body.ops.len();
+        let length = self.decode(address, &mut body.ops)?;
+        let flow = Flow::of(&body.ops[from..], self.job.ground.target.machine.ram);
         let row = Row {
             address,
             length,
-            from,
+            from: from as u32,
             to: body.ops.len() as u32,
             falls: flow.falls && self.comes_back(&flow),
             jumps: !flow.jumps.is_empty(),

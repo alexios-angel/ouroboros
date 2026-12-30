@@ -4,6 +4,7 @@
 use ouro_core::Opcode;
 use ouro_ir::{Conventions, Machine, Name, Place, StackArguments};
 use ouro_sleigh::context::Context;
+use ouro_sleigh::decoder::Forms;
 use ouro_sleigh::image::{Image, ImageError};
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
 use rustc_hash::FxHashMap;
@@ -13,9 +14,9 @@ use crate::kernel::Kernel;
 
 /// A processor and how its functions call one another.
 pub struct Target {
-    pub(crate) image: Image,
-    /// The context each function is decoded in from its first instruction on.
-    pub(crate) context: Context,
+    /// Its language, and the forms of its instructions that were met. Every function is
+    /// decoded in one context, from its first instruction on.
+    pub(crate) forms: Forms,
     pub(crate) machine: Machine,
     pub(crate) conventions: Conventions,
     /// What each register is called.
@@ -104,8 +105,7 @@ impl Target {
     pub fn read(image: &[u8], told: &[u8]) -> Result<Self, Untold> {
         let told: Told = serde_json::from_slice(told)?;
         Ok(Self {
-            image: Image::parse(image)?,
-            context: Context(told.context.unwrap_or(0)),
+            forms: Forms::new(Image::parse(image)?, Context(told.context.unwrap_or(0))),
             machine: Machine {
                 ram: told.ram,
                 spaces: told.space_bigendian.len() as u32,
@@ -143,6 +143,13 @@ impl Target {
         let kernel = self.kernel.as_ref()?;
         let is_entry = kernel.is_entered_by(op.inputs.first()?.offset);
         is_entry.then(|| kernel.result())
+    }
+
+    /// How many bytes of memory are taken now by what was learned of the processor's
+    /// instructions. It is learned once for all threads.
+    #[must_use]
+    pub fn bytes_learned(&self) -> usize {
+        self.forms.bytes()
     }
 }
 
