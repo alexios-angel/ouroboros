@@ -10,7 +10,9 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use ouro_ir::{Context, Conventions, Function, Known, Place, Second, Signature};
+use ouro_core::Opcode::{IntSExt, IntZExt};
+use ouro_ir::objects::{Facts, Objects, Reference, Segment, Symbol};
+use ouro_ir::{Context, Conventions, Function, Known, Place, Referred, Second, Signature};
 use serde::{Deserialize, Serialize};
 
 /// What a pass was told as the record was made. It may ask nothing else.
@@ -22,27 +24,185 @@ pub(crate) struct Answers {
     pub(crate) gives_nothing: BTreeMap<u64, bool>,
     pub(crate) is_result_read: BTreeMap<u64, bool>,
     pub(crate) is_only_called: BTreeMap<u64, bool>,
+    pub(crate) text_at: BTreeMap<u64, Option<String>>,
+    pub(crate) is_held: BTreeMap<u64, bool>,
+    /// What the function refers to, and the pages it makes.
+    pub(crate) data: Vec<(u64, bool)>,
+    pub(crate) pages: Vec<u64>,
+    pub(crate) signature_of: BTreeMap<String, Option<Callee>>,
+    pub(crate) takes_text: BTreeMap<String, BTreeMap<usize, bool>>,
+    pub(crate) memory: Memory,
 }
 
-impl Known for Answers {
+/// The memory of the program, as far as the function has to do with it.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct Memory {
+    /// Where each piece starts and stops, whether it may be written to, and
+    /// whether it may be run.
+    pub(crate) segments: Vec<(u64, u64, bool, bool)>,
+    /// What bytes are where, each of them a letter. The others are zeros.
+    pub(crate) bytes: Vec<(u64, String)>,
+    /// The address of each symbol, its size, whether it is a function's, and
+    /// its name.
+    pub(crate) symbols: Vec<(u64, u64, bool, String)>,
+    pub(crate) functions: Vec<u64>,
+    /// What code refers to, whether it takes the address, and whether it reads
+    /// or writes there.
+    pub(crate) references: Vec<(u64, bool, bool)>,
+    pub(crate) has_pages: bool,
+    pub(crate) is_in_one_piece: bool,
+    pub(crate) moves: bool,
+}
+
+impl Memory {
+    /// The bytes of one piece, up to the last that the record has.
+    fn filled(&self, (start, stop, ..): (u64, u64, bool, bool)) -> Vec<u8> {
+        let mut filled = Vec::new();
+        for (address, letters) in &self.bytes {
+            if (start..stop).contains(address) {
+                filled.resize(usize::try_from(address - start).unwrap(), 0);
+                filled.extend(letters.chars().map(|one| u8::try_from(one).unwrap()));
+            }
+        }
+        filled
+    }
+
+    fn laid_out<T>(&self, then: impl FnOnce(Objects<'_>) -> T) -> T {
+        let filled: Vec<_> = self.segments.iter().map(|one| self.filled(*one)).collect();
+        let segments = self
+            .segments
+            .iter()
+            .zip(&filled)
+            .map(|(one, bytes)| Segment {
+                start: one.0,
+                stop: one.1,
+                is_writable: one.2,
+                is_executable: one.3,
+                bytes,
+            });
+        let symbols = self.symbols.iter().map(|one| Symbol {
+            address: one.0,
+            size: one.1,
+            is_function: one.2,
+            name: &one.3,
+        });
+        let references = self.references.iter().map(|one| Reference {
+            address: one.0,
+            is_taken: one.1,
+            is_reached: one.2,
+        });
+        then(Objects::new(Facts {
+            segments: &segments.collect::<Vec<_>>(),
+            symbols: &symbols.collect::<Vec<_>>(),
+            functions: &self.functions,
+            references: &references.collect::<Vec<_>>(),
+            has_pages: self.has_pages,
+            is_in_one_piece: self.is_in_one_piece,
+            moves: self.moves,
+        }))
+    }
+}
+
+/// What is known of a function that is called: the bytes that are used of its
+/// parameters and of its result, and whether that is widened as a signed
+/// number is.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct Callee {
+    pub(crate) reals: Vec<(u32, u32)>,
+    pub(crate) widths: Vec<(u32, u32)>,
+    pub(crate) real_result: Option<u32>,
+    pub(crate) widened: Option<(u32, bool)>,
+}
+
+impl Callee {
+    fn signature(&self) -> Signature {
+        let way = |is_signed| if is_signed { IntSExt } else { IntZExt };
+        Signature {
+            reals: self.reals.clone(),
+            widths: self.widths.clone(),
+            real_result: self.real_result,
+            widened: self
+                .widened
+                .map(|(width, is_signed)| (width, way(is_signed))),
+            ..Signature::default()
+        }
+    }
+}
+
+/// The answers, with what is made from them.
+struct Told<'a> {
+    answers: &'a Answers,
+    objects: Objects<'a>,
+    signatures: BTreeMap<&'a str, Option<Signature>>,
+}
+
+impl Answers {
+    /// Have a pass ask.
+    fn told<T>(&self, pass: impl FnOnce(&Told<'_>) -> T) -> T {
+        let callees = self.signature_of.iter();
+        let signatures = callees.map(|(name, callee)| {
+            let signature = callee.as_ref().map(Callee::signature);
+            (name.as_str(), signature)
+        });
+        let signatures = signatures.collect();
+        self.memory.laid_out(|objects| {
+            pass(&Told {
+                answers: self,
+                objects,
+                signatures,
+            })
+        })
+    }
+}
+
+impl Known for Told<'_> {
     fn function_at(&self, address: u64) -> Option<&str> {
-        self.function_at[&address].as_deref()
+        self.answers.function_at[&address].as_deref()
     }
 
     fn function_named(&self, name: &str) -> Option<u64> {
-        self.function_named[name]
+        self.answers.function_named[name]
     }
 
     fn gives_nothing(&self, entry: u64) -> bool {
-        self.gives_nothing[&entry]
+        self.answers.gives_nothing[&entry]
     }
 
     fn is_result_read(&self, entry: u64) -> bool {
-        self.is_result_read[&entry]
+        self.answers.is_result_read[&entry]
     }
 
     fn is_only_called(&self, entry: u64) -> bool {
-        self.is_only_called[&entry]
+        self.answers.is_only_called[&entry]
+    }
+
+    fn objects(&self) -> &Objects<'_> {
+        &self.objects
+    }
+
+    fn text_at(&self, address: u64) -> Option<&str> {
+        self.answers.text_at[&address].as_deref()
+    }
+
+    fn is_held(&self, address: u64) -> bool {
+        self.answers.is_held[&address]
+    }
+
+    fn referred_by(&self, _: u64) -> Referred<'_> {
+        Referred {
+            data: &self.answers.data,
+            pages: &self.answers.pages,
+        }
+    }
+
+    fn signature_of(&self, name: &str) -> Option<&Signature> {
+        self.signatures[name].as_ref()
+    }
+
+    fn takes_text(&self, name: &str, index: usize) -> bool {
+        self.answers.takes_text[name][&index]
     }
 }
 
@@ -109,7 +269,7 @@ impl About {
             arguments: vec![],
             results: vec![],
             unaffected: vec![],
-            pointer: place((0, 0, 0)),
+            pointer: place((0, 0, 8)),
             extra_pop: 0,
             reals: vec![],
             by_place: false,
@@ -126,16 +286,21 @@ impl About {
         let spaces: Vec<_> = self.spaces.iter().map(|name| (**name).into()).collect();
         let mut function = Function::from_text(text, &spaces).expect("it is a function");
         let mut signature = self.signature();
-        let context = Context {
-            known: &self.answers,
-            conventions: &self.conventions(),
-            entry: self.entry,
-        };
-        let said = match pass {
-            "unread" => function.forget_unread(&mut signature).map(|()| vec![]),
-            "results" => function.forget_leftover_result(&context, &mut signature),
-            _ => panic!("no pass is named {pass}"),
-        };
+        let said = self.answers.told(|known| {
+            let context = Context {
+                known,
+                conventions: &self.conventions(),
+                entry: self.entry,
+            };
+            match pass {
+                "unread" => function.forget_unread(&mut signature).map(|()| vec![]),
+                "results" => function.forget_leftover_result(&context, &mut signature),
+                "types" => function
+                    .name_addresses(&context, &mut signature)
+                    .map(|()| vec![]),
+                _ => panic!("no pass is named {pass}"),
+            }
+        });
         let said = said.expect("the pass goes on to its end");
         signature.registers.clear();
         let left = function.to_text("f", &spaces);
@@ -194,5 +359,5 @@ fn the_corpus_is_left_as_it_was() {
             .filter(|case| case.title.starts_with(pass))
             .count()
     };
-    assert_eq!([of("unread "), of("results ")], [7, 14]);
+    assert_eq!([of("unread "), of("results "), of("types ")], [7, 14, 7]);
 }

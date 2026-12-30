@@ -6,6 +6,8 @@
 
 use std::collections::BTreeMap;
 
+use ouro_core::Opcode;
+
 use crate::Stop;
 use crate::function::{Function, ValueId};
 use crate::kinds::{Kind, Pcode};
@@ -27,12 +29,19 @@ pub struct Signature {
     /// Whether it leaves something in the register for a result that is none.
     /// Lifting takes that for one; `results` finds it out.
     pub gives_nothing: bool,
+    /// How many bytes that value has, and how it was made as wide as the
+    /// register, when it was. A caller may read what a number below zero is
+    /// widened to.
+    pub widened: Option<(u32, Opcode)>,
     /// How many bytes wide the floating-point number is that it hands back,
     /// when it does.
     pub real_result: Option<u32>,
     /// Which parameters are floating-point numbers, each with how many bytes
     /// wide it is.
     pub reals: Vec<(u32, u32)>,
+    /// Which others were found to have how many bytes, in the order they were
+    /// found: the function reads no more of their registers.
+    pub widths: Vec<(u32, u32)>,
     /// What it does with the second register of a result.
     pub second: Second,
     /// The register each parameter comes in, and after them those that more
@@ -41,6 +50,27 @@ pub struct Signature {
 }
 
 impl Signature {
+    /// Which parameter comes in just this register.
+    pub(crate) fn parameter_in(&self, register: Place) -> Option<u32> {
+        let mut registers = self.registers.iter();
+        let index = registers.position(|one| *one == register);
+        index.map(|index| index as u32)
+    }
+
+    /// How many bytes parameter `index` was found to have: 0 until it is
+    /// found.
+    pub(crate) fn width_of(&mut self, index: u32) -> &mut u32 {
+        let of = |list: &[(u32, u32)]| list.iter().position(|(at, _)| *at == index);
+        if let Some(at) = of(&self.reals) {
+            return &mut self.reals[at].1;
+        }
+        let at = of(&self.widths).unwrap_or_else(|| {
+            self.widths.push((index, 0));
+            self.widths.len() - 1
+        });
+        &mut self.widths[at].1
+    }
+
     /// Count the floating-point parameters `found` among the parameters. Each
     /// is told by the place of its register among those of its kind, with how
     /// many bytes wide it is. They come first, but where an argument's place
@@ -72,21 +102,11 @@ impl Signature {
     }
 }
 
-/// One past the last byte of a place, as a number that cannot go round.
-fn end(place: Place) -> u128 {
-    u128::from(place.offset) + u128::from(place.size)
-}
-
 /// How many parameters there are if `read`, a register the function reads as
 /// its caller left it, holds one: the place of the last of the argument
 /// `registers` it lies within, counted from one. Zero when it lies within none.
 pub(crate) fn parameters_up_to(registers: &[Place], read: Place) -> usize {
-    let within = |register: &Place| {
-        read.space == register.space
-            && register.offset <= read.offset
-            && end(read) <= end(*register)
-    };
-    let last = registers.iter().rposition(within);
+    let last = registers.iter().rposition(|register| register.holds(read));
     last.map_or(0, |index| index + 1)
 }
 
@@ -207,6 +227,24 @@ mod tests {
             ..register(0, 8)
         };
         assert_eq!(count(elsewhere), 0);
+    }
+
+    #[test]
+    fn the_width_of_a_parameter_is_kept_where_it_was_first_said() {
+        let mut signature = Signature {
+            reals: vec![(0, 8)],
+            registers: vec![register(0, 8), register(8, 8)],
+            ..Signature::default()
+        };
+        for width in [2, 4] {
+            *signature.width_of(0) = width;
+            *signature.width_of(1) = width + 1;
+        }
+        assert_eq!(signature.reals, [(0, 4)]);
+        assert_eq!(signature.widths, [(1, 5)]);
+        // A part of a register is no parameter.
+        let found = [register(8, 8), register(8, 4)].map(|part| signature.parameter_in(part));
+        assert_eq!(found, [Some(1), None]);
     }
 
     /// A function that reads the registers at `read` as its caller left

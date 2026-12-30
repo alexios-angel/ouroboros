@@ -33,6 +33,14 @@
 //! | `heritage`     | those steps in their order                          |
 //! | `known`        | what the two below go by, and ask of the program    |
 //! | `objects`      | where each global object of the program lies        |
+//! | `types`        | what the addresses in a function are addresses of   |
+//! | `addresses`    | there: what a number is the address of              |
+//! | `texts`        | there: the text at an address                       |
+//! | `accesses`     | there: reads across the end of an object, in halves |
+//! | `bases`        | there: addresses an index is added to               |
+//! | `places`       | there: addresses that are kept or compared          |
+//! | `differences`  | there: addresses taken from one another             |
+//! | `widths`       | there: how much is used of what is passed and given |
 //! | `unread`       | parts of registers forgotten that nothing reads     |
 //! | `results`      | results taken away that are left over from before   |
 //! | `simplify`     | the rules and the clean-ups, round after round      |
@@ -86,12 +94,16 @@
 use ouro_core::Opcode;
 use rules::Rule;
 
+mod accesses;
+mod addresses;
 mod attribute;
+mod bases;
 mod calls;
 mod cfg_to_scf;
 mod cleanups;
 mod constants;
 mod dialects;
+mod differences;
 mod direct;
 mod dominance;
 mod double_prec;
@@ -117,6 +129,7 @@ pub mod objects;
 mod outside;
 mod pairs;
 mod place;
+mod places;
 mod prototype;
 mod reals;
 mod regions;
@@ -130,8 +143,13 @@ mod switches;
 #[cfg(test)]
 mod testing;
 mod text;
+mod texts;
 mod tidy_scf;
+#[cfg(test)]
+mod told;
+mod types;
 mod unread;
+mod widths;
 mod wire;
 mod worklist;
 
@@ -140,7 +158,7 @@ pub use calls::{Called, Calls, Count, REAL};
 pub use folds::Memory;
 pub use function::{Block, BlockId, Function, Op, OpId, Use, ValueId};
 pub use heritage::{Done, Upto};
-pub use known::{Context, Known};
+pub use known::{Context, Known, Referred};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use ouro_core::Number;
 pub use pairs::{Gives, Second};

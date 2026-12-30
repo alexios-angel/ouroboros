@@ -49,6 +49,11 @@ impl Place {
         }
     }
 
+    /// Whether every byte of another place is one of this one's.
+    pub(crate) fn holds(self, other: Self) -> bool {
+        self.space == other.space && self.offset <= other.offset && other.end() <= self.end()
+    }
+
     /// One past its last byte, when that is an offset there is.
     pub(crate) fn stop(self) -> Option<u64> {
         self.offset.checked_add(u64::from(self.size))

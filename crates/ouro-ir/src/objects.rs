@@ -14,9 +14,9 @@
 
 /// Where in its page an address is. `AArch64` makes an address in two steps,
 /// the first of which names the page.
-const PAGE: u64 = 0xFFF;
+pub(crate) const PAGE: u64 = 0xFFF;
 /// How far before an object an address may lie that an index is added to.
-const NEAR: u64 = 64;
+pub(crate) const NEAR: u64 = 64;
 /// The most bytes of a global that may be one number.
 const WIDEST: u64 = 16;
 /// How far back a symbol may begin that ends near an address.
@@ -61,11 +61,19 @@ pub struct Segment<'a> {
 
 impl<'a> Segment<'a> {
     /// The bytes from an address in it on, as far as the file fills them.
-    fn rest(&self, address: u64) -> &'a [u8] {
+    pub(crate) fn rest(&self, address: u64) -> &'a [u8] {
         let skipped = usize::try_from(address - self.start).ok();
         skipped
             .and_then(|skipped| self.bytes.get(skipped..))
             .unwrap_or_default()
+    }
+
+    /// The bytes from an address in it on, up to the first zero. None where
+    /// there is no zero.
+    pub(crate) fn text_at(&self, address: u64) -> Option<&'a [u8]> {
+        let rest = self.rest(address);
+        let letters = rest.iter().take_while(|byte| **byte != 0).count();
+        (address + (letters as u64) < self.stop).then_some(&rest[..letters])
     }
 }
 
@@ -113,7 +121,7 @@ pub struct Reference {
 
 /// What the objects of a program are laid out by. Each list is in the order
 /// of the addresses.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Default, Debug)]
 pub struct Facts<'a> {
     /// The pieces of its memory.
     pub segments: &'a [Segment<'a>],
@@ -127,10 +135,20 @@ pub struct Facts<'a> {
     /// Whether an instruction may refer to a page as the first step to an
     /// address in it, as on `AArch64`.
     pub has_pages: bool,
+    /// Whether an instruction holds the address it refers to in one piece, as
+    /// on x86.
+    pub is_in_one_piece: bool,
+    /// Whether the program can be put anywhere. Then it works its addresses
+    /// out from where it is.
+    pub moves: bool,
 }
 
 /// The part of a list, in the order of the addresses, that is `within` some.
-fn part<T>(list: &[T], within: std::ops::Range<u64>, address: impl Fn(&T) -> u64) -> &[T] {
+pub(crate) fn part<T>(
+    list: &[T],
+    within: std::ops::Range<u64>,
+    address: impl Fn(&T) -> u64,
+) -> &[T] {
     let start = list.partition_point(|one| address(one) < within.start);
     let rest = &list[start..];
     &rest[..rest.partition_point(|one| address(one) < within.end)]
@@ -138,7 +156,7 @@ fn part<T>(list: &[T], within: std::ops::Range<u64>, address: impl Fn(&T) -> u64
 
 impl<'a> Facts<'a> {
     /// The piece of memory an address is in.
-    fn segment_at(&self, address: u64) -> Option<&'a Segment<'a>> {
+    pub(crate) fn segment_at(&self, address: u64) -> Option<&'a Segment<'a>> {
         let after = self
             .segments
             .partition_point(|segment| segment.start <= address);
@@ -162,12 +180,17 @@ impl<'a> Facts<'a> {
         found.ok().map(|index| &self.references[index])
     }
 
+    /// Whether the code refers to an address.
+    pub(crate) fn is_referred_to(&self, address: u64) -> bool {
+        self.reference_to(address).is_some()
+    }
+
     fn is_function(&self, address: u64) -> bool {
         self.functions.binary_search(&address).is_ok()
     }
 
     /// What the symbols call an address.
-    fn name_at(&self, address: u64) -> Option<&'a str> {
+    pub(crate) fn name_at(&self, address: u64) -> Option<&'a str> {
         let first = self.symbols_at(address).first()?;
         (!first.is_marker()).then_some(first.name)
     }
@@ -216,9 +239,9 @@ impl Gap<'_> {
 }
 
 /// The objects of a program, in the order they lie in.
-#[derive(Clone, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Objects<'a> {
-    facts: Facts<'a>,
+    pub(crate) facts: Facts<'a>,
     laid: Vec<Object>,
     /// Where those begin that a symbol gives a size.
     sized: Vec<u64>,
@@ -484,6 +507,8 @@ mod tests {
         functions: &[],
         references: &[],
         has_pages: false,
+        is_in_one_piece: false,
+        moves: false,
     };
 
     const fn named(address: u64, size: u64, name: &str) -> Symbol<'_> {

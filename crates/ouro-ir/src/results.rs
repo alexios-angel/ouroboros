@@ -149,41 +149,18 @@ mod tests {
     use super::*;
     use crate::ssa::Conventions;
     use crate::testing::{RAX, back, x86, x86_function};
+    use crate::told::Told;
 
     /// The function at hand, and another one of the program.
     const ENTRY: u64 = 0x1000;
     const OTHER: u64 = 0x2000;
 
-    /// A program of these two functions.
-    #[derive(Default)]
-    struct Two {
-        name: Option<&'static str>,
-        other_gives_nothing: bool,
-        is_result_read: bool,
-        address_is_taken: bool,
-    }
-
-    impl Known for Two {
-        fn function_at(&self, address: u64) -> Option<&str> {
-            match address {
-                ENTRY => Some(self.name.unwrap_or("f")),
-                OTHER => Some("other"),
-                _ => None,
-            }
-        }
-        fn function_named(&self, name: &str) -> Option<u64> {
-            [ENTRY, OTHER]
-                .into_iter()
-                .find(|at| self.function_at(*at) == Some(name))
-        }
-        fn gives_nothing(&self, entry: u64) -> bool {
-            entry == OTHER && self.other_gives_nothing
-        }
-        fn is_result_read(&self, _: u64) -> bool {
-            self.is_result_read
-        }
-        fn is_only_called(&self, _: u64) -> bool {
-            !self.address_is_taken
+    /// A program of these two functions. Nothing but calls refers to them.
+    fn two() -> Told<'static> {
+        Told {
+            functions: vec![(ENTRY, "f"), (OTHER, "other")],
+            is_only_called: true,
+            ..Told::default()
         }
     }
 
@@ -208,7 +185,7 @@ mod tests {
     /// What is found of a function that is taken to give a result: whether it
     /// gives one still, how many values it then returns, and whose results
     /// are to be given after all.
-    fn found(body: &str, known: &Two, conventions: &Conventions) -> (bool, usize, Vec<u64>) {
+    fn found(body: &str, known: &Told<'_>, conventions: &Conventions) -> (bool, usize, Vec<u64>) {
         let mut function = x86_function(body);
         let mut signature = Signature {
             returns: true,
@@ -233,7 +210,7 @@ mod tests {
 
     #[test]
     fn what_is_left_over_on_some_way_out_is_no_result() {
-        let program = Two::default();
+        let program = two();
         assert_eq!(found(&sometimes(""), &program, &x86()), (false, 0, vec![]));
         // On every way something is put there.
         let always = sometimes("").replace("%rax", "%rdi");
@@ -252,22 +229,22 @@ mod tests {
     fn a_result_somebody_may_read_stays() {
         let kept = (true, 1, vec![]);
         for program in [
-            Two {
-                name: Some("main"),
-                ..Two::default()
+            Told {
+                functions: vec![(ENTRY, "main")],
+                ..two()
             },
-            Two {
+            Told {
                 is_result_read: true,
-                ..Two::default()
+                ..two()
             },
-            Two {
-                address_is_taken: true,
-                ..Two::default()
+            Told {
+                is_only_called: false,
+                ..two()
             },
         ] {
             assert_eq!(found(&sometimes(""), &program, &x86()), kept);
         }
-        let program = Two::default();
+        let program = two();
         assert_eq!(found(&sometimes(&call("f")), &program, &x86()), kept);
         assert!(!found(&sometimes(&call("other")), &program, &x86()).0);
         // The first argument comes where a result goes.
@@ -293,7 +270,7 @@ mod tests {
             ..whole
         };
         let context = Context {
-            known: &Two::default(),
+            known: &two(),
             conventions: &x86(),
             entry: ENTRY,
         };
@@ -309,9 +286,9 @@ mod tests {
 
     #[test]
     fn a_function_whose_result_is_read_after_all_is_told() {
-        let program = Two {
-            other_gives_nothing: true,
-            ..Two::default()
+        let program = Told {
+            gives_nothing: vec![OTHER],
+            ..two()
         };
         let named = sometimes(&call("other"));
         assert_eq!(found(&named, &program, &x86()).2, [OTHER]);
@@ -322,6 +299,6 @@ mod tests {
         assert_eq!(found(&by_address, &program, &x86()).2, [OTHER]);
         let unread = named.replace("(%rsi, %c)", "(%rsi, %rsi)");
         assert!(found(&unread, &program, &x86()).2.is_empty());
-        assert!(found(&named, &Two::default(), &x86()).2.is_empty());
+        assert!(found(&named, &two(), &x86()).2.is_empty());
     }
 }

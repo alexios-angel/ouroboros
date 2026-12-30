@@ -1,6 +1,8 @@
 //! What the passes that tell results, names and widths go by besides the
 //! function, and what they ask of the program.
 
+use crate::objects::Objects;
+use crate::prototype::Signature;
 use crate::ssa::Conventions;
 
 /// What a pass goes by besides the function it works on.
@@ -39,4 +41,35 @@ pub trait Known {
     /// alone. No code takes its address and no data holds it, so each of its
     /// callers can be seen.
     fn is_only_called(&self, entry: u64) -> bool;
+
+    /// The memory of the program, and the objects its data is laid out in.
+    fn objects(&self) -> &Objects<'_>;
+
+    /// The text that was found at `address`, when one was.
+    fn text_at(&self, address: u64) -> Option<&str>;
+
+    /// Whether some data may be a pointer to `address`, which is in memory
+    /// that is only read.
+    fn is_held(&self, address: u64) -> bool;
+
+    /// What the instructions of the function entered at `entry` refer to.
+    fn referred_by(&self, entry: u64) -> Referred<'_>;
+
+    /// What the function of this name takes and gives: as it was found for one
+    /// of the program's own, or as a library's header says it.
+    fn signature_of(&self, name: &str) -> Option<&Signature>;
+
+    /// Whether the header of a library says that argument `index` of its
+    /// function of this name is a text the function reads.
+    fn takes_text(&self, name: &str, index: usize) -> bool;
+}
+
+/// What the instructions of one function refer to.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Referred<'a> {
+    /// The addresses of data, each with whether some instruction that refers
+    /// to it has it written in itself, as it has any other number.
+    pub data: &'a [(u64, bool)],
+    /// The pages an instruction makes the address of, for another to add to.
+    pub pages: &'a [u64],
 }

@@ -1,9 +1,11 @@
-//! The operations still to be looked at.
+//! The operations still to be looked at, and the values.
 //!
 //! The last put on is the first taken off, and an operation is on the list
 //! once at most.
 
-use crate::function::OpId;
+use rustc_hash::FxHashSet;
+
+use crate::function::{OpId, ValueId};
 
 #[derive(Default)]
 pub(crate) struct Worklist {
@@ -43,6 +45,38 @@ impl Worklist {
         if let Some(place) = waits {
             self.stack[place as usize] = None;
         }
+    }
+}
+
+/// Values still to be looked at, each of them once. The last found is the
+/// next.
+#[derive(Default)]
+pub(crate) struct Values {
+    seen: FxHashSet<ValueId>,
+    left: Vec<ValueId>,
+}
+
+impl Values {
+    /// Look at these as well, but for those that were found before.
+    pub(crate) fn add(&mut self, values: impl IntoIterator<Item = ValueId>) {
+        let found = values.into_iter().filter(|value| self.seen.insert(*value));
+        self.left.extend(found);
+    }
+}
+
+impl From<ValueId> for Values {
+    fn from(first: ValueId) -> Self {
+        let mut values = Self::default();
+        values.add([first]);
+        values
+    }
+}
+
+impl Iterator for Values {
+    type Item = ValueId;
+
+    fn next(&mut self) -> Option<ValueId> {
+        self.left.pop()
     }
 }
 
