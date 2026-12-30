@@ -141,11 +141,18 @@ impl Function {
     /// that says what the arguments after it are.
     #[must_use]
     pub fn format_at(self) -> Option<usize> {
-        let last = self.declared.parameters.len().checked_sub(1)?;
-        let (ty, name) = self.declared.parameters[last];
-        let is_format = ty == "const char *" && matches!(name, "format" | "fmt" | "zFormat");
-        let writes = self.is_variadic() && !self.name.ends_with("scanf");
-        (is_format && writes).then_some(last)
+        let writes = self.takes_format() && !self.name.ends_with("scanf");
+        writes.then(|| self.declared.parameters.len() - 1)
+    }
+
+    /// Whether what it takes last is a format of `printf` or `scanf`, which
+    /// says what the arguments after it are.
+    pub(crate) fn takes_format(self) -> bool {
+        let last = self.declared.parameters.last();
+        let is_format = last.is_some_and(|(ty, name)| {
+            *ty == "const char *" && matches!(*name, "format" | "fmt" | "zFormat")
+        });
+        is_format && self.is_variadic()
     }
 
     /// The other names linkers have for it. A header may send the calls of one
