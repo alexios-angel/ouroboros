@@ -9,8 +9,8 @@
 
 use crate::Stop;
 use crate::function::{Function, OpId, Operands, ValueId};
-use crate::rewrite::Builder;
-use crate::rules::{Answer, Rule, at, inputs_of, two};
+use crate::inputs::{at, inputs_of, two};
+use crate::rewrite::{Answer, Builder, Rule};
 use ouro_core::Opcode::{
     self, IntAdd, IntCarry, IntLess, IntMult, IntSExt, IntSub, IntZExt, Piece, SubPiece,
 };

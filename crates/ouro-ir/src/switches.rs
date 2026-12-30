@@ -16,9 +16,9 @@ use crate::Stop;
 use crate::constants::made_of;
 use crate::folds::{Memory, stored, tested};
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
+use crate::inputs::{apart, at, inputs_of, sides};
 use crate::kinds::{Cf, Does, Kind, Pcode};
 use crate::make::{Case, switch};
-use crate::rules::{apart, at, inputs_of, sides};
 use ouro_core::Opcode::{IntAnd, IntLess, IntZExt};
 use ouro_core::number::{Number, ONE, ZERO, below, low_ones, signed};
 

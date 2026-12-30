@@ -19,11 +19,11 @@ use crate::Stop;
 use crate::addresses::{Addresses, Role};
 use crate::function::{Function, NewOp, OpId, Operands, ValueId};
 use crate::heritage::simplify_once;
+use crate::inputs::sides;
 use crate::kinds::{High, Kind, Pcode};
 use crate::known::Context;
 use crate::make::constant_of;
 use crate::prototype::Signature;
-use crate::rules::sides;
 use crate::widths::Narrowing;
 use crate::worklist::Walk;
 

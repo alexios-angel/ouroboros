@@ -10,8 +10,10 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::function::{Function, OpId, Operands, ValueId};
+use crate::inputs::{apart, sides, two};
+pub(crate) use crate::inputs::{at, inputs_of};
 use crate::kinds::{self, Kind, Pcode};
-use crate::rewrite::Builder;
+use crate::rewrite::{Answer, Builder, Rule};
 use ouro_core::Opcode::{
     self, BoolAnd, BoolNot, BoolOr, BoolXor, Copy, FloatEqual, FloatNotEqual, IntAdd, IntAnd,
     IntCarry, IntDiv, IntEqual, IntLeft, IntLess, IntLessEqual, IntMult, IntNotEqual, IntOr,
@@ -20,12 +22,6 @@ use ouro_core::Opcode::{
 };
 use ouro_core::evaluate;
 use ouro_core::number::{Number, ONE, ZERO, mask};
-
-/// What a rule answers: a value to stand in for the computation, or nothing.
-pub(crate) type Answer = Result<Option<ValueId>, Stop>;
-
-/// One rule.
-pub(crate) type Rule = fn(&mut Builder<'_>, OpId) -> Answer;
 
 /// The rules for a kind of operation, in the order they are asked. The first
 /// that has an answer is the last that is asked.
@@ -75,42 +71,6 @@ pub(crate) fn of(opcode: Opcode) -> &'static [Rule] {
     }
 }
 
-/// Both of exactly two inputs.
-pub(crate) fn two(values: &[ValueId]) -> Result<(ValueId, ValueId), Stop> {
-    match values {
-        [x, y] => Ok((*x, *y)),
-        _ => Err(Stop::NotRepeated(
-            "a computation that has not just two inputs",
-        )),
-    }
-}
-
-/// The input at one place.
-pub(crate) fn at(values: &[ValueId], index: usize) -> Result<ValueId, Stop> {
-    values
-        .get(index)
-        .copied()
-        .ok_or(Stop::NotRepeated("a computation with too few inputs"))
-}
-
-/// The inputs of the computation that made `value`, if it is of this kind.
-pub(crate) fn inputs_of(function: &Function, value: ValueId, opcode: Opcode) -> Option<Operands> {
-    let maker = function.maker(value)?;
-    (function[maker].kind == opcode).then(|| function[maker].operands.clone())
-}
-
-/// The two inputs of the computation that made `value`, if it is of this kind.
-pub(crate) fn sides(
-    function: &Function,
-    value: ValueId,
-    opcode: Opcode,
-) -> Result<Option<(ValueId, ValueId)>, Stop> {
-    let Some(found) = inputs_of(function, value, opcode) else {
-        return Ok(None);
-    };
-    Ok(Some((at(&found, 0)?, at(&found, 1)?)))
-}
-
 /// Whether a value can only be zero or one.
 fn is_truth(function: &Function, value: ValueId) -> bool {
     let made = function.maker(value).map(|maker| &function[maker].kind);
@@ -145,16 +105,6 @@ fn sum(a: Number, b: Number, size: u32) -> Option<Number> {
         Some(mask) => Some(a.wrapping_add(b) & mask),
         None => a.checked_add(b),
     }
-}
-
-/// A value as another one and the constant added to it.
-pub(crate) fn apart(function: &Function, value: ValueId) -> Result<(ValueId, Number), Stop> {
-    if let Some((base, added)) = sides(function, value, IntAdd)?
-        && let Some(number) = function.constant(added)
-    {
-        return Ok((base, number));
-    }
-    Ok((value, ZERO))
 }
 
 /// Whether `value` is `x - y`, which is written as a sum where `y` is a

@@ -13,9 +13,9 @@ use smallvec::{SmallVec, smallvec};
 
 use crate::Stop;
 use crate::function::{Function, OpId, ValueId};
+use crate::inputs::{at, inputs_of};
 use crate::kinds::{Kind, Pcode, is_truth};
-use crate::rewrite::Builder;
-use crate::rules::{Answer, Rule, at, inputs_of};
+use crate::rewrite::{Answer, Builder, Rule};
 use ouro_core::Opcode::{
     self, Copy, IntAdd, IntAnd, IntEqual, IntLeft, IntMult, IntNot, IntNotEqual, IntOr, IntRight,
     IntSExt, IntSub, IntXor, IntZExt, Piece, SubPiece,

@@ -19,9 +19,9 @@ use smallvec::SmallVec;
 use crate::Stop;
 use crate::folds::{fork_of, go_one_way};
 use crate::function::{BlockId, Function, OpId, ValueId};
+use crate::inputs::at;
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::regions::erase_unreachable_blocks;
-use crate::rules::at;
 use ouro_core::evaluate;
 use ouro_core::number::{Number, ONE, ZERO, as_bits, low_ones};
 

@@ -9,9 +9,9 @@ use smallvec::SmallVec;
 use crate::Stop;
 use crate::addresses::Role;
 use crate::function::{Def, OpId, ValueId};
+use crate::inputs::sides;
 use crate::kinds::{High, Kind, Pcode};
 use crate::objects::{NEAR, Object};
-use crate::rules::sides;
 use crate::types::{Naming, Slot, Stands};
 use crate::worklist::{Values, Walk};
 

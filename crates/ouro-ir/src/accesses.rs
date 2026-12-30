@@ -9,9 +9,9 @@ use ouro_core::number::Number;
 
 use crate::Stop;
 use crate::function::{Function, NewOp, OpId, ValueId};
+use crate::inputs::apart;
 use crate::kinds::{Kind, Pcode};
 use crate::make::{Before, int_type};
-use crate::rules::apart;
 use crate::types::Naming;
 
 /// A read or a write of memory.

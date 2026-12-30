@@ -9,11 +9,11 @@
 use crate::Stop;
 use crate::constants::propagate_constants;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, ValueId};
+use crate::inputs::at;
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::make::constant_of;
 use crate::regions::erase_unreachable_blocks;
 use crate::rewrite::Apply;
-use crate::rules::at;
 use crate::simplify::simplify;
 use crate::switches::recover_switches;
 use ouro_core::number::{Number, ZERO};

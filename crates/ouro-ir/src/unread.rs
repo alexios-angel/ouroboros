@@ -16,12 +16,12 @@ use ouro_core::Opcode::{IntZExt, Piece};
 use crate::Stop;
 use crate::function::{Function, ValueId};
 use crate::heritage::simplify_once;
+use crate::inputs::sides;
 use crate::kinds::{Kind, Pcode};
 use crate::lanes::demands;
 use crate::make::compute;
 use crate::place::Place;
 use crate::prototype::{Signature, parameters_up_to};
-use crate::rules::sides;
 
 /// The lower of the two parts `whole` is put together of, where that is all
 /// that is read of it: its `read` low bytes.

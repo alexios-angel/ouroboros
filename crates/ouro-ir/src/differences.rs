@@ -11,9 +11,9 @@ use ouro_core::number::{Number, ZERO};
 use crate::Stop;
 use crate::addresses::{Role, SURELY_PLACED};
 use crate::function::{OpId, ValueId};
+use crate::inputs::{inputs_of, two};
 use crate::kinds::High;
 use crate::make::Before;
-use crate::rules::inputs_of;
 use crate::types::Naming;
 
 /// A sum with a constant.
@@ -40,7 +40,7 @@ impl Naming<'_, '_> {
         if function[op].kind != IntAdd {
             return Ok(None);
         }
-        let (rest, by) = crate::rules::two(&function[op].operands)?;
+        let (rest, by) = two(&function[op].operands)?;
         let size = function.size_of(function.result(op))?;
         Ok(self.number(by).map(|constant| Sum {
             op,
@@ -60,7 +60,7 @@ impl Naming<'_, '_> {
         let Some(cut) = inputs_of(function, sum.rest, SubPiece) else {
             return Ok(None);
         };
-        let (whole, from) = crate::rules::two(&cut)?;
+        let (whole, from) = two(&cut)?;
         let is_low = function.constant(from).is_none_or(|from| from == ZERO);
         let is_whole = is_low && function.size_of(whole)? == self.pointer;
         Ok(is_whole.then_some(whole))

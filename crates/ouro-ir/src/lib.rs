@@ -48,6 +48,7 @@
 //! | `simplify`     | the rules and the clean-ups, round after round      |
 //! | `rewrite`      | how the rules are applied all over a function       |
 //! | `worklist`     | the operations still to be looked at                |
+//! | `inputs`       | what a computation and its inputs were given        |
 //! | `rules`        | the rules of the group `simplify`                   |
 //! | `known_bits`   | those of the group `known_bits`                     |
 //! | `mba`          | the one of the group `mba`                          |
@@ -95,7 +96,7 @@
 #![forbid(unsafe_code)]
 
 use ouro_core::Opcode;
-use rules::Rule;
+use rewrite::Rule;
 
 mod accesses;
 mod addresses;
@@ -118,6 +119,7 @@ mod frame;
 mod frame_sums;
 mod function;
 mod heritage;
+mod inputs;
 pub mod kinds;
 mod known;
 mod known_bits;

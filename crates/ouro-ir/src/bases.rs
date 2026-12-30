@@ -11,9 +11,9 @@ use crate::Stop;
 use crate::accesses::Access;
 use crate::addresses::Index;
 use crate::function::{Def, OpId, ValueId};
+use crate::inputs::{inputs_of, sides};
 use crate::kinds::{High, Kind, Pcode};
 use crate::objects::Object;
-use crate::rules::{inputs_of, sides};
 use crate::types::{Naming, Stands};
 use crate::worklist::{Values, Walk};
 

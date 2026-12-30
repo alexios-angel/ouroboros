@@ -23,8 +23,8 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::function::{Function, OpId, ValueId};
-use crate::rewrite::Builder;
-use crate::rules::{Answer, Rule, at};
+use crate::inputs::at;
+use crate::rewrite::{Answer, Builder, Rule};
 use ouro_core::Opcode::{
     self, IntAdd, IntAnd, IntLeft, IntMult, IntNegative, IntNot, IntOr, IntSub, IntXor,
 };

@@ -47,6 +47,12 @@ impl Kept {
     }
 }
 
+/// What a rule answers: a value to stand in for the computation, or nothing.
+pub(crate) type Answer = Result<Option<ValueId>, Stop>;
+
+/// One rule.
+pub(crate) type Rule = fn(&mut Builder<'_>, OpId) -> Answer;
+
 /// Makes the operations a rule's answer is built from.
 pub(crate) struct Builder<'a> {
     pub function: &'a mut Function,

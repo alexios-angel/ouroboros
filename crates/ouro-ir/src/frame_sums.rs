@@ -9,9 +9,9 @@ use crate::Stop;
 use crate::conventions::Conventions;
 use crate::frame::{Addresses, keeps, signed};
 use crate::function::{Def, Function, OpId, ValueId};
+use crate::inputs::{at, inputs_of};
 use crate::kinds::{Kind, Pcode};
 use crate::make::{compute, constant_of};
-use crate::rules::{at, inputs_of};
 use ouro_core::Opcode::{IntAdd, IntMult, IntNegative, IntSExt, IntSub, IntZExt};
 use ouro_core::number::Number;
 

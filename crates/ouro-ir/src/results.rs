@@ -17,12 +17,12 @@ use rustc_hash::FxHashSet;
 use crate::Stop;
 use crate::function::{Def, Function, OpId, ValueId};
 use crate::heritage::simplify_once;
+use crate::inputs::{inputs_of, sides};
 use crate::kinds::{High, Kind, Pcode};
 use crate::known::{Context, Known};
 use crate::pairs::Second;
 use crate::place::Place;
 use crate::prototype::Signature;
-use crate::rules::{inputs_of, sides};
 
 /// Where the function of the program is entered that a call goes to.
 fn callee(function: &Function, call: OpId, known: &dyn Known) -> Option<u64> {
