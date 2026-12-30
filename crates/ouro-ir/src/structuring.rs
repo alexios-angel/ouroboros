@@ -12,6 +12,7 @@ pub(crate) fn structure(function: &mut Function) -> Result<Option<&'static str>,
     for op in function.exits() {
         function[op].at = None;
     }
+    function.due.ends = true;
     let why = why_not(function);
     if why.is_none() {
         cfg_to_scf::lift(function)?;
@@ -56,6 +57,23 @@ mod tests {
         let mut function = build.done();
         assert_eq!(structure(&mut function), Ok(None));
         assert_eq!(text(&function), ["^0(): other0()"]);
+    }
+
+    #[test]
+    fn returns_from_two_places_are_one_way_out() {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0]);
+        let ways = [1, 2].map(|at| {
+            let block = build.block(&[]);
+            build.noted(block, (Pcode::RETURN, Some(at)), &[], &[], &[]);
+            block
+        });
+        build.computed_jump(entry, build.argument(entry, 0), &ways);
+        let mut function = build.done();
+        assert!(structure(&mut function).unwrap().is_some());
+        assert_eq!(function.blocks_in_order().count(), 3);
+        // They do the same now, for whoever looks again.
+        assert!(regions::clean_regions(&mut function).unwrap().changed);
     }
 
     #[test]

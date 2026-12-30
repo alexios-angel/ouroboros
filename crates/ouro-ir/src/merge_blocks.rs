@@ -21,38 +21,73 @@ pub(crate) fn merge_identical_blocks(function: &mut Function) -> Result<bool, St
     let Some(entry) = function.entry() else {
         return Ok(false);
     };
-    if function[entry].next.is_none() {
+    if function[entry].next.is_none() || !function.due.ends {
         return Ok(false);
     }
+    if !any_two_end_alike(function) {
+        function.due.ends = false;
+        return Ok(false);
+    }
+    merge_in_groups(function)
+}
+
+/// The same, whether or not two blocks end alike.
+fn merge_in_groups(function: &mut Function) -> Result<bool, Stop> {
     let mut merged = false;
     for blocks in grouped_by_where_they_lead(function) {
-        if blocks.len() == 1 {
-            continue;
-        }
-        let mut clusters: Vec<Cluster> = Vec::new();
-        for block in blocks {
-            if used_outside(function, &function[block].args, block) {
-                continue;
-            }
-            let mut joined = false;
-            for cluster in &mut clusters {
-                if cluster.add(function, block)? {
-                    joined = true;
-                    break;
-                }
-            }
-            if !joined {
-                clusters.push(Cluster::led_by(function, block));
-            }
-        }
-        for cluster in clusters {
-            merged |= cluster.merge(function)?;
-            if function.erased_reads != 0 {
-                return Err(Stop::NotRepeated("a value of a merged block is still read"));
-            }
+        merged |= merge_those_alike(function, &blocks)?;
+    }
+    Ok(merged)
+}
+
+/// Merge what does the same among blocks that lead to the same places. True if
+/// some did.
+fn merge_those_alike(function: &mut Function, blocks: &[BlockId]) -> Result<bool, Stop> {
+    let mut merged = false;
+    for cluster in clusters_of(function, blocks)? {
+        merged |= cluster.merge(function)?;
+        if function.erased_reads != 0 {
+            return Err(Stop::NotRepeated("a value of a merged block is still read"));
         }
     }
     Ok(merged)
+}
+
+/// Blocks that lead to the same places, those that do the same together.
+fn clusters_of(function: &Function, blocks: &[BlockId]) -> Result<Vec<Cluster>, Stop> {
+    let mut clusters: Vec<Cluster> = Vec::new();
+    if blocks.len() == 1 {
+        return Ok(clusters);
+    }
+    for block in blocks {
+        if used_outside(function, &function[*block].args, *block) {
+            continue;
+        }
+        let mut joined = false;
+        for cluster in &mut clusters {
+            joined = joined || cluster.add(function, *block)?;
+        }
+        if !joined {
+            clusters.push(Cluster::led_by(function, *block));
+        }
+    }
+    Ok(clusters)
+}
+
+/// Whether the last operations of two blocks come from one address and lead to
+/// the same places, as they do in blocks that do the same. Nearly always each
+/// block has an end of its own, and nothing else has to be compared.
+fn any_two_end_alike(function: &Function) -> bool {
+    let end = |block: BlockId| {
+        let last = function[block].last_op;
+        (
+            last.and_then(|last| function[last].at),
+            function.successors(block),
+        )
+    };
+    let mut ends: Vec<_> = function.blocks_in_order().skip(1).map(end).collect();
+    ends.sort_unstable();
+    ends.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 /// Every block but the first, grouped by the blocks its last operation leads
@@ -338,10 +373,23 @@ fn fold_what_is_always_the_same(
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
-    use crate::function::testing::{Build, readers, text};
+    use crate::function::NewOp;
+    use crate::function::testing::{Build, OTHER, readers, text};
     use crate::kinds::{Cf, Pcode};
+    use crate::testing::made_up::{chances, made_up};
     use ouro_core::Opcode::IntAdd;
+
+    proptest! {
+        #[test]
+        fn blocks_that_end_each_in_its_own_way_are_not_merged(chances in chances()) {
+            let mut function = made_up(&chances);
+            let alike = any_two_end_alike(&function);
+            prop_assert!(alike || !merge_in_groups(&mut function).unwrap());
+        }
+    }
 
     /// Two blocks that add something to their argument and go on to a third.
     /// `left` adds `first` and `right` adds `second`.
@@ -441,6 +489,26 @@ mod tests {
         assert_eq!(merge_identical_blocks(&mut same), Ok(true));
         let mut other = two_stores(0x1000, 0x1004);
         assert_eq!(merge_identical_blocks(&mut other), Ok(false));
+    }
+
+    #[test]
+    fn blocks_are_compared_again_when_one_ends_in_another_way() {
+        let mut build = Build::new(&[8]);
+        let entry = build.block(&[0]);
+        let ways = [1, 2].map(|at| {
+            let block = build.block(&[]);
+            build.noted(block, (OTHER, Some(at)), &[], &[], &[]);
+            block
+        });
+        let flag = build.argument(entry, 0);
+        build.split(entry, flag, (ways[0], &[]), (ways[1], &[]));
+        let mut function = build.done();
+        assert_eq!(merge_identical_blocks(&mut function), Ok(false));
+
+        let last = function[ways[1]].last_op.unwrap();
+        let new = function.create(NewOp::reading(OTHER, &[]).from(Some(1)));
+        function.replace_op(last, new).unwrap();
+        assert_eq!(merge_identical_blocks(&mut function), Ok(true));
     }
 
     #[test]

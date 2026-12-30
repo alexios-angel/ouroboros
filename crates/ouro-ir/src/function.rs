@@ -19,7 +19,7 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::Stop;
-use crate::kinds::{Cf, Kind, Pcode};
+use crate::kinds::{Cf, Does, Kind, Pcode};
 use ouro_core::Opcode::SubPiece;
 use ouro_core::number::Number;
 
@@ -273,6 +273,10 @@ pub(crate) struct Due {
     pub loads: bool,
     /// `erase_unreachable_blocks`: a block leads elsewhere.
     pub ways: bool,
+    /// `merge_identical_blocks`: a block leads elsewhere.
+    pub ends: bool,
+    /// `drop_redundant_arguments`: a branch hands on something else.
+    pub handed: bool,
 }
 
 /// One function.
@@ -426,6 +430,8 @@ impl Function {
                 repeats: true,
                 loads: true,
                 ways: true,
+                ends: true,
+                handed: true,
             },
         }
     }
@@ -836,7 +842,7 @@ impl Function {
         self.is_quiet_no_more(op);
         self.may_be_dead(op);
         self.due.repeats |= self[op].kind.may_repeat();
-        if !self[op].successors.is_empty() {
+        if self[op].kind.does() == Does::Ends {
             self.leads_anew();
         }
     }
@@ -845,6 +851,8 @@ impl Function {
     const fn leads_anew(&mut self) {
         self.due.repeats = true;
         self.due.ways = true;
+        self.due.ends = true;
+        self.due.handed = true;
     }
 
     /// `block.insert_op_before(new, existing)`.
@@ -1041,6 +1049,7 @@ impl Function {
     /// the rules look at.
     fn reads_anew(&mut self, op: OpId) {
         self.due.repeats |= self[op].kind.may_repeat();
+        self.due.handed |= !self[op].successors.is_empty();
         let Some(opcode) = self[op].kind.opcode() else {
             return;
         };

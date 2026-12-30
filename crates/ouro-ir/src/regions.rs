@@ -7,10 +7,11 @@
 //! every branch hands the same value.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::dominance::walk;
-use crate::function::{BlockId, Edge, Function, ValueId};
+use crate::function::{BlockId, Edge, Function, Use, ValueId};
 use crate::liveness::{Liveness, delete_dead};
 use crate::merge_blocks::merge_identical_blocks;
 
@@ -76,6 +77,9 @@ pub(crate) fn erase_unreachable_blocks(function: &mut Function) -> Result<bool, 
 /// the same value is that value, and so are arguments that blocks hand one
 /// another in a circle that only one value enters. True if one went.
 fn drop_redundant_arguments(function: &mut Function) -> Result<bool, Stop> {
+    if !std::mem::take(&mut function.due.handed) || each_is_its_own(function) {
+        return Ok(false);
+    }
     let fed = handed_on(function)?;
     let same = one_value(&fed);
     let redundant: Vec<(ValueId, ValueId)> = fed
@@ -102,6 +106,48 @@ fn drop_redundant_arguments(function: &mut Function) -> Result<bool, Stop> {
         }
     }
     Ok(!redundant.is_empty())
+}
+
+/// Whether each argument is plainly a value of its own, so that none is
+/// redundant: it is handed two values, each a result or such an argument.
+/// [`one_value`] says the same of these, and this is much quicker.
+fn each_is_its_own(function: &Function) -> bool {
+    let mut own = vec![false; function.values.len()];
+    let takes_any = |block: &BlockId| !function[*block].args.is_empty();
+    let mut left: Vec<BlockId> = function.blocks_in_order().filter(takes_any).collect();
+    let mut before = left.len() + 1;
+    while left.len() < before {
+        before = left.len();
+        left.retain(|block| !are_own(function, *block, &mut own));
+    }
+    left.is_empty()
+}
+
+/// Tell for each argument of a block whether it is a value of its own, by what
+/// is known of others so far. True if all are.
+fn are_own(function: &Function, block: BlockId, own: &mut [bool]) -> bool {
+    let ways: Option<SmallVec<[&[ValueId]; 4]>> = function
+        .branches_to(block)
+        .map(|branch| handed_by(function, branch))
+        .collect();
+    let ways = ways.unwrap_or_default();
+    let mut all = true;
+    for (index, argument) in function[block].args.iter().enumerate() {
+        let known = |value: &&ValueId| own[value.index()] || function.maker(**value).is_some();
+        let mut handed = ways.iter().filter_map(|way| way.get(index)).filter(known);
+        let first = handed.next();
+        // What no branch hands over is no other value.
+        let is_own = ways.is_empty() || handed.any(|value| Some(value) != first);
+        own[argument.index()] |= is_own;
+        all &= is_own;
+    }
+    all
+}
+
+/// The values a branch hands one of the blocks it leads to.
+fn handed_by(function: &Function, branch: Use) -> Option<&[ValueId]> {
+    let (first, count) = *function.handed(branch.op)?.get(branch.index as usize)?;
+    function[branch.op].operands.get(first..first + count)
 }
 
 /// What each argument is handed, a value for each way to its block, where all
@@ -170,9 +216,22 @@ fn one_value(fed: &[(ValueId, Vec<ValueId>)]) -> FxHashMap<ValueId, ValueId> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
     use crate::function::testing::{Build, text};
+    use crate::testing::made_up::{chances, made_up};
     use ouro_core::Opcode::IntAdd;
+
+    proptest! {
+        #[test]
+        fn an_argument_that_is_its_own_is_not_redundant(chances in chances()) {
+            let function = made_up(&chances);
+            let same = one_value(&handed_on(&function).unwrap());
+            let none_is_redundant = same.iter().all(|(argument, value)| argument == value);
+            prop_assert!(none_is_redundant || !each_is_its_own(&function));
+        }
+    }
 
     #[test]
     fn a_block_nothing_reaches_goes_with_what_it_handed_on() {
