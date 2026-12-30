@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use ouro_core::number::Number;
 use ouro_ir::{Runs, Signature};
 use ouro_program::{Pointer, Program};
+use ouro_tree::Prototype;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -143,10 +144,12 @@ pub(crate) struct Job<'a> {
 }
 
 /// What is found of a function, for those that call it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Default, Debug)]
 pub(crate) struct Found {
     /// What it takes and gives. None where the function could not be read.
     pub signature: Option<Signature>,
+    /// The types of what it takes and gives, as its C has them.
+    pub prototype: Option<Prototype>,
     /// Which registers a call of it may leave changed, where that is known.
     pub overwrites: Option<Runs>,
     /// Whether it comes back to who called it.
@@ -250,9 +253,8 @@ mod tests {
         assert_eq!(functions.starts(), [16, 32]);
         assert!(functions.comes_back(32) && functions.comes_back(33));
         let found = |returns| Found {
-            signature: None,
-            overwrites: None,
             returns,
+            ..Found::default()
         };
         functions.tell(1, found(false));
         functions.tell(1, found(true));

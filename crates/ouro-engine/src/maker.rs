@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use ouro_ir::{Done, Group, Layout, Upto};
 use ouro_print::{Language, Names};
-use ouro_tree::Tree;
+use ouro_tree::{Prototype, Tree, passes};
 
 use crate::around::{Decoded, Others};
 use crate::body::Body;
@@ -85,9 +85,8 @@ impl Maker {
     /// its C.
     pub fn make(&mut self, job: Job<'_>) -> (Found, Result<&str, Refused>) {
         let mut found = Found {
-            signature: None,
-            overwrites: None,
             returns: true,
+            ..Found::default()
         };
         let made = catch_unwind(AssertUnwindSafe(|| self.take_through(job, &mut found)));
         let made = made.unwrap_or(Err(Refused::Failed));
@@ -98,13 +97,28 @@ impl Maker {
     fn take_through(&mut self, job: Job<'_>, found: &mut Found) -> Result<(), Refused> {
         self.body.follow(job);
         found.returns = self.body.comes_back();
-        let done = self.lift(job)?;
+        let mut done = self.lift(job)?;
         found.overwrites = done.overwrites;
         let signature = found.signature.insert(done.signature.unwrap_or_default());
+        done.function.forget_unread(signature)?;
         self.tree.clear();
         ouro_tree::raise(&done.function, signature, job.ground, &mut self.tree)?;
+        self.tidy(job);
+        found.prototype = Some(Prototype::of(&self.tree));
         self.print(job);
         Ok(())
+    }
+
+    /// Have the tree say the same as people write it.
+    fn tidy(&mut self, job: Job<'_>) {
+        let (tree, ground) = (&mut self.tree, job.ground);
+        passes::coalesce(tree);
+        passes::narrow(tree);
+        passes::c_library(tree, ground);
+        passes::operators(tree);
+        passes::c_casts(tree, ground);
+        passes::loops(tree);
+        passes::c_convert(tree, job.entry, ground, Language::C);
     }
 
     fn lift(&self, job: Job<'_>) -> Result<Done, ouro_ir::Stop> {

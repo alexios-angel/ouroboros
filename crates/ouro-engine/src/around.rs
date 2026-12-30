@@ -9,7 +9,7 @@ use ouro_ir::{Signature, Userop};
 use ouro_print::Names;
 use ouro_program::{Format, Sources};
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
-use ouro_tree::{Around, Widths};
+use ouro_tree::{Around, Prototype, Widths};
 
 use crate::body::Body;
 use crate::code::Code;
@@ -177,6 +177,10 @@ impl Around for Ground<'_> {
         let at = starts.binary_search_by_key(&address, |start| start.address);
         let is_stub = starts[at.ok()?].said_by.has(Sources::STUB);
         self.program.name_at(address).filter(|_| is_stub)
+    }
+
+    fn prototype(&self, address: u64) -> Option<&Prototype> {
+        self.functions.found(address)?.prototype.as_ref()
     }
 
     fn widths(&self) -> Widths {

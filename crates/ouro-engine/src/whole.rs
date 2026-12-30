@@ -170,3 +170,66 @@ impl Work<'_> {
         (self.take)(Made { index, entry, text });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use ouro_core::Opcode::{CBranch, Copy, IntAdd, IntNotEqual, Return};
+    use ouro_sleigh::pcode::PcodeOp;
+
+    use super::*;
+    use crate::testing::{CODE, ground, op, put};
+
+    /// The C of the functions of a program with these constants, whose first
+    /// function and one more, 0x800 further on, have this code.
+    fn decompiled(constants: &[u8], first: &[Vec<PcodeOp>], second: &[Vec<PcodeOp>]) -> String {
+        let ground = ground(constants);
+        put(&ground, &[(CODE, first), (CODE + 0x800, second)]);
+        let texts = Mutex::new(vec![String::new(); 2]);
+        let whole = Whole {
+            program: ground.program,
+            target: ground.target,
+            only: &[],
+            threads: 1,
+        };
+        let take = |made: Made<'_>| texts.lock().unwrap()[made.index] = made.text.unwrap().into();
+        whole.decompile(&take).unwrap();
+        texts.into_inner().unwrap().concat()
+    }
+
+    fn back() -> Vec<PcodeOp> {
+        vec![op(Return, "", "r0:8")]
+    }
+
+    #[test]
+    fn a_function_is_written_as_people_write() {
+        let sum = [
+            vec![op(Copy, "r0:8", "#0:8"), op(Copy, "r8:8", "#0:8")],
+            vec![op(IntAdd, "r0:8", "r0:8 r8:8")],
+            vec![op(IntAdd, "r8:8", "r8:8 #1:8")],
+            vec![
+                op(IntNotEqual, "u0:1", "r8:8 r38:8"),
+                op(CBranch, "", "@1004:8 u0:1"),
+            ],
+            back(),
+        ];
+        let text = decompiled(b"", &sum, &[back()]);
+        let wanted = "\
+uint64_t FUN_00001000(uint64_t param_1)
+{
+    uint64_t local_1;
+    uint64_t local_2;
+
+    local_1 = 0;
+    local_2 = 0;
+    do {
+        local_1 += local_2;
+        local_2++;
+    } while (local_2 != param_1);
+    return local_1;
+}
+";
+        assert!(text.starts_with(wanted), "{text}");
+    }
+}
