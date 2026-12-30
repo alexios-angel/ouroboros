@@ -12,6 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Stop;
 use crate::attribute::Name;
+use crate::conventions::{Conventions, StackArguments};
 use crate::function::{Def, Function, NewOp, OpId, Operands, TypeId, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
@@ -20,7 +21,7 @@ use crate::pairs::{
 };
 use crate::place::Place;
 use crate::reals::{cut, passed_width, with_real_result};
-use crate::ssa::{Conventions, Runs, StackArguments};
+use crate::ssa::Runs;
 use ouro_core::number::as_bits;
 
 /// How the number of arguments a call passes is found.

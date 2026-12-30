@@ -22,6 +22,7 @@
 //! | `place`        | a run of bytes in a register, a temporary, the stack |
 //! | `make`         | the operations the steps make often                 |
 //! | `flow`         | what a function does, as its p-code says it         |
+//! | `conventions`  | what the language and the calling convention say    |
 //! | `lift`         | one function as decoded                             |
 //! | `direct`       | one function in SSA form, without the steps between |
 //! | `ssa`          | the steps that put a function into SSA form         |
@@ -104,6 +105,7 @@ mod calls;
 mod cfg_to_scf;
 mod cleanups;
 mod constants;
+mod conventions;
 mod dialects;
 mod differences;
 mod direct;
@@ -159,6 +161,7 @@ mod worklist;
 
 pub use attribute::{Attr, Attributes, Name};
 pub use calls::{Called, Calls, Count, REAL};
+pub use conventions::{Conventions, StackArguments};
 pub use folds::Memory;
 pub use function::{Block, BlockId, Function, Op, OpId, Use, ValueId};
 pub use heritage::{Done, Upto};
@@ -168,7 +171,7 @@ pub use ouro_core::Number;
 pub use pairs::{Gives, Second};
 pub use place::Place;
 pub use prototype::Signature;
-pub use ssa::{Conventions, Runs, StackArguments};
+pub use ssa::Runs;
 pub use stop::Stop;
 
 /// Which part of `simplify` to run. The parts exist so that a test can look at

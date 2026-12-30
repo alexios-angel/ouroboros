@@ -1,12 +1,12 @@
 //! What the tests of the passes that name things say is known of a program,
 //! and the lines their little functions are made of.
 
+use crate::conventions::Conventions;
 use crate::function::Function;
 use crate::heritage::simplify_once;
 use crate::known::{Context, Known, Referred};
 use crate::objects::{Facts, Objects, Segment, Symbol};
 use crate::prototype::Signature;
-use crate::ssa::Conventions;
 use crate::testing::{printed, x86, x86_function};
 
 /// Where the function at hand is entered.

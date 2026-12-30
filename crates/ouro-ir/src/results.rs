@@ -147,7 +147,7 @@ impl Function {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssa::Conventions;
+    use crate::conventions::Conventions;
     use crate::testing::{RAX, back, x86, x86_function};
     use crate::told::Told;
 

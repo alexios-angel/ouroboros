@@ -22,6 +22,7 @@
 
 use crate::Stop;
 use crate::calls::Calls;
+use crate::conventions::Conventions;
 use crate::dominance::DominatorTree;
 use crate::flow::{Does, Flow, Spot, Step};
 use crate::function::{Function, NewOp, RegionId};
@@ -29,7 +30,7 @@ use crate::heritage::{Begun, Upto};
 use crate::kinds::{Cf, NO_PCODE};
 use crate::lift::Making;
 use crate::regions::erase_unreachable_blocks;
-use crate::ssa::{Changes, Conventions, Overwriting, through_blocks_of_their_own};
+use crate::ssa::{Changes, Overwriting, through_blocks_of_their_own};
 
 mod calling;
 mod effects;

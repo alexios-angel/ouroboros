@@ -5,8 +5,9 @@ use std::ops::Range;
 use fixedbitset::FixedBitSet;
 
 use super::variables::Variables;
+use crate::conventions::Conventions;
 use crate::place::Place;
-use crate::ssa::{Changes, Conventions, leaves};
+use crate::ssa::{Changes, leaves};
 
 /// What the calls of one function do.
 pub(super) struct Effect {

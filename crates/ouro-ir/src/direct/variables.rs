@@ -3,8 +3,8 @@
 //! Places that share a byte are parts of one variable, which is all the bytes
 //! they have together.
 
+use crate::conventions::Conventions;
 use crate::place::Place;
-use crate::ssa::Conventions;
 
 /// Some of the bytes of a variable.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]

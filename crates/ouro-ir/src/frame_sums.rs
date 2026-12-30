@@ -6,12 +6,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec};
 
 use crate::Stop;
+use crate::conventions::Conventions;
 use crate::frame::{Addresses, keeps, signed};
 use crate::function::{Def, Function, OpId, ValueId};
 use crate::kinds::{Kind, Pcode};
 use crate::make::{compute, constant_of};
 use crate::rules::{at, inputs_of};
-use crate::ssa::Conventions;
 use ouro_core::Opcode::{IntAdd, IntMult, IntNegative, IntSExt, IntSub, IntZExt};
 use ouro_core::number::Number;
 

@@ -1,9 +1,9 @@
 //! What the passes that tell results, names and widths go by besides the
 //! function, and what they ask of the program.
 
+use crate::conventions::Conventions;
 use crate::objects::Objects;
 use crate::prototype::Signature;
-use crate::ssa::Conventions;
 
 /// What a pass goes by besides the function it works on.
 #[derive(Clone, Copy)]

@@ -8,9 +8,10 @@ use rustc_hash::FxHashMap;
 
 use super::effects::Effect;
 use super::variables::{Part, Variables};
+use crate::conventions::Conventions;
 use crate::flow::{ByBlock, Does, Flow, Spot, Step};
 use crate::place::Place;
-use crate::ssa::{Changes, Conventions};
+use crate::ssa::Changes;
 
 /// What a function does, and which variables its steps read and write.
 pub(super) struct Used<'a> {
