@@ -15,7 +15,7 @@ use ouro_sleigh::pcode::{PcodeOp, Varnode};
 use rustc_hash::FxHashMap;
 
 use crate::body::{Body, Row};
-use crate::ground::{Functions, Job};
+use crate::ground::{Ground, Job};
 use crate::maker::Look;
 use crate::order::Lists;
 use crate::way::{address_of, ops_away};
@@ -49,6 +49,12 @@ impl Use {
     /// What a function does with the results of one that it jumps to.
     const HANDED_ON: Self = Self {
         read: 0,
+        handed_on: LOWEST,
+    };
+
+    /// What it may do with those of one that it goes to through memory.
+    const ANYTHING: Self = Self {
+        read: FIRST,
         handed_on: LOWEST,
     };
 
@@ -257,20 +263,25 @@ pub(crate) struct Calls {
 }
 
 impl Calls {
-    pub fn of(functions: &Functions, looks: &[Option<Look>]) -> Self {
+    pub fn of(ground: &Ground<'_>, looks: &[Option<Look>]) -> Self {
         let mut calls = Self {
             lists: Lists::new(),
             uses: Vec::new(),
             is_whole: looks.iter().all(Option::is_some),
         };
-        for look in looks {
-            let called = look.iter().flat_map(|look| &look.calls);
-            let called = called.filter_map(|(to, made)| Some((functions.index_of(*to)?, made)));
+        for look in looks.iter().map(Option::as_ref) {
+            let called = look.into_iter().flat_map(|look| look.calls.iter().copied());
+            let chosen = look.into_iter().flat_map(|look| &look.chosen);
+            let chosen = chosen.filter_map(|(slot, _)| ground.choices.get(slot));
+            let called = called.chain(chosen.flatten().map(|to| (*to, Use::ANYTHING)));
+            let known = |(to, made)| Some((ground.functions.index_of(to)?, made));
             let uses = &mut calls.uses;
-            calls.lists.push(called.map(|(index, made)| {
-                uses.push(*made);
-                index as u32
-            }));
+            calls
+                .lists
+                .push(called.filter_map(known).map(|(index, made)| {
+                    uses.push(made);
+                    index as u32
+                }));
         }
         calls
     }
@@ -310,7 +321,7 @@ mod tests {
     use ouro_core::Opcode::{Copy, IntAdd};
 
     use super::*;
-    use crate::ground::Jumps;
+    use crate::ground::{Functions, Jumps};
     use crate::testing::{CODE, body, ground, op};
 
     /// Another function of the program, one that is none, and one further on.
@@ -425,15 +436,24 @@ mod tests {
     }
 
     /// The functions whose result is read, where each has these calls. The
-    /// first two are called by somebody who is not seen.
-    fn read(calls: &[&[(usize, Use)]]) -> Vec<usize> {
-        let starts: Vec<u64> = (0..calls.len() as u64).collect();
-        let look = |calls: &&[(usize, Use)]| Look {
+    /// first two are called by somebody who is not seen. The last can also be
+    /// chosen for the place 8 in memory when the program starts.
+    fn read(calls: &[&[(usize, Use)]], through: Option<usize>) -> Vec<usize> {
+        let last = calls.len() as u64 - 1;
+        let mut ground = ground(b"");
+        ground.functions = Functions::new((0..=last).collect());
+        ground.choices.insert(8, vec![last]);
+        let look = |(index, calls): (usize, &&[(usize, Use)])| Look {
             calls: calls.iter().map(|one| (one.0 as u64, one.1)).collect(),
+            chosen: vec![(8, 0); usize::from(through == Some(index))],
             ..Look::default()
         };
-        let looks: Vec<_> = calls.iter().map(|calls| Some(look(calls))).collect();
-        let calls = Calls::of(&Functions::new(starts), &looks);
+        let looks: Vec<_> = calls
+            .iter()
+            .enumerate()
+            .map(|one| Some(look(one)))
+            .collect();
+        let calls = Calls::of(&ground, &looks);
         let read = calls.read(FIRST, |index| index < 2);
         (0..read.len()).filter(|index| read[*index]).collect()
     }
@@ -460,13 +480,16 @@ mod tests {
             &[],
             &[],
         ];
-        assert_eq!(read(&calls), [0, 1, 2, 5, 6, 8]);
+        assert_eq!(read(&calls, None), [0, 1, 2, 5, 6, 8]);
+        let calls: [&[_]; 4] = [&[], &[], &[], &[]];
+        assert_eq!(read(&calls, None), [0, 1]);
+        assert_eq!(read(&calls, Some(2)), [0, 1, 3]);
     }
 
     #[test]
     fn who_was_not_looked_at_may_read_anything() {
         let looks = [Some(Look::default()), None];
-        let calls = Calls::of(&Functions::new(vec![CODE, OTHER]), &looks);
+        let calls = Calls::of(&ground(b""), &looks);
         assert_eq!(calls.read(FIRST, |_| false), [true, true]);
     }
 }

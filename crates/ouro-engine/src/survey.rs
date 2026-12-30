@@ -54,6 +54,7 @@ pub(crate) fn survey<'a>(
             library: Library::of(program),
             functions,
             named: Vec::new(),
+            choices: FxHashMap::default(),
         },
         looks: FxHashMap::default(),
         aside: Vec::new(),
@@ -61,8 +62,11 @@ pub(crate) fn survey<'a>(
     };
     survey.look_at_all(wanted);
     let Survey {
-        ground, mut looks, ..
+        mut ground,
+        mut looks,
+        ..
     } = survey;
+    ground.learn_choices(&looks);
     let starts = ground.functions.starts().iter();
     let looks = starts.map(|entry| looks.remove(entry)).collect();
     (ground, looks)

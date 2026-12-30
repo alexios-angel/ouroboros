@@ -52,6 +52,9 @@ pub(crate) struct Look {
     pub names: Vec<Reference>,
     /// Whether it never comes back to who called it.
     pub ends: bool,
+    /// The places in memory that it calls or jumps through and that are filled
+    /// when the program starts, each with the function that chooses with what.
+    pub chosen: Vec<(u64, u64)>,
 }
 
 /// Works on one function after another. What it needs memory for it uses again
@@ -83,6 +86,7 @@ impl Maker {
             unguarded,
             names: self.body.names(ground),
             ends: !self.body.comes_back() || !ground.returns_from_stub(entry),
+            chosen: self.body.chosen(ground.program),
         }
     }
 

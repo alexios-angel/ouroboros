@@ -4,7 +4,7 @@
 use ouro_core::Opcode::{IntSExt, IntZExt};
 use ouro_ir::{Called, Count, Gives, Signature};
 use ouro_library::{Arguments, Function, Held, Type};
-use ouro_program::Program;
+use ouro_program::{Program, Sources};
 use rustc_hash::FxHashMap;
 
 /// What is known of a function by its name.
@@ -106,8 +106,22 @@ pub(crate) struct Library<'a>(FxHashMap<&'a str, Header>);
 
 impl<'a> Library<'a> {
     pub fn of(program: &'a Program<'_>) -> Self {
-        let names = program.imports().iter().map(|import| &*import.name);
-        Self(names.map(|name| (name, Header::of(name))).collect())
+        let imports = program.imports().iter().map(|import| &*import.name);
+        let mut known: FxHashMap<_, _> = imports.map(|name| (name, Header::of(name))).collect();
+        // A stub can also lead to a function of the program. Of one that no
+        // header knows its own code says more than its name.
+        let starts = program.functions().iter();
+        let stubs = starts.filter(|start| start.said_by.has(Sources::STUB));
+        for name in stubs.filter_map(|stub| program.name_at(stub.address)) {
+            let header =
+                || Some(Header::of(name)).filter(|header| header.called.count != Count::AsSet);
+            if !known.contains_key(name)
+                && let Some(header) = header()
+            {
+                known.insert(name, header);
+            }
+        }
+        Self(known)
     }
 
     pub fn get(&self, name: &str) -> Option<&Header> {

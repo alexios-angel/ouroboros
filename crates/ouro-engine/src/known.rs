@@ -232,7 +232,7 @@ mod tests {
         }];
         ground.functions.tell(0, Found::default());
         let memory = Memory::of(&ground);
-        let calls = Calls::of(&ground.functions, &[None, None]);
+        let calls = Calls::of(&ground, &[None, None]);
         ask(&Nearby {
             known: &Surveyed::of(&ground, &memory, &calls),
             refers: &Refers::default(),

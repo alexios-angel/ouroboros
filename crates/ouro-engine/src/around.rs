@@ -94,6 +94,16 @@ impl Others<'_> {
         self.job.ground.functions.found(address)?.signature.as_ref()
     }
 
+    /// What was found of the function that comes to a place in memory when the
+    /// program starts. All that may be chosen do the same, so what most of them
+    /// take counts.
+    fn chosen(&self, slot: u64) -> Option<&Signature> {
+        let choices = self.job.ground.choices.get(&slot)?.iter();
+        let found: Vec<_> = choices.filter_map(|entry| self.found(*entry)).collect();
+        let alike = |one: &&&Signature| found.iter().filter(|two| two.params == one.params).count();
+        found.iter().max_by_key(alike).copied()
+    }
+
     /// What is known of one of the program's own functions that nobody knows
     /// anything of yet. Its name may be that of a function of a library.
     fn by_its_name(&self, address: u64) -> Called {
@@ -103,6 +113,23 @@ impl Others<'_> {
             name: None,
             ..called
         }
+    }
+}
+
+/// What a call of a function takes and gives of which this was found.
+fn called_as(signature: &Signature) -> Called {
+    let gives = match signature.second {
+        Second::Unsaid if !signature.returns => Gives::Nothing,
+        Second::Unsaid => Gives::Unknown,
+        Second::Pair => Gives::Pair,
+        Second::Kept => Gives::Kept,
+    };
+    Called {
+        name: None,
+        count: Count::Exactly(signature.params),
+        reals: signature.reals.clone(),
+        real_result: signature.real_result,
+        gives,
     }
 }
 
@@ -120,27 +147,15 @@ impl Calls for Others<'_> {
         if let Some(header) = self.job.ground.header(target) {
             return Ok(header.called.clone());
         }
-        let Some(signature) = self.found(target) else {
-            return Ok(self.by_its_name(target));
-        };
-        let gives = match signature.second {
-            Second::Unsaid if !signature.returns => Gives::Nothing,
-            Second::Unsaid => Gives::Unknown,
-            Second::Pair => Gives::Pair,
-            Second::Kept => Gives::Kept,
-        };
-        Ok(Called {
-            name: None,
-            count: Count::Exactly(signature.params),
-            reals: signature.reals.clone(),
-            real_result: signature.real_result,
-            gives,
-        })
+        let found = self.found(target).map(called_as);
+        Ok(found.unwrap_or_else(|| self.by_its_name(target)))
     }
 
     fn through(&mut self, slot: u64) -> Result<Called, Stop> {
         let header = self.job.ground.imported(slot);
-        Ok(header.map_or(UNKNOWN, |header| header.called.clone()))
+        let imported = header.map(|header| header.called.clone());
+        let called = imported.or_else(|| self.chosen(slot).map(called_as));
+        Ok(called.unwrap_or(UNKNOWN))
     }
 
     fn nobody(&mut self) -> Result<Called, Stop> {
@@ -270,5 +285,42 @@ impl Names for Ground<'_> {
 
     fn global(&self, address: u64, out: &mut String) {
         self.name("DAT", address, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ground::{Found, Functions, Jumps};
+    use crate::known::Memory;
+    use crate::testing::ground;
+
+    #[test]
+    fn what_most_of_those_take_that_may_be_chosen_counts() {
+        let mut ground = ground(b"");
+        ground.functions = Functions::new(vec![16, 32, 48, 64]);
+        ground.choices.insert(8, vec![16, 32, 48, 64]);
+        for (index, params) in [(0, 3), (1, 1), (2, 3)] {
+            let signature = Some(Signature {
+                params,
+                ..Signature::default()
+            });
+            ground.functions.tell(
+                index,
+                Found {
+                    signature,
+                    ..Found::default()
+                },
+            );
+        }
+        let (memory, jumps) = (Memory::of(&ground), Jumps::default());
+        let calls = crate::results::Calls::of(&ground, &[None, None, None, None]);
+        let mut others = Others {
+            job: ground.job(16, &jumps),
+            body: &Body::default(),
+            known: &Surveyed::of(&ground, &memory, &calls),
+        };
+        let through = |slot| others.through(slot).unwrap().count;
+        assert_eq!([8, 16].map(through), [Count::Exactly(3), Count::AsSet]);
     }
 }

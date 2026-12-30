@@ -4,6 +4,7 @@ use ouro_core::Opcode;
 use ouro_core::number::{Number, signed};
 use ouro_ir::Place;
 use ouro_ir::objects::Reference;
+use ouro_program::Program;
 use ouro_sleigh::decoder::decode;
 use ouro_sleigh::pcode::{CONST_SPACE, Inputs, PcodeOp, Varnode};
 use rustc_hash::FxHashMap;
@@ -52,6 +53,9 @@ pub(crate) struct Body {
     pub computed: Vec<u64>,
     /// Those of them of which nobody knows where they go.
     pub open: Vec<u64>,
+    /// The places in memory that such jumps, and calls of the same kind, take
+    /// their address from.
+    pub slots: Vec<u64>,
     /// Whether an instruction of it goes back to who called it.
     returns: bool,
     /// The p-code of all instructions.
@@ -102,6 +106,7 @@ impl Body {
         self.calls.clear();
         self.computed.clear();
         self.open.clear();
+        self.slots.clear();
         self.ops.clear();
         self.at.clear();
         self.leaders.clear();
@@ -150,6 +155,13 @@ impl Body {
     /// Where the instruction at an address is among the rows.
     pub fn index_of(&self, address: u64) -> Option<usize> {
         self.at.get(&address).map(|index| *index as usize)
+    }
+
+    /// The places it takes an address from which a function of the program
+    /// chooses, each with that function.
+    pub fn chosen(&self, program: &Program<'_>) -> Vec<(u64, u64)> {
+        let chosen = |slot: &u64| Some((*slot, program.chosen_by(*slot)?));
+        self.slots.iter().filter_map(chosen).collect()
     }
 
     /// The addresses in the program that its instructions name, each once, and
@@ -427,6 +439,7 @@ impl Walk<'_> {
     fn note(&self, address: u64, flow: &Flow, body: &mut Body) {
         body.returns |= flow.returns;
         body.calls.extend(&flow.calls);
+        body.slots.extend(&flow.slots);
         for target in &flow.jumps {
             self.jump(*target, body);
         }

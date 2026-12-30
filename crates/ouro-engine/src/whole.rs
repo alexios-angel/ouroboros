@@ -91,7 +91,7 @@ impl Whole<'_> {
     fn run(&self, take: Taker<'_>) -> Report {
         let began = Instant::now();
         let (ground, looks) = survey(self.program, self.target, self.only);
-        let calls = Calls::of(&ground.functions, &looks);
+        let calls = Calls::of(&ground, &looks);
         let order = Order::of(&calls.lists);
         let memory = Memory::of(&ground);
         let looking = began.elapsed();

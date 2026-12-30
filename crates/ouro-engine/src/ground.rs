@@ -32,6 +32,9 @@ pub(crate) struct Ground<'a> {
     pub functions: Functions,
     /// The addresses in the program that its code names, the lowest first.
     pub named: Vec<Reference>,
+    /// The functions that may be chosen for a place in memory when the program
+    /// starts.
+    pub choices: FxHashMap<u64, Vec<u64>>,
 }
 
 impl<'a> Ground<'a> {
@@ -127,6 +130,18 @@ impl<'a> Ground<'a> {
         self.named.par_extend(new.copied());
         self.named.par_sort_unstable_by_key(|named| named.address);
         join_same(&mut self.named);
+    }
+
+    /// Note for each place that is filled when the program starts what may come
+    /// there: any of the functions that its chooser names.
+    pub fn learn_choices(&mut self, looks: &FxHashMap<u64, Look>) {
+        for (slot, chooser) in looks.values().flat_map(|look| &look.chosen) {
+            let names = looks.get(chooser).map(|look| &look.names);
+            let taken = names.into_iter().flatten().filter(|named| named.is_taken);
+            let taken = taken.map(|named| named.address);
+            let choices = taken.filter(|address| self.functions.is_start(*address));
+            self.choices.insert(*slot, choices.collect());
+        }
     }
 
     /// Whether an instruction may name a page as the first step to an address
@@ -260,7 +275,7 @@ impl Functions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::named;
+    use crate::testing::{CODE, ground, named};
 
     #[test]
     fn a_table_is_cut_by_what_begins_in_it() {
@@ -286,6 +301,43 @@ mod tests {
         functions.add(&[32, 16]);
         assert_eq!(functions.starts(), [16, 32, 48]);
         assert!(functions.found(48).is_none());
+    }
+
+    #[test]
+    fn what_a_chooser_names_may_be_chosen() {
+        let mut ground = ground(b"");
+        let (stub, chooser) = (CODE, CODE + 0x800);
+        let named = |address, is_taken| Reference {
+            is_taken,
+            ..named(address)
+        };
+        let names = vec![
+            named(CODE, true),
+            named(0x1900, true),
+            named(chooser, false),
+        ];
+        let looks = [
+            (
+                stub,
+                Look {
+                    chosen: vec![(8, chooser), (16, 0x1900)],
+                    ..Look::default()
+                },
+            ),
+            (
+                chooser,
+                Look {
+                    names,
+                    ..Look::default()
+                },
+            ),
+        ];
+        ground.learn_choices(&looks.into_iter().collect());
+        assert_eq!(ground.choices[&8], [CODE], "the only function it hands out");
+        assert!(
+            ground.choices[&16].is_empty(),
+            "nobody looked at that chooser"
+        );
     }
 
     #[test]

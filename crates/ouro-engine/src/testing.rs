@@ -8,6 +8,7 @@ use ouro_core::Opcode;
 use ouro_ir::objects::Reference;
 use ouro_program::Program;
 use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use rustc_hash::FxHashMap;
 use serde_json::json;
 
 use crate::body::Body;
@@ -60,6 +61,7 @@ pub(crate) fn ground(constants: &[u8]) -> Ground<'static> {
         library: Library::default(),
         functions: Functions::new(vec![CODE, CODE + 0x800]),
         named: Vec::new(),
+        choices: FxHashMap::default(),
     }
 }
 
