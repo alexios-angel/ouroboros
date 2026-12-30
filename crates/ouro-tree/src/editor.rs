@@ -258,6 +258,15 @@ impl<'t> Editor<'t> {
         }
     }
 
+    /// Write `if (t) a else b` as `if (!t) b else a`.
+    pub(crate) fn turn(&mut self, branch: StmtId) {
+        if let StmtKind::If(test, then, other) = self.tree[branch].kind {
+            let test = self.tree.negated(test);
+            self.tree[branch].kind = StmtKind::If(test, other, then);
+            self.uses.set_under(self.tree, test, Above::Stmt(branch));
+        }
+    }
+
     /// Turn an `if` round where only its first side is empty, and take it out
     /// where both are and its test does nothing.
     fn tidy_branch(&mut self, branch: StmtId) {
@@ -266,11 +275,7 @@ impl<'t> Editor<'t> {
         };
         let is_empty = |block: BlockId| self.tree[block].is_empty();
         match (is_empty(then), is_empty(other)) {
-            (true, false) => {
-                let test = self.tree.negated(test);
-                self.tree[branch].kind = StmtKind::If(test, other, then);
-                self.uses.set_under(self.tree, test, Above::Stmt(branch));
-            }
+            (true, false) => self.turn(branch),
             (true, true) if self.tree.is_idle(test) => self.take_out(&[branch]),
             _ => {}
         }

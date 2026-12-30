@@ -41,7 +41,12 @@ pub fn loops(tree: &mut Tree) {
     ];
     pass.each(&loops, &steps);
     // What a way out of a loop sets may stand right before a `return` by now.
-    Returning(&mut pass.edit).each(&others);
+    let mut returning = Returning {
+        edit: &mut pass.edit,
+        around: None,
+        in_loops: true,
+    };
+    returning.each(&others);
     pass.each(&loops, &[Loops::gone_on, Loops::sure]);
     debug_assert!(pass.edit.uses.are_of(pass.edit.tree));
 }

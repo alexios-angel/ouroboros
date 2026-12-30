@@ -316,7 +316,7 @@ impl Loops<'_> {
             return false;
         };
         let mut arms = [then, other].into_iter();
-        arms.all(|arm| tree.goes_away(arm) || self.ways_in(&tree[arm], var, found))
+        arms.all(|arm| tree.goes_away(arm, None) || self.ways_in(&tree[arm], var, found))
     }
 
     /// The `if (v == 0) continue;` right before a statement `x = v;`, where

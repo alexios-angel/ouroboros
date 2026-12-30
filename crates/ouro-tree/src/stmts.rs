@@ -1,6 +1,7 @@
 //! What several passes ask of a statement: what it sets, how it steps a
 //! variable, and which jumps are about the loop it stands in.
 
+use crate::around::Around;
 use crate::editor::Editor;
 use crate::tree::{BlockId, ExprId, ExprKind, Label, Operator, StmtId, StmtKind, Tree, VarId};
 use crate::walk::Parts;
@@ -118,6 +119,30 @@ impl Tree {
 }
 
 impl Editor<'_> {
+    /// Write `return f();` as `f();` where `f` never comes back, and no
+    /// `return` after such a call.
+    pub(crate) fn last_calls(&mut self, stmts: &[StmtId], around: &dyn Around) {
+        let calls = stmts.iter().filter(|stmt| self.called_last(**stmt, around));
+        let calls: Vec<_> = calls.copied().collect();
+        let is_return = |stmt: &StmtId| matches!(self.tree[*stmt].kind, StmtKind::Return(_));
+        let behind = calls.iter().filter_map(|call| self.after(*call));
+        let returns: Vec<_> = behind.filter(is_return).collect();
+        self.take_out(&returns);
+    }
+
+    /// Have a call that never comes back be a statement by itself, and say
+    /// whether one is such a call.
+    fn called_last(&mut self, stmt: StmtId, around: &dyn Around) -> bool {
+        let (StmtKind::Expr(call) | StmtKind::Return(Some(call))) = self.tree[stmt].kind else {
+            return false;
+        };
+        let is_last = self.tree.never_returns(call, around);
+        if is_last {
+            self.tree[stmt].kind = StmtKind::Expr(call);
+        }
+        is_last
+    }
+
     /// Write `while (t) { ...; x++; s; }` as `while (t) { ...; s; x++; }`,
     /// where `x` is a variable that the test reads and `s` expressions that do
     /// not use it: the step goes last, where a `for` has it.

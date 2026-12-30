@@ -15,8 +15,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use numbers::{Numbers, Value};
 use ouro_tree::{
-    BlockId, CallId, Callee, Expr, ExprId, ExprKind, Label, Operator, Prefix, StmtId, StmtKind,
-    SwitchId, Text, Tree, Ty, Type, Var, VarId, VarName,
+    Around, BlockId, CallId, Callee, Expr, ExprId, ExprKind, Label, Operator, Prefix, StmtId,
+    StmtKind, SwitchId, Text, Tree, Ty, Type, Var, VarId, VarName,
 };
 
 /// How many runs each function has.
@@ -28,8 +28,8 @@ const FRAME: u64 = 0x7000_0000;
 /// Numbers as programs have them.
 const SMALL: [u64; 12] = [0, 0, 1, 1, 2, 3, 4, 7, 8, 255, 256, u64::MAX];
 
-/// A run cannot go on: it is too long, does what a processor traps, or others
-/// can tell what is not known here.
+/// A run cannot go on: it is over, is too long, does what a processor traps,
+/// or others can tell what is not known here.
 pub struct Halt;
 
 /// What others can tell of a run.
@@ -98,11 +98,11 @@ fn given(tree: &mut Tree, var: VarId) -> Option<StmtId> {
 
 /// How a changed function first does something else than it did. None where no
 /// run shows any such thing.
-pub fn difference(before: &Tree, after: &Tree) -> Option<String> {
+pub fn difference(before: &Tree, after: &Tree, around: &dyn Around) -> Option<String> {
     let before = as_found(before, after);
     let in_memory = in_memory(&before);
     (0..RUNS).find_map(|seed| {
-        let [one, two] = [&before, after].map(|tree| Run::of(tree, &in_memory, seed));
+        let [one, two] = [&before, after].map(|tree| Run::of(tree, around, &in_memory, seed));
         let pairs = one.told.iter().zip(&two.told);
         let same = pairs.take_while(|(one, two)| one == two).count();
         let both = [&one, &two].map(|run| run.told.get(same));
@@ -160,6 +160,7 @@ fn hash(what: impl Hash) -> u64 {
 
 struct Run<'t> {
     tree: &'t Tree,
+    around: &'t dyn Around,
     numbers: Numbers<'t>,
     /// What all that is made up comes from.
     seed: u64,
@@ -175,9 +176,15 @@ struct Run<'t> {
 
 impl<'t> Run<'t> {
     /// Run a function until it ends or has to halt.
-    fn of(tree: &'t Tree, in_memory: &'t HashSet<VarId>, seed: u64) -> Self {
+    fn of(
+        tree: &'t Tree,
+        around: &'t dyn Around,
+        in_memory: &'t HashSet<VarId>,
+        seed: u64,
+    ) -> Self {
         let mut run = Self {
             tree,
+            around,
             numbers: Numbers(&tree.types),
             seed,
             in_memory,
@@ -338,7 +345,7 @@ impl<'t> Run<'t> {
                 Some(false) => self.value(two),
                 None => self.unknown(&[one, two]),
             },
-            ExprKind::Call(call) => self.called(call, ty),
+            ExprKind::Call(call) => self.called(expr, call),
             ExprKind::Assign(op, place, one) => self.assigned(op, place, one),
             ExprKind::Step { place, .. } => self.stepped(kind, place),
             _ => Ok(self.constant(expr)),
@@ -426,8 +433,8 @@ impl<'t> Run<'t> {
         Ok(truth.map(u64::from))
     }
 
-    fn called(&mut self, call: CallId, ty: Ty) -> Result<Value, Halt> {
-        let call = self.tree[call];
+    fn called(&mut self, expr: ExprId, call: CallId) -> Result<Value, Halt> {
+        let (call, ty) = (self.tree[call], self.tree[expr].ty);
         let callee = match call.callee {
             Callee::Named(name) => self.tree.texts.get(name).to_owned(),
             Callee::Function(at) => format!("function {at:x}"),
@@ -441,6 +448,10 @@ impl<'t> Run<'t> {
         if !call.pure {
             self.told.push(Told::Call(callee, given, held));
             self.memory.clear();
+        }
+        if self.tree.never_returns(expr, self.around) {
+            self.end(None);
+            return Err(Halt);
         }
         Ok(made)
     }

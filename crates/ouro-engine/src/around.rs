@@ -234,6 +234,7 @@ impl Around for Ground<'_> {
         ouro_tree::Called {
             gives_signed: signature.is_some_and(|signature| signature.gives_signed),
             pure: false,
+            never_returns: !self.functions.comes_back(address),
         }
     }
 

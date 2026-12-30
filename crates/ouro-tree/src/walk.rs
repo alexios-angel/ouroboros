@@ -2,6 +2,7 @@
 
 use smallvec::SmallVec;
 
+use crate::around::Around;
 use crate::tree::{BlockId, Callee, ExprId, ExprKind, StmtId, StmtKind, Tree};
 
 /// What stands right under an expression or a statement. Nearly nothing has
@@ -201,23 +202,57 @@ impl Tree {
     }
 
     /// Whether nothing written after a block runs: it ends by going elsewhere.
-    #[must_use]
-    pub fn goes_away(&self, block: BlockId) -> bool {
-        self[block].last().is_some_and(|last| self.leaves(*last))
+    /// See [`Tree::leaves`].
+    pub(crate) fn goes_away(&self, block: BlockId, around: Option<&dyn Around>) -> bool {
+        let last = self[block].last();
+        last.is_some_and(|last| self.leaves(*last, around))
     }
 
     /// Whether nothing written after a statement runs: it goes elsewhere, as an
-    /// `if` does whose sides both do.
-    pub(crate) fn leaves(&self, stmt: StmtId) -> bool {
+    /// `if` does whose sides both do, or calls what is known never to come
+    /// back.
+    pub(crate) fn leaves(&self, stmt: StmtId, around: Option<&dyn Around>) -> bool {
+        let goes_away = |side: BlockId| self.goes_away(side, around);
         match self[stmt].kind {
             StmtKind::Return(_)
             | StmtKind::Break
             | StmtKind::Continue
             | StmtKind::Goto(_)
             | StmtKind::Jump(_) => true,
-            StmtKind::If(_, then, other) => self.goes_away(then) && self.goes_away(other),
+            StmtKind::If(_, then, other) => goes_away(then) && goes_away(other),
+            StmtKind::Expr(expr) => around.is_some_and(|around| self.never_returns(expr, around)),
             _ => false,
         }
+    }
+
+    /// Whether an expression calls what never comes back, for all that is known
+    /// of the program `around`.
+    pub fn never_returns(&self, expr: ExprId, around: &dyn Around) -> bool {
+        let ExprKind::Call(call) = self[expr].kind else {
+            return false;
+        };
+        match self[call].callee {
+            Callee::Function(address) => around.called(address).never_returns,
+            Callee::Named(name) => ouro_library::never_returns(self.texts.get(name)),
+            Callee::Value(_) => false,
+        }
+    }
+
+    /// How many operations a block holds, variables not counted.
+    pub(crate) fn size(&self, block: BlockId) -> usize {
+        let stmts = self.stmts_under(block);
+        let exprs = stmts.iter().flat_map(|stmt| self.exprs_of(*stmt));
+        let sizes = exprs.map(|expr| 1 + self.size_of(expr));
+        stmts.len() + sizes.sum::<usize>()
+    }
+
+    /// How many operations an expression is, variables not counted.
+    pub(crate) fn size_of(&self, expr: ExprId) -> usize {
+        let mut size = 0;
+        self.each_under(expr, &mut |part| {
+            size += usize::from(!matches!(self[part].kind, ExprKind::Var(_)));
+        });
+        size
     }
 
     /// Whether a `break` leaves the loop whose statements these are.

@@ -22,3 +22,4 @@ pub use narrow::narrow;
 pub use negatives::c_negatives;
 pub use operators::operators;
 pub use pointers::pointers;
+pub use returns::returns;

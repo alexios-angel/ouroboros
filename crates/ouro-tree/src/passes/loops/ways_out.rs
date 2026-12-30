@@ -256,7 +256,11 @@ impl Loops<'_> {
         let exprs = after
             .iter()
             .filter_map(|each| self.edit.tree.expr_of(*each));
-        if exprs.map(|expr| self.size(expr)).sum::<usize>() > TWICE {
+        if exprs
+            .map(|expr| 2 + self.edit.tree.size_of(expr))
+            .sum::<usize>()
+            > TWICE
+        {
             return;
         }
         for each in after.iter().rev() {
@@ -329,17 +333,6 @@ impl Loops<'_> {
         let mut uses = self.edit.uses_in(var, guard).into_iter();
         after.is_none_or(|(after, whole)| after.reads(whole, var))
             || uses.any(|place| self.edit.read_of(place).is_some())
-    }
-
-    /// How many operations a statement is that an expression stands in: itself
-    /// and what gives its value among them, and variables not.
-    fn size(&self, expr: ExprId) -> usize {
-        let mut size = 2;
-        self.edit.tree.each_under(expr, &mut |part| {
-            let is_place = matches!(self.edit.tree[part].kind, ExprKind::Var(_));
-            size += usize::from(!is_place);
-        });
-        size
     }
 
     /// Write an expression that is a statement once more, at the start of a

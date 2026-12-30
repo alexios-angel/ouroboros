@@ -150,6 +150,7 @@ impl Maker {
     fn tidy(&mut self, job: Job<'_>) {
         let (tree, ground) = (&mut self.tree, job.ground);
         passes::copies(tree, job.entry);
+        passes::returns(tree, ground);
         passes::coalesce(tree);
         passes::pointers(tree);
         passes::narrow(tree);

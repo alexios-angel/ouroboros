@@ -12,6 +12,9 @@ pub struct Around {
     names: BTreeMap<u64, String>,
     /// Its functions that only hand on to one of a library.
     library: BTreeSet<u64>,
+    /// Its functions that never come back to what calls them.
+    #[serde(default)]
+    never_back: BTreeSet<u64>,
     /// What its own functions take and give.
     #[serde(default)]
     prototypes: BTreeMap<u64, Prototype>,
@@ -50,7 +53,7 @@ impl Names for Around {
     }
 }
 
-/// The first four are for raising alone.
+/// The first four are for raising, but for what never comes back.
 impl ouro_tree::Around for Around {
     fn is_function(&self, _: u64) -> bool {
         false
@@ -60,8 +63,11 @@ impl ouro_tree::Around for Around {
         None
     }
 
-    fn called(&self, _: u64) -> Called {
-        Called::default()
+    fn called(&self, address: u64) -> Called {
+        Called {
+            never_returns: self.never_back.contains(&address),
+            ..Called::default()
+        }
     }
 
     fn forks(&self, _: &str) -> bool {

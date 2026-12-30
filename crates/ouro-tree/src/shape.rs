@@ -341,7 +341,7 @@ impl<'a> Shaper<'_, 'a> {
         for edge in ways {
             let body = self.case(edge, falls, place)?;
             let is_last = arms.len() + 1 == ways.len();
-            let goes_on = falls.onto(edge.to).is_some() || self.raiser.tree.goes_away(body);
+            let goes_on = falls.onto(edge.to).is_some() || self.raiser.tree.goes_away(body, None);
             if !is_last && !goes_on {
                 let stop = self.raiser.tree.stmt(StmtKind::Break);
                 self.raiser.tree[body].push(stop);

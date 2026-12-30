@@ -32,6 +32,8 @@ pub struct Called {
     pub gives_signed: bool,
     /// Whether it changes nothing its caller could see but what it gives.
     pub pure: bool,
+    /// Whether it never comes back to its caller.
+    pub never_returns: bool,
 }
 
 /// Raises one function. It has what all parts of the work need.

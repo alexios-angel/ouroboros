@@ -75,7 +75,8 @@ fn check(pass: &str, change: impl Fn(&mut Tree, &Around)) {
         if !CHANGE_CALLS.contains(&pass) {
             let mut after = before.clone();
             change(&mut after, &case.around);
-            assert_eq!(run::difference(&before, &after), None, "{}", case.title);
+            let difference = run::difference(&before, &after, &case.around);
+            assert_eq!(difference, None, "{}", case.title);
         }
         assert!(is_recording || made == case.after, "{}\n{made}", case.title);
         write!(again, "=== {}\n--- after\n{made}\n", case.given).unwrap();
@@ -110,9 +111,12 @@ fn most_breaks_are_noticed() {
     let cases = include_str!("passes/loops.txt").split("=== ").skip(1);
     let (mut noticed, mut all) = (0, 0);
     for case in cases {
-        let tree = run::all_set(&Case::read(case).tree);
+        let case = Case::read(case);
+        let tree = run::all_set(&case.tree);
         let broken = broken(&tree);
-        let found = broken.iter().map(|each| run::difference(&tree, each));
+        let found = broken
+            .iter()
+            .map(|each| run::difference(&tree, each, &case.around));
         noticed += found.flatten().count();
         all += broken.len();
     }
@@ -142,6 +146,11 @@ fn coalesce() {
 #[test]
 fn loops() {
     check("loops", |tree, _| passes::loops(tree));
+}
+
+#[test]
+fn returns() {
+    check("returns", |tree, around| passes::returns(tree, around));
 }
 
 #[test]
