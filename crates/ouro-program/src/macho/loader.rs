@@ -80,7 +80,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
         });
     }
 
-    fn lists(&self) -> Result<Option<&'data DyldInfoCommand<Endianness>>, Unreadable> {
+    pub(super) fn lists(&self) -> Result<Option<&'data DyldInfoCommand<Endianness>>, Unreadable> {
         let lists = self.command(macho::LC_DYLD_INFO_ONLY)?;
         Ok(lists.or(self.command(macho::LC_DYLD_INFO)?))
     }

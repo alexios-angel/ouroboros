@@ -43,6 +43,9 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
                 tables.push(table);
             }
         }
+        for table in &tables {
+            self.exports(table);
+        }
         let symbols = tables.iter().flat_map(|t| t.iter().map(move |s| (t, s)));
         for (table, symbol) in symbols {
             let name = table.symbol_name(self.endian, symbol).unwrap_or_default();
@@ -71,6 +74,24 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
         }
     }
 
+    /// Note which functions of a table other programs may ask for by their
+    /// names. There is only one that the loader looks at.
+    fn exports(&mut self, table: &SymbolTable<'data, Elf>) {
+        let section = self.sections.section(table.section());
+        if !section.is_ok_and(|section| section.sh_type(self.endian) == elf::SHT_DYNSYM) {
+            return;
+        }
+        for symbol in table.iter() {
+            let is_seen = [elf::STV_DEFAULT, elf::STV_PROTECTED].contains(&symbol.st_visibility());
+            let is_given = is_seen && symbol.st_bind() != elf::STB_LOCAL;
+            if is_given && symbol.st_type() == elf::STT_FUNC && self.is_place(symbol) {
+                let address = self.at(symbol.st_value(self.endian).into());
+                let start = Start::at(address, Sources::EXPORT);
+                self.program.starts.push(start);
+            }
+        }
+    }
+
     /// Whether the value of a symbol is an address of the program.
     fn is_place(&self, symbol: &Elf::Sym) -> bool {
         // The value of a thread's own variable is none.
@@ -80,16 +101,21 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
 
     fn symbol(&mut self, symbol: &Elf::Sym, name: &'data [u8]) {
         let address = self.at(symbol.st_value(self.endian).into());
+        let size: u64 = symbol.st_size(self.endian).into();
+        let start = |said_by| Start {
+            end: (size > 0).then(|| address.wrapping_add(size)),
+            ..Start::at(address, said_by)
+        };
         if symbol.st_type() == elf::STT_GNU_IFUNC {
             self.choices.push(Choice {
                 chooser: address,
                 name: text(name),
                 is_weak: symbol.st_bind() == elf::STB_WEAK,
             });
+            self.program.starts.push(start(Sources::STARTER));
             return;
         }
         self.program.add_name(address, text(name));
-        let size: u64 = symbol.st_size(self.endian).into();
         if symbol.st_type() != elf::STT_FUNC {
             self.program
                 .sizes
@@ -100,9 +126,6 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             self.program.parts.push(address);
             return;
         }
-        self.program.starts.push(Start {
-            end: (size > 0).then(|| address.wrapping_add(size)),
-            ..Start::at(address, Sources::SYMBOL)
-        });
+        self.program.starts.push(start(Sources::SYMBOL));
     }
 }

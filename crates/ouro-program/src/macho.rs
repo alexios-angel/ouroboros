@@ -4,6 +4,7 @@
 //! Such a file is a list of commands to the loader. Each maps a segment, which
 //! has sections, or it says where a table is.
 
+mod exports;
 mod loader;
 mod names;
 mod starts;
@@ -40,6 +41,7 @@ pub(crate) fn read<Mach: MachHeader<Endian = Endianness>>(
     reader.memory()?;
     reader.entry()?;
     reader.symbols()?;
+    reader.exports()?;
     reader.slots()?;
     reader.listed()?;
     reader.rebases()?;

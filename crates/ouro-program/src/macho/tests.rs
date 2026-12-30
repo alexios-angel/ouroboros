@@ -326,6 +326,94 @@ fn a_name_is_that_of_a_function_where_instructions_are() {
 }
 
 #[test]
+fn others_may_ask_for_a_name_that_is_outside_and_not_private() {
+    for (symbol, is_given) in [(0x010f, true), (0x011f, false), (0x010e, false)] {
+        let data = named(symbol, macho::S_ATTR_PURE_INSTRUCTIONS);
+        let start = Program::read(&data).unwrap().functions()[0];
+        assert_eq!(start.said_by.has(Sources::EXPORT), is_given);
+        assert!(start.said_by.has(Sources::SYMBOL));
+    }
+}
+
+/// The list of what a program gives to others: the beginning that all names
+/// share, and then the rest of each name with what is said of it.
+fn given(beginning: &str, exports: &[(&str, &[u8])]) -> Vec<u8> {
+    let number = |value: usize| [value as u8 | 0x80, (value >> 7) as u8];
+    let first = beginning.len() + 5;
+    let mut list = [&[0, 1], beginning.as_bytes(), &[0], &number(first)].concat();
+    list.extend([0, exports.len() as u8]);
+    let ways = exports.iter().map(|(name, _)| name.len() + 3);
+    let (mut place, mut ends) = (list.len() + ways.sum::<usize>(), Vec::new());
+    for (name, said) in exports {
+        list.extend([name.as_bytes(), &[0], &number(place)].concat());
+        let end = [&[said.len() as u8], *said, &[0]].concat();
+        place += end.len();
+        ends.extend(end);
+    }
+    [list, ends].concat()
+}
+
+/// A program whose loader finds that list in the older or the newer way.
+fn giving(list: &[u8], is_older: bool) -> Program<'static> {
+    let place = [0x500, list.len() as u32];
+    let command = if is_older {
+        command(macho::LC_DYLD_INFO_ONLY, &[&[0; 8], &place[..]].concat())
+    } else {
+        command(macho::LC_DYLD_EXPORTS_TRIE, &place)
+    };
+    let kind = macho::S_ATTR_PURE_INSTRUCTIONS;
+    let commands = [
+        WIDE.segment(Part { kind, ..CODE }),
+        WIDE.segment(DATA),
+        command,
+    ];
+    let data = WIDE.file(&commands, &[(0x500, list)]);
+    Program::read(data.leak()).unwrap()
+}
+
+#[test]
+fn others_may_ask_for_what_is_in_the_list_of_the_loader() {
+    let exports: [(&str, &[u8]); 5] = [
+        ("run", &[0, 4]),
+        ("table", &[0, 0x80, 8]),
+        // A mere number, and what yet another program has.
+        ("none", &[2, 5]),
+        ("other", &[8, 1, b'x', 0]),
+        // A stub, and the function that chooses where it goes.
+        ("best", &[0x10, 8, 12]),
+    ];
+    let start = |place, said_by| Start::at(WIDE.base + place, said_by);
+    let wanted = [
+        start(4, Sources::EXPORT),
+        start(8, Sources::EXPORT),
+        start(12, Sources::STARTER),
+    ];
+    for is_older in [false, true] {
+        let program = giving(&given("_", &exports), is_older);
+        assert_eq!(program.functions(), wanted);
+        let names = program.names().map(|(at, name)| (at - WIDE.base, name));
+        let names: Vec<_> = names.collect();
+        assert_eq!(names, [(4, "run"), (8, "best"), (0x400, "table")]);
+    }
+}
+
+#[test]
+fn a_list_for_others_that_is_broken_is_read_as_far_as_it_goes() {
+    let exports: [(&str, &[u8]); 2] = [("a", &[0, 4]), ("b", &[0, 5])];
+    let mut list = given("_", &exports);
+    *list.iter_mut().rev().nth(2).unwrap() = 0x40;
+    assert_eq!(giving(&list, false).functions().len(), 1);
+    // Names that share a beginning which is nearly as long as the file.
+    let places: Vec<[u8; 2]> = (0..30).map(|place| [0, place]).collect();
+    let exports: Vec<_> = places.iter().map(|said| ("a", &said[..])).collect();
+    let functions = |long| {
+        let list = given(&"a".repeat(long), &exports);
+        giving(&list, false).functions().len()
+    };
+    assert_eq!([8, 8000].map(functions), [30, 1]);
+}
+
+#[test]
 fn a_name_that_no_zero_ends_is_none() {
     let mut data = named(0x010f, macho::S_ATTR_SOME_INSTRUCTIONS);
     *data.last_mut().unwrap() = b'!';

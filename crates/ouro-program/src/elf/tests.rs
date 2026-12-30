@@ -265,16 +265,16 @@ fn a_packed_table_of_relocations_is_read() {
     );
 }
 
-/// A program that lets three functions choose what comes into its slots. The
-/// second is at no address of the file, and the third is data.
-fn program_that_chooses() -> Vec<u8> {
+/// A program that has these functions choose what comes into these slots.
+fn program_that_chooses(choices: &[(u64, u64)]) -> Vec<u8> {
     let choose = elf::R_AARCH64_IRELATIVE.0.into();
-    let relocations = [(0x2000, 0x1008), (0x2008, 0x9000_0000), (0x2010, 0x2000)]
-        .map(|(slot, chooser)| LITTLE.words(&[slot, choose, chooser]));
+    let relocations = choices.iter();
+    let relocations =
+        relocations.flat_map(|(slot, chooser)| LITTLE.words(&[*slot, choose, *chooser]));
     // Two symbols of the kind that names what is chosen.
     let symbol = |name| {
         let kind = LITTLE.halves(&[name, 0x1a | 1 << 16]);
-        [kind, LITTLE.words(&[0x1008, 0])].concat()
+        [kind, LITTLE.words(&[0x1008, 16])].concat()
     };
     let symbols = [vec![0; 24], symbol(1), symbol(9)].concat();
     let parts = vec![
@@ -293,14 +293,16 @@ fn program_that_chooses() -> Vec<u8> {
             0x4000,
             b"\0bestf64\0best\0".to_vec(),
         ),
-        part(".rela.plt", elf::SHT_RELA, 0x5000, relocations.concat()),
+        part(".rela.plt", elf::SHT_RELA, 0x5000, relocations.collect()),
     ];
     LITTLE.file(elf::EM_AARCH64, parts)
 }
 
 #[test]
 fn a_function_that_chooses_is_one_of_the_program() {
-    let file = program_that_chooses();
+    // The second is at no address of the file, and the third is data.
+    let choices = [(0x2000, 0x1008), (0x2008, 0x9000_0000), (0x2010, 0x2000)];
+    let file = program_that_chooses(&choices);
     let program = Program::read(&file).unwrap();
     let slots = [0x10_2000, 0x10_2008, 0x10_2010];
     let chosen = slots.map(|slot| program.pointer_at(slot));
@@ -312,6 +314,61 @@ fn a_function_that_chooses_is_one_of_the_program() {
     let starts = program.functions().iter().map(|s| (s.address, s.said_by));
     let wanted = [(0x10_1000, Sources::ENTRY), (0x10_1008, Sources::STARTER)];
     assert_eq!(starts.collect::<Vec<_>>(), wanted);
+}
+
+#[test]
+fn a_symbol_alone_tells_that_the_system_calls_a_function_that_chooses() {
+    let file = program_that_chooses(&[]);
+    let chooser = Program::read(&file).unwrap().functions()[1];
+    assert_eq!(chooser.said_by, Sources::STARTER);
+    assert_eq!((chooser.address, chooser.end), (0x10_1008, Some(0x10_1018)));
+}
+
+/// Which functions of a program others may ask for, if the table of its symbols
+/// is of a kind. Of each symbol it is said where it is and what it is.
+fn exports(kind: elf::SectionType, symbols: &[[u64; 2]]) -> Vec<bool> {
+    let symbols = symbols.iter().flat_map(|[address, info]| {
+        [LITTLE.halves(&[1, *info]), LITTLE.words(&[*address, 0])].concat()
+    });
+    let symbols = Part {
+        link: 3,
+        ..part(".symbols", kind, 0x3000, symbols.collect())
+    };
+    let names = part(".names", elf::SHT_STRTAB, 0x4000, b"\0a\0".to_vec());
+    let file = LITTLE.file(elf::EM_X86_64, vec![code(), symbols, names]);
+    let program = Program::read(&file).unwrap();
+    let functions = program.functions().iter();
+    functions
+        .map(|start| start.said_by.has(Sources::EXPORT))
+        .collect()
+}
+
+#[test]
+fn others_may_ask_for_what_they_see_in_the_table_for_the_loader() {
+    let bound = |bind: elf::SymbolBind, kind: elf::SymbolType| u64::from(bind.0 << 4 | kind.0);
+    let seen = |visibility: elf::SymbolVisibility| u64::from(visibility.0) << 8;
+    let (function, placed) = (elf::STT_FUNC, 1 << 16);
+    let symbols = [
+        [0, 0],
+        [0x1000, bound(elf::STB_GLOBAL, function) | placed],
+        [
+            0x1001,
+            bound(elf::STB_WEAK, function) | seen(elf::STV_PROTECTED) | placed,
+        ],
+        [
+            0x1002,
+            bound(elf::STB_GLOBAL, function) | seen(elf::STV_HIDDEN) | placed,
+        ],
+        [0x1003, bound(elf::STB_LOCAL, function) | placed],
+        // Data, and what another program has.
+        [0x1004, bound(elf::STB_GLOBAL, elf::STT_OBJECT) | placed],
+        [0x1005, bound(elf::STB_GLOBAL, function)],
+    ];
+    assert_eq!(
+        exports(elf::SHT_DYNSYM, &symbols),
+        [true, true, false, false]
+    );
+    assert_eq!(exports(elf::SHT_SYMTAB, &symbols), [false; 4]);
 }
 
 #[test]

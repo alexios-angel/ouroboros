@@ -77,6 +77,9 @@ impl Sources {
     pub const STARTER: Self = Self(1 << 4);
     /// The linker's own list of all functions, which a Mach-O file has.
     pub const LIST: Self = Self(1 << 5);
+    /// Other programs may ask for it by a name or a number, so not all its
+    /// callers have to be in this one.
+    pub const EXPORT: Self = Self(1 << 6);
 
     /// Whether any of the `others` is among them.
     #[must_use]
@@ -100,6 +103,7 @@ impl fmt::Debug for Sources {
             (Self::STUB, "STUB"),
             (Self::STARTER, "STARTER"),
             (Self::LIST, "LIST"),
+            (Self::EXPORT, "EXPORT"),
         ];
         let said = names.iter().filter(|(source, _)| self.has(*source));
         let said: Vec<&str> = said.map(|(_, name)| *name).collect();

@@ -289,7 +289,7 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
   0x100013fd -> 0x10005010
   0x10001409 -> 0x1000400e
   0x1000141e -> 0x10007108
-  0x10001427 answer (function: SYMBOL)
+  0x10001427 answer (function: SYMBOL | EXPORT)
   0x10001429 -> 0x10005010
   0x10001440 ___do_global_dtors (function: SYMBOL)
   0x10001441 -> 0x10003004
@@ -590,7 +590,7 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
   0x281c31300 atexit (function of 15 bytes: SYMBOL | UNWIND)
   0x281c31310 __gcc_register_frame (function of 12 bytes: SYMBOL | UNWIND)
   0x281c31320 __gcc_deregister_frame (function of 1 bytes: SYMBOL | UNWIND)
-  0x281c31330 ordinal_3 (function of 6 bytes: SYMBOL | UNWIND)
+  0x281c31330 ordinal_3 (function of 6 bytes: SYMBOL | UNWIND | EXPORT)
   0x281c31340 __do_global_dtors (function of 66 bytes: SYMBOL | UNWIND)
   0x281c31390 __do_global_ctors (function of 114 bytes: SYMBOL | UNWIND)
   0x281c31410 __main (function of 31 bytes: SYMBOL | UNWIND)
@@ -751,7 +751,7 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
   0x1000016c8 add (function: SYMBOL)
   0x1000016d0 sub (function: SYMBOL)
   0x1000016d8 mul (function: SYMBOL)
-  0x1000016e0 main (function: ENTRY | SYMBOL)
+  0x1000016e0 main (function: ENTRY | SYMBOL | EXPORT)
   0x1000017e0 strlen__thunk (function: SYMBOL)
   0x1000017ec printf__thunk (function: SYMBOL)
 0x1000017f8 r--x __TEXT.__stubs, 24 bytes, 24 in the file
@@ -783,8 +783,8 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
 
 === macho-x86_64/basic.O1
 0x100001620 r--x __TEXT.__text, 309 bytes, 309 in the file
-  0x100001620 fib (function: SYMBOL)
-  0x100001670 main (function: ENTRY | SYMBOL)
+  0x100001620 fib (function: SYMBOL | EXPORT)
+  0x100001670 main (function: ENTRY | SYMBOL | EXPORT)
 0x100001756 r--x __TEXT.__stubs, 12 bytes, 12 in the file
   0x100001756 atoi (function of 6 bytes: STUB)
   0x10000175c printf (function of 6 bytes: STUB)

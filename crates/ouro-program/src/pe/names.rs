@@ -61,7 +61,7 @@ impl<'data, Pe: ImageNtHeaders> Reader<'data, Pe> {
         // program may run.
         let segment = self.program.segment_at(address);
         if segment.is_some_and(|segment| segment.executable) {
-            let start = Start::at(address, Sources::SYMBOL);
+            let start = Start::at(address, Sources::SYMBOL.with(Sources::EXPORT));
             self.program.starts.push(start);
         }
     }

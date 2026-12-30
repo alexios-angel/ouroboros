@@ -29,19 +29,27 @@ impl<Mach: MachHeader<Endian = Endianness>> Reader<'_, Mach> {
             }
             let address = symbol.n_value(self.endian).into();
             self.program.add_name(address, name);
-            if self.is_code(symbol.n_sect()) {
-                let start = Start::at(address, Sources::SYMBOL);
-                self.program.starts.push(start);
+            if !self.is_code(symbol.n_sect()) {
+                continue;
             }
+            let mut said_by = Sources::SYMBOL;
+            if symbol.n_type().is_ext() && !symbol.n_type().is_pext() {
+                said_by = said_by.with(Sources::EXPORT);
+            }
+            self.program.starts.push(Start::at(address, said_by));
         }
         Ok(())
     }
 
-    /// Whether a section has instructions. Its number counts from one.
-    fn is_code(&self, section: u8) -> bool {
-        let at = usize::from(section).checked_sub(1);
+    /// Whether the section of a number has instructions. The first is number one.
+    fn is_code(&self, number: u8) -> bool {
+        let at = usize::from(number).checked_sub(1);
         let section = at.and_then(|at| self.sections.get(at));
+        section.is_some_and(|section| self.has_code(section))
+    }
+
+    pub(super) fn has_code(&self, section: &Mach::Section) -> bool {
         let code = macho::S_ATTR_PURE_INSTRUCTIONS | macho::S_ATTR_SOME_INSTRUCTIONS;
-        section.is_some_and(|section| section.flags(self.endian).intersects(code))
+        section.flags(self.endian).intersects(code)
     }
 }

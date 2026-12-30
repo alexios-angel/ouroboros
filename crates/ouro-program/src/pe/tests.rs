@@ -147,6 +147,8 @@ fn what_is_given_to_others_is_a_function_if_it_is_code() {
     assert_eq!(program.name_at(BASE + 0x3004), Some("ordinal_3"));
     let starts = program.functions();
     assert!(starts.iter().all(|start| start.address != BASE + 0x3004));
+    let given = |program| said_by(&program, Sources::EXPORT);
+    assert_eq!([given(changed(&[])), given(program)], [1, 0]);
 }
 
 #[test]
