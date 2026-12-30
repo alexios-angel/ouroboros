@@ -241,22 +241,42 @@ impl Steps<'_> {
     }
 }
 
-/// Take a function as decoded, which starts at `entry`, through the steps of
-/// `Heritage.apply`, as far as `upto` says.
+/// A function some way along the steps.
+pub(crate) struct Begun {
+    pub function: Function,
+    /// The last step it was taken through.
+    pub after: Upto,
+    /// What a call of each function may leave changed, once that was looked
+    /// for.
+    pub changes: Changes,
+}
+
+impl Begun {
+    /// A function as decoded.
+    pub(crate) fn decoded(function: Function) -> Self {
+        Self {
+            function,
+            after: Upto::Written,
+            changes: Changes::default(),
+        }
+    }
+}
+
+/// Take a function, which starts at `entry`, through the steps it has not
+/// been through, as far as `upto` says.
 pub(crate) fn apply(
-    mut function: Function,
-    conventions: &Conventions,
-    entry: u64,
+    mut begun: Begun,
+    (conventions, entry): (&Conventions, u64),
     upto: Upto,
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
     let mut steps = Steps {
-        function: &mut function,
+        function: &mut begun.function,
         conventions,
         entry,
         calls,
         places: Vec::new(),
-        changes: Changes::default(),
+        changes: begun.changes,
         targets: FxHashMap::default(),
         second: Second::default(),
         pairs: Vec::new(),
@@ -264,14 +284,15 @@ pub(crate) fn apply(
         frame: None,
     };
     let mut rested = false;
-    for step in Upto::ALL.into_iter().take_while(|step| *step <= upto) {
+    let left = |step: &Upto| begun.after < *step && *step <= upto;
+    for step in Upto::ALL.into_iter().filter(left) {
         rested = steps.run(step)?;
     }
     let (signature, pairs, frame) = (steps.signature, steps.pairs, steps.frame);
     let overwrites = steps.changes.remove(&entry).flatten();
     Ok(Done {
         rested,
-        function,
+        function: begun.function,
         signature,
         pairs,
         overwrites,

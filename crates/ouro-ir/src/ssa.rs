@@ -104,7 +104,7 @@ impl Conventions {
     /// What a place is sorted by: the name of its space, its offset and its
     /// size. Slots of the stack frame are only ever sorted among
     /// themselves, so their space needs no place among the others.
-    fn sort_key(&self, place: Place) -> Result<(u32, u64, u32), Stop> {
+    pub(crate) fn sort_key(&self, place: Place) -> Result<(u32, u64, u32), Stop> {
         if place.space == Place::STACK {
             return Ok((u32::MAX, place.offset, place.size));
         }
@@ -113,6 +113,13 @@ impl Conventions {
             .get(place.space as usize)
             .ok_or(Stop::Malformed("a place in a space the language has not"))?;
         Ok((*rank, place.offset, place.size))
+    }
+
+    /// Whether a callee promises to keep all of a place.
+    pub(crate) fn keeps(&self, place: Place) -> bool {
+        self.unaffected.iter().any(|kept| {
+            place.space == kept.space && kept.offset <= place.offset && place.end() <= kept.end()
+        })
     }
 }
 
@@ -206,7 +213,7 @@ fn split_by_one_bit(function: &mut Function, branch: OpId) -> Result<OpId, Stop>
 
 /// A computed jump cannot hand values on, so each way out of it goes through
 /// a block of its own that can.
-fn through_blocks_of_their_own(
+pub(crate) fn through_blocks_of_their_own(
     function: &mut Function,
     block: BlockId,
     jump: OpId,
@@ -230,58 +237,102 @@ pub type Runs = Vec<(u64, u64)>;
 /// convention does not have it keep.
 pub(crate) type Changes = FxHashMap<u64, Option<Runs>>;
 
+/// The finding of what a call of a function may leave changed: what it
+/// writes, and what those it calls do.
+pub(crate) struct Overwriting {
+    /// Where the function starts.
+    entry: u64,
+    /// The space the registers are in.
+    register: Option<u32>,
+    changes: Changes,
+    /// The bytes known to be written.
+    told: BTreeSet<(u64, u64)>,
+    /// Whether all it writes is known.
+    pub whole: bool,
+}
+
+impl Overwriting {
+    /// For the function that starts at `entry`.
+    pub(crate) fn of(conventions: &Conventions, entry: u64) -> Self {
+        Self {
+            entry,
+            register: conventions.register,
+            changes: Changes::default(),
+            told: BTreeSet::new(),
+            whole: true,
+        }
+    }
+
+    /// The function writes a place.
+    pub(crate) fn write(&mut self, place: Place) -> Result<(), Stop> {
+        if Some(place.space) == self.register {
+            self.told.insert((place.offset, stop_of(place)?));
+        }
+        Ok(())
+    }
+
+    /// The function calls another, which is asked for what it leaves changed
+    /// the first time.
+    pub(crate) fn call(&mut self, target: u64, calls: &mut dyn Calls) -> Result<(), Stop> {
+        if target != self.entry && !self.changes.contains_key(&target) {
+            let runs = calls.overwrites(target)?;
+            self.whole &= runs.is_some();
+            self.told.extend(runs.iter().flatten());
+            self.changes.insert(target, runs);
+        }
+        Ok(())
+    }
+
+    /// What a call of each function may leave changed, this one among them.
+    pub(crate) fn done(mut self) -> Changes {
+        let runs = self.whole.then(|| joined(self.told, true));
+        self.changes.insert(self.entry, runs);
+        self.changes
+    }
+}
+
 /// What a call of each function this one calls may leave changed, as `calls`
-/// tells it, and what a call of this one may, which starts at `entry`: what
-/// it writes, and what those it calls do.
+/// tells it, and what a call of this one may, which starts at `entry`.
 pub(crate) fn overwritten(
     function: &Function,
     conventions: &Conventions,
     entry: u64,
     calls: &mut dyn Calls,
 ) -> Result<Changes, Stop> {
-    let mut changes = Changes::default();
-    let mut told = BTreeSet::new();
-    let mut whole = true;
+    let mut found = Overwriting::of(conventions, entry);
     let ops = function
         .blocks_in_order()
         .flat_map(|block| function.ops_of(block));
     for op in ops {
         match &function[op].kind {
-            Kind::Pcode(Pcode::Write { varnode }) => {
-                if Some(varnode.space) == conventions.register {
-                    told.insert((varnode.offset, stop_of(*varnode)?));
-                }
+            Kind::Pcode(Pcode::Write { varnode }) => found.write(*varnode)?,
+            Kind::Pcode(Pcode::Call { target, .. }) => found.call(*target, calls)?,
+            Kind::Pcode(Pcode::CallInd { .. }) => found.whole = false,
+            Kind::Pcode(Pcode::BranchInd { .. }) => {
+                found.whole &= !function[op].successors.is_empty();
             }
-            Kind::Pcode(Pcode::Call { target, .. }) => {
-                if *target != entry && !changes.contains_key(target) {
-                    let runs = calls.overwrites(*target)?;
-                    whole &= runs.is_some();
-                    told.extend(runs.iter().flatten());
-                    changes.insert(*target, runs);
-                }
-            }
-            Kind::Pcode(Pcode::CallInd { .. }) => whole = false,
-            Kind::Pcode(Pcode::BranchInd { .. }) => whole &= !function[op].successors.is_empty(),
-            Kind::Pcode(Pcode::CallOther { userop }) => {
-                whole &= &**userop != NO_PCODE;
-            }
+            Kind::Pcode(Pcode::CallOther { userop }) => found.whole &= &**userop != NO_PCODE,
             _ => {}
         }
     }
-    changes.insert(entry, whole.then(|| joined(told, true)));
-    Ok(changes)
+    Ok(found.done())
 }
 
-/// `_leaves`: whether a register is known to be after a call what it was
-/// before.
-fn leaves(call: &Kind, place: Place, changes: &Changes) -> bool {
-    let Kind::Pcode(Pcode::Call { target, .. }) = call else {
-        return false;
-    };
-    let runs = changes.get(target).and_then(Option::as_ref);
+/// Where a call goes, when that is known.
+fn target_of(call: &Kind) -> Option<u64> {
+    match call {
+        Kind::Pcode(Pcode::Call { target, .. }) => Some(*target),
+        _ => None,
+    }
+}
+
+/// `_leaves`: whether a register is known to be after a call of `target` what
+/// it was before.
+pub(crate) fn leaves(target: Option<u64>, place: Place, changes: &Changes) -> bool {
+    let runs = target.and_then(|target| changes.get(&target)?.as_ref());
     runs.is_some_and(|runs| {
         runs.iter()
-            .all(|(start, stop)| u128::from(*start) >= end(place) || place.offset >= *stop)
+            .all(|(start, stop)| u128::from(*start) >= place.end() || place.offset >= *stop)
     })
 }
 
@@ -352,7 +403,7 @@ fn give_registers(
     let results: Vec<ValueId> = function.results(made).collect();
     let mut after = Vec::new();
     for (place, value) in conventions.results.iter().zip(results) {
-        if !leaves(&function[made].kind, *place, changes) {
+        if !leaves(target_of(&function[made].kind), *place, changes) {
             after.push(write_of(function, *place, value));
         }
     }
@@ -431,57 +482,14 @@ fn whole_places(function: &Function, variables: Variables) -> Result<Vec<(u32, R
 /// of all of it. Gives the whole places, which are the variables to promote.
 pub(crate) fn cover(function: &mut Function, variables: Variables) -> Result<Vec<Place>, Stop> {
     let places = whole_places(function, variables)?;
-    let whole = |place: Place| {
-        let runs = places.iter().find(|(space, _)| *space == place.space);
-        let found = runs.and_then(|(_, runs)| {
-            runs.iter()
-                .find(|run| run.0 <= place.offset && place.offset < run.1)
-        });
-        found
-            .copied()
-            .ok_or(Stop::NotRepeated("a place of no bytes"))
-    };
-    let blocks: Vec<BlockId> = function.blocks_in_order().collect();
-    for block in blocks {
-        for op in ops_now(function, block) {
-            let Some(part) = place_of(&function[op].kind) else {
-                continue;
-            };
-            if !variables.holds(part.space) {
-                continue;
-            }
-            let (start, stop) = whole(part)?;
-            let total = stop - start;
-            let size = u64::from(part.size);
-            if total == size {
-                continue;
-            }
-            let all = Place {
-                space: part.space,
-                offset: start,
-                size: u32::try_from(total)
-                    .map_err(|_| Stop::NotRepeated("a place of too many bytes"))?,
-            };
-            // How many bytes of the place are less significant than the part.
-            let below = if variables.bigendian {
-                stop - part.offset - size
-            } else {
-                part.offset - start
-            };
-            let old = read_of(function, all)?;
-            let mut new = vec![old];
-            if matches!(function[op].kind, Kind::Pcode(Pcode::Read { .. })) {
-                read_part(function, old, below, size, &mut new)?;
-                function.insert_all_before(&new, op)?;
-                let part = function.result(new[new.len() - 1]);
-                function.replace_all_uses_with(function.result(op), part);
-            } else {
-                let value = function[op].operands[0];
-                let value = write_part(function, old, value, (below, size, total), &mut new)?;
-                new.push(write_of(function, all, value));
-                function.insert_all_before(&new, op)?;
-            }
-            function.erase_op(op, true)?;
+    for op in function.ops_in_order() {
+        let place = place_of(&function[op].kind);
+        let Some(part) = place.filter(|part| variables.holds(part.space)) else {
+            continue;
+        };
+        let whole = whole_of(&places, part)?;
+        if whole.size != part.size {
+            widen(function, op, (part, whole), variables.bigendian)?;
         }
     }
     Ok(places
@@ -497,34 +505,78 @@ pub(crate) fn cover(function: &mut Function, variables: Variables) -> Result<Vec
         .collect())
 }
 
-/// The `size` bytes of the whole place `old` read that lie above its lowest
-/// `below` bytes. The operations made are added to `new`, the part last.
-fn read_part(
+/// The one of the whole places that a place is in.
+fn whole_of(places: &[(u32, Runs)], part: Place) -> Result<Place, Stop> {
+    let (_, runs) = places
+        .iter()
+        .find(|(space, _)| *space == part.space)
+        .ok_or(Stop::NotRepeated("a place in a space nothing touches"))?;
+    let (start, stop) = runs
+        .iter()
+        .find(|run| run.0 <= part.offset && part.offset < run.1)
+        .ok_or(Stop::NotRepeated("a place of no bytes"))?;
+    let size = u32::try_from(stop - start);
+    Ok(Place {
+        space: part.space,
+        offset: *start,
+        size: size.map_err(|_| Stop::NotRepeated("a place of too many bytes"))?,
+    })
+}
+
+/// Have `op`, which reads or writes a part of a place, do so with the whole.
+fn widen(
     function: &mut Function,
-    old: OpId,
-    below: u64,
-    size: u64,
-    new: &mut Vec<OpId>,
+    op: OpId,
+    (part, whole): (Place, Place),
+    bigendian: bool,
 ) -> Result<(), Stop> {
+    let (size, total) = (u64::from(part.size), u64::from(whole.size));
+    // How many bytes of the whole are less significant than the part.
+    let mut below = part.offset - whole.offset;
+    if bigendian {
+        below = total - below - size;
+    }
+    let read = read_of(function, whole)?;
+    let old = function.result(read);
+    let mut new = vec![read];
+    if matches!(function[op].kind, Kind::Pcode(Pcode::Read { .. })) {
+        let part = read_part(function, old, (below, size), &mut new)?;
+        function.insert_all_before(&new, op)?;
+        function.replace_all_uses_with(function.result(op), part);
+    } else {
+        let values = (old, function[op].operands[0]);
+        let value = write_part(function, values, (below, size, total), &mut new)?;
+        new.push(write_of(function, whole, value));
+        function.insert_all_before(&new, op)?;
+    }
+    function.erase_op(op, true)
+}
+
+/// The `size` bytes of a whole place that lie above its lowest `below` bytes.
+/// `whole` is what it holds. The operations made are added to `new`.
+pub(crate) fn read_part(
+    function: &mut Function,
+    whole: ValueId,
+    (below, size): (u64, u64),
+    new: &mut Vec<OpId>,
+) -> Result<ValueId, Stop> {
     let shift = constant_of(function, Number::from(below), 4)?;
-    let inputs = [function.result(old), function.result(shift)];
+    let inputs = [whole, function.result(shift)];
     let part = compute(function, SubPiece, &inputs, size)?;
     new.extend([shift, part]);
-    Ok(())
+    Ok(function.result(part))
 }
 
 /// The whole place as it is once `value` is written over `size` of its
 /// `total` bytes, above the lowest `below`: the bytes of `old` on either side
 /// joined to it. The operations made are added to `new`.
-fn write_part(
+pub(crate) fn write_part(
     function: &mut Function,
-    old: OpId,
-    mut value: ValueId,
+    (old, mut value): (ValueId, ValueId),
     (below, size, total): (u64, u64, u64),
     new: &mut Vec<OpId>,
 ) -> Result<ValueId, Stop> {
     let above = total - below - size;
-    let old = function.result(old);
     if below != 0 {
         let zero = constant_of(function, Number::ZERO, 4)?;
         let low = compute(function, SubPiece, &[old, function.result(zero)], below)?;
@@ -547,16 +599,6 @@ fn write_part(
     Ok(value)
 }
 
-/// Where a place ends, as a number that cannot go round.
-fn end(place: Place) -> u128 {
-    u128::from(place.offset) + u128::from(place.size)
-}
-
-/// `_overlap`: whether two places share a byte.
-fn overlap(a: Place, b: Place) -> bool {
-    a.space == b.space && u128::from(a.offset) < end(b) && u128::from(b.offset) < end(a)
-}
-
 /// `clobber`: after each call, forget the registers the callee is free to
 /// overwrite, but for those it is known to leave alone. One that holds a
 /// number wherever a function starts holds it again when a call returns.
@@ -566,15 +608,10 @@ pub(crate) fn clobber(
     places: &[Place],
     changes: &Changes,
 ) -> Result<(), Stop> {
-    let survives = |place: Place| {
-        conventions.unaffected.iter().any(|kept| {
-            place.space == kept.space && kept.offset <= place.offset && end(place) <= end(*kept)
-        })
-    };
     let lost: Vec<Place> = places
         .iter()
         .copied()
-        .filter(|place| Some(place.space) == conventions.register && !survives(*place))
+        .filter(|place| Some(place.space) == conventions.register && !conventions.keeps(*place))
         .collect();
     let blocks: Vec<BlockId> = function.blocks_in_order().collect();
     for block in blocks {
@@ -590,19 +627,13 @@ pub(crate) fn clobber(
                 // A place that holds a result is written by the lines after
                 // the call. One that only overlaps a result keeps its other
                 // bytes unknown, which is what the callee leaves there.
-                if outputs.contains(place) || outputs.iter().any(|out| overlap(*place, *out)) {
+                if outputs.contains(place) || outputs.iter().any(|out| place.overlaps(*out)) {
                     continue;
                 }
-                if leaves(&function[op].kind, *place, changes) {
+                if leaves(target_of(&function[op].kind), *place, changes) {
                     continue;
                 }
-                let known = conventions.entered.iter().find(|it| it.0 == *place);
-                let made = if let Some((_, held)) = known {
-                    constant_of(function, Number::from(*held), place.size)?
-                } else {
-                    let ty = int_type(function, u64::from(place.size))?;
-                    function.create(NewOp::reading(Pcode::Undef, &[]).making(&[ty]))
-                };
+                let made = known_or(function, (*place, Pcode::Undef), &conventions.entered)?;
                 let write = write_of(function, *place, function.result(made));
                 after.extend([made, write]);
             }
@@ -614,7 +645,11 @@ pub(crate) fn clobber(
 
 /// `frontiers`: the dominance frontier of every block, where its dominance
 /// ends. By the block's number; a block nothing reaches has none.
-fn frontiers(function: &Function, tree: &DominatorTree, entry: BlockId) -> Vec<Vec<BlockId>> {
+pub(crate) fn frontiers(
+    function: &Function,
+    tree: &DominatorTree,
+    entry: BlockId,
+) -> Vec<Vec<BlockId>> {
     let count = function.blocks.len();
     let mut parent: Vec<Option<BlockId>> = vec![None; count];
     // Every block of the tree, each before the blocks under it.
@@ -648,6 +683,22 @@ fn frontiers(function: &Function, tree: &DominatorTree, entry: BlockId) -> Vec<V
     frontier
 }
 
+/// What a variable holds when a function is entered or a call returns: the
+/// number it is known to be then, or what `otherwise` makes. It is put in no
+/// block yet.
+pub(crate) fn known_or(
+    function: &mut Function,
+    (variable, otherwise): (Place, Pcode),
+    entered: &[(Place, u64)],
+) -> Result<OpId, Stop> {
+    let known = entered.iter().find(|it| it.0 == variable);
+    if let Some((_, held)) = known {
+        return constant_of(function, Number::from(*held), variable.size);
+    }
+    let ty = int_type(function, u64::from(variable.size))?;
+    Ok(function.make(otherwise, &[], ty))
+}
+
 /// The value each variable has at some point of the function.
 type Reaching = FxHashMap<Place, ValueId>;
 
@@ -676,13 +727,8 @@ impl Promotion<'_> {
         if let Some(found) = self.inputs.get(&key) {
             return Ok(*found);
         }
-        let known = self.entered.iter().find(|it| it.0 == key);
-        let made = if let Some((_, held)) = known {
-            constant_of(function, Number::from(*held), key.size)?
-        } else {
-            let ty = int_type(function, u64::from(key.size))?;
-            function.make(Pcode::Input { varnode: key }, &[], ty)
-        };
+        let input = Pcode::Input { varnode: key };
+        let made = known_or(function, (key, input), self.entered)?;
         let first = function[self.entry]
             .first_op
             .ok_or(Stop::NotRepeated("the first block holds nothing"))?;

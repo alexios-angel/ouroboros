@@ -46,10 +46,9 @@ pub(crate) enum Does {
     Load,
     /// It puts its second input into memory at its first.
     Store,
-    /// It calls the function at an address.
-    Call(u64),
-    /// It calls what its input is the address of.
-    CallHeld,
+    /// It calls the function at an address, or with none what its input is the
+    /// address of.
+    Call(Option<u64>),
     /// Something the processor does that p-code has no operation for.
     Other(Name),
     /// It goes to a block.
@@ -80,8 +79,7 @@ impl Does {
             Self::Compute(opcode) => return (*opcode).into(),
             Self::Load => Pcode::Load,
             Self::Store => Pcode::Store,
-            Self::Call(target) => Pcode::call(*target),
-            Self::CallHeld => Pcode::computed_call(),
+            Self::Call(target) => target.map_or_else(Pcode::computed_call, Pcode::call),
             Self::Other(name) => Pcode::CallOther {
                 userop: name.clone(),
             },
@@ -116,9 +114,25 @@ pub(crate) struct Step {
     pub output: Option<Spot>,
 }
 
+impl Step {
+    /// Whether it puts what it makes into memory.
+    pub(crate) fn stores(&self) -> bool {
+        matches!(self.output, Some(Spot::Memory(..)))
+    }
+
+    /// Whether it does something besides putting a value into a register or a
+    /// temporary, so that it counts even if nobody reads that. A read of
+    /// memory does not.
+    pub(crate) fn acts(&self) -> bool {
+        self.stores() || !matches!(self.does, Does::Compute(_) | Does::Load)
+    }
+}
+
 /// What a function does, block by block.
 #[derive(Default)]
 pub(crate) struct Flow {
+    /// How many bytes wide an address is.
+    pub pointer_size: u32,
     /// The steps of all blocks, in the order they were added. Those of one
     /// block are in their order.
     pub steps: Vec<Step>,
@@ -143,6 +157,41 @@ impl Flow {
             Spot::Place(place) => self.places[place as usize].size,
         }
     }
+
+    /// The steps of each block.
+    pub(crate) fn by_block(&self) -> ByBlock {
+        let mut starts = vec![0; self.order.len() + 1];
+        for step in &self.steps {
+            starts[step.block.index() + 1] += 1;
+        }
+        for block in 1..starts.len() {
+            starts[block] += starts[block - 1];
+        }
+        let mut next = starts.clone();
+        let mut numbers = vec![0; self.steps.len()];
+        for (number, step) in self.steps.iter().enumerate() {
+            let place = &mut next[step.block.index()];
+            numbers[*place] = number;
+            *place += 1;
+        }
+        ByBlock { starts, numbers }
+    }
+}
+
+/// Which steps are of which block, by their places in [`Flow::steps`].
+pub(crate) struct ByBlock {
+    /// Where among the numbers those of each block start, and where the last
+    /// block's end.
+    starts: Vec<usize>,
+    numbers: Vec<usize>,
+}
+
+impl ByBlock {
+    /// The steps of a block, in order. One the flow does not know has none.
+    pub(crate) fn of(&self, block: BlockId) -> &[usize] {
+        let bounds = self.starts.get(block.index()..block.index() + 2);
+        bounds.map_or(&[], |bounds| &self.numbers[bounds[0]..bounds[1]])
+    }
 }
 
 /// What a function does. `spans` are its blocks as the program has them, each
@@ -156,7 +205,10 @@ pub(crate) fn of(
     let mut reader = Reader {
         program,
         machine,
-        flow: Flow::default(),
+        flow: Flow {
+            pointer_size: machine.pointer_size,
+            ..Flow::default()
+        },
         numbers: FxHashMap::default(),
         blocks: BTreeMap::new(),
         filled: Vec::new(),
@@ -387,11 +439,11 @@ impl Reader<'_> {
     /// What calls the function at `target`, or what it passes control on to.
     fn call(&mut self, target: u64) -> Result<Does, Stop> {
         Ok(match self.program.callee(target)? {
-            Callee::Function(target) => Does::Call(target),
+            Callee::Function(target) => Does::Call(Some(target)),
             // The stub jumps to whatever the caller left in this register.
             Callee::Held(register) => {
                 self.take(register)?;
-                Does::CallHeld
+                Does::Call(None)
             }
         })
     }
@@ -460,7 +512,7 @@ impl Reader<'_> {
         self.take(input(op, 0)?)?;
         if targets.is_empty() {
             // A jump through a pointer nobody resolved leaves the function.
-            self.step(Does::CallHeld)?;
+            self.step(Does::Call(None))?;
             return self.end(Does::Leave).map(drop);
         }
         let ways = Box::new(Ways { targets, blocks });
@@ -476,7 +528,7 @@ impl Reader<'_> {
             self.call(target)?
         } else {
             self.take(target)?;
-            Does::CallHeld
+            Does::Call(None)
         };
         self.step(does)?;
         if self.program.no_return(self.address, direct)? {

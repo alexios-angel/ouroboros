@@ -1,0 +1,250 @@
+use proptest::prelude::*;
+
+use super::*;
+use crate::function::OpId;
+use crate::function::testing::text;
+use crate::heritage::apply;
+use crate::kinds::{Kind, Pcode};
+use crate::lift::decoded;
+use crate::lift::testing::{FLAG, RAM, REGISTER, Scripted, UNIQUE, machine, memory, number, op};
+use crate::liveness::{Liveness, delete_dead};
+use crate::testing::{Callees, conventions, register};
+use crate::{Place, flow, wire};
+use ouro_core::Opcode;
+use ouro_core::number::Number;
+use ouro_sleigh::pcode::{PcodeOp, Varnode};
+use rustc_hash::FxHashMap;
+
+/// Where the functions of these tests start.
+const ENTRY: u64 = 0x1000;
+
+/// Take out what nothing depends on. True if there was anything. A read of
+/// memory is made a computation first, as it does no more than one.
+fn tidied(function: &mut Function) -> bool {
+    for op in function.ops_in_order() {
+        if function[op].kind == Pcode::Load {
+            function[op].kind = Opcode::IntNegative.into();
+        }
+    }
+    let live = Liveness::of(function).unwrap();
+    let deleted = delete_dead(function, &live).unwrap();
+    deleted.erased || deleted.dropped
+}
+
+/// What an operation without operands makes.
+fn makes(function: &Function, op: OpId) -> String {
+    let size = function.size_of(function.result(op)).unwrap();
+    format!("{:?} of {size}", function[op].kind)
+}
+
+/// Have each constant stand once, in the first block. The long way makes it
+/// wherever it is read.
+fn gather_constants(function: &mut Function) {
+    let first = function.entry().unwrap();
+    let mut made = FxHashMap::default();
+    for op in function.ops_in_order() {
+        if !matches!(function[op].kind, Kind::Pcode(Pcode::Const { .. })) {
+            continue;
+        }
+        let value = function.result(op);
+        function.detach_op(op);
+        let one = *made.entry(makes(function, op)).or_insert(value);
+        if one == value {
+            function.add_first(first, op);
+        } else {
+            function.replace_all_uses_with(value, one);
+        }
+    }
+}
+
+/// The text of a function. The long way puts what registers hold on entry in
+/// the order they are first read in, which means nothing: here they are in one
+/// order whoever made the function.
+fn told(function: &mut Function) -> Vec<String> {
+    gather_constants(function);
+    let first = function.entry().unwrap();
+    let last = function[first].last_op;
+    let mut held: Vec<OpId> = function.ops_of(first).collect();
+    held.retain(|op| Some(*op) != last);
+    held.sort_by_key(|op| makes(function, *op));
+    for op in held {
+        function.detach_op(op);
+        function.add_first(first, op);
+    }
+    let numbers = wire::write_whole(function).unwrap();
+    text(&wire::read(&numbers).unwrap())
+}
+
+/// The registers and temporaries of made-up functions: some are parts of
+/// others, and some only touch.
+const PLACES: [(u32, u64, u32); 14] = [
+    (REGISTER, 0, 8),
+    (REGISTER, 0, 4),
+    (REGISTER, 1, 1),
+    (REGISTER, 2, 4),
+    (REGISTER, 8, 8),
+    (REGISTER, 12, 4),
+    (REGISTER, 16, 8),
+    (REGISTER, 0x20, 1),
+    (REGISTER, 0x20, 8),
+    (REGISTER, 40, 4),
+    (REGISTER, 48, 1),
+    (UNIQUE, 0x80, 8),
+    (UNIQUE, 0x84, 4),
+    (RAM, 0x3000, 4),
+];
+
+/// How a load and a store say that it is memory they go to.
+const IN_RAM: Varnode = number(RAM as u64, 4);
+
+/// Computations with one input and with two.
+const COMPUTATIONS: [Opcode; 4] = [Opcode::Copy, Opcode::IntAdd, Opcode::IntLess, Opcode::Piece];
+
+fn varnode(chance: usize) -> Varnode {
+    let (space, offset, size) = PLACES[chance % PLACES.len()];
+    Varnode {
+        space,
+        size,
+        offset,
+    }
+}
+
+/// What an operation reads: a number at times, which is as wide as one of two
+/// registers.
+fn input(chance: usize) -> Varnode {
+    let chance = chance % (PLACES.len() + 2);
+    match chance.checked_sub(PLACES.len()) {
+        None => varnode(chance),
+        Some(0) => number(5, 8),
+        Some(_) => number(5, 4),
+    }
+}
+
+/// An instruction made up from what chance says. It branches to one of
+/// `blocks`, if it does.
+fn made_up(chance: [u8; 6], blocks: &[u64]) -> Vec<PcodeOp> {
+    let [kind, opcode, output, first, second, target] = chance.map(usize::from);
+    let (output, [first, second]) = (varnode(output), [first, second].map(input));
+    let block = memory(blocks[target % blocks.len()], 8);
+    let compute = COMPUTATIONS[opcode % COMPUTATIONS.len()];
+    let inputs = &[first, second][..compute.inputs().len()];
+    let one = |opcode, output, inputs: &[Varnode]| vec![op(opcode, output, inputs)];
+    match kind % 20 {
+        0 => one(
+            Opcode::Call,
+            None,
+            &[memory(0x2000 + (target as u64 % 4), 8)],
+        ),
+        1 => one(Opcode::CallInd, None, &[first]),
+        2 => one(Opcode::Branch, None, &[block]),
+        3..6 => one(Opcode::CBranch, None, &[block, FLAG]),
+        6 => one(Opcode::Return, None, &[first]),
+        7 => one(Opcode::Store, None, &[IN_RAM, first, second]),
+        8 => one(Opcode::Load, Some(output), &[IN_RAM, first]),
+        9 => one(Opcode::BranchInd, None, &[first]),
+        10 => one(Opcode::CallOther, Some(output), &[number(1, 4), first]),
+        11 => vec![
+            op(Opcode::CBranch, None, &[number(2, 4), first]),
+            op(compute, Some(output), inputs),
+            op(Opcode::Copy, Some(varnode(target)), &[output]),
+        ],
+        // One whose p-code the specification leaves out.
+        12 => one(Opcode::Unimplemented, None, &[]),
+        _ => one(compute, Some(output), inputs),
+    }
+}
+
+/// A made-up program of one function, and its blocks. An instruction starts a
+/// block where the last byte chance gives it is small.
+fn program(chances: &[[u8; 6]]) -> (Scripted, Vec<(u64, u64)>) {
+    let at = |index: usize| ENTRY + 4 * index as u64;
+    let starts =
+        |(index, chance): (usize, &[u8; 6])| (index == 0 || chance[5] < 100).then(|| at(index));
+    let blocks: Vec<u64> = chances.iter().enumerate().filter_map(starts).collect();
+    let mut made = Scripted::default();
+    for (index, chance) in chances.iter().enumerate() {
+        made.instructions
+            .insert(at(index), made_up(*chance, &blocks));
+        let ways = blocks.iter().copied().skip(usize::from(chance[4]) % 4);
+        made.jumps.insert(at(index), ways.take(3).collect());
+    }
+    let stops = blocks.iter().copied().skip(1).chain([at(chances.len())]);
+    let spans = blocks.iter().copied().zip(stops).collect();
+    (made, spans)
+}
+
+/// Functions a made-up program calls: what one leaves changed is not known.
+fn callees() -> Callees {
+    let mut calls = Callees::default();
+    calls.overwrites.insert(0x2001, vec![(0, 8), (40, 44)]);
+    calls.overwrites.insert(0x2002, vec![]);
+    calls.overwrites.insert(0x2003, vec![(8, 12)]);
+    calls
+}
+
+/// The function that some instructions are, each a block of its own.
+fn function(instructions: Vec<Vec<PcodeOp>>) -> Function {
+    let starts = (ENTRY..).step_by(4);
+    let spans: Vec<_> = starts
+        .clone()
+        .zip(starts.clone().skip(1))
+        .take(instructions.len())
+        .collect();
+    let mut program = Scripted {
+        instructions: starts.zip(instructions).collect(),
+        ..Scripted::default()
+    };
+    let flow = flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap();
+    let made = of(&flow, (&conventions(), ENTRY), &mut callees());
+    made.unwrap().unwrap().function
+}
+
+#[test]
+fn a_number_is_made_once_for_all_who_read_it() {
+    let set = op(Opcode::Copy, Some(varnode(0)), &[number(5, 8)]);
+    let go = |opcode, inputs: &[Varnode]| op(opcode, None, inputs);
+    let function = function(vec![
+        vec![go(Opcode::CBranch, &[memory(ENTRY + 8, 8), FLAG])],
+        vec![set.clone(), go(Opcode::Branch, &[memory(ENTRY + 12, 8)])],
+        vec![set],
+        vec![go(Opcode::Return, &[varnode(4)])],
+    ]);
+    let five = Pcode::Const {
+        value: Number::from(5),
+    };
+    let mut ops = function.ops_in_order();
+    ops.retain(|op| function[*op].kind == five);
+    assert_eq!(ops.len(), 1);
+    assert_eq!(function.readers(function.result(ops[0])).count(), 2);
+}
+
+proptest! {
+    #[test]
+    fn it_comes_to_what_the_long_way_leaves_without_what_nothing_depends_on(
+        chances in prop::collection::vec(any::<[u8; 6]>(), 1..40),
+        bigendian in any::<bool>(),
+        extra_pop in prop::sample::select(vec![0, 8]),
+        result in prop::sample::select(vec![(0, 8), (0, 4), (40, 2)]),
+    ) {
+        let conventions = Conventions {
+            bigendian,
+            extra_pop,
+            unique: Some(UNIQUE),
+            results: vec![register(result.0, result.1)],
+            entered: vec![(Place { space: REGISTER, offset: 48, size: 1 }, 0)],
+            ..conventions()
+        };
+        let (mut program, spans) = program(&chances);
+        let flow = flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap();
+        let around = (&conventions, ENTRY);
+        let long = Begun::decoded(decoded(&flow).unwrap());
+        let long = apply(long, around, Upto::Promote, &mut callees()).unwrap();
+        let short = of(&flow, around, &mut callees()).unwrap().unwrap();
+
+        prop_assert_eq!(short.changes.get(&ENTRY).cloned().flatten(), long.overwrites);
+        let (mut long, mut short) = (long.function, short.function);
+        prop_assert!(!tidied(&mut short));
+        tidied(&mut long);
+        prop_assert_eq!(told(&mut short), told(&mut long));
+    }
+}

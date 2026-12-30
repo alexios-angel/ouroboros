@@ -16,6 +16,7 @@ use crate::flow::{Flow, Spot, Step};
 use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, TypeId, ValueId};
 use crate::kinds::{Does, Pcode};
 use crate::make::{constant_of, int_type, read_of, write_of};
+use crate::place::Place;
 use ouro_core::number::Number;
 
 /// What lifting is told of the language and of the program's settings.
@@ -98,17 +99,17 @@ pub trait Program {
 }
 
 /// The function of a flow as decoded.
-pub(crate) fn decoded(flow: &Flow, machine: &Machine) -> Result<Function, Stop> {
+pub(crate) fn decoded(flow: &Flow) -> Result<Function, Stop> {
     let mut making = Making {
         flow,
-        machine,
         function: Function::new(Vec::new()),
+        registers: ByName(&flow.places),
     };
     for _ in &flow.order {
         making.function.new_block();
     }
     for step in &flow.steps {
-        making.step(step)?;
+        making.step(step, true)?;
     }
     for block in &flow.order {
         making.function.add_block(RegionId::TOP, *block);
@@ -116,26 +117,95 @@ pub(crate) fn decoded(flow: &Flow, machine: &Machine) -> Result<Function, Stop> 
     Ok(making.function)
 }
 
-/// A decoded function while it is made.
-struct Making<'a> {
-    flow: &'a Flow,
-    machine: &'a Machine,
-    function: Function,
+/// Where in a function a place is read or written: last in a block, and the
+/// place by its number in [`Flow::places`].
+#[derive(Clone, Copy)]
+pub(crate) struct At {
+    pub block: BlockId,
+    pub place: u32,
 }
 
-impl Making<'_> {
-    /// Add what a step comes to: a read of each of its inputs, its operation,
-    /// and a write of its output.
-    fn step(&mut self, step: &Step) -> Result<(), Stop> {
-        let inputs = self.flow.inputs(step).iter();
-        let values: Operands = inputs
-            .map(|spot| self.value(step.block, *spot))
-            .collect::<Result<_, _>>()?;
-        let made = self.operation(step, &values)?;
+/// How a function that is being made gets at registers, temporaries and
+/// numbers.
+pub(crate) trait Registers {
+    /// What a place holds.
+    fn read(&mut self, function: &mut Function, at: At) -> Result<ValueId, Stop>;
+
+    /// Have a place hold a value from now on.
+    fn write(&mut self, function: &mut Function, at: At, value: ValueId) -> Result<(), Stop>;
+
+    /// A number of so many bytes, for what comes last in a block.
+    fn number(
+        &mut self,
+        function: &mut Function,
+        block: BlockId,
+        number: (u64, u32),
+    ) -> Result<ValueId, Stop>;
+}
+
+/// As decoded, each read and write of a place is an operation that names it.
+struct ByName<'a>(&'a [Place]);
+
+impl Registers for ByName<'_> {
+    fn read(&mut self, function: &mut Function, at: At) -> Result<ValueId, Stop> {
+        let read = read_of(function, self.0[at.place as usize])?;
+        function.add_last(at.block, read);
+        Ok(function.result(read))
+    }
+
+    fn write(&mut self, function: &mut Function, at: At, value: ValueId) -> Result<(), Stop> {
+        let write = write_of(function, self.0[at.place as usize], value);
+        function.add_last(at.block, write);
+        Ok(())
+    }
+
+    fn number(
+        &mut self,
+        function: &mut Function,
+        block: BlockId,
+        (number, size): (u64, u32),
+    ) -> Result<ValueId, Stop> {
+        let made = constant_of(function, Number::from(number), size)?;
+        function.add_last(block, made);
+        Ok(function.result(made))
+    }
+}
+
+/// A function while it is made from what its p-code says, a step after the
+/// other. What a step comes to is put last in its block.
+pub(crate) struct Making<'a, R> {
+    pub flow: &'a Flow,
+    pub function: Function,
+    pub registers: R,
+}
+
+impl<R: Registers> Making<'_, R> {
+    /// Add what a step comes to: what it reads, its operation, and with
+    /// `keep` what puts its output where it goes.
+    pub(crate) fn step(&mut self, step: &Step, keep: bool) -> Result<(), Stop> {
+        let inputs = self.inputs(step)?;
+        let made = self.operation(step, &inputs)?;
         self.function.add_last(step.block, made);
-        step.output.map_or(Ok(()), |output| {
-            self.assign(step, output, self.function.result(made))
-        })
+        match step.output.filter(|_| keep) {
+            Some(output) => self.assign(step, output, self.function.result(made)),
+            None => Ok(()),
+        }
+    }
+
+    /// What a place holds.
+    pub(crate) fn read(&mut self, at: At) -> Result<ValueId, Stop> {
+        self.registers.read(&mut self.function, at)
+    }
+
+    /// Have a place hold a value from now on.
+    pub(crate) fn write(&mut self, at: At, value: ValueId) -> Result<(), Stop> {
+        self.registers.write(&mut self.function, at, value)
+    }
+
+    /// The values a step's inputs are.
+    pub(crate) fn inputs(&mut self, step: &Step) -> Result<Operands, Stop> {
+        let inputs = self.flow.inputs(step).iter();
+        inputs.map(|spot| self.value(step.block, *spot)).collect()
     }
 
     /// The operation of a step that reads `inputs`, in no block yet.
@@ -159,63 +229,57 @@ impl Making<'_> {
         int_type(&mut self.function, u64::from(self.flow.size_of(spot)))
     }
 
-    /// An address in memory, as a constant put last in a block.
-    fn address(&mut self, block: BlockId, address: u64) -> Result<ValueId, Stop> {
-        let size = self.machine.pointer_size;
-        let made = constant_of(&mut self.function, Number::from(address), size)?;
-        self.function.add_last(block, made);
-        Ok(self.function.result(made))
+    /// A number of so many bytes, for what comes last in a block.
+    fn number(&mut self, block: BlockId, number: (u64, u32)) -> Result<ValueId, Stop> {
+        self.registers.number(&mut self.function, block, number)
     }
 
-    /// What is in a spot, read last in a block.
+    /// What is in a spot.
     fn value(&mut self, block: BlockId, spot: Spot) -> Result<ValueId, Stop> {
-        let made = match spot {
-            Spot::Number(number, size) => {
-                constant_of(&mut self.function, Number::from(number), size)?
-            }
+        match spot {
+            Spot::Number(number, size) => self.number(block, (number, size)),
             Spot::Memory(address, _) => {
-                let address = self.address(block, address)?;
+                let address = self.number(block, (address, self.flow.pointer_size))?;
                 let ty = self.type_of(spot)?;
-                self.function.make(Pcode::Load, &[address], ty)
+                let load = self.function.make(Pcode::Load, &[address], ty);
+                self.function.add_last(block, load);
+                Ok(self.function.result(load))
             }
-            Spot::Place(place) => read_of(&mut self.function, self.flow.places[place as usize])?,
-        };
-        self.function.add_last(block, made);
-        Ok(self.function.result(made))
+            Spot::Place(place) => self.read(At { block, place }),
+        }
     }
 
     /// Put what a step made into its output.
     fn assign(&mut self, step: &Step, output: Spot, value: ValueId) -> Result<(), Stop> {
-        let made = match output {
+        let block = step.block;
+        match output {
             Spot::Memory(address, _) => {
-                let reads = [self.address(step.block, address)?, value];
-                self.function
-                    .create(NewOp::reading(Pcode::Store, &reads).from(step.at))
+                let address = self.number(block, (address, self.flow.pointer_size))?;
+                let reads = [address, value];
+                let store = NewOp::reading(Pcode::Store, &reads).from(step.at);
+                let store = self.function.create(store);
+                self.function.add_last(block, store);
+                Ok(())
             }
-            Spot::Place(place) => {
-                write_of(&mut self.function, self.flow.places[place as usize], value)
-            }
-            Spot::Number(..) => return Err(Stop::NotRepeated("a number is written to")),
-        };
-        self.function.add_last(step.block, made);
-        Ok(())
+            Spot::Place(place) => self.write(At { block, place }, value),
+            Spot::Number(..) => Err(Stop::NotRepeated("a number is written to")),
+        }
     }
 }
 
+/// Programs of hand-written p-code, for tests.
 #[cfg(test)]
-mod tests {
+pub(crate) mod testing {
     use ouro_core::Opcode;
     use rustc_hash::FxHashMap;
 
     use super::*;
-    use crate::function::testing::text;
-    use crate::{flow, wire};
 
-    const RAM: u32 = 1;
-    const REGISTER: u32 = 2;
+    pub(crate) const RAM: u32 = 1;
+    pub(crate) const REGISTER: u32 = 2;
     /// The last of the four spaces the language of these tests has.
-    const UNIQUE: u32 = 3;
-    fn machine() -> Machine {
+    pub(crate) const UNIQUE: u32 = 3;
+    pub(crate) fn machine() -> Machine {
         Machine {
             ram: RAM,
             spaces: 4,
@@ -223,7 +287,7 @@ mod tests {
         }
     }
 
-    const fn register(offset: u64, size: u32) -> Varnode {
+    pub(crate) const fn register(offset: u64, size: u32) -> Varnode {
         Varnode {
             space: REGISTER,
             size,
@@ -231,7 +295,7 @@ mod tests {
         }
     }
 
-    const fn memory(offset: u64, size: u32) -> Varnode {
+    pub(crate) const fn memory(offset: u64, size: u32) -> Varnode {
         Varnode {
             space: RAM,
             size,
@@ -239,14 +303,14 @@ mod tests {
         }
     }
 
-    const fn number(value: u64, size: u32) -> Varnode {
+    pub(crate) const fn number(value: u64, size: u32) -> Varnode {
         Varnode::constant(value, size)
     }
 
     /// The flag every conditional branch of these tests goes by.
-    const FLAG: Varnode = register(0x20, 1);
+    pub(crate) const FLAG: Varnode = register(0x20, 1);
 
-    fn op(opcode: Opcode, output: Option<Varnode>, inputs: &[Varnode]) -> PcodeOp {
+    pub(crate) fn op(opcode: Opcode, output: Option<Varnode>, inputs: &[Varnode]) -> PcodeOp {
         PcodeOp {
             opcode,
             output,
@@ -255,13 +319,13 @@ mod tests {
     }
 
     /// `to = from`, the plainest thing an instruction does.
-    fn copy(to: Varnode, from: Varnode) -> PcodeOp {
+    pub(crate) fn copy(to: Varnode, from: Varnode) -> PcodeOp {
         op(Opcode::Copy, Some(to), &[from])
     }
 
     /// A branch by `step` operations inside its instruction, when the flag is
     /// set.
-    fn skip_if(step: i32) -> PcodeOp {
+    pub(crate) fn skip_if(step: i32) -> PcodeOp {
         op(
             Opcode::CBranch,
             None,
@@ -272,19 +336,19 @@ mod tests {
     /// A program of hand-written p-code. An instruction is four bytes long,
     /// but where `lengths` says otherwise.
     #[derive(Default)]
-    struct Scripted {
-        instructions: FxHashMap<u64, Vec<PcodeOp>>,
-        lengths: FxHashMap<u64, u32>,
-        callees: FxHashMap<u64, Callee>,
+    pub(crate) struct Scripted {
+        pub instructions: FxHashMap<u64, Vec<PcodeOp>>,
+        pub lengths: FxHashMap<u64, u32>,
+        pub callees: FxHashMap<u64, Callee>,
         /// The calls that never come back: where each is, and where it says
         /// itself that it goes.
-        never_back: Vec<(u64, Option<u64>)>,
-        jumps: FxHashMap<u64, Vec<u64>>,
+        pub never_back: Vec<(u64, Option<u64>)>,
+        pub jumps: FxHashMap<u64, Vec<u64>>,
         /// The system calls: where each is, the index it names and whether
         /// it has an output.
-        services: FxHashMap<(u64, u64, bool), Userop>,
+        pub services: FxHashMap<(u64, u64, bool), Userop>,
         /// Every instruction asked for, with the block it was said to be in.
-        decoded: Vec<(usize, u64)>,
+        pub decoded: Vec<(usize, u64)>,
     }
 
     impl Program for Scripted {
@@ -323,17 +387,27 @@ mod tests {
         }
     }
 
-    fn program(instructions: &[(u64, Vec<PcodeOp>)]) -> Scripted {
+    pub(crate) fn program(instructions: &[(u64, Vec<PcodeOp>)]) -> Scripted {
         Scripted {
             instructions: instructions.iter().cloned().collect(),
             ..Scripted::default()
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use ouro_core::Opcode;
+
+    use super::testing::*;
+    use super::*;
+    use crate::function::testing::text;
+    use crate::{flow, wire};
 
     /// The function at an address of a program as decoded.
     fn lift(program: &mut Scripted, entry: u64, spans: &[(u64, u64)]) -> Result<Function, Stop> {
         let flow = flow::of(program, &machine(), (entry, spans))?;
-        decoded(&flow, &machine())
+        decoded(&flow)
     }
 
     /// The function lifted from a program, read back from how it is written.
@@ -445,7 +519,7 @@ mod tests {
         let far = copy(register(0, 1), memory(0x1_0000_2000, 1));
         let mut program = program(&[(0x1000, vec![far])]);
         let flow = flow::of(&mut program, &narrow, (0x1000, &[(0x1000, 0x1004)])).unwrap();
-        let function = decoded(&flow, &narrow).unwrap();
+        let function = decoded(&flow).unwrap();
         let function = wire::read(&wire::write_whole(&function).unwrap()).unwrap();
         assert_eq!(
             text(&function)[1],

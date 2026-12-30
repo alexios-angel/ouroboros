@@ -53,11 +53,40 @@ impl Place {
     pub(crate) fn stop(self) -> Option<u64> {
         self.offset.checked_add(u64::from(self.size))
     }
+
+    /// The same as a number that cannot go round.
+    pub(crate) fn end(self) -> u128 {
+        u128::from(self.offset) + u128::from(self.size)
+    }
+
+    /// Whether it shares a byte with another place.
+    pub(crate) fn overlaps(self, other: Self) -> bool {
+        self.space == other.space
+            && u128::from(self.offset) < other.end()
+            && u128::from(other.offset) < self.end()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_overlap_where_they_share_a_byte() {
+        let place = |space, offset, size| Place {
+            space,
+            offset,
+            size,
+        };
+        let eight = place(1, 8, 8);
+        assert!(eight.overlaps(eight) && eight.overlaps(place(1, 15, 1)));
+        assert!(eight.overlaps(place(1, 0, 9)) && !eight.overlaps(place(1, 0, 8)));
+        assert!(!eight.overlaps(place(1, 16, 8)) && !eight.overlaps(place(2, 8, 8)));
+        // The last byte of a space is followed by no other.
+        let last = place(1, u64::MAX, 1);
+        assert_eq!((last.stop(), last.end()), (None, 1 << 64));
+        assert!(last.overlaps(last) && !last.overlaps(place(1, 0, 8)));
+    }
 
     #[test]
     fn stack_slots_are_in_the_order_of_their_offsets() {

@@ -1,7 +1,7 @@
 //! Lifting: one function made from the bytes of its blocks and taken through
 //! `heritage`, with no Python object made for the function as decoded.
 //!
-//! What it computes is `ouro_ir::lift`. The instructions that asks for are
+//! What it computes is `ouro_ir::lift_by_steps`. The instructions that asks for are
 //! decoded here by `ouro_sleigh`, each in the context of its address.
 //! Everything else it asks goes to `ouroboros.passes.pcode.lift.Facts`.
 
@@ -218,7 +218,7 @@ pub fn lift<'py>(
     };
     let mut callees = Callees::new(calls);
     let done = errors::run(|| {
-        ouro_ir::lift(
+        ouro_ir::lift_by_steps(
             &mut shown,
             &machine,
             layout,

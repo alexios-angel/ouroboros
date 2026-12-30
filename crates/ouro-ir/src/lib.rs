@@ -22,6 +22,7 @@
 //! | `make`         | the operations the steps make often                 |
 //! | `flow`         | what a function does, as its p-code says it         |
 //! | `lift`         | one function as decoded                             |
+//! | `direct`       | one function in SSA form, without the steps between |
 //! | `ssa`          | the steps that put a function into SSA form         |
 //! | `calls`        | what each call passes                               |
 //! | `pairs`        | results that take two registers                     |
@@ -91,6 +92,7 @@ mod cfg_to_scf;
 mod cleanups;
 mod constants;
 mod dialects;
+mod direct;
 mod dominance;
 mod double_prec;
 pub mod edit;
@@ -318,7 +320,8 @@ pub fn heritage(
     upto: Upto,
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
-    heritage::apply(wire::read(written)?, conventions, entry, upto, calls)
+    let begun = heritage::Begun::decoded(wire::read(written)?);
+    heritage::apply(begun, (conventions, entry), upto, calls)
 }
 
 /// Raise a written function's blocks and branches to `scf.if`,
@@ -353,7 +356,7 @@ pub struct Layout<'a> {
 ///
 /// A [`Stop`], when `program` gives one, when its p-code is not such as an
 /// instruction has, or when a step cannot go on.
-pub fn lift(
+pub fn lift_by_steps(
     program: &mut dyn Program,
     machine: &Machine,
     layout: Layout<'_>,
@@ -362,8 +365,35 @@ pub fn lift(
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
     let flow = flow::of(program, machine, (layout.entry, layout.spans))?;
-    let function = lift::decoded(&flow, machine)?;
-    heritage::apply(function, conventions, layout.entry, upto, calls)
+    let begun = heritage::Begun::decoded(lift::decoded(&flow)?);
+    heritage::apply(begun, (conventions, layout.entry), upto, calls)
+}
+
+/// The same in less time. What nothing depends on is never made, where the
+/// steps make it and take it out again. So the operations of a block may
+/// stand in another order.
+///
+/// # Errors
+///
+/// As [`lift_by_steps`].
+pub fn lift(
+    program: &mut dyn Program,
+    machine: &Machine,
+    layout: Layout<'_>,
+    conventions: &Conventions,
+    upto: Upto,
+    calls: &mut dyn Calls,
+) -> Result<Done, Stop> {
+    if upto < Upto::Simplify {
+        return lift_by_steps(program, machine, layout, conventions, upto, calls);
+    }
+    let flow = flow::of(program, machine, (layout.entry, layout.spans))?;
+    let around = (conventions, layout.entry);
+    let begun = match direct::of(&flow, around, calls)? {
+        Some(begun) => begun,
+        None => heritage::Begun::decoded(lift::decoded(&flow)?),
+    };
+    heritage::apply(begun, around, upto, calls)
 }
 
 #[cfg(test)]
