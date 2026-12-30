@@ -22,6 +22,9 @@ use crate::Stop;
 use crate::kinds::{Cf, Does, Kind, Pcode};
 use ouro_core::Opcode::SubPiece;
 use ouro_core::number::Number;
+use spare::Lists;
+
+mod spare;
 
 /// Makes the type of an index into one of the lists of a [`Function`].
 macro_rules! index_type {
@@ -418,12 +421,18 @@ impl Function {
                 type_of_width.entry(*width).or_insert(TypeId::new(index));
             }
         }
+        let Lists {
+            ops,
+            values,
+            blocks,
+            uses,
+        } = Lists::spare();
         Self {
             widths,
-            ops: Vec::new(),
-            values: Vec::new(),
-            blocks: Vec::new(),
-            uses: Vec::new(),
+            ops,
+            values,
+            blocks,
+            uses,
             regions: vec![Region::default()],
             written: Written::default(),
             erased_reads: 0,

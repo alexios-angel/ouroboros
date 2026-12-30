@@ -24,8 +24,8 @@ fn forget(function: &mut Function) {
     for op in function.ops_in_order() {
         function.is_quiet_no_more(op);
     }
-    function.changed = new.changed;
-    function.maybe_dead = new.maybe_dead;
+    function.changed.clone_from(&new.changed);
+    function.maybe_dead.clone_from(&new.maybe_dead);
     function.due = new.due;
 }
 
