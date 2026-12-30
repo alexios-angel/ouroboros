@@ -29,7 +29,9 @@
 //! | `lanes`        | such numbers taken out of the wide registers        |
 //! | `frame`        | the stack frame                                     |
 //! | `heritage`     | those steps in their order                          |
+//! | `known`        | what the two below go by, and ask of the program    |
 //! | `unread`       | parts of registers forgotten that nothing reads     |
+//! | `results`      | results taken away that are left over from before   |
 //! | `simplify`     | the rules and the clean-ups, round after round      |
 //! | `rewrite`      | how the rules are applied all over a function       |
 //! | `worklist`     | the operations still to be looked at                |
@@ -96,6 +98,7 @@ mod frame_sums;
 mod function;
 mod heritage;
 pub mod kinds;
+mod known;
 mod known_bits;
 mod lanes;
 mod lift;
@@ -111,6 +114,7 @@ mod place;
 mod prototype;
 mod reals;
 mod regions;
+mod results;
 mod rewrite;
 mod rules;
 mod simplify;
@@ -130,6 +134,7 @@ pub use calls::{Called, Calls, Count, REAL};
 pub use folds::Memory;
 pub use function::{Block, BlockId, Function, Op, OpId, Use, ValueId};
 pub use heritage::{Done, Upto};
+pub use known::{Context, Known};
 pub use lift::{Callee, Machine, Program, Userop};
 pub use ouro_core::Number;
 pub use pairs::{Gives, Second};

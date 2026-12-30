@@ -24,6 +24,9 @@ pub struct Signature {
     /// Whether that value is a number with a sign. Lifting cannot tell; who
     /// finds out later says it here.
     pub gives_signed: bool,
+    /// Whether it leaves something in the register for a result that is none.
+    /// Lifting takes that for one; `results` finds it out.
+    pub gives_nothing: bool,
     /// How many bytes wide the floating-point number is that it hands back,
     /// when it does.
     pub real_result: Option<u32>,
