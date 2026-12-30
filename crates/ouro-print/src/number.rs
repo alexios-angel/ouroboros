@@ -1,0 +1,205 @@
+//! How C writes a number.
+
+use std::fmt::Write as _;
+
+use ouro_core::floating;
+
+/// Write a number in decimal digits.
+pub(crate) fn decimal(out: &mut String, mut number: u64) {
+    let mut digits = [0; 20];
+    let mut at = digits.len();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (number % 10) as u8;
+        number /= 10;
+        if number == 0 {
+            break;
+        }
+    }
+    out.extend(digits[at..].iter().map(|digit| char::from(*digit)));
+}
+
+/// Write a number in hexadecimal digits, with `0x` before them.
+pub(crate) fn hexadecimal(out: &mut String, number: u64) {
+    out.push_str("0x");
+    let count = (64 - number.leading_zeros()).div_ceil(4).max(1);
+    let digit = |at: u32| b"0123456789abcdef"[(number >> (4 * at) & 15) as usize];
+    out.extend((0..count).rev().map(|at| char::from(digit(at))));
+}
+
+/// Whether a number reads best in decimal: a small one does, and one with no
+/// more digits other than 0 there than it has other than 0 and f in
+/// hexadecimal, as 1000000007, 86400 or 1200 have, and not 0x400, 0xffff or an
+/// address. After rev.ng's choice of base by the digits.
+fn is_round(number: u64) -> bool {
+    if number < 1024 {
+        return true;
+    }
+    let (mut left, mut tens) = (number, 0);
+    while left != 0 {
+        tens += u32::from(left % 10 != 0);
+        left /= 10;
+    }
+    let (mut left, mut sixteens) = (number, 0);
+    while left != 0 {
+        sixteens += u32::from(!matches!(left & 15, 0 | 15));
+        left >>= 4;
+    }
+    tens <= sixteens
+}
+
+/// Write a whole number of a type of so many bits. A mask is written in
+/// hexadecimal. The digits of a large number say what C takes it for only in
+/// hexadecimal, so in decimal a letter does.
+pub(crate) fn whole(out: &mut String, number: i128, signed: bool, is_mask: bool) {
+    if number < 0 {
+        // Nothing wider than 64 bits has a sign here.
+        return below_zero(out, number.unsigned_abs() as u64);
+    }
+    let number = number as u64;
+    if base(out, number, is_mask) && number >> 31 != 0 && !signed {
+        out.push('U');
+    }
+}
+
+/// Write the number that lies so far below zero. A minus sign before an
+/// unsigned constant would leave it a large number.
+fn below_zero(out: &mut String, under: u64) {
+    if under == 1 << 31 {
+        return out.push_str("INT32_MIN");
+    }
+    if under == 1 << 63 {
+        return out.push_str("INT64_MIN");
+    }
+    out.push('-');
+    base(out, under, false);
+    out.push_str(if under >> 31 == 0 { "" } else { "LL" });
+}
+
+/// Write a number in the base it reads best in, and tell whether that is ten.
+fn base(out: &mut String, number: u64, is_mask: bool) -> bool {
+    let is_decimal = !is_mask && is_round(number);
+    if is_decimal {
+        decimal(out, number);
+    } else {
+        hexadecimal(out, number);
+    }
+    is_decimal
+}
+
+/// Write a number of more than 64 bits, which C has no digits for.
+pub(crate) fn wide(out: &mut String, high: u64, low: u64) {
+    out.push_str("((uint128_t)");
+    hexadecimal(out, high);
+    out.push_str(" << 64 | ");
+    hexadecimal(out, low);
+    out.push(')');
+}
+
+/// What ends a constant of a floating-point type of so many bits.
+const fn ending(bits: u32) -> &'static str {
+    match bits {
+        32 => "f",
+        // A small letter would look like a digit.
+        80 => "L",
+        _ => "",
+    }
+}
+
+/// Write the floating-point number that these bits are.
+pub(crate) fn real(out: &mut String, number: u64, bits: u32) {
+    let known = floating::decode(u128::from(number), bits / 8);
+    let Some(known) = known.filter(|known| known.is_finite()) else {
+        from_bits(out, bits);
+        hexadecimal(out, number);
+        out.push(')');
+        return;
+    };
+    let start = out.len();
+    // Writing to a string never fails. The shortest digits that read back as
+    // the number are those of the type it has.
+    let _ = if bits == 32 {
+        write!(out, "{:?}", known as f32)
+    } else {
+        write!(out, "{known:?}")
+    };
+    // `1e16` is `1e+16`, as C prints it.
+    if let Some(at) = out[start..].find('e').map(|at| start + at + 1) {
+        let power = out.split_off(at);
+        let (sign, digits) = match power.strip_prefix('-') {
+            Some(digits) => ('-', digits),
+            None => ('+', &*power),
+        };
+        let _ = write!(out, "{sign}{digits:0>2}");
+    }
+    out.push_str(ending(bits));
+}
+
+/// Write the start of the call that gives the number whose bits a whole
+/// number holds. C has no word for that.
+pub(crate) fn from_bits(out: &mut String, bits: u32) {
+    let _ = match bits {
+        32 => write!(out, "as_float("),
+        64 => write!(out, "as_double("),
+        80 => write!(out, "as_long_double("),
+        _ => write!(out, "as__Float{bits}("),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(write: impl FnOnce(&mut String)) -> String {
+        let mut out = String::new();
+        write(&mut out);
+        out
+    }
+
+    #[test]
+    fn a_whole_number_has_the_base_it_reads_best_in() {
+        let plain = |number| text(|out| whole(out, number, false, false));
+        assert_eq!(plain(0), "0");
+        assert_eq!(plain(1023), "1023");
+        assert_eq!(plain(1024), "0x400");
+        assert_eq!(plain(86400), "86400");
+        assert_eq!(plain(0xffff), "0xffff");
+        assert_eq!(plain(0x0101_0894), "0x1010894");
+        assert_eq!(plain(4_000_000_000), "4000000000U");
+        assert_eq!(plain(0xffff_ffff), "0xffffffff");
+        assert_eq!(text(|out| whole(out, 12, false, true)), "0xc");
+    }
+
+    #[test]
+    fn a_number_below_zero_stays_one() {
+        let signed = |number| text(|out| whole(out, number, true, false));
+        assert_eq!(signed(-1), "-1");
+        assert_eq!(signed(-(1 << 31)), "INT32_MIN");
+        assert_eq!(signed(i128::from(i64::MIN)), "INT64_MIN");
+        assert_eq!(signed(-5_000_000_000), "-5000000000LL");
+        assert_eq!(signed(5_000_000_000), "5000000000");
+    }
+
+    #[test]
+    fn a_real_number_has_its_shortest_digits() {
+        let double = |number: f64| text(|out| real(out, number.to_bits(), 64));
+        let float = |number: f32| text(|out| real(out, u64::from(number.to_bits()), 32));
+        assert_eq!(double(0.1), "0.1");
+        assert_eq!(double(-100.0), "-100.0");
+        assert_eq!(double(1e16), "1e+16");
+        assert_eq!(double(1.5e-7), "1.5e-07");
+        assert_eq!(double(2e300), "2e+300");
+        assert_eq!(float(0.1), "0.1f");
+        assert_eq!(float(16_777_216.0), "16777216.0f");
+        assert_eq!(double(f64::INFINITY), "as_double(0x7ff0000000000000)");
+        assert_eq!(float(f32::NAN), "as_float(0x7fc00000)");
+    }
+
+    #[test]
+    fn a_wide_number_is_put_together() {
+        assert_eq!(
+            text(|out| wide(out, 1, 0x10)),
+            "((uint128_t)0x1 << 64 | 0x10)"
+        );
+    }
+}

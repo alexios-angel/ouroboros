@@ -5,6 +5,7 @@ members = [
     "crates/ouro-analysis",
     "crates/ouro-core",
     "crates/ouro-ir",
+    "crates/ouro-print",
     "crates/ouro-python",
     "crates/ouro-sleigh",
     "crates/ouro-solver",
@@ -21,6 +22,7 @@ publish = false
 ouro-analysis = { path = "crates/ouro-analysis" }
 ouro-core = { path = "crates/ouro-core" }
 ouro-ir = { path = "crates/ouro-ir" }
+ouro-print = { path = "crates/ouro-print" }
 ouro-sleigh = { path = "crates/ouro-sleigh" }
 ouro-solver = { path = "crates/ouro-solver" }
 ouro-tree = { path = "crates/ouro-tree" }
@@ -53,6 +55,9 @@ pyo3 = { version = "0.30", features = ["abi3-py312", "num-bigint"] }
 # `Cargo.lock` that are never built.
 ruint = { version = "1.21", default-features = false }
 rustc-hash = "2.1"
+# What a test has to know of a recorded function is written as JSON.
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 smallvec = { version = "1.15", features = ["union"] }
 thiserror = "2.0"
 # The solver behind `ouro-solver`: an SMT solver in pure Rust, without unsafe code. It has no

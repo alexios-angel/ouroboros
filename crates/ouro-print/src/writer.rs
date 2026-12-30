@@ -1,0 +1,794 @@
+//! A function written as C or C++.
+
+use ouro_core::Opcode;
+use ouro_core::number::Number;
+use ouro_tree::{
+    BlockId, CallId, Callee, ExprId, ExprKind, Exprs, Intrinsic, Label, Operator, Prefix, StmtId,
+    StmtKind, SwitchId, Tree, Ty, Type, VarId, VarName,
+};
+
+use crate::number;
+use crate::text::{fitting, quote};
+use crate::ty::Kinds;
+
+/// A language of C's family.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Language {
+    /// C11.
+    C,
+    /// C++17.
+    Cxx,
+}
+
+/// What the program calls what it has at an address. Each name has to be one
+/// that the language can write.
+pub trait Names {
+    /// Write the name of the function at an address.
+    fn function(&self, address: u64, out: &mut String);
+
+    /// Write the name of what is kept at an address.
+    fn global(&self, address: u64, out: &mut String);
+}
+
+/// How tightly an expression binds, the tightest first.
+const PRIMARY: u8 = 0;
+const UNARY: u8 = 1;
+const MULTIPLY: u8 = 2;
+const ADD: u8 = 3;
+const SHIFT: u8 = 4;
+const RELATION: u8 = 5;
+const EQUALITY: u8 = 6;
+const AND: u8 = 7;
+const XOR: u8 = 8;
+const OR: u8 = 9;
+const LOGIC_AND: u8 = 10;
+const LOGIC_OR: u8 = 11;
+const CHOICE: u8 = 12;
+const ASSIGN: u8 = 13;
+
+const fn level_of(op: Operator) -> u8 {
+    match op {
+        Operator::Mul | Operator::Div | Operator::Rem => MULTIPLY,
+        Operator::Add | Operator::Sub => ADD,
+        Operator::Left | Operator::Right => SHIFT,
+        Operator::Less | Operator::LessEqual | Operator::Greater | Operator::GreaterEqual => {
+            RELATION
+        }
+        Operator::Equal | Operator::NotEqual => EQUALITY,
+        Operator::And => AND,
+        Operator::Xor => XOR,
+        Operator::Or => OR,
+        Operator::Both => LOGIC_AND,
+        Operator::Either => LOGIC_OR,
+    }
+}
+
+/// What the name begins with of a value that was in a register or on the
+/// stack when the function was entered.
+const UNSET: [&str; 3] = ["in_", "stack_", "uninit_"];
+
+/// Write a function: its heading, its variables and its statements.
+pub fn write_function(
+    tree: &Tree,
+    name: &str,
+    names: &dyn Names,
+    language: Language,
+    out: &mut String,
+) {
+    let mut writer = Writer {
+        tree,
+        names,
+        language,
+        out,
+        depth: 1,
+    };
+    writer.heading(name);
+    writer.out.push_str("\n{\n");
+    writer.body();
+    writer.out.push_str("}\n");
+}
+
+/// Write the heading of a function: what it gives, its name and what it
+/// takes.
+pub fn write_heading(
+    tree: &Tree,
+    name: &str,
+    names: &dyn Names,
+    language: Language,
+    out: &mut String,
+) {
+    let mut writer = Writer {
+        tree,
+        names,
+        language,
+        out,
+        depth: 0,
+    };
+    writer.heading(name);
+}
+
+struct Writer<'a> {
+    tree: &'a Tree,
+    names: &'a dyn Names,
+    language: Language,
+    out: &'a mut String,
+    depth: usize,
+}
+
+impl Writer<'_> {
+    fn put(&mut self, text: &str) {
+        self.out.push_str(text);
+    }
+
+    fn spell(&mut self, ty: Ty) {
+        let Self { tree, out, .. } = self;
+        let (types, texts) = (&tree.types, &tree.texts);
+        Kinds { types, texts }.spell(out, ty);
+    }
+
+    /// Write what `name` writes declared as a type.
+    fn declare(&mut self, ty: Ty, name: impl FnOnce(&mut String)) {
+        let Self { tree, out, .. } = self;
+        let (types, texts) = (&tree.types, &tree.texts);
+        Kinds { types, texts }.declare(out, ty, name);
+    }
+
+    fn declare_var(&mut self, var: VarId) {
+        let (tree, language) = (self.tree, self.language);
+        self.declare(tree[var].ty, |out| name_of(tree, var, language, out));
+    }
+
+    fn heading(&mut self, name: &str) {
+        self.declare(self.tree.gives, |out| out.push_str(name));
+        self.put("(");
+        for (index, param) in self.tree.params.iter().enumerate() {
+            self.put(if index == 0 { "" } else { ", " });
+            self.declare_var(*param);
+        }
+        self.put(if self.tree.params.is_empty() {
+            "void)"
+        } else {
+            ")"
+        });
+    }
+
+    // The statements.
+
+    fn body(&mut self) {
+        let tree = self.tree;
+        let Some(body) = tree.body else {
+            return;
+        };
+        let stmts = &tree[body];
+        let work = stmts.iter().position(|stmt| !self.only_declares(*stmt));
+        let (first, work) = stmts.split_at(work.unwrap_or(stmts.len()));
+        let start = self.out.len();
+        self.left_over();
+        for stmt in first {
+            self.stmt(*stmt, None);
+        }
+        if self.out.len() > start && !work.is_empty() {
+            // A blank line between the declarations and the work.
+            self.put("\n");
+        }
+        if has_goto(tree, body) {
+            self.indent();
+            self.put(
+                "/* not structured: a jump leaves several loops or passes what comes next */\n",
+            );
+        }
+        self.block_at(work);
+    }
+
+    /// Declare what the function reads that was in a register or on the stack
+    /// when it was entered and is no parameter, each once.
+    fn left_over(&mut self) {
+        let tree = self.tree;
+        let mut found = Vec::new();
+        for expr in tree.all_exprs() {
+            let (ExprKind::Name(name) | ExprKind::Outside(name)) = tree[expr].kind else {
+                continue;
+            };
+            let text = tree.texts.get(name);
+            if UNSET.iter().any(|start| text.starts_with(start)) {
+                match found.iter_mut().find(|(known, _)| *known == name) {
+                    Some((_, ty)) => *ty = tree[expr].ty,
+                    None => found.push((name, tree[expr].ty)),
+                }
+            }
+        }
+        for (name, ty) in found {
+            self.indent();
+            self.declare(ty, |out| out.push_str(tree.texts.get(name)));
+            self.put(";\n");
+        }
+    }
+
+    /// Whether a statement only declares: a variable with no first value, or
+    /// an array, which starts as a constant where it starts as anything.
+    fn only_declares(&self, stmt: StmtId) -> bool {
+        let StmtKind::Local(var) = self.tree[stmt].kind else {
+            return false;
+        };
+        let var = &self.tree[var];
+        var.first.is_none() || matches!(self.tree.types.get(var.ty), Type::Array(..))
+    }
+
+    fn indent(&mut self) {
+        for _ in 0..self.depth {
+            self.put("    ");
+        }
+    }
+
+    fn block(&mut self, block: BlockId) {
+        self.depth += 1;
+        self.block_at(&self.tree[block]);
+        self.depth -= 1;
+    }
+
+    /// Write some statements, one after the other.
+    fn block_at(&mut self, stmts: &[StmtId]) {
+        for (index, stmt) in stmts.iter().enumerate() {
+            self.stmt(*stmt, stmts.get(index + 1).copied());
+        }
+    }
+
+    /// Write a statement on lines of its own. `next` is the one after it.
+    fn stmt(&mut self, stmt: StmtId, next: Option<StmtId>) {
+        match self.tree[stmt].kind {
+            StmtKind::Label(label) => self.label(label, next),
+            StmtKind::If(test, then, other) => self.branch(test, then, other),
+            StmtKind::Switch(by, ways) => self.switch(by, ways),
+            StmtKind::While(test, body) => {
+                self.indent();
+                self.put("while (");
+                self.expr(test);
+                self.put(")");
+                self.turns(body);
+                self.put("\n");
+            }
+            StmtKind::Do(body, test) => {
+                self.indent();
+                self.put("do");
+                self.turns(body);
+                self.put(" while (");
+                self.expr(test);
+                self.put(");\n");
+            }
+            StmtKind::For { body, .. } => {
+                self.indent();
+                self.put("for (");
+                self.counted(stmt);
+                self.put(")");
+                self.turns(body);
+                self.put("\n");
+            }
+            _ => {
+                self.indent();
+                self.simple(stmt);
+                self.put("\n");
+            }
+        }
+    }
+
+    /// Write the statements of a loop in their braces, after what stands
+    /// before these.
+    fn turns(&mut self, body: BlockId) {
+        self.put(" {\n");
+        self.block(body);
+        self.indent();
+        self.put("}");
+    }
+
+    /// Write what stands in the brackets of a `for`.
+    fn counted(&mut self, stmt: StmtId) {
+        let StmtKind::For {
+            first, test, step, ..
+        } = self.tree[stmt].kind
+        else {
+            return;
+        };
+        match first.map(|first| self.tree[first].kind) {
+            Some(StmtKind::Local(var)) => self.declaration(var),
+            Some(StmtKind::Expr(expr)) => self.expr(expr),
+            _ => {}
+        }
+        for part in [test, step] {
+            self.put("; ");
+            if let Some(part) = part {
+                self.expr(part);
+            }
+        }
+    }
+
+    /// Write a statement that fits in a line, without its end.
+    fn simple(&mut self, stmt: StmtId) {
+        match self.tree[stmt].kind {
+            StmtKind::Local(var) => self.declaration(var),
+            StmtKind::Expr(expr) => self.expr(expr),
+            StmtKind::Return(None) => self.put("return"),
+            StmtKind::Return(Some(value)) => {
+                self.put("return ");
+                self.expr(value);
+            }
+            StmtKind::Break => self.put("break"),
+            StmtKind::Continue => self.put("continue"),
+            StmtKind::Goto(label) => {
+                self.put("goto ");
+                self.label_name(label);
+            }
+            StmtKind::Jump(to) => {
+                self.put("goto *");
+                self.wrap(to, UNARY);
+            }
+            StmtKind::Comment(text) => {
+                self.put("/* ");
+                self.put(self.tree.texts.get(text));
+                return self.put(" */");
+            }
+            _ => unreachable!("the others have lines of their own"),
+        }
+        self.put(";");
+    }
+
+    /// Write the declaration of a variable, with what it starts as.
+    fn declaration(&mut self, var: VarId) {
+        if self.tree[var].constant {
+            self.put("static const ");
+        }
+        self.declare_var(var);
+        if let Some(first) = self.tree[var].first {
+            self.put(" = ");
+            self.wrap(first, ASSIGN);
+        }
+    }
+
+    /// Before C23 a label stands before a statement, which a declaration is
+    /// not.
+    fn label(&mut self, label: Label, next: Option<StmtId>) {
+        self.depth -= 1;
+        self.indent();
+        self.depth += 1;
+        self.label_name(label);
+        let next = next.map(|next| self.tree[next].kind);
+        let alone = matches!(next, None | Some(StmtKind::Local(_)));
+        self.put(if alone { ":;\n" } else { ":\n" });
+    }
+
+    fn label_name(&mut self, label: Label) {
+        self.put("L");
+        number::decimal(self.out, u64::from(label.0));
+    }
+
+    /// The one statement of a block, where it goes elsewhere.
+    fn leaving(&self, block: BlockId) -> Option<StmtId> {
+        let [stmt] = self.tree[block][..] else {
+            return None;
+        };
+        let leaves = matches!(
+            self.tree[stmt].kind,
+            StmtKind::Return(_)
+                | StmtKind::Break
+                | StmtKind::Continue
+                | StmtKind::Goto(_)
+                | StmtKind::Jump(_)
+        );
+        leaves.then_some(stmt)
+    }
+
+    fn branch(&mut self, mut test: ExprId, mut then: BlockId, mut other: BlockId) {
+        let tree = self.tree;
+        self.indent();
+        self.put("if (");
+        self.expr(test);
+        if let Some(stmt) = self.leaving(then).filter(|_| tree[other].is_empty()) {
+            self.put(") ");
+            self.simple(stmt);
+            return self.put("\n");
+        }
+        self.put(") {\n");
+        self.block(then);
+        while !tree[other].is_empty() {
+            self.indent();
+            let [stmt] = tree[other][..] else { break };
+            let StmtKind::If(..) = tree[stmt].kind else {
+                break;
+            };
+            // An `if` alone in an `else` reads as one more arm of a chain.
+            if let StmtKind::If(next, inner, rest) = tree[stmt].kind {
+                (test, then, other) = (next, inner, rest);
+            }
+            self.put("} else if (");
+            self.expr(test);
+            self.put(") {\n");
+            self.block(then);
+        }
+        if !tree[other].is_empty() {
+            self.put("} else {\n");
+            self.block(other);
+        }
+        self.indent();
+        self.put("}\n");
+    }
+
+    fn switch(&mut self, by: ExprId, ways: SwitchId) {
+        let tree = self.tree;
+        let ways = &tree[ways];
+        self.indent();
+        self.put("switch (");
+        self.expr(by);
+        self.put(") {\n");
+        for arm in &ways.arms {
+            for number in &arm.numbers {
+                self.indent();
+                self.put(if *number < 0 { "case -" } else { "case " });
+                number::decimal(self.out, number.unsigned_abs() as u64);
+                self.put(":\n");
+            }
+            self.case(arm.body);
+        }
+        if !tree[ways.default].is_empty() {
+            self.indent();
+            self.put("default:\n");
+            self.case(ways.default);
+        }
+        self.indent();
+        self.put("}\n");
+    }
+
+    /// The statements of a case, in braces where it declares a variable: a
+    /// label cannot stand right before that in C, and a jump to the next one
+    /// must not pass it.
+    fn case(&mut self, body: BlockId) {
+        let tree = self.tree;
+        let declares = |stmt: &StmtId| matches!(tree[*stmt].kind, StmtKind::Local(_));
+        if !tree[body].iter().any(declares) {
+            return self.block(body);
+        }
+        self.depth += 1;
+        self.indent();
+        self.put("{\n");
+        self.block(body);
+        self.indent();
+        self.put("}\n");
+        self.depth -= 1;
+    }
+
+    // The expressions.
+
+    /// How tightly an expression binds as it is written.
+    fn level(&self, expr: ExprId) -> u8 {
+        match self.tree[expr].kind {
+            ExprKind::Const(number) => match self.tree[expr].ty.real_bits() {
+                Some(bits @ 1..=64) if number >> (bits - 1) & 1 == 1 => UNARY,
+                _ => PRIMARY,
+            },
+            // A named constant may be several joined with `|`.
+            ExprKind::Name(name) if self.tree.texts.get(name).contains(" | ") => OR,
+            ExprKind::Read(inner) | ExprKind::Implied(inner) => self.level(inner),
+            ExprKind::Cast(_) if self.is_named_cast(expr) => PRIMARY,
+            ExprKind::Address(_)
+            | ExprKind::Deref(_)
+            | ExprKind::Unary(..)
+            | ExprKind::Cast(_)
+            | ExprKind::Step { after: false, .. } => UNARY,
+            ExprKind::Binary(op, ..) => level_of(op),
+            ExprKind::Choose(..) => CHOICE,
+            ExprKind::Assign(..) => ASSIGN,
+            _ => PRIMARY,
+        }
+    }
+
+    /// Whether a cast is one that C++ has a name of its own for: one to an
+    /// address.
+    fn is_named_cast(&self, expr: ExprId) -> bool {
+        let ty = self.tree[expr].ty;
+        self.language == Language::Cxx && matches!(self.tree.types.get(ty), Type::Pointer(_))
+    }
+
+    /// Write an expression, in brackets where it binds more loosely than
+    /// `level`.
+    fn wrap(&mut self, expr: ExprId, level: u8) {
+        if self.level(expr) > level {
+            self.put("(");
+            self.expr(expr);
+            self.put(")");
+        } else {
+            self.expr(expr);
+        }
+    }
+
+    fn expr(&mut self, expr: ExprId) {
+        match self.tree[expr].kind {
+            ExprKind::Const(_) | ExprKind::Wide(_) => self.constant(expr, false),
+            ExprKind::Read(value) | ExprKind::Implied(value) => self.expr(value),
+            ExprKind::Address(value) => self.prefixed("&", value),
+            ExprKind::Deref(value) => self.prefixed("*", value),
+            ExprKind::Unary(op, value) => self.unary(op, value),
+            ExprKind::Cast(value) => self.cast(expr, value),
+            ExprKind::Compound(value) => self.compound(expr, value),
+            ExprKind::Binary(op, left, right) => self.binary(op, left, right),
+            ExprKind::Assign(op, left, right) => self.assign(op, left, right),
+            ExprKind::Element(left, right) => {
+                self.wrap(left, PRIMARY);
+                self.put("[");
+                self.expr(right);
+                self.put("]");
+            }
+            ExprKind::Choose(test, left, right) => {
+                self.wrap(test, CHOICE - 1);
+                self.put(" ? ");
+                self.wrap(left, CHOICE);
+                self.put(" : ");
+                self.wrap(right, CHOICE);
+            }
+            ExprKind::Intrinsic(name, given) => {
+                self.intrinsic(name, given, self.tree[expr].ty);
+            }
+            ExprKind::Call(call) => self.call(call),
+            _ => self.other(expr),
+        }
+    }
+
+    /// Write an expression that is no computation of others: a name, a step,
+    /// a field or a list.
+    fn other(&mut self, expr: ExprId) {
+        match self.tree[expr].kind {
+            ExprKind::String(text) => quote(self.out, self.tree.texts.get(text)),
+            ExprKind::Name(text) | ExprKind::Outside(text) => {
+                self.put(self.tree.texts.get(text));
+            }
+            ExprKind::Function(address) => self.names.function(address, self.out),
+            ExprKind::Global(address) => self.names.global(address, self.out),
+            ExprKind::Var(var) => name_of(self.tree, var, self.language, self.out),
+            // Any number will do for a value nothing gave.
+            ExprKind::Undefined => self.put("0 /* undefined */"),
+            ExprKind::List(list) => {
+                self.put("{");
+                self.listed(list);
+                self.put("}");
+            }
+            ExprKind::Step { place, down, after } => self.step(place, down, after),
+            ExprKind::Member(place, text) => self.member(place, self.tree.texts.get(text)),
+            _ => unreachable!("the others are computations"),
+        }
+    }
+
+    fn prefixed(&mut self, sign: &str, value: ExprId) {
+        self.put(sign);
+        self.wrap(value, UNARY);
+    }
+
+    fn compound(&mut self, expr: ExprId, value: ExprId) {
+        self.put("(");
+        self.spell(self.tree[expr].ty);
+        self.put("){");
+        self.expr(value);
+        self.put("}");
+    }
+
+    fn assign(&mut self, op: Option<Operator>, place: ExprId, value: ExprId) {
+        self.expr(place);
+        self.put(" ");
+        self.put(op.map_or("", Operator::symbol));
+        self.put("= ");
+        self.wrap(value, ASSIGN);
+    }
+
+    fn step(&mut self, place: ExprId, down: bool, after: bool) {
+        let twice = if down { "--" } else { "++" };
+        if after {
+            // `*p++` would step the pointer.
+            self.wrap(place, PRIMARY);
+            self.put(twice);
+        } else {
+            self.prefixed(twice, place);
+        }
+    }
+
+    fn member(&mut self, base: ExprId, field: &str) {
+        if let ExprKind::Deref(address) = self.tree[base].kind {
+            self.wrap(address, PRIMARY);
+            self.put("->");
+        } else {
+            self.wrap(base, PRIMARY);
+            self.put(".");
+        }
+        self.put(field);
+    }
+
+    /// Write a number. A mask is written in hexadecimal.
+    fn constant(&mut self, expr: ExprId, is_mask: bool) {
+        let ty = self.tree.types.bare(self.tree[expr].ty);
+        if ty == Ty::BOOL {
+            let holds = self.tree.constant_of(expr) != Some(Number::ZERO);
+            return self.put(if holds { "true" } else { "false" });
+        }
+        if let ExprKind::Const(number) = self.tree[expr].kind
+            && let Some(bits) = ty.real_bits()
+        {
+            return number::real(self.out, number, bits);
+        }
+        let signed = matches!(ty.whole(), Some((_, true)));
+        if let Some(number) = self.tree.number_of(expr) {
+            return number::whole(self.out, number, signed, is_mask);
+        }
+        let number = self.tree.constant_of(expr).unwrap_or_default();
+        let low = Number::from(u64::MAX);
+        let part = |number: Number| u64::try_from(number & low).unwrap_or_default();
+        number::wide(self.out, part(number >> 64), part(number));
+    }
+
+    fn listed(&mut self, list: Exprs) {
+        for (index, expr) in self.tree.listed(list).iter().enumerate() {
+            self.put(if index == 0 { "" } else { ", " });
+            self.expr(*expr);
+        }
+    }
+
+    fn binary(&mut self, op: Operator, left: ExprId, right: ExprId) {
+        let level = level_of(op);
+        let (first, second) = match level {
+            // A comparison of comparisons reads like a chain, which it is not.
+            RELATION | EQUALITY => (SHIFT, SHIFT),
+            // These bind in ways people misread, so what is not simple is put
+            // in brackets.
+            SHIFT | AND | XOR | OR => (UNARY, PRIMARY),
+            _ => (level, level - 1),
+        };
+        self.wrap(left, first);
+        self.put(" ");
+        self.put(op.symbol());
+        self.put(" ");
+        let is_mask = matches!(op, Operator::And | Operator::Or | Operator::Xor);
+        if is_mask && self.tree.constant_of(right).is_some() {
+            self.constant(right, true);
+        } else {
+            self.wrap(right, second);
+        }
+    }
+
+    fn unary(&mut self, op: Prefix, value: ExprId) {
+        self.put(match op {
+            Prefix::Minus => "-",
+            Prefix::Not => "~",
+            Prefix::IsFalse => "!",
+        });
+        let start = self.out.len();
+        self.wrap(value, UNARY);
+        // Two minus signs together would be read as a decrement.
+        if op == Prefix::Minus && self.out[start..].starts_with('-') {
+            self.out.insert(start, '(');
+            self.put(")");
+        }
+    }
+
+    fn cast(&mut self, expr: ExprId, value: ExprId) {
+        let ty = self.tree[expr].ty;
+        if self.is_named_cast(expr) {
+            self.put("reinterpret_cast<");
+            self.spell(ty);
+            self.put(">(");
+            self.expr(value);
+            return self.put(")");
+        }
+        self.put("(");
+        self.spell(ty);
+        self.put(")");
+        self.wrap(value, UNARY);
+    }
+
+    fn call(&mut self, call: CallId) {
+        let call = self.tree[call];
+        match call.callee {
+            Callee::Named(name) => {
+                let name = fitting(self.tree.texts.get(name), self.language);
+                self.put(&name);
+            }
+            Callee::Function(address) => self.names.function(address, self.out),
+            Callee::Value(value) => {
+                let to = self.tree.types.pointee(self.tree[value].ty);
+                let is_function =
+                    to.is_some_and(|to| matches!(self.tree.types.get(to), Type::Function(..)));
+                if is_function {
+                    // A pointer to a function is called as it is.
+                    self.wrap(value, PRIMARY);
+                } else {
+                    self.put("(*");
+                    self.wrap(value, UNARY);
+                    self.put(")");
+                }
+            }
+        }
+        self.put("(");
+        self.listed(call.arguments);
+        self.put(")");
+    }
+
+    /// An operation C has no operator for: by the name `math.h` has for it,
+    /// where it is one on floating-point numbers, or else by p-code's.
+    fn intrinsic(&mut self, name: Intrinsic, given: Exprs, ty: Ty) {
+        let first = self
+            .tree
+            .listed(given)
+            .first()
+            .map(|first| self.tree[*first].ty);
+        let real = first.and_then(Ty::real_bits);
+        match name {
+            Intrinsic::FromBits => number::from_bits(self.out, ty.real_bits().unwrap_or(64)),
+            Intrinsic::ToBits => {
+                self.put("as_uint");
+                number::decimal(self.out, u64::from(real.unwrap_or(64)));
+                self.put("(");
+            }
+            Intrinsic::Computed(opcode) => {
+                self.computed(opcode, real, first);
+                self.put("(");
+            }
+        }
+        self.listed(given);
+        self.put(")");
+    }
+
+    fn computed(&mut self, opcode: Opcode, real: Option<u32>, first: Option<Ty>) {
+        if let Some(bits) = real {
+            self.put(match opcode {
+                Opcode::FloatNan => return self.put("isnan"),
+                Opcode::FloatAbs => "fabs",
+                Opcode::FloatSqrt => "sqrt",
+                Opcode::Ceil => "ceil",
+                Opcode::Floor => "floor",
+                Opcode::Round => "round",
+                other => other.name(),
+            });
+            return self.put(match bits {
+                32 => "f",
+                80 => "l",
+                _ => "",
+            });
+        }
+        let helper = match opcode {
+            Opcode::IntCarry => "carry",
+            Opcode::IntSCarry => "scarry",
+            Opcode::IntSBorrow => "sborrow",
+            Opcode::PopCount => "popcount",
+            Opcode::LzCount => "lzcount",
+            other => return self.put(other.name()),
+        };
+        self.put(helper);
+        let bits = first.and_then(Ty::bits).unwrap_or(64);
+        number::decimal(self.out, u64::from(bits));
+    }
+}
+
+/// Write the name of a variable.
+fn name_of(tree: &Tree, var: VarId, language: Language, out: &mut String) {
+    let (start, at) = match tree[var].name {
+        VarName::Param(at) => ("param_", at),
+        VarName::Local(at) => ("local_", at),
+        VarName::Frame(at) => {
+            out.push_str("frame_");
+            // Without the `0x` that such a number has elsewhere.
+            let start = out.len();
+            number::hexadecimal(out, at);
+            out.replace_range(start..start + 2, "");
+            return;
+        }
+        VarName::Known(name) => {
+            return out.push_str(&fitting(tree.texts.get(name), language));
+        }
+    };
+    out.push_str(start);
+    number::decimal(out, u64::from(at));
+}
+
+/// Whether anything in a block jumps to a label.
+fn has_goto(tree: &Tree, block: BlockId) -> bool {
+    tree[block].iter().any(|stmt| {
+        matches!(tree[*stmt].kind, StmtKind::Goto(_) | StmtKind::Jump(_))
+            || tree
+                .blocks_of(*stmt)
+                .iter()
+                .any(|inner| has_goto(tree, *inner))
+    })
+}

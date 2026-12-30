@@ -1,0 +1,21 @@
+//! The syntax tree of a function written as C or C++.
+//!
+//! What the text says is all in the tree, so this is spelling: brackets where
+//! precedence needs them, indentation, how a loop or a choice looks.
+//!
+//! | Module   | What it is                                       |
+//! |----------|--------------------------------------------------|
+//! | `number` | how C writes a number                            |
+//! | `text`   | how C writes a string, and a name it may not have |
+//! | `ty`     | how C writes a type and what is declared as one  |
+//! | `writer` | the function itself                              |
+
+#![forbid(unsafe_code)]
+
+mod number;
+mod text;
+mod ty;
+mod writer;
+
+pub use text::{fits, fitting};
+pub use writer::{Language, Names, write_function, write_heading};
