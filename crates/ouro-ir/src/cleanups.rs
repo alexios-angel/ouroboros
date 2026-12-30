@@ -1,12 +1,15 @@
 //! The clean-ups that run after the rules: [`narrow_arguments`],
 //! [`merge_repeats`] and [`drop_unused_loads`].
 
-use rustc_hash::FxHashMap;
+use std::hash::Hasher;
+
+use hashbrown::HashTable;
+use rustc_hash::FxHasher;
 use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::dominance::DominatorTree;
-use crate::function::{BlockId, Function, OpId, Operands, TypeId, Use, ValueId};
+use crate::function::{BlockId, Function, OpId, Use, ValueId};
 use crate::kinds::{Kind, Pcode, is_commutative};
 use ouro_core::Opcode::SubPiece;
 use ouro_core::number::ZERO;
@@ -100,37 +103,44 @@ fn narrow(
     function.erase_arg(argument, true)
 }
 
-/// What two operations share when the second is a repeat of the first.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct Key {
-    /// What it is. That of a constant holds its number.
-    kind: Kind,
-    /// The type of the result. A flag is one bit whatever it is asked of.
-    ty: Option<TypeId>,
-    /// What is read. Where the inputs may change places they are put in one
-    /// order, so that both ways round are one key.
-    inputs: Operands,
+/// A number that a computation and every repeat of it share, and few others do.
+/// None for an operation that no other can stand in for.
+fn hash_of(function: &Function, op: OpId) -> Option<u64> {
+    let held = &function[op];
+    let mut hasher = FxHasher::default();
+    match &held.kind {
+        // A small number is there in many widths. Two that differ only further
+        // up are told apart by `is_repeat`.
+        Kind::Pcode(Pcode::Const { value }) => {
+            hasher.write_u64(value.as_limbs()[0]);
+            hasher.write_u32(function[function.result(op)].ty.0);
+        }
+        Kind::Pcode(Pcode::Bool) => {}
+        Kind::Compute(opcode) => hasher.write_u32(opcode.number()),
+        _ => return None,
+    }
+    match held.operands[..] {
+        [one, other] if held.kind.opcode().is_some_and(is_commutative) => {
+            hasher.write_u32(one.min(other).0);
+            hasher.write_u32(one.max(other).0);
+        }
+        ref inputs => inputs.iter().for_each(|input| hasher.write_u32(input.0)),
+    }
+    Some(hasher.finish())
 }
 
-fn key_of(function: &Function, op: OpId) -> Option<Key> {
-    let held = &function[op];
-    let mut inputs = held.operands.clone();
-    let is_flag = match held.kind {
-        Kind::Pcode(Pcode::Const { .. }) => false,
-        Kind::Pcode(Pcode::Bool) => true,
-        Kind::Compute(opcode) => {
-            if is_commutative(opcode) {
-                inputs.sort_unstable();
-            }
-            false
-        }
-        _ => return None,
+/// Whether one computation is a repeat of another: it is the same and reads
+/// the same, or the same two the other way round where that is as good.
+fn is_repeat(function: &Function, one: OpId, other: OpId) -> bool {
+    let (ours, theirs) = (&function[one], &function[other]);
+    let [our_type, their_type] = [one, other].map(|op| function[function.result(op)].ty);
+    let turned = || {
+        ours.kind.opcode().is_some_and(is_commutative)
+            && ours.operands.iter().eq(theirs.operands.iter().rev())
     };
-    Some(Key {
-        kind: held.kind.clone(),
-        ty: (!is_flag).then(|| function[function.result(op)].ty),
-        inputs,
-    })
+    ours.kind == theirs.kind
+        && our_type == their_type
+        && (ours.operands == theirs.operands || turned())
 }
 
 /// One step of the walk `merge_repeats` takes over the dominator tree.
@@ -142,6 +152,39 @@ enum Visit {
     Leave(usize),
 }
 
+/// The computations made on the way to the block at hand. A block's own are
+/// taken out again when the walk leaves it.
+#[derive(Default)]
+struct Seen {
+    /// Each with its hash, so that nothing has to be worked out twice.
+    table: HashTable<(u64, OpId)>,
+    /// The same, in the order they were met.
+    made: Vec<(u64, OpId)>,
+}
+
+impl Seen {
+    /// The computation that `op` is a repeat of. With none, `op` is one to be
+    /// repeated from now on.
+    fn first_of(&mut self, function: &Function, hash: u64, op: OpId) -> Option<OpId> {
+        let same = |held: &(u64, OpId)| held.0 == hash && is_repeat(function, held.1, op);
+        let found = self.table.find(hash, same).map(|held| held.1);
+        if found.is_none() {
+            self.table.insert_unique(hash, (hash, op), |held| held.0);
+            self.made.push((hash, op));
+        }
+        found
+    }
+
+    /// Forget what was met from this point of the list on.
+    fn forget(&mut self, from: usize) {
+        for met in self.made.drain(from..) {
+            if let Ok(found) = self.table.find_entry(met.0, |held| *held == met) {
+                found.remove();
+            }
+        }
+    }
+}
+
 /// Where one computation is made twice, the second where the first is in
 /// reach, keep the first. True if one went.
 pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
@@ -150,43 +193,43 @@ pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
     };
     let tree = DominatorTree::of(function, entry)?;
     let mut changed = false;
-    // What has been made on the way to the block at hand, and the value it
-    // made. A block's own are taken out again when the walk leaves it.
-    let mut seen: FxHashMap<Key, ValueId> = FxHashMap::default();
-    let mut made: Vec<Key> = Vec::new();
+    let mut seen = Seen::default();
     let mut walk = vec![Visit::Enter(entry)];
     while let Some(visit) = walk.pop() {
         let block = match visit {
             Visit::Enter(block) => block,
             Visit::Leave(from) => {
-                for key in made.drain(from..) {
-                    seen.remove(&key);
-                }
+                seen.forget(from);
                 continue;
             }
         };
-        let from = made.len();
-        let ops: Vec<OpId> = function.ops_of(block).collect();
-        for op in ops {
-            let Some(key) = key_of(function, op) else {
-                continue;
-            };
-            if let Some(first) = seen.get(&key) {
-                function.replace_all_uses_with(function.result(op), *first);
-                function.erase_op(op, true)?;
-                changed = true;
-            } else {
-                seen.insert(key.clone(), function.result(op));
-                made.push(key);
-            }
-        }
         // The last child is looked at first, as it is the last put on.
-        walk.push(Visit::Leave(from));
-        walk.extend(
-            tree.children(block)
-                .iter()
-                .map(|child| Visit::Enter(*child)),
-        );
+        walk.push(Visit::Leave(seen.made.len()));
+        let children = tree.children(block).iter();
+        walk.extend(children.map(|child| Visit::Enter(*child)));
+        changed |= keep_first_of_each(function, block, &mut seen)?;
+    }
+    Ok(changed)
+}
+
+/// The same in one block, for what was met on the way to it.
+fn keep_first_of_each(
+    function: &mut Function,
+    block: BlockId,
+    seen: &mut Seen,
+) -> Result<bool, Stop> {
+    let mut changed = false;
+    let mut at = function[block].first_op;
+    while let Some(op) = at {
+        at = function[op].next;
+        let Some(hash) = hash_of(function, op) else {
+            continue;
+        };
+        if let Some(first) = seen.first_of(function, hash, op) {
+            function.replace_all_uses_with(function.result(op), function.result(first));
+            function.erase_op(op, true)?;
+            changed = true;
+        }
     }
     Ok(changed)
 }
@@ -218,6 +261,7 @@ mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
     use ouro_core::Opcode::{IntAdd, IntEqual, IntSub};
+    use ouro_core::number::{Number, ONE};
 
     #[test]
     fn a_repeat_gives_way_to_the_first_in_reach() {
@@ -247,6 +291,50 @@ mod tests {
             ]
         );
         assert_eq!(merge_repeats(&mut function), Ok(false));
+    }
+
+    #[test]
+    fn a_repeat_does_and_reads_the_same_and_makes_as_much_of_it() {
+        let mut build = Build::new(&[32, 8]);
+        let entry = build.block(&[0, 0]);
+        for (opcode, reads, ty) in [
+            (IntSub, [0, 1], 0),
+            (IntSub, [0, 1], 0),
+            (IntAdd, [0, 1], 0),
+            (IntSub, [0, 0], 0),
+            (IntSub, [1, 0], 0),
+            (IntSub, [0, 1], 1),
+        ] {
+            let reads = reads.map(|index| build.argument(entry, index));
+            build.op(entry, opcode, &reads, ty);
+        }
+        let function = build.done();
+        let ops = function.ops_in_order();
+        let repeats = ops.iter().map(|op| is_repeat(&function, ops[0], *op));
+        assert!(repeats.eq([true, true, false, false, false, false]));
+    }
+
+    #[test]
+    fn a_number_is_repeated_by_the_same_number_as_wide() {
+        let mut build = Build::new(&[128, 64]);
+        let entry = build.block(&[]);
+        let mut number = |value, ty| build.op(entry, Pcode::Const { value }, &[], ty);
+        let five = Number::from(5_u32);
+        // The lowest word of the second is that of the first.
+        let numbers = [five, five | (ONE << 64), five, five].map(|value| (value, 0));
+        let mut made = numbers.map(|(value, ty)| number(value, ty)).to_vec();
+        made.extend([number(five, 1), number(five, 1)]);
+        build.other(entry, &made, &[]);
+        let mut function = build.done();
+
+        assert_eq!(merge_repeats(&mut function), Ok(true));
+        assert_eq!(
+            text(&function),
+            [concat!(
+                "^0(): v0 = const 5; v1 = const 18446744073709551621; v4 = const 5; ",
+                "other0(v0, v1, v0, v0, v4, v4)"
+            )]
+        );
     }
 
     #[test]

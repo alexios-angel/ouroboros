@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 chumsky.workspace = true
+hashbrown.workspace = true
 indexmap.workspace = true
 logos.workspace = true
 num-bigint.workspace = true

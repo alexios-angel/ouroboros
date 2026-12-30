@@ -41,7 +41,8 @@ clap = { version = "4.6", features = ["derive"] }
 # Reads the table that says how to leave each function while it runs, which names where
 # each function starts and ends.
 gimli = { version = "0.34", default-features = false, features = ["read"] }
-# The table under Rust's own maps, for one whose keys are kept elsewhere: the texts of a tree.
+# The table under Rust's own maps, for one whose keys are kept elsewhere: the texts of a tree,
+# and the computations of a function.
 hashbrown = { version = "0.17", default-features = false }
 # A map that keeps its keys in the order they were put in, as a Python
 # dictionary does: the value sets are found in that order.
