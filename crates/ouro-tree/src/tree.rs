@@ -686,6 +686,12 @@ impl Tree {
         self.blocks_used
     }
 
+    /// Every call that was made, those no longer in use among them.
+    #[must_use]
+    pub fn calls(&self) -> &[Call] {
+        &self.calls
+    }
+
     /// How many statements were made.
     #[must_use]
     pub fn stmt_count(&self) -> usize {

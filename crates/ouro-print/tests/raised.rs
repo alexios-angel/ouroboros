@@ -77,6 +77,10 @@ impl Around for About {
     fn forks(&self, name: &str) -> bool {
         name == "fork"
     }
+
+    fn library(&self, _: u64) -> Option<&str> {
+        None
+    }
 }
 
 impl Names for About {

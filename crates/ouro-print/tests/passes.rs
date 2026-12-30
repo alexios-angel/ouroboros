@@ -5,33 +5,13 @@
 //! pass of that name made of it. With `OURO_RECORD=1` set, what comes out now
 //! is written there: for a change that is meant to change it.
 
-use std::collections::BTreeMap;
+mod around;
+
 use std::fmt::Write as _;
 
-use ouro_print::{Language, Names, fitting, write_function};
-use ouro_tree::{Tree, passes};
-
-/// What is known of the program around a function.
-#[derive(serde::Deserialize)]
-struct Around {
-    names: BTreeMap<u64, String>,
-}
-
-impl Around {
-    fn named(&self, address: u64, out: &mut String) {
-        out.push_str(&fitting(&self.names[&address], Language::C));
-    }
-}
-
-impl Names for Around {
-    fn function(&self, address: u64, out: &mut String) {
-        self.named(address, out);
-    }
-
-    fn global(&self, address: u64, out: &mut String) {
-        self.named(address, out);
-    }
-}
+use around::Around;
+use ouro_print::{Language, fitting, write_function};
+use ouro_tree::{Callee, Expr, ExprKind, StmtKind, Tree, Ty, passes};
 
 /// One function of a record.
 struct Case<'a> {
@@ -97,4 +77,56 @@ fn check(pass: &str, run: impl Fn(&mut Tree, &Around)) {
 #[test]
 fn narrow() {
     check("narrow", |tree, _| passes::narrow(tree));
+}
+
+#[test]
+fn c_library() {
+    check("c_library", |tree, around| passes::c_library(tree, around));
+}
+
+/// What the pass leaves of a call that gives and takes these, where a number of
+/// 32 bits is read of it. Without a name, the program's own `sqrt` is called.
+fn after_c_library(callee: &str, gives: Ty, takes: &[(u64, Ty)]) -> Expr {
+    let around: Around =
+        serde_json::from_str(r#"{"names": {"16": "sqrt"}, "library": []}"#).unwrap();
+    let mut tree = Tree::default();
+    let given = takes.iter().map(|(number, ty)| tree.number(*number, *ty));
+    let given: Vec<_> = given.collect();
+    let callee = match callee {
+        "" => Callee::Function(16),
+        name => Callee::Named(tree.texts.add(name)),
+    };
+    let call = tree.call(callee, &given, true, gives);
+    let read = tree.cast(Ty::unsigned(32), call);
+    let stmt = tree.stmt(StmtKind::Expr(read));
+    let body = tree.block();
+    tree[body].push(stmt);
+    tree.body = Some(body);
+    passes::c_library(&mut tree, &around);
+    tree[call]
+}
+
+/// C has one text for a call of `sqrt` and for the processor's own.
+#[test]
+fn a_square_root_is_the_same_called_or_worked_out() {
+    const WIDE: Ty = Ty::real(64);
+    const SMALL: Ty = Ty::real(32);
+    let is_called = |callee, gives, takes: &[Ty]| {
+        let given: Vec<_> = takes.iter().map(|ty| (0, *ty)).collect();
+        let left = after_c_library(callee, gives, &given);
+        matches!(left.kind, ExprKind::Call(_))
+    };
+    assert!(!is_called("sqrt", WIDE, &[WIDE]) && !is_called("sqrtf", SMALL, &[SMALL]));
+    assert!(is_called("sqrt", SMALL, &[SMALL]) && is_called("sqrtf", WIDE, &[WIDE]));
+    assert!(is_called("sqrt", WIDE, &[]) && is_called("sqrt", WIDE, &[WIDE, WIDE]));
+    assert!(is_called("sqrt", Ty::BYTE, &[WIDE]) && is_called("sin", WIDE, &[WIDE]));
+    assert!(is_called("", WIDE, &[WIDE]), "the program has its own");
+}
+
+#[test]
+fn what_atoi_gives_is_an_int() {
+    let word = Ty::unsigned(64);
+    let given = [(4096, word), (0, word), (10, Ty::INT)];
+    let left = after_c_library("strtol", Ty::int(64, true), &given);
+    assert_eq!(left.ty, Ty::INT);
 }

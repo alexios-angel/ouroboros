@@ -33,7 +33,7 @@ pub struct Called {
     pub pure: bool,
 }
 
-/// What raising asks of the program around a function.
+/// What raising and the passes ask of the program around a function.
 pub trait Around {
     /// Whether one of the program's functions starts at an address.
     fn is_function(&self, address: u64) -> bool;
@@ -47,6 +47,10 @@ pub trait Around {
     /// Whether the function of this name splits the process that calls it in
     /// two, which both go on from there.
     fn forks(&self, name: &str) -> bool;
+
+    /// The library function that the program's function at an address hands on
+    /// to. None for one of the program's own.
+    fn library(&self, address: u64) -> Option<&str>;
 }
 
 /// Raises one function. It has what all parts of the work need.

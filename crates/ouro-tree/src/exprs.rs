@@ -1,7 +1,22 @@
 //! What several passes ask of an expression, and how a truth is turned over.
 
-use crate::tree::{Expr, ExprId, ExprKind, Prefix, Tree, VarId};
+use crate::raise::Around;
+use crate::text::Texts;
+use crate::tree::{Callee, Expr, ExprId, ExprKind, Prefix, Tree, VarId};
 use crate::ty::Ty;
+
+impl Callee {
+    /// The name of the library function that is called. None where it is one
+    /// of the program's own, or what a value is the address of.
+    #[must_use]
+    pub fn library<'a>(self, texts: &'a Texts, around: &'a dyn Around) -> Option<&'a str> {
+        match self {
+            Self::Named(name) => Some(texts.get(name)),
+            Self::Function(address) => around.library(address),
+            Self::Value(_) => None,
+        }
+    }
+}
 
 impl Tree {
     /// How many bits a whole number has, or the one a place holds, by whatever

@@ -5,6 +5,7 @@ use std::fmt::Write;
 use ouro_ir::{Called, Callee, Calls, Count, Gives, Name, Place, Program, Runs, Second, Stop};
 use ouro_ir::{Signature, Userop};
 use ouro_print::Names;
+use ouro_program::Sources;
 use ouro_sleigh::pcode::PcodeOp;
 use ouro_tree::Around;
 
@@ -146,6 +147,14 @@ impl Around for Ground<'_> {
 
     fn forks(&self, _name: &str) -> bool {
         false
+    }
+
+    /// A stub goes by the name of what it hands on to.
+    fn library(&self, address: u64) -> Option<&str> {
+        let starts = self.program.functions();
+        let at = starts.binary_search_by_key(&address, |start| start.address);
+        let is_stub = starts[at.ok()?].said_by.has(Sources::STUB);
+        self.program.name_at(address).filter(|_| is_stub)
     }
 }
 
