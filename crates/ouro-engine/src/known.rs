@@ -4,7 +4,7 @@
 use ouro_analysis::Pointers;
 use ouro_ir::objects::{self, Facts, Objects, Symbol};
 use ouro_ir::{Known, Referred, Signature};
-use ouro_program::{Format, Program};
+use ouro_program::Program;
 
 use crate::around::Here;
 use crate::body::Refers;
@@ -82,7 +82,7 @@ impl<'a> Surveyed<'a> {
         order: &Order,
     ) -> Self {
         let program = ground.program;
-        let moves = moves(program);
+        let moves = ground.moves();
         let mut pointed: Vec<u64> = program.pointers().iter().map(|one| one.1).collect();
         pointed.sort_unstable();
         pointed.dedup();
@@ -146,11 +146,6 @@ impl<'a> Surveyed<'a> {
         let most = usize::from(self.most[index]);
         (most < self.ground.target.conventions.integers.len()).then_some(most)
     }
-}
-
-/// Whether a program can be put anywhere.
-pub(crate) fn moves(program: &Program<'_>) -> bool {
-    program.format() == Format::Elf && program.base() != 0
 }
 
 /// The addresses in the program that its data may hold.

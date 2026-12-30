@@ -14,7 +14,7 @@ use ouro_tree::{Tree, Ty};
 use super::mentions::{Found, Global, Mentions, is_number};
 use crate::body::Refers;
 use crate::ground::Ground;
-use crate::known::{Nearby, Surveyed, moves};
+use crate::known::{Nearby, Surveyed};
 
 /// How many letters a line has at most, where that can be helped.
 const WIDTH: usize = 96;
@@ -129,7 +129,7 @@ impl<'a> Data<'a> {
             }
             Some(Pointer::Chosen(chooser)) => Some(Held::Chosen(chooser)),
             // The loader has to know each address in a program that moves.
-            None if moves(program) => None,
+            None if self.ground().moves() => None,
             // ponytail: in any other, a number that is an address by chance is
             // taken for one. Ask for a second sign where a program at low
             // addresses comes up.

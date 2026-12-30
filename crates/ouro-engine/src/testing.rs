@@ -61,13 +61,28 @@ pub(crate) fn op(opcode: Opcode, made: &str, read: &str) -> PcodeOp {
 /// A program with these constants. A second function starts in the middle of
 /// its code.
 pub(crate) fn ground(constants: &[u8]) -> Ground<'static> {
-    let program = Program::read(elf(constants).leak()).unwrap();
+    ground_of(elf(constants))
+}
+
+/// The same with this for its first bytes of code. If it is `movable`, its file
+/// leaves open where it is put, and that is at its [`base`](Program::base).
+pub(crate) fn ground_with(code: &[u8], constants: &[u8], movable: bool) -> Ground<'static> {
+    let mut file = elf(constants);
+    file[CODE as usize..][..code.len()].copy_from_slice(code);
+    // What kind of file it is.
+    file[16] += u8::from(movable);
+    ground_of(file)
+}
+
+fn ground_of(file: Vec<u8>) -> Ground<'static> {
+    let program = Program::read(file.leak()).unwrap();
+    let code = program.base() + CODE;
     Ground {
         program: Box::leak(Box::new(program)),
         target: Box::leak(Box::new(target())),
         library: Library::default(),
         names: Renamed::default(),
-        functions: Functions::new(vec![CODE, CODE + 0x800]),
+        functions: Functions::new(vec![code, code + 0x800]),
         named: Vec::new(),
         choices: FxHashMap::default(),
         varying: FxHashMap::default(),

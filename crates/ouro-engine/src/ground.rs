@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use ouro_core::number::Number;
 use ouro_ir::objects::Reference;
 use ouro_ir::{Runs, Signature};
-use ouro_program::{Pointer, Program, Sources};
+use ouro_program::{Format, Pointer, Program, Sources};
 use ouro_tree::Prototype;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -155,6 +155,11 @@ impl<'a> Ground<'a> {
         let looks = looks.iter();
         let named = looks.filter_map(|(entry, look)| Some((*entry, look.named_arguments?)));
         self.varying = named.collect();
+    }
+
+    /// Whether the program can be put anywhere.
+    pub fn moves(&self) -> bool {
+        self.program.format() == Format::Elf && self.program.base() != 0
     }
 
     /// Whether an instruction may name a page as the first step to an address

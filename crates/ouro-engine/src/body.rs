@@ -197,13 +197,23 @@ impl Body {
     /// The addresses in the program that its instructions name, each once, and
     /// what they do with it.
     pub fn names(&self, ground: &Ground<'_>) -> Vec<Reference> {
-        let mut names = Vec::new();
-        for op in &self.ops {
-            names.extend(named_by(op, ground));
-        }
+        let rows = self.rows.iter();
+        let mut names: Vec<_> = rows.flat_map(|row| self.named_in(row, ground)).collect();
         names.sort_unstable_by_key(|named| named.address);
         join_same(&mut names);
         names
+    }
+
+    /// The addresses in the program that an instruction names. Where the program
+    /// can be put anywhere, what the instruction has written in itself is only
+    /// a number: an address would be another with each place.
+    fn named_in(&self, row: &Row, ground: &Ground<'_>) -> impl Iterator<Item = Reference> {
+        let named = self.ops_of(row).iter().flat_map(|op| named_by(op, ground));
+        let (address, length, moves) = (row.address, row.length as usize, ground.moves());
+        named.filter(move |named| {
+            let bytes = || ground.program.bytes_at(address).get(..length);
+            !moves || !bytes().is_some_and(|bytes| is_written(bytes, named.address))
+        })
     }
 
     /// The addresses of data that its instructions name, and the pages they
@@ -213,24 +223,19 @@ impl Body {
         refers.pages.clear();
         let has_pages = ground.has_pages();
         for row in &self.rows {
-            let named = self.ops_of(row).iter().flat_map(|op| named_by(op, ground));
-            let mut named = named.filter(is_data).peekable();
+            let mut named = self.named_in(row, ground).filter(is_data).peekable();
             if named.peek().is_none() {
                 continue;
             }
             let bytes = ground.program.bytes_at(row.address);
             let bytes = bytes.get(..row.length as usize).unwrap_or_default();
-            let is_written = |address: u64| {
-                let low = (address as u32).to_le_bytes();
-                bytes.windows(low.len()).any(|held| held == low)
-            };
             let named = named.map(|named| named.address);
             if has_pages && makes_page(bytes) {
                 refers.pages.extend(named);
             } else {
                 refers
                     .data
-                    .extend(named.map(|address| (address, is_written(address))));
+                    .extend(named.map(|address| (address, is_written(bytes, address))));
             }
         }
     }
@@ -302,6 +307,13 @@ fn named_by(op: &PcodeOp, ground: &Ground<'_>) -> impl Iterator<Item = Reference
             is_reached: is_reached && !goes,
         }
     })
+}
+
+/// Whether an instruction with these bytes has an address written in itself,
+/// as it has any other number.
+fn is_written(bytes: &[u8], address: u64) -> bool {
+    let low = (address as u32).to_le_bytes();
+    bytes.windows(low.len()).any(|held| held == low)
 }
 
 /// Whether an address is one of data, and not only of where control goes.
@@ -527,7 +539,7 @@ mod tests {
 
     use super::*;
     use crate::ground::Jumps;
-    use crate::testing::{CODE, CONSTANTS, LENGTH, body, ground, op, put};
+    use crate::testing::{CODE, CONSTANTS, LENGTH, body, ground, ground_with, op, put};
 
     /// The address where the other function of the program starts.
     const NEXT: u64 = CODE + 0x800;
@@ -673,6 +685,29 @@ mod tests {
         let named: Vec<_> = names.iter().map(|one| one.address).collect();
         // It may be read from one.
         assert_eq!(named, [CONSTANTS + 0x20, CONSTANTS + 0x30]);
+    }
+
+    #[test]
+    fn where_a_program_can_be_put_anywhere_no_address_is_written_in_the_code() {
+        // Both numbers are addresses in it. The first instruction is that number.
+        let names = |movable| {
+            let base = if movable { 0x10_0000 } else { 0 };
+            let (one, other) = (base + CONSTANTS + 0x10, base + CONSTANTS + 0x20);
+            let ground = ground_with(&(one as u32).to_le_bytes(), &[0; 64], movable);
+            let take = |address| [op(Copy, "r0:8", &format!("#{address:x}:8"))];
+            let code = [take(one), take(other), [op(Return, "", "r0:8")]];
+            put(&ground, &[(base + CODE, &code)]);
+            let (mut body, jumps) = (Body::default(), Jumps::default());
+            body.follow(ground.job(base + CODE, &jumps));
+            let names = body.names(&ground);
+            let names: Vec<u64> = names.iter().map(|named| named.address - base).collect();
+            let mut refers = Refers::default();
+            body.refer(&ground, &mut refers);
+            assert_eq!(refers.data.len(), names.len());
+            names
+        };
+        assert_eq!(names(false), [CONSTANTS + 0x10, CONSTANTS + 0x20]);
+        assert_eq!(names(true), [CONSTANTS + 0x20]);
     }
 
     #[test]
