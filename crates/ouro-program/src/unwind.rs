@@ -10,6 +10,15 @@ use crate::Unwound;
 
 type Slice<'data> = EndianSlice<'data, RunTimeEndian>;
 
+/// How many bytes an entry begins before its function.
+///
+/// Whoever looks for a caller looks one byte before the address that a call
+/// returns to. A signal has no such call, so the entry of what it returns to
+/// begins one byte early.
+fn early(entry: &FrameDescriptionEntry<Slice<'_>>) -> u64 {
+    u64::from(entry.cie().is_signal_trampoline())
+}
+
 /// A table of the form of `.eh_frame`.
 #[derive(Debug)]
 pub(crate) struct Table<'data> {
@@ -60,15 +69,20 @@ impl<'data> Table<'data> {
                 return None;
             };
             let function = part.parse(EhFrame::cie_from_offset).ok()?;
-            (function.len() > 0).then_some(function)
+            (function.len() > early(&function)).then_some(function)
         })
+    }
+
+    /// Where the function of an entry starts.
+    fn start(&self, entry: &FrameDescriptionEntry<Slice<'data>>) -> u64 {
+        self.at(entry.initial_address().wrapping_add(early(entry)))
     }
 
     /// The start and the end of each function.
     pub fn functions(&self) -> impl Iterator<Item = (u64, u64)> {
         self.entries().map(|entry| {
-            let (start, end) = (entry.initial_address(), entry.end_address());
-            (self.at(start), self.at(end))
+            let end = self.at(entry.end_address());
+            (self.start(&entry), end)
         })
     }
 
@@ -83,7 +97,7 @@ impl<'data> Table<'data> {
             // The four bytes that say how long it is do not count themselves.
             to_four += usize::from(entry.entry_len() % 8 == 0);
             Unwound {
-                start: self.at(entry.initial_address()),
+                start: self.start(&entry),
                 shared: entry.cie().offset(),
                 last: self.filling(&entry) >= 4,
             }
@@ -161,6 +175,16 @@ mod tests {
         add(&mut bytes, (0x3000, 0x10), &[]);
         let table = table(&bytes[..bytes.len() - 1]);
         assert_eq!(table.functions().collect::<Vec<_>>(), [(0, 0x10)]);
+    }
+
+    #[test]
+    fn the_entry_of_what_a_signal_returns_to_begins_one_byte_early() {
+        let mut bytes = b"\x0c\0\0\0\0\0\0\0\x01S\0\x01\x7c\x08\0\0".to_vec();
+        add(&mut bytes, (0x1fff, 0x11), &[]);
+        add(&mut bytes, (0x2fff, 1), &[]);
+        let table = table(&bytes);
+        assert_eq!(table.functions().collect::<Vec<_>>(), [(0x1000, 0x1010)]);
+        assert_eq!(table.unwound()[0].start, 0x1000);
     }
 
     #[test]

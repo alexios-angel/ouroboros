@@ -8,7 +8,7 @@ elf-i386/rawsys.O1: Elf x86:LE:32:default at 0x0, entry 0x8049000, 6 segments, 2
 elf-i386/stubs.O1: Elf x86:LE:32:default at 0x0, entry 0x8049030, 13 segments, 4 functions, 2 imports
 elf-x86_64/basic.O0: Elf x86:LE:64:default at 0x100000, entry 0x101080, 26 segments, 19 functions, 7 imports
 elf-x86_64/basic.O2: Elf x86:LE:64:default at 0x100000, entry 0x1011c0, 26 segments, 19 functions, 7 imports
-elf-x86_64/basic.static: Elf x86:LE:64:default at 0x0, entry 0x401880, 21 segments, 1037 functions, 0 imports
+elf-x86_64/basic.static: Elf x86:LE:64:default at 0x0, entry 0x401880, 21 segments, 1036 functions, 0 imports
 elf-x86_64/basic.stripped: Elf x86:LE:64:default at 0x100000, entry 0x1011c0, 26 segments, 17 functions, 7 imports
 elf-x86_64/data.O0: Elf x86:LE:64:default at 0x100000, entry 0x1010a0, 26 segments, 24 functions, 8 imports
 elf-x86_64/data.O2: Elf x86:LE:64:default at 0x100000, entry 0x1011d0, 26 segments, 24 functions, 8 imports
