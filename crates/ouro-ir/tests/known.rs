@@ -298,6 +298,9 @@ impl About {
                 "types" => function
                     .name_addresses(&context, &mut signature)
                     .map(|()| vec![]),
+                "structures" => function
+                    .recover_structures(&context, &mut signature)
+                    .map(|()| vec![]),
                 _ => panic!("no pass is named {pass}"),
             }
         });
@@ -359,5 +362,6 @@ fn the_corpus_is_left_as_it_was() {
             .filter(|case| case.title.starts_with(pass))
             .count()
     };
-    assert_eq!([of("unread "), of("results "), of("types ")], [7, 14, 7]);
+    let passes = ["unread ", "results ", "types ", "structures "];
+    assert_eq!(passes.map(of), [7, 14, 7, 2]);
 }

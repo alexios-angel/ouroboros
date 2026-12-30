@@ -45,6 +45,7 @@
 //! | `places`       | there: addresses that are kept or compared          |
 //! | `differences`  | there: addresses taken from one another             |
 //! | `widths`       | there: how much is used of what is passed and given |
+//! | `structures`   | what the parameters that are pointers point at      |
 //! | `unread`       | parts of registers forgotten that nothing reads     |
 //! | `results`      | results taken away that are left over from before   |
 //! | `simplify`     | the rules and the clean-ups, round after round      |
@@ -152,6 +153,7 @@ mod ssa;
 mod stack_checks;
 mod stack_parameters;
 mod stop;
+mod structures;
 mod structuring;
 mod switches;
 #[cfg(test)]
@@ -180,7 +182,7 @@ pub use ouro_core::Number;
 pub use pairs::{Gives, Second};
 pub use place::{Place, Runs};
 pub use program::{Callee, Machine, Program, Userop};
-pub use prototype::Signature;
+pub use prototype::{Signature, Structure};
 pub use stop::Stop;
 
 /// Which part of `simplify` to run. The parts exist so that a test can look at

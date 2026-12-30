@@ -1,9 +1,9 @@
 //! Where the values in a register come from, and what else reads them.
 
 use ouro_core::Opcode::{
-    self, Ceil, Copy, FloatAbs, FloatAdd, FloatDiv, FloatMult, FloatNeg, FloatSqrt, FloatSub,
-    FloatToFloat, Floor, IntAdd, IntAnd, IntOr, IntSExt, IntToFloat, IntXor, IntZExt, Piece, Round,
-    SubPiece,
+    self, Ceil, Copy, FloatAbs, FloatAdd, FloatDiv, FloatEqual, FloatLess, FloatLessEqual,
+    FloatMult, FloatNan, FloatNeg, FloatNotEqual, FloatSqrt, FloatSub, FloatToFloat, Floor, IntAdd,
+    IntAnd, IntOr, IntSExt, IntToFloat, IntXor, IntZExt, Piece, Round, SubPiece, Trunc,
 };
 use ouro_core::number::{ZERO, mask};
 use rustc_hash::FxHashSet;
@@ -37,6 +37,15 @@ pub(crate) const fn makes_real(opcode: Opcode) -> bool {
             | Floor
             | Round
     )
+}
+
+/// Whether a computation reads floating-point numbers.
+pub(crate) const fn reads_reals(opcode: Opcode) -> bool {
+    (makes_real(opcode) && !matches!(opcode, IntToFloat))
+        || matches!(
+            opcode,
+            FloatEqual | FloatNotEqual | FloatLess | FloatLessEqual | FloatNan | Trunc
+        )
 }
 
 /// The computation that makes a value, if one does.

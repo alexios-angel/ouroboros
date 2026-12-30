@@ -37,7 +37,7 @@
   "pcode.return"(%20) <{returns_real}> {at = 1053394 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: Some(8), reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: Some(8), reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 4>}> : () -> i32
@@ -90,7 +90,7 @@ Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%6) {at = 1053369 : ui64} : (i128) -> ()
 }) : () -> ()
 ---
-Signature { params: 4, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Pair, registers: [], idle: 0..0 }
+Signature { params: 4, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Pair, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 8, 8>}> : () -> i64
@@ -119,7 +119,7 @@ Signature { params: 4, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%5) <{returns_real}> {at = 1053499 : ui64} : (i32) -> ()
 }) : () -> ()
 ---
-Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: Some(4), reals: [(0, 4)], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: Some(4), reals: [(0, 4)], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 4>}> : () -> i32
@@ -144,7 +144,7 @@ Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%2) {at = 1053186 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
@@ -164,7 +164,7 @@ Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%0#0) {at = 1052916 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 0, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 0, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   "cf.br"()[^bb1] : () -> ()
@@ -201,7 +201,7 @@ Signature { params: 0, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%7) {at = 4117 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 1, returns: false, gives_signed: false, gives_nothing: true, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 1, returns: false, gives_signed: false, gives_nothing: true, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
@@ -240,7 +240,7 @@ Signature { params: 1, returns: false, gives_signed: false, gives_nothing: true,
   "pcode.return"(%6) {at = 4104 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 2, returns: false, gives_signed: false, gives_nothing: true, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 2, returns: false, gives_signed: false, gives_nothing: true, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   "cf.br"()[^bb1] : () -> ()
@@ -263,7 +263,7 @@ Signature { params: 2, returns: false, gives_signed: false, gives_nothing: true,
   "pcode.return"(%6) {at = 4104 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 4>}> : () -> i32
@@ -293,7 +293,7 @@ Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%6) {at = 4120 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 [4096]
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
@@ -326,7 +326,7 @@ Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%6) {at = 4105 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 1, returns: false, gives_signed: false, gives_nothing: true, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 1, returns: false, gives_signed: false, gives_nothing: true, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 4>}> : () -> i32
@@ -370,7 +370,7 @@ Signature { params: 1, returns: false, gives_signed: false, gives_nothing: true,
   "pcode.return"(%9) {at = 4117 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 2, returns: false, gives_signed: false, gives_nothing: true, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 2, returns: false, gives_signed: false, gives_nothing: true, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
@@ -409,7 +409,7 @@ Signature { params: 2, returns: false, gives_signed: false, gives_nothing: true,
   "pcode.return"(%5#0) {at = 16844652 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 5, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 5, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16416, 8>}> : () -> i64
@@ -456,7 +456,7 @@ Signature { params: 5, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%0) {at = 1053016 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 0, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 0, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 0, 8>}> : () -> i64
@@ -501,7 +501,7 @@ Signature { params: 0, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%3#0) {at = 1052772 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 3, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 3, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16, 8>}> : () -> i64
@@ -551,7 +551,7 @@ Signature { params: 3, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%20) <{returns_real}> {at = 1053394 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: Some(8), reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: Some(8), reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 4>}> : () -> i32
@@ -604,7 +604,7 @@ Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%6) {at = 1053369 : ui64} : (i128) -> ()
 }) : () -> ()
 ---
-Signature { params: 4, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Pair, registers: [], idle: 0..0 }
+Signature { params: 4, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Pair, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 8, 8>}> : () -> i64
@@ -633,7 +633,7 @@ Signature { params: 4, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%5) <{returns_real}> {at = 1053499 : ui64} : (i32) -> ()
 }) : () -> ()
 ---
-Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: Some(4), reals: [(0, 4)], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: Some(4), reals: [(0, 4)], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 4>}> : () -> i32
@@ -677,7 +677,7 @@ Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%9) {at = 4117 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
@@ -719,7 +719,7 @@ Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%5#0) {at = 16844652 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 5, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 5, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16416, 8>}> : () -> i64
@@ -741,7 +741,7 @@ Signature { params: 5, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"() {at = 1053360 : ui64} : () -> ()
 }) : () -> ()
 ---
-Signature { params: 0, returns: false, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 0, returns: false, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   "cf.br"()[^bb1] : () -> ()
@@ -761,7 +761,7 @@ Signature { params: 0, returns: false, gives_signed: false, gives_nothing: false
   "pcode.return"(%3#0) {at = 1052772 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 3, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 3, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16, 8>}> : () -> i64
@@ -784,7 +784,7 @@ Signature { params: 3, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%2#0) {at = 1052788 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 2, returns: true, gives_signed: true, gives_nothing: false, widened: Some((4, IntSExt)), real_result: None, reals: [], widths: [(0, 4)], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 2, returns: true, gives_signed: true, gives_nothing: false, widened: Some((4, IntSExt)), real_result: None, reals: [], widths: [(0, 4)], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 8>}> : () -> i64
@@ -806,7 +806,7 @@ Signature { params: 2, returns: true, gives_signed: true, gives_nothing: false, 
   "pcode.return"(%0) {at = 1053208 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 0, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 0, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   "cf.br"()[^bb1] : () -> ()
@@ -864,7 +864,7 @@ Signature { params: 0, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%33#0) {at = 1053731 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 3, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [(2, 4), (1, 4), (0, 4)], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 3, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [(2, 4), (1, 4), (0, 4)], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "high.var"() <{offset = -40 : i64, size = 24 : i64}> : () -> i64
@@ -927,7 +927,7 @@ Signature { params: 3, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%8) {at = 1053167 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false, widened: Some((4, IntZExt)), real_result: None, reals: [], widths: [(0, 4)], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false, widened: Some((4, IntZExt)), real_result: None, reals: [], widths: [(0, 4)], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 4>}> : () -> i32
@@ -959,7 +959,7 @@ Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%6) {at = 16844684 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 16384, 8>}> : () -> i64
@@ -993,7 +993,7 @@ Signature { params: 1, returns: true, gives_signed: false, gives_nothing: false,
   "pcode.return"(%6) {at = 4104 : ui64} : (i64) -> ()
 }) : () -> ()
 ---
-Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [(0, 4)], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [(0, 4)], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 4>}> : () -> i32
@@ -1031,7 +1031,7 @@ Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false,
   "cf.br"()[^bb2] {at = 1052837 : ui64} : () -> ()
 }) : () -> ()
 ---
-Signature { params: 0, returns: false, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], second: Unsaid, registers: [], idle: 0..0 }
+Signature { params: 0, returns: false, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [], second: Unsaid, registers: [], idle: 0..0 }
 []
 "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %0 = "high.var"() <{offset = 8 : i64, size = 2147483640 : i64}> : () -> i64
@@ -1052,4 +1052,104 @@ Signature { params: 0, returns: false, gives_signed: false, gives_nothing: false
   "cf.br"()[^bb2] {at = 1052831 : ui64} : () -> ()
 ^bb2:
   "cf.br"()[^bb2] {at = 1052837 : ui64} : () -> ()
+}) : () -> ()
+=== structures elf-x86_64/data.O0 total_name_length
+{"spaces":["const","OTHER","unique","ram","register"],"entry":1053119,"params":2,"returns":true,"registers":[[4,56,8],[4,48,8],[4,16,8],[4,8,8],[4,128,8],[4,136,8]],"integers":[[4,56,8],[4,48,8],[4,16,8],[4,8,8],[4,128,8],[4,136,8]],"integer_result":[4,0,8],"answers":{"function_at":{"1053119":"total_name_length"}}}
+---
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 4>}> : () -> i32
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %2 = "pcode.const"() <{value = 0 : i64}> : () -> i64
+  %3 = "pcode.const"() <{value = 0 : i32}> : () -> i32
+  "cf.br"(%3, %2)[^bb3] {at = 1053153 : ui64} : (i32, i64) -> ()
+^bb2:
+  %4 = "pcode.int_sext"(%13) : (i32) -> i64
+  %5 = "pcode.int_left"(%4, %15) : (i64, i32) -> i64
+  %6 = "pcode.const"() <{value = 1 : i32}> : () -> i32
+  %7 = "pcode.int_add"(%1, %5) : (i64, i64) -> i64
+  %8 = "high.field_access"(%7) <{offset = 8 : i64}> : (i64) -> i64
+  %9 = "pcode.load"(%8) : (i64) -> i64
+  %10:3 = "high.call"(%9) <{callee = "strlen"}> {at = 1053181 : ui64} : (i64) -> (i64, i64, i64)
+  %11 = "pcode.int_add"(%14, %10#0) : (i64, i64) -> i64
+  %12 = "pcode.int_add"(%13, %6) : (i32, i32) -> i32
+  "cf.br"(%12, %11)[^bb3] {at = 1053190 : ui64} : (i32, i64) -> ()
+^bb3(%13: i32, %14: i64):
+  %15 = "pcode.const"() <{value = 4 : i32}> : () -> i32
+  %16 = "pcode.int_sless"(%13, %0) : (i32, i32) -> i8
+  %17 = "pcode.bool"(%16) : (i8) -> i1
+  "cf.cond_br"(%17)[^bb2, ^bb4] <{operandSegmentSizes = array<i32: 1, 0, 0>}> {at = 1053200 : ui64} : (i1) -> ()
+^bb4:
+  "pcode.return"(%14) {at = 1053207 : ui64} : (i64) -> ()
+}) : () -> ()
+---
+Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [(0, Structure { name: "s_ababa3", layout: [(8, 8), (16, 0)], reals: [] })], second: Unsaid, registers: [], idle: 0..0 }
+[]
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 4>}> : () -> i32
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %2 = "pcode.const"() <{value = 0 : i64}> : () -> i64
+  %3 = "pcode.const"() <{value = 0 : i32}> : () -> i32
+  "cf.br"(%3, %2)[^bb3] {at = 1053153 : ui64} : (i32, i64) -> ()
+^bb2:
+  %4 = "pcode.int_sext"(%13) : (i32) -> i64
+  %5 = "pcode.int_left"(%4, %15) : (i64, i32) -> i64
+  %6 = "pcode.const"() <{value = 1 : i32}> : () -> i32
+  %7 = "high.array_index"(%1, %4) <{scale = 16 : i64}> : (i64, i64) -> i64
+  %8 = "high.member"(%7) <{alias = "", field = "field_8", size = 8 : i64, target = ""}> : (i64) -> i64
+  %9 = "pcode.load"(%8) : (i64) -> i64
+  %10:3 = "high.call"(%9) <{callee = "strlen"}> {at = 1053181 : ui64} : (i64) -> (i64, i64, i64)
+  %11 = "pcode.int_add"(%14, %10#0) : (i64, i64) -> i64
+  %12 = "pcode.int_add"(%13, %6) : (i32, i32) -> i32
+  "cf.br"(%12, %11)[^bb3] {at = 1053190 : ui64} : (i32, i64) -> ()
+^bb3(%13: i32, %14: i64):
+  %15 = "pcode.const"() <{value = 4 : i32}> : () -> i32
+  %16 = "pcode.int_sless"(%13, %0) : (i32, i32) -> i8
+  %17 = "pcode.bool"(%16) : (i8) -> i1
+  "cf.cond_br"(%17)[^bb2, ^bb4] <{operandSegmentSizes = array<i32: 1, 0, 0>}> {at = 1053200 : ui64} : (i1) -> ()
+^bb4:
+  "pcode.return"(%14) {at = 1053207 : ui64} : (i64) -> ()
+}) : () -> ()
+=== structures elf-x86_64/data.O2 dot
+{"spaces":["const","OTHER","unique","ram","register"],"entry":1053424,"params":2,"returns":true,"registers":[[4,56,8],[4,48,8],[4,16,8],[4,8,8],[4,128,8],[4,136,8]],"integers":[[4,56,8],[4,48,8],[4,16,8],[4,8,8],[4,128,8],[4,136,8]],"integer_result":[4,0,8],"answers":{"function_at":{"1053424":"dot"}}}
+---
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 8>}> : () -> i64
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %2 = "pcode.load"(%1) : (i64) -> i32
+  %3 = "high.field_access"(%1) <{offset = 4 : i64}> : (i64) -> i64
+  %4 = "pcode.load"(%3) : (i64) -> i32
+  %5 = "pcode.load"(%0) : (i64) -> i32
+  %6 = "pcode.int_mult"(%2, %5) : (i32, i32) -> i32
+  %7 = "high.field_access"(%0) <{offset = 4 : i64}> : (i64) -> i64
+  %8 = "pcode.load"(%7) : (i64) -> i32
+  %9 = "pcode.int_mult"(%4, %8) : (i32, i32) -> i32
+  %10 = "pcode.int_add"(%6, %9) : (i32, i32) -> i32
+  "pcode.return"(%10) {at = 1053442 : ui64} : (i32) -> ()
+}) : () -> ()
+---
+Signature { params: 2, returns: true, gives_signed: false, gives_nothing: false, widened: None, real_result: None, reals: [], widths: [], structures: [(1, Structure { name: "s_5a9427", layout: [(0, 4), (4, 4)], reals: [] }), (0, Structure { name: "s_5a9427", layout: [(0, 4), (4, 4)], reals: [] })], second: Unsaid, registers: [], idle: 0..0 }
+[]
+"func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+  %0 = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 8>}> : () -> i64
+  %1 = "pcode.input"() <{varnode = #pcode.varnode<"register", 56, 8>}> : () -> i64
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  %2 = "high.member"(%1) <{alias = "", field = "field_0", size = 4 : i64, target = ""}> : (i64) -> i64
+  %3 = "pcode.load"(%2) : (i64) -> i32
+  %4 = "high.member"(%1) <{alias = "", field = "field_4", size = 4 : i64, target = ""}> : (i64) -> i64
+  %5 = "pcode.load"(%4) : (i64) -> i32
+  %6 = "high.member"(%0) <{alias = "", field = "field_0", size = 4 : i64, target = ""}> : (i64) -> i64
+  %7 = "pcode.load"(%6) : (i64) -> i32
+  %8 = "pcode.int_mult"(%3, %7) : (i32, i32) -> i32
+  %9 = "high.member"(%0) <{alias = "", field = "field_4", size = 4 : i64, target = ""}> : (i64) -> i64
+  %10 = "pcode.load"(%9) : (i64) -> i32
+  %11 = "pcode.int_mult"(%5, %10) : (i32, i32) -> i32
+  %12 = "pcode.int_add"(%8, %11) : (i32, i32) -> i32
+  "pcode.return"(%12) {at = 1053442 : ui64} : (i32) -> ()
 }) : () -> ()

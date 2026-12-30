@@ -44,6 +44,9 @@ pub struct Signature {
     /// Which others were found to have how many bytes, in the order they were
     /// found: the function reads no more of their registers.
     pub widths: Vec<(u32, u32)>,
+    /// Which parameters point at a structure, or at an array of them, each
+    /// with what that is.
+    pub structures: Vec<(u32, Structure)>,
     /// What it does with the second register of a result.
     pub second: Second,
     /// The register each parameter comes in, and after them those that more
@@ -52,6 +55,19 @@ pub struct Signature {
     /// Which parameters are only there because others are on the stack. The
     /// function reads none of them.
     pub idle: Range<u32>,
+}
+
+/// A structure, by its layout.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Structure {
+    /// `s_` and a number made from the rest: the same layout is the same
+    /// structure, in this function and in any other.
+    pub name: String,
+    /// Where each field begins, and how many bytes it has. For what lies in an
+    /// array the last has none, and is where the next structure begins.
+    pub layout: Vec<(i64, u32)>,
+    /// Where those of the fields begin that hold floating-point numbers.
+    pub reals: Vec<i64>,
 }
 
 impl Signature {
