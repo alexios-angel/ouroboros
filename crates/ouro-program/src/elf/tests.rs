@@ -1,0 +1,273 @@
+//! Small files made by hand, for what no program of the test corpus has.
+
+use object::elf;
+
+use super::is_cold;
+use crate::{Pointer, Program, Sources, Unreadable};
+
+/// How a file writes its numbers.
+#[derive(Clone, Copy)]
+struct Form {
+    wide: bool,
+    big: bool,
+}
+
+/// A section of a file.
+#[derive(Default)]
+struct Part {
+    name: &'static str,
+    kind: elf::SectionType,
+    address: u64,
+    bytes: Vec<u8>,
+    link: u64,
+}
+
+impl Form {
+    fn number(self, value: u64, size: usize) -> Vec<u8> {
+        let mut bytes = value.to_le_bytes()[..size].to_vec();
+        if self.big {
+            bytes.reverse();
+        }
+        bytes
+    }
+
+    fn halves(self, values: &[u64]) -> Vec<u8> {
+        values.iter().flat_map(|v| self.number(*v, 4)).collect()
+    }
+
+    fn words(self, values: &[u64]) -> Vec<u8> {
+        let size = if self.wide { 8 } else { 4 };
+        values.iter().flat_map(|v| self.number(*v, size)).collect()
+    }
+
+    /// The header of a section, with the place of its name and of its bytes.
+    /// Every one is memory that can be written and run.
+    fn heading(self, part: &Part, name: usize, at: usize) -> Vec<u8> {
+        let size = part.bytes.len() as u64;
+        [
+            self.halves(&[name as u64, part.kind.0.into()]),
+            self.words(&[7, part.address, at as u64, size]),
+            self.halves(&[part.link, 0]),
+            self.words(&[1, 0]),
+        ]
+        .concat()
+    }
+
+    /// A program that can be put anywhere and starts at 0x1000, with those
+    /// sections after the empty one that each file begins with.
+    fn file(self, machine: elf::Machine, mut parts: Vec<Part>) -> Vec<u8> {
+        let (header, entry) = if self.wide { (64, 64) } else { (52, 40) };
+        let names: String = parts.iter().flat_map(|part| [part.name, "\0"]).collect();
+        parts.push(Part {
+            kind: elf::SHT_STRTAB,
+            address: parts[0].address + 0x8000,
+            bytes: names.into_bytes(),
+            ..Part::default()
+        });
+        let (mut body, mut table, mut name) = (Vec::new(), vec![0; entry], 0);
+        for part in &parts {
+            table.extend(self.heading(part, name, header + body.len()));
+            body.extend(&part.bytes);
+            name += part.name.len() + 1;
+        }
+        let ident = [
+            b"\x7fELF",
+            &[1 + u8::from(self.wide), 1 + u8::from(self.big), 1][..],
+        ];
+        let mut file = ident.concat();
+        file.resize(16, 0);
+        file.extend(self.number(elf::ET_DYN.0.into(), 2));
+        file.extend(self.number(machine.0.into(), 2));
+        file.extend(self.halves(&[1]));
+        file.extend(self.words(&[0x1000, 0, (header + body.len()) as u64]));
+        file.extend(self.halves(&[0]));
+        let sizes = [header, 0, 0, entry, parts.len() + 1, parts.len()];
+        file.extend(sizes.iter().flat_map(|size| self.number(*size as u64, 2)));
+        [file, body, table].concat()
+    }
+}
+
+fn part(name: &'static str, kind: elf::SectionType, address: u64, bytes: Vec<u8>) -> Part {
+    Part {
+        name,
+        kind,
+        address,
+        bytes,
+        link: 0,
+    }
+}
+
+fn code() -> Part {
+    part(".text", elf::SHT_PROGBITS, 0x1000, vec![0; 32])
+}
+
+const LITTLE: Form = Form {
+    wide: true,
+    big: false,
+};
+
+#[test]
+fn numbers_are_read_in_the_byte_order_of_the_file() {
+    let form = Form {
+        big: true,
+        ..LITTLE
+    };
+    let moved = form.words(&[0x2000, elf::R_AARCH64_RELATIVE.0.into(), 0x1008]);
+    let parts = vec![
+        code(),
+        part(
+            ".init_array",
+            elf::SHT_INIT_ARRAY,
+            0x2000,
+            form.words(&[0, 0x10_1004, u64::MAX, 0]),
+        ),
+        part(".rela.dyn", elf::SHT_RELA, 0x3000, moved),
+    ];
+    let file = form.file(elf::EM_AARCH64, parts);
+    let program = Program::read(&file).unwrap();
+    assert_eq!(program.language(), "AARCH64:BE:64:v8A");
+    assert_eq!(
+        (program.base(), program.entry()),
+        (0x10_0000, Some(0x10_1000))
+    );
+    assert_eq!(
+        program.pointer_at(0x10_2000),
+        Some(Pointer::Address(0x10_1008))
+    );
+    let starts = program.functions().iter().map(|s| (s.address, s.said_by));
+    let wanted = [
+        (0x10_1000, Sources::ENTRY),
+        (0x10_1004, Sources::STARTER),
+        (0x10_1008, Sources::STARTER),
+    ];
+    assert_eq!(starts.collect::<Vec<_>>(), wanted);
+}
+
+#[test]
+fn a_library_that_has_a_place_of_its_own_stays_there() {
+    let text = part(".text", elf::SHT_PROGBITS, 0x40_0000, vec![0; 32]);
+    let file = LITTLE.file(elf::EM_X86_64, vec![text]);
+    let program = Program::read(&file).unwrap();
+    assert_eq!(
+        (program.base(), program.segments()[0].start),
+        (0, 0x40_0000)
+    );
+}
+
+/// A 32-bit program whose relocations leave the number to add in memory.
+fn small_program() -> Vec<u8> {
+    let form = Form {
+        wide: false,
+        ..LITTLE
+    };
+    // Each symbol: its name, address and length, then its kind and section.
+    let global = 0x10 | 1 << 16;
+    let symbols = form.halves(&[0, 0, 0, 0, 0, 0x1010, 0, global, 6, 0, 0, 0x10]);
+    let info = |symbol: u64, kind: elf::RelocationType| symbol << 8 | u64::from(kind.0);
+    let relocations = [
+        (0x2000, info(0, elf::R_386_RELATIVE)),
+        (0x2004, info(1, elf::R_386_32)),
+        (0x2008, info(2, elf::R_386_JMP_SLOT)),
+        (0x200c, info(1, elf::R_386_JMP_SLOT)),
+    ];
+    let relocations = relocations
+        .map(|(slot, info)| form.halves(&[slot, info]))
+        .concat();
+    let data = form.halves(&[0x1004, u64::from(u32::MAX) - 3, 0x99, 0x99]);
+    let parts = vec![
+        code(),
+        part(".data", elf::SHT_PROGBITS, 0x2000, data),
+        Part {
+            link: 4,
+            ..part(".dynsym", elf::SHT_DYNSYM, 0x3000, symbols)
+        },
+        part(
+            ".dynstr",
+            elf::SHT_STRTAB,
+            0x4000,
+            b"there\0away\0".to_vec(),
+        ),
+        Part {
+            link: 3,
+            ..part(".rel.dyn", elf::SHT_REL, 0x5000, relocations)
+        },
+    ];
+    form.file(elf::EM_386, parts)
+}
+
+#[test]
+fn a_relocation_without_a_number_adds_the_one_in_memory() {
+    let file = small_program();
+    let program = Program::read(&file).unwrap();
+    let at = |address| match program.pointer_at(address)? {
+        Pointer::Address(to) => Some(format!("{to:#x}")),
+        Pointer::Import(import) => Some(import.name.to_string()),
+    };
+    assert_eq!(at(0x10_2000).as_deref(), Some("0x101004"));
+    // Four less than the symbol.
+    assert_eq!(at(0x10_2004).as_deref(), Some("0x10100c"));
+    assert_eq!(at(0x10_2008).as_deref(), Some("away"));
+    // What the slot of a stub holds before is no number to add.
+    assert_eq!(at(0x10_200c).as_deref(), Some("0x101010"));
+    assert_eq!(program.name_at(0x10_1010), Some("there"));
+}
+
+#[test]
+fn a_packed_table_of_relocations_is_read() {
+    // An address, and then a bit for each of the words after it. The lowest
+    // bit says only that these are bits.
+    let packed = LITTLE.words(&[0x2000, 0b1011]);
+    let data = LITTLE.words(&[0x1000, 0x1001, 0x1002, 0x1003]);
+    let parts = vec![
+        code(),
+        part(".data", elf::SHT_PROGBITS, 0x2000, data),
+        part(".relr.dyn", elf::SHT_RELR, 0x3000, packed),
+    ];
+    let file = LITTLE.file(elf::EM_X86_64, parts);
+    let program = Program::read(&file).unwrap();
+    let pointers = [0x10_2000, 0x10_2008, 0x10_2010, 0x10_2018].map(|at| program.pointer_at(at));
+    let to = |address| Some(Pointer::Address(address));
+    assert_eq!(
+        pointers,
+        [to(0x10_1000), to(0x10_1001), None, to(0x10_1003)]
+    );
+}
+
+#[test]
+fn tables_that_lie_over_one_another_are_refused() {
+    let table = || part(".rela.dyn", elf::SHT_RELA, 0x3000, vec![0; 96]);
+    let mut file = LITTLE.file(elf::EM_X86_64, vec![code(), table(), table()]);
+    assert!(Program::read(&file).is_ok());
+    // Both tables are now said to be the whole file, but for what is less than
+    // an entry of 24 bytes.
+    let headings = file.len() - 5 * 64;
+    let size = (file.len() / 24 * 24) as u64;
+    for table in [2, 3] {
+        let at = headings + table * 64 + 24;
+        file[at..at + 16].copy_from_slice(&LITTLE.words(&[0, size]));
+    }
+    let error = Program::read(&file).unwrap_err();
+    assert_eq!(
+        error,
+        Unreadable::Damaged("its tables lie over one another".into())
+    );
+}
+
+#[test]
+fn a_processor_that_is_not_known_is_named() {
+    let file = LITTLE.file(elf::EM_RISCV, vec![code()]);
+    assert_eq!(
+        Program::read(&file).unwrap_err(),
+        Unreadable::Processor(243)
+    );
+}
+
+#[test]
+fn the_part_of_a_function_is_known_by_its_name() {
+    for name in ["main.cold", "main.cold.1", "a.cold.b.cold.12.3"] {
+        assert!(is_cold(name.as_bytes()), "{name}");
+    }
+    for name in ["main", "cold", "main.cold.x", "main.colder", "a.cold.1b"] {
+        assert!(!is_cold(name.as_bytes()), "{name}");
+    }
+}

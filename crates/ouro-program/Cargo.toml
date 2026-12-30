@@ -1,0 +1,16 @@
+[package]
+name = "ouro-program"
+version = "0.1.0"
+description = "What the file of a program says of it: its memory, names, imports and functions."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gimli.workspace = true
+object.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
