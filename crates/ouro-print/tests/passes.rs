@@ -90,6 +90,11 @@ fn c_library() {
 }
 
 #[test]
+fn c_casts() {
+    check("c_casts", |tree, around| passes::c_casts(tree, around));
+}
+
+#[test]
 fn c_convert() {
     check("c_convert", |tree, around| {
         passes::c_convert(tree, around.entry, around, around.language());

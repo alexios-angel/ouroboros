@@ -136,6 +136,18 @@ impl Ty {
         }
     }
 
+    /// Whether a whole number of this type becomes the same one of type `last`
+    /// by way of `middle` as straight. `middle` has at least the bits of
+    /// `last`, or keeps the number. To make a truth of it asks for all of its
+    /// bits, so no last step does that.
+    #[must_use]
+    pub fn goes_straight(self, middle: Self, last: Self) -> bool {
+        let types = [self, middle, last];
+        types.iter().all(|ty| ty.whole().is_some())
+            && last != Self::BOOL
+            && (middle.bits() >= last.bits() || middle.keeps_every(self))
+    }
+
     /// The type C works a number of this one out in: an `int` where it is
     /// narrower than that.
     #[must_use]
@@ -226,5 +238,17 @@ mod tests {
         assert!(!INT.keeps_every(word) && !word.keeps_every(INT));
         assert!(!Ty::unsigned(64).keeps_every(INT) && !INT.keeps_every(wide));
         assert!(!Ty::real(64).keeps_every(INT) && !wide.keeps_every(Ty::real(32)));
+    }
+
+    #[test]
+    fn a_cast_of_a_cast_may_be_one() {
+        let (word, wide) = (Ty::unsigned(32), Ty::int(64, true));
+        // `(uint32_t)(int64_t)x`, and `(int64_t)(uint32_t)x` of a byte.
+        assert!(INT.goes_straight(wide, word) && Ty::BYTE.goes_straight(word, wide));
+        // `(int64_t)(uint32_t)x` makes another number of -1.
+        assert!(!INT.goes_straight(word, wide));
+        // `(bool)(int32_t)x` does not see the high bits, `(bool)x` does.
+        assert!(!wide.goes_straight(INT, Ty::BOOL));
+        assert!(!wide.goes_straight(Ty::real(64), wide));
     }
 }
