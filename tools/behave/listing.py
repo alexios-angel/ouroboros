@@ -244,6 +244,13 @@ def _unwidened(node: Node) -> Node:
     return node["inner"][0] if widened else node
 
 
+def _takes_wide(node: Node) -> bool:
+    """Whether what stands first in a node is used as 128 bits: made so, or shifted by 64."""
+    if node.get("opcode") == ">>":
+        return node["inner"][1].get("value") == "64"
+    return node.get("castKind") == "IntegralCast" and kind_of(node).bits == 128
+
+
 @dataclass(slots=True)
 class Tested:
     """The function that is looked at, as clang reads it."""
@@ -279,7 +286,7 @@ class Tested:
         for node in walk(self.tree):
             if node.get("kind") == "CallExpr":
                 self._name(node["inner"][0], node)
-            elif node.get("castKind") == "IntegralCast" and kind_of(node).bits == 128:
+            elif _takes_wide(node):
                 self.wide.add(node["inner"][0]["id"])
             elif node.get("kind") == "VarDecl" and not {"init", "storageClass"} & node.keys():
                 self._begin(node)

@@ -499,6 +499,11 @@ BARE_RIGHT |= {
         "uint128_t FUN_{length_of}(uint8_t *param_1)\n{\n    return *param_1;\n}\n\n"
         "uint64_t FUN_{chooses}(void)\n{\n    return (uint64_t)FUN_{length_of};\n}"
     ),
+    "the upper half of a result that is said to have none": (
+        "uint64_t FUN_{both}(uint64_t param_1)\n{\n    return param_1;\n}\n\n"
+        "uint64_t FUN_{takes_half}(uint64_t param_1)\n"
+        "{\n    return FUN_{both}(param_1) >> 64;\n}"
+    ),
 }
 BARE_WRONG = {
     "an argument that is read": (
