@@ -5,6 +5,7 @@
 //! memory. All numbers but the sizes are in base sixteen.
 
 use ouro_core::Opcode;
+use ouro_ir::objects::Reference;
 use ouro_program::Program;
 use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
 use serde_json::json;
@@ -59,6 +60,15 @@ pub(crate) fn ground(constants: &[u8]) -> Ground<'static> {
         library: Library::default(),
         functions: Functions::new(vec![CODE, CODE + 0x800]),
         named: Vec::new(),
+    }
+}
+
+/// An address that code names, and does nothing with that is known.
+pub(crate) const fn named(address: u64) -> Reference {
+    Reference {
+        address,
+        is_taken: false,
+        is_reached: false,
     }
 }
 

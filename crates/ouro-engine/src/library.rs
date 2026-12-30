@@ -1,8 +1,9 @@
 //! What the headers of libraries say of the functions that a program takes
 //! from them.
 
-use ouro_ir::{Called, Count, Gives};
-use ouro_library::{Arguments, Held, Type};
+use ouro_core::Opcode::{IntSExt, IntZExt};
+use ouro_ir::{Called, Count, Gives, Signature};
+use ouro_library::{Arguments, Function, Held, Type};
 use ouro_program::Program;
 use rustc_hash::FxHashMap;
 
@@ -11,6 +12,10 @@ use rustc_hash::FxHashMap;
 pub(crate) struct Header {
     /// What a call of it takes and gives.
     pub called: Called,
+    /// The same, as it is found of the functions of the program itself.
+    pub signature: Signature,
+    /// For each argument, whether it is a text that the function reads.
+    pub texts: Vec<bool>,
     /// Whether it comes back to who called it.
     pub returns: bool,
 }
@@ -23,14 +28,17 @@ impl Header {
         // Where nobody can say how the arguments go with it, the rest of the
         // header is of no use.
         let header = header.filter(|_| known.arguments.is_some());
+        let signature = header.map(signature_of).unwrap_or_default();
         Self {
             called: Called {
                 name: Some(name.into()),
                 count: count_of(known.arguments),
-                reals: header.map_or_else(Vec::new, |header| header.reals().collect()),
-                real_result: header.and_then(|header| real(header.gives())),
+                reals: signature.reals.clone(),
+                real_result: signature.real_result,
                 gives: header.map_or(Gives::Unknown, |header| given(header.gives())),
             },
+            signature,
+            texts: header.map(texts_of).unwrap_or_default(),
             returns: !known.never_returns,
         }
     }
@@ -61,11 +69,34 @@ fn given(ty: Type) -> Gives {
     }
 }
 
-/// How many bytes the number with a fraction takes, if it is one.
-fn real(ty: Type) -> Option<u32> {
-    match ty.held()? {
-        Held::Real(bytes) => Some(bytes),
-        _ => None,
+fn texts_of(header: Function) -> Vec<bool> {
+    let takes = header.takes();
+    takes.map(|one| one.ty.text() == "const char *").collect()
+}
+
+fn signature_of(header: Function) -> Signature {
+    let whole = |held: Option<Held>| match held? {
+        Held::Signed(bytes) => Some((bytes, IntSExt)),
+        Held::Unsigned(bytes) | Held::Pointer(bytes) | Held::Struct(bytes) => {
+            Some((bytes, IntZExt))
+        }
+        Held::Real(_) => None,
+    };
+    let widths = (0..).zip(header.takes());
+    let widths = widths.filter_map(|(at, one)| Some((at, whole(one.ty.held())?.0)));
+    let gives = header.gives().held();
+    Signature {
+        params: header.takes().len() as u32,
+        returns: header.gives().text() != "void",
+        gives_signed: matches!(gives, Some(Held::Signed(_))),
+        widened: whole(gives),
+        real_result: match gives {
+            Some(Held::Real(bytes)) => Some(bytes),
+            _ => None,
+        },
+        reals: header.reals().collect(),
+        widths: widths.collect(),
+        ..Signature::default()
     }
 }
 
@@ -90,12 +121,13 @@ mod tests {
 
     #[test]
     fn a_header_says_how_a_function_is_called() {
-        let called = Header::of("strncmp").called;
+        let Header { called, texts, .. } = Header::of("strncmp");
         assert_eq!(called.name.as_deref(), Some("strncmp"));
         assert_eq!(
             (called.count, called.gives),
             (Count::Exactly(3), Gives::One)
         );
+        assert_eq!(texts, [true, true, false]);
         let count = |name| Header::of(name).called.count;
         assert_eq!(count("open"), Count::AtLeast(2));
         let formatted = Count::Formatted {
@@ -109,21 +141,40 @@ mod tests {
     }
 
     #[test]
-    fn a_header_says_which_numbers_have_a_fraction() {
-        let ldexp = Header::of("ldexpf").called;
-        assert_eq!((ldexp.reals, ldexp.real_result), (vec![(0, 4)], Some(4)));
-        let strncmp = Header::of("strncmp").called;
-        assert_eq!((strncmp.reals, strncmp.real_result), (vec![], None));
+    fn a_header_says_how_wide_everything_is() {
+        let Signature {
+            widths,
+            widened,
+            gives_signed,
+            ..
+        } = Header::of("strncmp").signature;
+        assert_eq!(widths, [(0, 8), (1, 8), (2, 8)]);
+        assert!(gives_signed);
+        assert_eq!(widened, Some((4, IntSExt)));
+        let ldexp = Header::of("ldexpf");
+        assert_eq!(ldexp.called.reals, [(0, 4)]);
+        assert_eq!(ldexp.called.real_result, Some(4));
+        assert_eq!(ldexp.signature.widths, [(1, 4)]);
+        assert_eq!(ldexp.signature.widened, None);
+        assert_eq!(Header::of("getuid").signature.widened, Some((4, IntZExt)));
     }
 
     #[test]
     fn a_name_nobody_knows_says_nothing_else() {
         // The second takes a number that goes in no usual register.
         for name in ["frobnicate", "lroundl"] {
-            let Header { called, returns } = Header::of(name);
-            assert!(returns);
+            let Header {
+                called,
+                signature,
+                texts,
+                returns,
+            } = Header::of(name);
             assert_eq!(called.name.as_deref(), Some(name));
             assert_eq!((called.count, called.gives), (Count::AsSet, Gives::Unknown));
+            assert_eq!(
+                (signature, texts, returns),
+                (Signature::default(), vec![], true)
+            );
         }
     }
 }

@@ -4,12 +4,14 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 use ouro_core::number::Number;
+use ouro_ir::objects::Reference;
 use ouro_ir::{Runs, Signature};
 use ouro_program::{Pointer, Program, Sources};
 use ouro_tree::Prototype;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+use crate::body::join_same;
 use crate::library::{Header, Library};
 use crate::maker::Look;
 use crate::target::Target;
@@ -29,7 +31,7 @@ pub(crate) struct Ground<'a> {
     pub library: Library<'a>,
     pub functions: Functions,
     /// The addresses in the program that its code names, the lowest first.
-    pub named: Vec<u64>,
+    pub named: Vec<Reference>,
 }
 
 impl<'a> Ground<'a> {
@@ -117,8 +119,22 @@ impl<'a> Ground<'a> {
     pub fn learn_names(&mut self, found: &[(u64, Look)]) {
         let new = found.par_iter().flat_map_iter(|(_, look)| &look.names);
         self.named.par_extend(new.copied());
-        self.named.par_sort_unstable();
-        self.named.dedup();
+        self.named.par_sort_unstable_by_key(|named| named.address);
+        join_same(&mut self.named);
+    }
+
+    /// Whether an instruction may name a page as the first step to an address
+    /// in it.
+    pub fn has_pages(&self) -> bool {
+        self.program.language().starts_with("AARCH64")
+    }
+
+    /// What the code does with an address, where it names it.
+    pub fn reference_to(&self, address: u64) -> Option<&Reference> {
+        let at = self
+            .named
+            .binary_search_by_key(&address, |named| named.address);
+        Some(&self.named[at.ok()?])
     }
 
     /// Whether something else begins within a table: code names an address
@@ -135,9 +151,9 @@ impl<'a> Ground<'a> {
 }
 
 /// The first of these addresses, which are in order, that comes after another.
-pub(crate) fn next_named(named: &[u64], after: u64) -> Option<u64> {
-    let next = named.partition_point(|named| *named <= after);
-    named.get(next).copied()
+pub(crate) fn next_named(named: &[Reference], after: u64) -> Option<u64> {
+    let next = named.partition_point(|named| named.address <= after);
+    named.get(next).map(|named| named.address)
 }
 
 /// A function to work on, and the program it is in.
@@ -222,11 +238,12 @@ impl Functions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::named;
 
     #[test]
     fn a_table_is_cut_by_what_begins_in_it() {
         let mut ground = crate::testing::ground(b"");
-        ground.named = vec![16, 32, 48];
+        ground.named = [16, 32, 48].map(named).to_vec();
         assert_eq!(next_named(&ground.named, 15), Some(16));
         assert_eq!(next_named(&ground.named, 16), Some(32));
         assert_eq!(next_named(&ground.named, 48), None);

@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use ouro_program::Program;
 use rayon::prelude::*;
 
-use crate::ground::{Functions, Ground, Job, Jumps};
+use crate::ground::{Functions, Jumps};
+use crate::known::{Memory, Surveyed};
 use crate::maker::{Look, Maker, Refused};
 use crate::order::{Lists, Order};
 use crate::survey::survey;
@@ -90,9 +91,10 @@ impl Whole<'_> {
         let began = Instant::now();
         let (ground, looks) = survey(self.program, self.target, self.only);
         let order = Order::of(&calls_of(&ground.functions, &looks));
+        let memory = Memory::of(&ground);
         let looking = began.elapsed();
         let work = Work {
-            ground: &ground,
+            known: &Surveyed::of(&ground, &memory),
             jumps: looks.into_iter().map(|look| Some(look?.jumps)).collect(),
             order,
             take,
@@ -120,7 +122,7 @@ fn calls_of(functions: &Functions, looks: &[Option<Look>]) -> Lists {
 
 /// The work on all functions.
 struct Work<'a> {
-    ground: &'a Ground<'a>,
+    known: &'a Surveyed<'a>,
     /// Where the computed jumps go, for each function that is wanted.
     jumps: Vec<Option<Jumps>>,
     order: Order,
@@ -160,13 +162,10 @@ impl Work<'_> {
         let Some(jumps) = &self.jumps[index] else {
             return;
         };
-        let entry = self.ground.functions.starts()[index];
-        let (found, text) = maker.make(Job {
-            entry,
-            jumps,
-            ground: self.ground,
-        });
-        self.ground.functions.tell(index, found);
+        let ground = self.known.ground;
+        let entry = ground.functions.starts()[index];
+        let (found, text) = maker.make(ground.job(entry, jumps), self.known);
+        ground.functions.tell(index, found);
         (self.take)(Made { index, entry, text });
     }
 }
@@ -175,7 +174,7 @@ impl Work<'_> {
 mod tests {
     use std::sync::Mutex;
 
-    use ouro_core::Opcode::{CBranch, Copy, IntAdd, IntNotEqual, Return};
+    use ouro_core::Opcode::{CBranch, Call, Copy, IntAdd, IntNotEqual, Load, Return};
     use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
@@ -231,5 +230,17 @@ uint64_t FUN_00001000(uint64_t param_1)
 }
 ";
         assert!(text.starts_with(wanted), "{text}");
+    }
+
+    #[test]
+    fn an_address_is_written_as_what_is_there() {
+        let first = [
+            vec![op(Copy, "r38:8", "#2000:8")],
+            vec![op(Call, "", "@1800:8")],
+            back(),
+        ];
+        let second = [vec![op(Load, "r0:8", "#3:4 r38:8")], back()];
+        let text = decompiled(b"hello\0", &first, &second);
+        assert!(text.contains("FUN_00001800((uint64_t)\"hello\")"), "{text}");
     }
 }

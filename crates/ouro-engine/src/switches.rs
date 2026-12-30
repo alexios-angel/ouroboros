@@ -12,6 +12,7 @@ use std::cell::OnceCell;
 use std::ops::Range;
 
 use ouro_core::Opcode;
+use ouro_ir::objects::Reference;
 use rustc_hash::FxHashSet;
 
 use crate::body::Body;
@@ -117,7 +118,7 @@ struct Around<'a> {
     /// From where to where the function goes.
     extent: Range<u64>,
     /// The addresses that the function names, the lowest first.
-    named: OnceCell<Vec<u64>>,
+    named: OnceCell<Vec<Reference>>,
 }
 
 impl Around<'_> {
@@ -369,7 +370,7 @@ mod tests {
     /// whether its table has no test.
     fn found(constants: &[u8], named: &[u64], code: &[Vec<PcodeOp>]) -> Option<(Vec<u64>, bool)> {
         let mut ground = ground(constants);
-        ground.named = named.to_vec();
+        ground.named = named.iter().copied().map(crate::testing::named).collect();
         let jumps = Jumps::default();
         let code: Vec<&[PcodeOp]> = code.iter().map(Vec::as_slice).collect();
         let body = body(&ground, &jumps, &code);

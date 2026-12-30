@@ -3,6 +3,7 @@
 use ouro_core::Opcode;
 use ouro_core::number::{Number, signed};
 use ouro_ir::Place;
+use ouro_ir::objects::Reference;
 use ouro_sleigh::decoder::decode;
 use ouro_sleigh::pcode::{CONST_SPACE, Inputs, PcodeOp, Varnode};
 use rustc_hash::FxHashMap;
@@ -13,6 +14,9 @@ use crate::ground::{Ground, Job};
 /// How many bytes the decoder is shown: more than the longest instruction of
 /// any processor has.
 const WINDOW: usize = 32;
+
+/// No number up to this is taken for an address: nothing is ever put there.
+const SMALL: u64 = 0xFFF;
 
 /// One instruction of a function.
 #[derive(Clone, Copy, Debug)]
@@ -152,20 +156,45 @@ impl Body {
         self.at.get(&address).map(|index| *index as usize)
     }
 
-    /// The addresses in the program that its instructions name, each once.
-    pub fn names(&self, ground: &Ground<'_>) -> Vec<u64> {
-        let ram = ground.target.machine.ram;
-        let is_address = |held: &&Varnode| {
-            // A number of one or two bytes is no address.
-            held.space == ram || held.space == CONST_SPACE && held.size > 2
-        };
-        let held = self.ops.iter().flat_map(|op| &op.inputs);
-        let named = held.filter(is_address).map(|held| held.offset);
-        let named = named.filter(|address| ground.program.segment_at(*address).is_some());
-        let mut names: Vec<u64> = named.collect();
-        names.sort_unstable();
-        names.dedup();
+    /// The addresses in the program that its instructions name, each once, and
+    /// what they do with it.
+    pub fn names(&self, ground: &Ground<'_>) -> Vec<Reference> {
+        let mut names = Vec::new();
+        for op in &self.ops {
+            names.extend(named_by(op, ground));
+        }
+        names.sort_unstable_by_key(|named| named.address);
+        join_same(&mut names);
         names
+    }
+
+    /// The addresses of data that its instructions name, and the pages they
+    /// make the address of. The former lists are forgotten.
+    pub fn refer(&self, ground: &Ground<'_>, refers: &mut Refers) {
+        refers.data.clear();
+        refers.pages.clear();
+        let has_pages = ground.has_pages();
+        for row in &self.rows {
+            let named = self.ops_of(row).iter().flat_map(|op| named_by(op, ground));
+            let mut named = named.filter(is_data).peekable();
+            if named.peek().is_none() {
+                continue;
+            }
+            let bytes = ground.program.bytes_at(row.address);
+            let bytes = bytes.get(..row.length as usize).unwrap_or_default();
+            let is_written = |address: u64| {
+                let low = (address as u32).to_le_bytes();
+                bytes.windows(low.len()).any(|held| held == low)
+            };
+            let named = named.map(|named| named.address);
+            if has_pages && makes_page(bytes) {
+                refers.pages.extend(named);
+            } else {
+                refers
+                    .data
+                    .extend(named.map(|address| (address, is_written(address))));
+            }
+        }
     }
 
     /// How far below where it was on entry the first block puts the stack
@@ -178,6 +207,65 @@ impl Body {
         let ops = first.flat_map(|row| self.ops_of(row));
         ops.filter_map(|op| moved(op, pointer)).sum()
     }
+}
+
+/// What the instructions of a function refer to.
+#[derive(Default, Debug)]
+pub(crate) struct Refers {
+    /// The addresses of data, each with whether the instruction has it written
+    /// in itself, as it has any other number.
+    pub data: Vec<(u64, bool)>,
+    /// The pages that an instruction makes the address of, for another to add
+    /// to.
+    pub pages: Vec<u64>,
+}
+
+/// The addresses in the program that an operation names.
+fn named_by(op: &PcodeOp, ground: &Ground<'_>) -> impl Iterator<Item = Reference> {
+    let (ram, word) = (
+        ground.target.machine.ram,
+        ground.target.machine.pointer_size,
+    );
+    let goes = matches!(op.opcode, Opcode::Branch | Opcode::CBranch | Opcode::Call);
+    // A number of one or two bytes is no address.
+    let held = op.inputs.iter().chain(&op.output);
+    let held =
+        held.filter(move |held| held.space == ram || held.space == CONST_SPACE && held.size > 2);
+    let held = held.filter(|held| ground.program.segment_at(held.offset).is_some());
+    held.map(move |held| {
+        let is_reached = held.space == ram;
+        let is_taken = !is_reached && held.size == word && held.offset > SMALL;
+        Reference {
+            address: held.offset,
+            is_taken: is_taken && !goes,
+            is_reached: is_reached && !goes,
+        }
+    })
+}
+
+/// Whether an address is one of data, and not only of where control goes.
+const fn is_data(named: &Reference) -> bool {
+    named.is_taken || named.is_reached
+}
+
+/// Make those of a list that name the same address one. They are next to each
+/// other.
+pub(crate) fn join_same(names: &mut Vec<Reference>) {
+    names.dedup_by(|later, first| {
+        let is_same = later.address == first.address;
+        if is_same {
+            first.is_taken |= later.is_taken;
+            first.is_reached |= later.is_reached;
+        }
+        is_same
+    });
+}
+
+/// Whether an instruction of `AArch64` is `adrp`, which makes the address of a
+/// page.
+fn makes_page(bytes: &[u8]) -> bool {
+    let word = bytes.first_chunk().map(|word| u32::from_le_bytes(*word));
+    word.is_some_and(|word| word & 0x9F00_0000 == 0x9000_0000)
 }
 
 /// How far an operation moves the stack pointer, if it moves it by a constant.
@@ -419,11 +507,53 @@ mod tests {
         let code = [
             op(Copy, "r0:8", "#2010:8"),
             op(Copy, "r0:4", "@2020:4"),
+            op(Copy, "@2020:4", "#2030:4"),
             op(Copy, "r0:2", "#2000:2"),
             op(Copy, "r0:8", "#9000:8"),
+            op(Copy, "@2010:8", "r0:8"),
+            op(Call, "", "@1900:8"),
             op(Return, "", "r0:8"),
         ];
         let body = body(&ground, &jumps, &[&code]);
-        assert_eq!(body.names(&ground), [CONSTANTS + 0x10, CONSTANTS + 0x20]);
+        let named = |address, is_taken, is_reached| Reference {
+            address,
+            is_taken,
+            is_reached,
+        };
+        let names = [
+            named(0x1900, false, false),
+            named(CONSTANTS + 0x10, true, true),
+            named(CONSTANTS + 0x20, false, true),
+            // It is no whole address, but where a table may end.
+            named(CONSTANTS + 0x30, false, false),
+        ];
+        assert_eq!(body.names(&ground), names);
+    }
+
+    #[test]
+    fn it_refers_to_data_and_not_to_code() {
+        let (ground, jumps) = (ground(&[0; 0x40]), Jumps::default());
+        let code = [
+            op(Copy, "r0:8", "#2010:8"),
+            op(Copy, "r0:4", "@2020:4"),
+            op(Call, "", "@1900:8"),
+            op(Return, "", "r0:8"),
+        ];
+        let body = body(&ground, &jumps, &[&code]);
+        let mut refers = Refers::default();
+        refers.data.push((0, true));
+        body.refer(&ground, &mut refers);
+        // The instruction, which is all zeros, has none of them in itself.
+        let data = [(CONSTANTS + 0x10, false), (CONSTANTS + 0x20, false)];
+        assert_eq!(refers.data, data);
+        assert!(refers.pages.is_empty());
+    }
+
+    #[test]
+    fn the_first_of_two_steps_names_a_page() {
+        // `adrp x0, 0x1000`, `adr x0, 0x4` and what is no instruction.
+        assert!(makes_page(&0xb000_0000_u32.to_le_bytes()));
+        assert!(!makes_page(&0x1000_0020_u32.to_le_bytes()));
+        assert!(!makes_page(&[0, 0, 0x90]));
     }
 }

@@ -3,13 +3,15 @@
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use ouro_ir::{Done, Group, Layout, Upto};
+use ouro_ir::objects::Reference;
+use ouro_ir::{Context, Done, Function, Group, Layout, Signature, Upto};
 use ouro_print::{Language, Names};
 use ouro_tree::{Prototype, Tree, passes};
 
 use crate::around::{Decoded, Others};
-use crate::body::Body;
+use crate::body::{Body, Refers};
 use crate::ground::{Found, Ground, Job, Jumps};
+use crate::known::{Nearby, Surveyed};
 use crate::switches::{self, Followed};
 
 /// The rules that are asked until nothing changes any more.
@@ -45,7 +47,7 @@ pub(crate) struct Look {
     /// read: from the first entry up to where the last one starts.
     pub unguarded: Vec<Range<u64>>,
     /// The addresses in the program that it names, each once.
-    pub names: Vec<u64>,
+    pub names: Vec<Reference>,
 }
 
 /// Works on one function after another. What it needs memory for it uses again
@@ -53,6 +55,7 @@ pub(crate) struct Look {
 #[derive(Default)]
 pub(crate) struct Maker {
     body: Body,
+    refers: Refers,
     tree: Tree,
     /// The C of the function at hand.
     text: String,
@@ -83,30 +86,60 @@ impl Maker {
 
     /// Decompile a function: give what those that call it have to know, and
     /// its C.
-    pub fn make(&mut self, job: Job<'_>) -> (Found, Result<&str, Refused>) {
+    pub fn make(&mut self, job: Job<'_>, known: &Surveyed<'_>) -> (Found, Result<&str, Refused>) {
         let mut found = Found {
             returns: true,
             ..Found::default()
         };
-        let made = catch_unwind(AssertUnwindSafe(|| self.take_through(job, &mut found)));
+        let made = catch_unwind(AssertUnwindSafe(|| {
+            self.take_through(job, known, &mut found)
+        }));
         let made = made.unwrap_or(Err(Refused::Failed));
         (found, made.map(|()| self.text.as_str()))
     }
 
     /// Take a function through all steps.
-    fn take_through(&mut self, job: Job<'_>, found: &mut Found) -> Result<(), Refused> {
+    fn take_through(
+        &mut self,
+        job: Job<'_>,
+        known: &Surveyed<'_>,
+        found: &mut Found,
+    ) -> Result<(), Refused> {
         self.body.follow(job);
         found.returns = self.body.comes_back();
         let mut done = self.lift(job)?;
         found.overwrites = done.overwrites;
         let signature = found.signature.insert(done.signature.unwrap_or_default());
-        done.function.forget_unread(signature)?;
+        self.name(job, known, &mut done.function, signature)?;
         self.tree.clear();
         ouro_tree::raise(&done.function, signature, job.ground, &mut self.tree)?;
         self.tidy(job);
         found.prototype = Some(Prototype::of(&self.tree));
         self.print(job);
         Ok(())
+    }
+
+    /// Say what the addresses in a function are addresses of, and how much of
+    /// what it takes and gives is used.
+    fn name(
+        &mut self,
+        job: Job<'_>,
+        known: &Surveyed<'_>,
+        function: &mut Function,
+        signature: &mut Signature,
+    ) -> Result<(), ouro_ir::Stop> {
+        function.forget_unread(signature)?;
+        self.body.refer(job.ground, &mut self.refers);
+        let known = Nearby {
+            known,
+            refers: &self.refers,
+        };
+        let context = Context {
+            known: &known,
+            conventions: &job.ground.target.conventions,
+            entry: job.entry,
+        };
+        function.name_addresses(&context, signature)
     }
 
     /// Have the tree say the same as people write it.
