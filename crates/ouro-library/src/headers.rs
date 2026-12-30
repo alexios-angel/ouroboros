@@ -41,6 +41,15 @@ pub fn variable(name: &str) -> Option<&'static Variable<'static>> {
     LIBRARIES.iter().find_map(|one| one.variables.get(name))
 }
 
+/// Whether a function is one of the compiler's own, or of a header that has it
+/// for numbers of any type: nobody declares it, and it takes each argument as
+/// it is.
+#[must_use]
+pub fn is_built_in(name: &str) -> bool {
+    let starts = ["__builtin_", "__sync_", "atomic_", "stdc_"];
+    starts.iter().any(|start| name.starts_with(start))
+}
+
 impl Library<'static> {
     fn functions(&'static self) -> impl Iterator<Item = Function> {
         self.functions.iter().map(move |(name, declared)| Function {
@@ -126,6 +135,17 @@ impl Function {
     #[must_use]
     pub fn is_variadic(self) -> bool {
         self.declared.variadic
+    }
+
+    /// The place of the format of `printf` it takes last, where it takes one:
+    /// that says what the arguments after it are.
+    #[must_use]
+    pub fn format_at(self) -> Option<usize> {
+        let last = self.declared.parameters.len().checked_sub(1)?;
+        let (ty, name) = self.declared.parameters[last];
+        let is_format = ty == "const char *" && matches!(name, "format" | "fmt" | "zFormat");
+        let writes = self.is_variadic() && !self.name.ends_with("scanf");
+        (is_format && writes).then_some(last)
     }
 
     /// The other names linkers have for it. A header may send the calls of one
@@ -237,6 +257,18 @@ mod tests {
         assert_eq!(held("size_t"), Some(Held::Unsigned(8)));
         assert_eq!(held("div_t"), Some(Held::Struct(8)));
         assert_eq!(held("z_streamp"), None);
+    }
+
+    #[test]
+    fn a_format_stands_last_of_what_is_named() {
+        let at = |name| known(name).format_at();
+        assert_eq!((at("printf"), at("snprintf")), (Some(0), Some(2)));
+        // It reads what it takes, or takes no more after it.
+        assert_eq!(
+            (at("sscanf"), at("vprintf"), at("strlen")),
+            (None, None, None)
+        );
+        assert!(is_built_in("__sync_synchronize") && !is_built_in("printf"));
     }
 
     #[test]

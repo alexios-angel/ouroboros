@@ -15,5 +15,5 @@ pub mod printf;
 mod returns;
 
 pub use file::{Constants, Variable};
-pub use headers::{Function, Held, Parameter, Type, function, variable};
+pub use headers::{Function, Held, Parameter, Type, function, is_built_in, variable};
 pub use returns::never_returns;
