@@ -8,12 +8,12 @@ mod stubs;
 #[cfg(test)]
 mod tests;
 
+use object::Endianness;
 use object::elf::{self, Machine};
 use object::read::elf::{FileHeader, ProgramHeader, SectionHeader, SectionTable};
-use object::{Endian, Endianness};
 
-use crate::fill::{Unread, text};
-use crate::{Format, Program, Segment, Sources, Start, Unreadable};
+use crate::fill::{Unread, number, text};
+use crate::{Format, Program, Segment, Unreadable};
 
 /// Where a program that can run anywhere is put. Ghidra puts it there too, and
 /// a function without a name is called by its address.
@@ -120,13 +120,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     /// address. What the file does not have is zero.
     fn number_at(&self, address: u64) -> u64 {
         let bytes = self.program.bytes_at(address).get(..self.word.into());
-        let join = |number, byte: &u8| (number << 8) | u64::from(*byte);
-        let bytes = bytes.unwrap_or_default().iter();
-        if self.endian.is_big_endian() {
-            bytes.fold(0, join)
-        } else {
-            bytes.rev().fold(0, join)
-        }
+        number(bytes.unwrap_or_default(), self.endian)
     }
 
     /// Put the program at its address, with its memory and where it starts.
@@ -174,9 +168,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     fn entry(&mut self) {
         let entry = self.header.e_entry(self.endian).into();
         if entry != 0 {
-            let entry = self.at(entry);
-            self.program.entry = Some(entry);
-            self.program.starts.push(Start::at(entry, Sources::ENTRY));
+            self.program.set_entry(self.at(entry));
         }
     }
 

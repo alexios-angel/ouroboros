@@ -18,7 +18,7 @@ use object::read::pe::{
 };
 
 use crate::fill::{Unread, name_in};
-use crate::{Format, Program, Segment, Sources, Start, Unreadable};
+use crate::{Format, Program, Segment, Unreadable};
 
 /// One file, as it is read into a [`Program`].
 struct Reader<'data, Pe> {
@@ -117,9 +117,7 @@ impl<'data, Pe: ImageNtHeaders> Reader<'data, Pe> {
         self.program.set_segments(segments?);
         let entry = self.header.optional_header().address_of_entry_point();
         if entry != 0 {
-            let entry = self.at(entry);
-            self.program.entry = Some(entry);
-            self.program.starts.push(Start::at(entry, Sources::ENTRY));
+            self.program.set_entry(self.at(entry));
         }
         Ok(())
     }

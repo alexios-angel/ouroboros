@@ -8,6 +8,13 @@ use super::Reader;
 use crate::fill::text;
 use crate::{Sources, Start, Unreadable};
 
+/// Whether a symbol is a mark of the assembler for ARM, as `$x` and `$d.1`. It
+/// tells what kind of bytes follow.
+pub(super) fn is_mark(name: &[u8]) -> bool {
+    let kind = name.split(|byte| *byte == b'.').next();
+    matches!(kind, Some(b"$a" | b"$d" | b"$t" | b"$x"))
+}
+
 /// Whether a symbol names the part of a function that its compiler moved away,
 /// as gcc's `main.cold` and clang's `main.cold.1`.
 pub(super) fn is_cold(name: &[u8]) -> bool {
@@ -32,7 +39,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
         let symbols = tables.iter().flat_map(|t| t.iter().map(move |s| (t, s)));
         for (table, symbol) in symbols {
             let name = table.symbol_name(self.endian, symbol).unwrap_or_default();
-            if !name.is_empty() && self.is_place(symbol) {
+            if !name.is_empty() && !is_mark(name) && self.is_place(symbol) {
                 self.symbol(symbol, name);
             }
         }

@@ -7,13 +7,16 @@ use ouro_program::Program;
 
 /// Small programs, and how much of each has to be there. The names that some
 /// PE files have behind that are none of Windows' business.
-const PROGRAMS: [(&str, usize); 5] = [
+const PROGRAMS: [(&str, usize); 7] = [
     ("elf-aarch64/basic.O1", 12544),
     ("elf-i386/stubs.O1", 13520),
     // Without its sections it is whole as soon as its last segment is.
     ("nosh-elf-x86_64/basic.O1", 0x3020),
     ("pe-x86_64/basic.O1.exe", 0x4260),
     ("emu-pe-i386/win32.O1.exe", 0x3230),
+    ("macho-x86_64/data.O1", 17383),
+    // Behind its names is only the signature.
+    ("macho-arm64/basic.O1", 0xc32f),
 ];
 
 /// How many copies of each are tried, more or less.

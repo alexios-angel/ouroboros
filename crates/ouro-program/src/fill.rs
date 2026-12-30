@@ -2,7 +2,9 @@
 
 use std::borrow::Cow;
 
-use crate::{Format, Program, Segment, Sources, Unreadable};
+use object::{Endian, Endianness};
+
+use crate::{Format, Program, Segment, Sources, Start, Unreadable};
 
 /// How much of a name is read at most. One that goes on for longer is damage.
 const LONGEST: usize = 0x1_0000;
@@ -16,6 +18,16 @@ pub(crate) fn text(name: &[u8]) -> &str {
 pub(crate) fn name_in(bytes: &[u8]) -> &str {
     let bytes = &bytes[..bytes.len().min(LONGEST)];
     text(bytes.split(|byte| *byte == 0).next().unwrap_or_default())
+}
+
+/// The number that some bytes are. None of them are zero.
+pub(crate) fn number(bytes: &[u8], endian: Endianness) -> u64 {
+    let join = |number, byte: &u8| (number << 8) | u64::from(*byte);
+    if endian.is_big_endian() {
+        bytes.iter().fold(0, join)
+    } else {
+        bytes.iter().rev().fold(0, join)
+    }
 }
 
 /// How many bytes of a file no table was read from yet.
@@ -65,12 +77,15 @@ impl<'data> Program<'data> {
         self.segments = segments;
     }
 
+    pub(crate) fn set_entry(&mut self, entry: u64) {
+        self.entry = Some(entry);
+        self.starts.push(Start::at(entry, Sources::ENTRY));
+    }
+
     /// Call an address by a name, if it has none yet.
     pub(crate) fn add_name(&mut self, address: u64, name: impl Into<Cow<'data, str>>) {
         let name = name.into();
-        // A name that begins with `$` is a mark the assembler left. It tells
-        // what kind of bytes follow.
-        if !name.is_empty() && !name.starts_with('$') {
+        if !name.is_empty() {
             self.names.push((address, name));
         }
     }
@@ -112,7 +127,7 @@ impl<'data> Program<'data> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Import, Pointer, Start};
+    use crate::{Import, Pointer};
 
     fn program() -> Program<'static> {
         Program::new(Format::Elf, "x86:LE:64:default")
@@ -121,7 +136,7 @@ mod tests {
     #[test]
     fn the_first_name_and_the_last_pointer_of_an_address_count() {
         let mut program = program();
-        for name in ["$x", "", "first", "second"] {
+        for name in ["", "first", "second"] {
             program.add_name(8, name);
         }
         program.pointers = vec![(9, 1), (8, 1), (8, 2)];

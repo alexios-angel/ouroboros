@@ -15,13 +15,15 @@ const RECORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs.txt");
 const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/corpus");
 
 /// The programs of which all is written down.
-const WHOLE: [&str; 6] = [
+const WHOLE: [&str; 8] = [
     "elf-x86_64/data.O2",
     "elf-aarch64/basic.O1",
     "elf-i386/stubs.O1",
     "nosh-elf-x86_64/basic.O1",
     "emu-pe-i386/dllwin.O1.dll",
     "emu-pe-x86_64/ordwin.O1.dll",
+    "macho-arm64/data.O1",
+    "macho-x86_64/basic.O1",
 ];
 
 fn heading(name: &str, program: &Program<'_>) -> String {

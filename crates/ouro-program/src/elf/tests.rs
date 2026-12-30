@@ -2,7 +2,7 @@
 
 use object::elf;
 
-use super::names::is_cold;
+use super::names::{is_cold, is_mark};
 use crate::{Pointer, Program, Sources, Unreadable};
 
 /// How a file writes its numbers.
@@ -297,5 +297,16 @@ fn the_part_of_a_function_is_known_by_its_name() {
     }
     for name in ["main", "cold", "main.cold.x", "main.colder", "a.cold.1b"] {
         assert!(!is_cold(name.as_bytes()), "{name}");
+    }
+}
+
+#[test]
+fn a_mark_of_the_assembler_is_no_name() {
+    for name in ["$a", "$d", "$t.7", "$x.text.main"] {
+        assert!(is_mark(name.as_bytes()), "{name}");
+    }
+    // A name of Swift begins with `$s`.
+    for name in ["$s4main", "$dx", "$", "", "x", "a$d"] {
+        assert!(!is_mark(name.as_bytes()), "{name}");
     }
 }

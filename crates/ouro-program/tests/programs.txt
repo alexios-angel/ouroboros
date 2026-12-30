@@ -22,6 +22,12 @@ emu-elf-x86_64/fds.O1: Elf x86:LE:64:default at 0x100000, entry 0x1013c0, 26 seg
 emu-elf-x86_64/netraw.O1: Elf x86:LE:64:default at 0x0, entry 0x401000, 5 segments, 1 functions, 0 imports
 emu-elf-x86_64/pthreads.O1: Elf x86:LE:64:default at 0x100000, entry 0x101120, 26 segments, 26 functions, 12 imports
 emu-elf-x86_64/watched.O1: Elf x86:LE:64:default at 0x0, entry 0x401000, 5 segments, 1 functions, 0 imports
+emu-macho-arm64/fds.O1: MachO AARCH64:LE:64:v8A at 0x100000000, entry 0x100001628, 10 segments, 41 functions, 20 imports
+emu-macho-arm64/machtrap.O1: MachO AARCH64:LE:64:v8A at 0x100000000, entry 0x1000014e8, 6 segments, 2 functions, 1 imports
+emu-macho-arm64/pthreads.O1: MachO AARCH64:LE:64:v8A at 0x100000000, entry 0x1000015d8, 9 segments, 16 functions, 7 imports
+emu-macho-x86_64/fds.O1: MachO x86:LE:64:default at 0x100000000, entry 0x100001620, 10 segments, 22 functions, 20 imports
+emu-macho-x86_64/machtrap.O1: MachO x86:LE:64:default at 0x100000000, entry 0x1000014e0, 6 segments, 2 functions, 1 imports
+emu-macho-x86_64/pthreads.O1: MachO x86:LE:64:default at 0x100000000, entry 0x1000015d0, 9 segments, 10 functions, 7 imports
 emu-pe-i386/comset.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 75 functions, 45 imports
 emu-pe-i386/comwin.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 75 functions, 46 imports
 emu-pe-i386/dllwin.O1.dll: Pe x86:LE:32:default at 0x10000000, entry 0x10001250, 17 segments, 49 functions, 25 imports
@@ -57,6 +63,12 @@ lib-elf-aarch64/calls.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010710, 18 segm
 lib-elf-x86_64/calls.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010e0, 26 segments, 24 functions, 10 imports
 libs-elf-x86_64/levels.O1: Elf x86:LE:64:default at 0x100000, entry 0x101120, 26 segments, 26 functions, 12 imports
 libs-elf-x86_64/packs.O1: Elf x86:LE:64:default at 0x100000, entry 0x101120, 27 segments, 78 functions, 12 imports
+macho-arm64/basic.O1: MachO AARCH64:LE:64:v8A at 0x100000000, entry 0x100001678, 10 segments, 7 functions, 3 imports
+macho-arm64/data.O1: MachO AARCH64:LE:64:v8A at 0x100000000, entry 0x1000016e0, 12 segments, 9 functions, 3 imports
+macho-arm64/wide.O1: MachO AARCH64:LE:64:v8A at 0x100000000, entry 0x1000015d8, 9 segments, 4 functions, 2 imports
+macho-x86_64/basic.O1: MachO x86:LE:64:default at 0x100000000, entry 0x100001670, 10 segments, 5 functions, 3 imports
+macho-x86_64/data.O1: MachO x86:LE:64:default at 0x100000000, entry 0x1000016f0, 12 segments, 7 functions, 3 imports
+macho-x86_64/wide.O1: MachO x86:LE:64:default at 0x100000000, entry 0x100001620, 10 segments, 3 functions, 2 imports
 mt-elf-aarch64/atomic.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010640, 19 segments, 14 functions, 5 imports
 mt-elf-aarch64/forked.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x10105c8, 18 segments, 12 functions, 7 imports
 mt-elf-aarch64/locked.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010688, 19 segments, 13 functions, 7 imports
@@ -733,6 +745,61 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
 0x281c4c000 r--- .debug_line_str, 6544 bytes, 6544 in the file
 0x281c4e000 r--- .debug_loclists, 4395 bytes, 4395 in the file
 0x281c50000 r--- .debug_rnglists, 375 bytes, 375 in the file
+
+=== macho-arm64/data.O1
+0x1000016c8 r--x __TEXT.__text, 304 bytes, 304 in the file
+  0x1000016c8 add (function: SYMBOL)
+  0x1000016d0 sub (function: SYMBOL)
+  0x1000016d8 mul (function: SYMBOL)
+  0x1000016e0 main (function: ENTRY | SYMBOL)
+  0x1000017e0 strlen__thunk (function: SYMBOL)
+  0x1000017ec printf__thunk (function: SYMBOL)
+0x1000017f8 r--x __TEXT.__stubs, 24 bytes, 24 in the file
+  0x1000017f8 printf (function of 12 bytes: STUB)
+  0x100001804 strlen (function of 12 bytes: STUB)
+0x100001810 r--x __TEXT.__stub_helper, 48 bytes, 48 in the file
+0x100001840 r--x __TEXT.__const, 32 bytes, 32 in the file
+0x100001860 r--x __TEXT.__cstring, 34 bytes, 34 in the file
+0x100001884 r--x __TEXT.__unwind_info, 80 bytes, 80 in the file
+0x1000018d8 r--x __TEXT.__eh_frame, 92 bytes, 92 in the file
+0x100004000 rws- __DATA_CONST.__got, 8 bytes, 8 in the file
+  0x100004000 -> dyld_stub_binder
+0x100008000 rw-- __DATA.__la_symbol_ptr, 16 bytes, 16 in the file
+  0x100008000 -> printf
+  0x100008008 -> strlen
+0x100008010 rw-- __DATA.__const, 88 bytes, 88 in the file
+  0x100008010 -> 0x1000016c8
+  0x100008018 -> 0x1000016d0
+  0x100008020 -> 0x1000016d8
+  0x100008028 points
+  0x100008030 -> 0x100001874
+  0x100008040 -> 0x100001876
+  0x100008050 -> 0x100001879
+  0x100008060 -> 0x10000187d
+0x100008068 rw-- __DATA.__data, 8 bytes, 8 in the file
+  0x100008068 dyld_private
+0x100008070 rw-- __DATA.__bss, 4 bytes, 0 in the file
+  0x100008070 counter
+
+=== macho-x86_64/basic.O1
+0x100001620 r--x __TEXT.__text, 309 bytes, 309 in the file
+  0x100001620 fib (function: SYMBOL)
+  0x100001670 main (function: ENTRY | SYMBOL)
+0x100001756 r--x __TEXT.__stubs, 12 bytes, 12 in the file
+  0x100001756 atoi (function of 6 bytes: STUB)
+  0x10000175c printf (function of 6 bytes: STUB)
+0x100001764 r--x __TEXT.__stub_helper, 36 bytes, 36 in the file
+0x100001788 r--x __TEXT.__const, 32 bytes, 32 in the file
+0x1000017a8 r--x __TEXT.__cstring, 43 bytes, 43 in the file
+0x1000017d4 r--x __TEXT.__unwind_info, 72 bytes, 72 in the file
+0x100001820 r--x __TEXT.__eh_frame, 24 bytes, 24 in the file
+0x100002000 rws- __DATA_CONST.__got, 8 bytes, 8 in the file
+  0x100002000 -> dyld_stub_binder
+0x100003000 rw-- __DATA.__la_symbol_ptr, 16 bytes, 16 in the file
+  0x100003000 -> atoi
+  0x100003008 -> printf
+0x100003010 rw-- __DATA.__data, 8 bytes, 8 in the file
+  0x100003010 dyld_private
 
 === nosh-elf-x86_64/basic.O1
 0x400000 r--- load0, 1336 bytes, 1336 in the file

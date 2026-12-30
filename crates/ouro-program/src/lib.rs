@@ -1,7 +1,8 @@
 //! What the file of a program says of it: its memory, its names, what it
 //! takes from other programs, and where its functions start.
 //!
-//! [`Program::read`] reads ELF and PE files. Nothing of the program is run.
+//! [`Program::read`] reads ELF, PE and Mach-O files. Nothing of the program is
+//! run.
 //! Every address is one the program has in memory: a program that can be put
 //! anywhere is put at [`Program::base`].
 //!
@@ -10,6 +11,7 @@
 mod elf;
 mod facts;
 mod fill;
+mod macho;
 mod pe;
 mod unwind;
 
@@ -44,7 +46,7 @@ pub struct Program<'data> {
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
 pub enum Unreadable {
     /// It is not a program of a format known here.
-    #[error("the file is not an ELF or PE program")]
+    #[error("the file is not an ELF, PE or Mach-O program")]
     Format,
     /// It is for a processor not known here, with this number in its format.
     #[error("the file is for a processor that is not known: number {0:#x} of its format")]
@@ -67,6 +69,8 @@ pub enum Format {
     Elf,
     /// Windows.
     Pe,
+    /// macOS and iOS.
+    MachO,
 }
 
 impl<'data> Program<'data> {
@@ -75,15 +79,24 @@ impl<'data> Program<'data> {
     /// # Errors
     ///
     /// [`Unreadable`], where the bytes are not a whole program of a known
-    /// format and processor.
+    /// format and processor. A Mach-O file can have the program for several
+    /// processors: the one for x86-64 is read, or else that for ARM64.
     pub fn read(data: &'data [u8]) -> Result<Self, Unreadable> {
         use object::elf::{FileHeader32, FileHeader64};
+        use object::macho::{FatArch32, FatArch64, MachHeader32, MachHeader64};
         use object::pe::{ImageNtHeaders32, ImageNtHeaders64};
+        let data = match FileKind::parse(data) {
+            Ok(FileKind::MachOFat32) => macho::one_of::<FatArch32>(data)?,
+            Ok(FileKind::MachOFat64) => macho::one_of::<FatArch64>(data)?,
+            _ => data,
+        };
         let mut program = match FileKind::parse(data) {
             Ok(FileKind::Elf32) => elf::read::<FileHeader32<Endianness>>(data),
             Ok(FileKind::Elf64) => elf::read::<FileHeader64<Endianness>>(data),
             Ok(FileKind::Pe32) => pe::read::<ImageNtHeaders32>(data),
             Ok(FileKind::Pe64) => pe::read::<ImageNtHeaders64>(data),
+            Ok(FileKind::MachO32) => macho::read::<MachHeader32<Endianness>>(data),
+            Ok(FileKind::MachO64) => macho::read::<MachHeader64<Endianness>>(data),
             _ => Err(Unreadable::Format),
         }?;
         program.settle();
