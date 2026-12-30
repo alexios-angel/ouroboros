@@ -95,6 +95,7 @@ pub(crate) struct Callees {
     pub takes: FxHashMap<u64, Vec<u32>>,
     pub depth: i64,
     pub gives_pair: bool,
+    pub handed: Option<(usize, usize)>,
     pub asked: Vec<Question>,
 }
 
@@ -143,6 +144,10 @@ impl Calls for Callees {
     fn gives_pair(&mut self) -> Result<bool, Stop> {
         self.asked.push(Question::GivesPair);
         Ok(self.gives_pair)
+    }
+
+    fn handed(&mut self) -> Result<Option<(usize, usize)>, Stop> {
+        Ok(self.handed)
     }
 }
 

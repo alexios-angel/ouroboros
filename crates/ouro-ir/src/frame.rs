@@ -430,6 +430,19 @@ fn loads(function: &Function, addresses: &Addresses) -> Result<Vec<(i64, i64)>, 
     Ok(found)
 }
 
+/// Whether the function loads an argument from where its caller passes what no
+/// register holds.
+pub(crate) fn takes_from_the_stack(
+    function: &Function,
+    conventions: &Conventions,
+) -> Result<bool, Stop> {
+    let Some(stack) = conventions.stack else {
+        return Ok(false);
+    };
+    let loaded = loads(function, &stack_addresses(function, conventions)?)?;
+    Ok(loaded.iter().any(|(start, _)| *start >= stack.first))
+}
+
 /// `ended`: where a loop began that goes on until its pointer is the address
 /// at `offset`, which `reader` reads. What is past the end of an array is the
 /// address of nothing.

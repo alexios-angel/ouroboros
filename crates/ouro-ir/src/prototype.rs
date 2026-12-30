@@ -12,7 +12,7 @@ use crate::Stop;
 use crate::function::{Function, ValueId};
 use crate::given::{hands_back, result_width};
 use crate::kinds::{Kind, Pcode};
-use crate::pairs::{Second, replace_return};
+use crate::pairs::{Second, is_untouched, lost, replace_return};
 use crate::place::Place;
 use crate::reals::{find_real_results, holds_reals, real_parameters, return_reals};
 use crate::ssa::Conventions;
@@ -109,6 +109,49 @@ impl Signature {
 pub(crate) fn parameters_up_to(registers: &[Place], read: Place) -> usize {
     let last = registers.iter().rposition(|register| register.holds(read));
     last.map_or(0, |index| index + 1)
+}
+
+/// Have what reads a register for arguments that no caller sets read nothing
+/// known. `handed` is how many of those for whole numbers some caller sets, and
+/// how many of those for floating-point numbers.
+pub(crate) fn forget_unset(
+    function: &mut Function,
+    conventions: &Conventions,
+    handed: (usize, usize),
+) -> Result<(), Stop> {
+    let whole = conventions.integers.iter().skip(handed.0);
+    let unset: Vec<_> = whole
+        .chain(conventions.reals.iter().skip(handed.1))
+        .collect();
+    for op in function.ops_in_order() {
+        if let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind
+            && unset.iter().any(|register| register.overlaps(varnode))
+        {
+            let value = function.result(op);
+            let nothing = lost(function, value, op)?;
+            function.replace_all_uses_with(value, nothing);
+        }
+    }
+    Ok(())
+}
+
+/// Leave out what a system call reads last, as far as nothing is known of it.
+/// Its operation reads all the registers the service may take, set or not.
+pub(crate) fn leave_out_unset(function: &mut Function) {
+    for op in function.ops_in_order() {
+        if !matches!(function[op].kind, Kind::Pcode(Pcode::CallOther { .. })) {
+            continue;
+        }
+        let read = &function[op].operands;
+        let last = read
+            .iter()
+            .rposition(|value| !is_untouched(function, *value, None));
+        let count = last.map_or(0, |last| last + 1);
+        if count < read.len() {
+            let kept = read[..count].to_vec();
+            function.set_operands(op, &kept);
+        }
+    }
 }
 
 /// Count the parameters the function reads, see whether it hands a value

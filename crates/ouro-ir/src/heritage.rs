@@ -11,12 +11,12 @@
 //! | `recover_frame`, `simplify`               | the stack frame ([`crate::frame`])   |
 
 use crate::calls::{Calls, trim_calls};
-use crate::frame::recover_frame;
+use crate::frame::{recover_frame, takes_from_the_stack};
 use crate::function::{Function, OpId};
 use crate::lanes::take_from_lanes;
 use crate::pairs::{Second, find_pairs, join_returns};
 use crate::place::Place;
-use crate::prototype::{Signature, recover_signature};
+use crate::prototype::{Signature, forget_unset, leave_out_unset, recover_signature};
 use crate::ssa::{self, Changes, Conventions, Runs, Variables};
 use crate::stack_checks::drop_stack_checks;
 use crate::{Group, Stop, rewrite, simplify};
@@ -170,6 +170,13 @@ impl Steps<'_> {
                 self.second = join_returns(function, conventions, self.calls.gives_pair()?)?;
             }
             Upto::Signature => {
+                // Who passes something on the stack has set all the registers.
+                if let Some(handed) = self.calls.handed()?
+                    && !takes_from_the_stack(function, conventions)?
+                {
+                    forget_unset(function, conventions, handed)?;
+                }
+                leave_out_unset(function);
                 self.pairs = find_pairs(function, &self.targets)?;
                 let found = (self.second, &self.pairs[..], self.calls.is_result_read());
                 self.signature = Some(sign(function, conventions, found)?);
@@ -250,6 +257,7 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conventions::StackArguments;
     use crate::function::NewOp;
     use crate::function::testing::Build;
     use crate::kinds::Pcode;
@@ -275,6 +283,79 @@ mod tests {
         };
         assert!(signed(&[]).contains("int_add"));
         assert!(!signed(&[ENTRY]).contains("int_add"));
+    }
+
+    /// What two registers for whole numbers and two for others held is stored.
+    const STORED: &str = "\"pcode.store\"(%address, %rdi) : (i64, i64) -> ()\n\
+        \"pcode.store\"(%address, %rsi) : (i64, i64) -> ()\n\
+        \"pcode.store\"(%address, %xmm0) : (i64, i128) -> ()\n\
+        \"pcode.store\"(%address, %xmm1) : (i64, i128) -> ()\n";
+    /// So is the first word its caller put on the stack for it.
+    const LOADED: &str = "%p = \"pcode.int_add\"(%rsp, %eight) : (i64, i64) -> i64\n\
+        %v = \"pcode.load\"(%p) : (i64) -> i64\n\
+        \"pcode.store\"(%address, %v) : (i64, i64) -> ()\n";
+
+    /// What becomes of a function whose callers hand it so many arguments.
+    fn handed_over(body: &str, handed: Option<(usize, usize)>) -> Done {
+        let stack = Some(StackArguments {
+            first: 8,
+            word: 8,
+            windows: false,
+        });
+        let conventions = Conventions { stack, ..x86() };
+        let mut begun = Begun::decoded(x86_function(&(body.to_owned() + &back(&[]))));
+        begun.after = Upto::StackChecks;
+        let calls = &mut Callees {
+            handed,
+            ..Callees::default()
+        };
+        apply(begun, (&conventions, ENTRY), Upto::Signed, calls).unwrap()
+    }
+
+    /// How many parameters that function has, and how often it reads nothing
+    /// known.
+    fn taken(body: &str, handed: Option<(usize, usize)>) -> (u32, usize) {
+        let done = handed_over(body, handed);
+        let unknown = printed(&done.function).matches("pcode.undef").count();
+        (done.signature.unwrap().params, unknown)
+    }
+
+    #[test]
+    fn a_register_no_caller_sets_holds_no_argument() {
+        for (handed, expected) in [
+            (None, (2, 0)),
+            (Some((2, 2)), (2, 0)),
+            (Some((1, 2)), (1, 1)),
+            (Some((2, 1)), (2, 1)),
+            (Some((0, 0)), (0, 4)),
+        ] {
+            assert_eq!(taken(STORED, handed), expected, "{handed:?}");
+        }
+        // Who passes something on the stack has set all the registers.
+        let loaded = LOADED.to_owned() + STORED;
+        assert_eq!(taken(&loaded, Some((1, 2))), (2, 0));
+        // The return address is no argument.
+        let returned = loaded.replace("load\"(%p)", "load\"(%rsp)");
+        assert_eq!(taken(&returned, Some((1, 2))), (1, 1));
+    }
+
+    #[test]
+    fn a_system_call_takes_nothing_unset_at_its_end() {
+        let asked = |values: &str, handed: usize| {
+            let count = values.split(", ").count();
+            let types = vec!["i64"; count].join(", ");
+            let name = "<{userop = \"sys_futex\"}>";
+            let call = format!("\"pcode.callother\"({values}) {name} : ({types}) -> ()\n");
+            let done = handed_over(&call, Some((handed, 0)));
+            let mut ops = done.function.every_op();
+            let call = ops.find(|op| !done.function[*op].operands.is_empty());
+            call.map_or(0, |call| done.function[call].operands.len())
+        };
+        assert_eq!(asked("%rdi, %eight, %rsi", 2), 3);
+        assert_eq!(asked("%rdi, %eight, %rsi", 1), 2);
+        // What is between those that are set keeps its place.
+        assert_eq!(asked("%rdi, %rsi, %eight, %rsi", 1), 3);
+        assert_eq!(asked("%rdi, %rsi", 0), 0);
     }
 
     #[test]

@@ -189,6 +189,18 @@ pub trait Calls {
     fn is_result_read(&self) -> bool {
         true
     }
+
+    /// How many arguments the callers of the function hand it at most: how
+    /// many of the registers for whole numbers any of them sets, and how many
+    /// of those for floating-point numbers. `None` when that is not known, as
+    /// where not every caller is seen.
+    ///
+    /// # Errors
+    ///
+    /// When what answers fails.
+    fn handed(&mut self) -> Result<Option<(usize, usize)>, Stop> {
+        Ok(None)
+    }
 }
 
 /// What [`Calls::takes`] says of a floating-point number.
