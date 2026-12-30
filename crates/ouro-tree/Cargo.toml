@@ -1,0 +1,19 @@
+[package]
+name = "ouro-tree"
+version = "0.1.0"
+description = "A function as the syntax tree of a language of C's family, and the passes over it."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hashbrown.workspace = true
+ouro-core.workspace = true
+ouro-ir.workspace = true
+rustc-hash.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,396 @@
+//! A function's blocks and branches written as statements: `if`, loops,
+//! `switch`, `break`, `continue` and `return`, with no variable that says
+//! which way to go on.
+//!
+//! The blocks are taken along the dominator tree, after Ramsey's "Beyond
+//! Relooper" (ICFP 2022), read for its idea: what is reached from one place is
+//! written there, and what several ways meet at, after the block all of them
+//! come through. Before that, tests that share a way out are joined as `&&`
+//! and `||` join them. A short way out of the function is written again
+//! wherever a jump goes to it.
+//!
+//! A jump that leaves more than one loop, or passes what comes next, is a
+//! `goto`. Each goes on to a statement further down, in a block that the
+//! `goto` stands in: none goes back, and none goes into a block.
+
+mod graph;
+mod layout;
+
+use ouro_ir as ir;
+use ouro_ir::kinds::Kind;
+
+use crate::raise::Raiser;
+use crate::tree::{Arm, BlockId, ExprId, Label, StmtKind, SwitchId};
+use crate::ty::Ty;
+use graph::{Edge, Graph, Test};
+use layout::Falls;
+
+/// Why a function is not written as statements.
+#[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
+pub enum Unshaped {
+    /// A loop has no one place it starts at.
+    #[error("a loop is entered in more than one place")]
+    EnteredTwice,
+    /// There is an operation in it that is not raised.
+    #[error("`{0}` is not raised")]
+    Operation(String),
+}
+
+impl Unshaped {
+    pub(crate) fn of(kind: &Kind) -> Self {
+        Self::Operation(kind.called().into_owned())
+    }
+}
+
+type Done = Result<(), Unshaped>;
+
+/// All the blocks of a function as statements.
+pub(crate) fn statements(raiser: &mut Raiser<'_>) -> Result<BlockId, Unshaped> {
+    let graph = Graph::of(raiser)?;
+    let count = graph.nodes.len();
+    let mut shaper = Shaper {
+        raiser,
+        graph: &graph,
+        is_placed: vec![false; count],
+        is_reached: vec![false; count],
+        is_begun: vec![false; count],
+        starts: vec![None; count],
+        turns: vec![None; count],
+    };
+    shaper.collected(|shaper| shaper.tree(0, Where::default()))
+}
+
+/// Where control goes from the end of the statements being made, by `break`
+/// and by `continue`.
+#[derive(Clone, Copy, Default)]
+struct Where {
+    next: Option<usize>,
+    stop: Option<usize>,
+    again: Option<usize>,
+    /// Whether every way out of the loop hands on the same. That is set after
+    /// it then, and a `break` sets nothing.
+    is_settled: bool,
+}
+
+struct Shaper<'g, 'a> {
+    raiser: &'g mut Raiser<'a>,
+    graph: &'g Graph<'a>,
+    /// Nodes that are written after a loop, so that nothing within writes
+    /// them as what its own ways meet at.
+    is_placed: Vec<bool>,
+    /// Those that control gets to by `break`, or by going on.
+    is_reached: Vec<bool>,
+    /// The first nodes of the loops that have begun.
+    is_begun: Vec<bool>,
+    /// The label of where the statements of a node begin, where one is
+    /// jumped to.
+    starts: Vec<Option<Label>>,
+    /// The label of where the next turn begins of the loop a node starts.
+    turns: Vec<Option<Label>>,
+}
+
+impl<'a> Shaper<'_, 'a> {
+    /// The block of the statements that `make` writes.
+    fn collected(&mut self, make: impl FnOnce(&mut Self) -> Done) -> Result<BlockId, Unshaped> {
+        let inner = self.raiser.tree.block();
+        let outer = std::mem::replace(&mut self.raiser.block, inner);
+        let made = make(self);
+        self.raiser.block = outer;
+        made.map(|()| inner)
+    }
+
+    /// A node and everything only reached through it.
+    fn tree(&mut self, node: usize, place: Where) -> Done {
+        if self.graph.loops[node].is_empty() {
+            self.onto(node, place, None)?;
+        } else {
+            self.around(node, place)?;
+        }
+        // A loop's way back to its start asks for no second copy of it.
+        self.is_reached[node] = false;
+        Ok(())
+    }
+
+    /// A node's own statements and its ways on, or the one at `side` where
+    /// the other is seen to, then what those meet at.
+    fn onto(&mut self, at: usize, place: Where, side: Option<usize>) -> Done {
+        let node = &self.graph.nodes[at];
+        self.work(node.block)?;
+        let meets = self.meets(at);
+        if node.exits.len() > 1 && node.test.is_none() {
+            return self.cases(at, &meets, place);
+        }
+        let next = meets.first().copied().or(place.next);
+        let inner = Where { next, ..place };
+        if let (Some(test), None) = (&node.test, side) {
+            self.fork(test, &node.exits, inner)?;
+        } else if let Some(edge) = node.exits.get(side.unwrap_or(0)) {
+            self.follow(edge, inner)?;
+        }
+        self.chain(&meets, place)
+    }
+
+    /// The statements of a block, but for how it goes on.
+    fn work(&mut self, block: ir::BlockId) -> Done {
+        let function = self.raiser.function;
+        for op in function.ops_of(block) {
+            if !crate::raise::goes_on(function[op].kind()) {
+                self.raiser.statement(op)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The nodes that several ways through a node lead to, in order. A short
+    /// way out of the function is one where nothing goes on past the node, as
+    /// a loop does from its start, and comes last.
+    fn meets(&self, at: usize) -> Vec<usize> {
+        let graph = self.graph;
+        let is_short = |node: &usize| graph.nodes[*node].is_short;
+        let children = graph.children[at].iter().copied();
+        let mut found: Vec<_> = children
+            .filter(|child| graph.entering[*child] > 1 && !self.is_placed[*child])
+            .collect();
+        let goes_on = || !graph.loops[at].is_empty() || graph.goes_on_past(at);
+        if found.iter().any(is_short) && goes_on() {
+            found.retain(|child| !is_short(child));
+        }
+        found.sort_unstable_by_key(|child| (is_short(child), *child));
+        found
+    }
+
+    /// Nodes one after another, each going on to the next.
+    fn chain(&mut self, nodes: &[usize], place: Where) -> Done {
+        for (index, node) in nodes.iter().enumerate() {
+            if self.is_reached[*node] {
+                self.labelled(self.starts[*node]);
+                let next = nodes.get(index + 1).copied().or(place.next);
+                self.tree(*node, Where { next, ..place })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The jump an edge is, or what it leads to where nothing else does.
+    fn follow(&mut self, edge: &Edge<'a>, place: Where) -> Done {
+        let to = edge.to;
+        let (is_next, is_stop) = (place.next == Some(to), place.stop == Some(to));
+        if self.graph.nodes[to].is_short && !is_next && !is_stop {
+            return self.again(edge);
+        }
+        if !(place.is_settled && is_stop) {
+            self.hand_on(edge)?;
+        }
+        if is_next {
+        } else if is_stop {
+            self.raiser.emit(StmtKind::Break);
+        } else if place.again == Some(to) {
+            self.raiser.emit(StmtKind::Continue);
+        } else if self.is_begun[to] || self.graph.entering[to] > 1 {
+            self.leap(to);
+        } else {
+            return self.tree(to, place);
+        }
+        self.is_reached[to] = true;
+        Ok(())
+    }
+
+    /// A `goto` to where a node is written after this or, given the first
+    /// node of a loop that has begun, to the end of that loop's statements,
+    /// from where its next turn begins.
+    fn leap(&mut self, to: usize) {
+        let labels = if self.is_begun[to] {
+            &mut self.turns
+        } else {
+            &mut self.starts
+        };
+        let label = *labels[to].get_or_insert_with(|| self.raiser.tree.new_label());
+        self.raiser.emit(StmtKind::Goto(label));
+    }
+
+    /// The label of where the statements before this jump to, if any do.
+    fn labelled(&mut self, label: Option<Label>) {
+        if let Some(label) = label {
+            self.raiser.emit(StmtKind::Label(label));
+        }
+    }
+
+    fn hand_on(&mut self, edge: &Edge<'a>) -> Done {
+        let block = self.graph.nodes[edge.to].block;
+        let taking = self.raiser.function[block].args().iter().copied();
+        let pairs: Vec<_> = taking.zip(edge.values.iter().copied()).collect();
+        self.raiser.copies(&pairs)
+    }
+
+    /// A short way out of the function, written with variables of its own.
+    fn again(&mut self, edge: &Edge<'a>) -> Done {
+        let block = self.graph.nodes[edge.to].block;
+        let kept = self.raiser.set_apart(block);
+        self.hand_on(edge)?;
+        self.work(block)?;
+        self.raiser.put_back(kept);
+        Ok(())
+    }
+
+    fn fork(&mut self, test: &Test, exits: &[Edge<'a>], place: Where) -> Done {
+        let then = self.collected(|shaper| shaper.follow(&exits[0], place))?;
+        let other = self.collected(|shaper| shaper.follow(&exits[1], place))?;
+        let asked = match test {
+            Test::Truth {
+                value,
+                turned: false,
+            } => Some(*value),
+            _ => None,
+        };
+        let test = |raiser: &mut Raiser<'_>, negate| tested(raiser, test, negate);
+        self.raiser.either(test, asked, then, other)
+    }
+
+    // Loops.
+
+    /// A loop, left to the first of what comes after it by `break`, or by its
+    /// test where it begins with one that sets nothing as it leaves.
+    fn around(&mut self, head: usize, place: Where) -> Done {
+        let graph = self.graph;
+        let node = &graph.nodes[head];
+        let after = layout::after_loop(graph, head, &self.is_placed, place.next);
+        for node in &after {
+            self.is_placed[*node] = true;
+        }
+        let stop = after.first().copied().or(place.next);
+        let left = way_out(graph, head, &after, stop);
+        // Which way goes on with the loop, where its test leaves it.
+        let mut side = None;
+        if let Some(left) = left
+            && node.test.is_some()
+            && node.work == 0
+            && node.exits.iter().any(|edge| edge.is_like(left))
+        {
+            side = node.exits.iter().position(|edge| !edge.is_like(left));
+            self.is_reached[left.to] = true;
+        }
+        let inner = Where {
+            next: Some(head),
+            stop,
+            again: Some(head),
+            is_settled: left.is_some(),
+        };
+        let body = self.collected(|shaper| shaper.turn(head, inner, side))?;
+        let test = match (&node.test, side) {
+            (Some(test), Some(side)) => tested(self.raiser, test, side == 1)?,
+            _ => self.raiser.tree.number(1, Ty::INT),
+        };
+        self.raiser.emit(StmtKind::While(test, body));
+        if let Some(left) = left
+            && (side.is_some() || self.raiser.tree.is_left(body))
+        {
+            self.hand_on(left)?;
+        }
+        self.chain(&after, place)
+    }
+
+    /// The statements of a loop.
+    fn turn(&mut self, head: usize, place: Where, side: Option<usize>) -> Done {
+        self.is_begun[head] = true;
+        self.onto(head, place, side)?;
+        self.labelled(self.turns[head]);
+        Ok(())
+    }
+
+    // A choice of several.
+
+    /// A `switch`, with as much as can be written after it.
+    fn cases(&mut self, at: usize, meets: &[usize], place: Where) -> Done {
+        let graph = self.graph;
+        let node = &graph.nodes[at];
+        let known = [place.next, place.again];
+        let (after, falls) = layout::after_switch(graph, at, meets, &self.is_placed, known);
+        let inner = Where {
+            next: None,
+            stop: after.first().copied().or(place.next),
+            again: place.again,
+            is_settled: false,
+        };
+        for edge in &node.exits {
+            if falls.is_entered(edge.to) {
+                // The case before it hands it values of its own.
+                self.hand_on(edge)?;
+            }
+        }
+        if let Some(last) = self.raiser.function[node.block].last() {
+            let by = self.raiser.choice(last)?;
+            let ways = self.arms(&falls.in_order(&node.exits), &falls, inner)?;
+            self.raiser.emit(StmtKind::Switch(by, ways));
+        }
+        self.chain(&after, place)
+    }
+
+    /// The ways on of a `switch`, the last of which is taken for every number
+    /// that the others have not.
+    fn arms(
+        &mut self,
+        ways: &[&Edge<'a>],
+        falls: &Falls,
+        place: Where,
+    ) -> Result<SwitchId, Unshaped> {
+        let mut arms = Vec::with_capacity(ways.len());
+        for edge in ways {
+            let body = self.case(edge, falls, place)?;
+            let is_last = arms.len() + 1 == ways.len();
+            let goes_on = falls.onto(edge.to).is_some() || self.raiser.tree.goes_away(body);
+            if !is_last && !goes_on {
+                let stop = self.raiser.tree.stmt(StmtKind::Break);
+                self.raiser.tree[body].push(stop);
+            }
+            let numbers = edge.numbers.clone();
+            arms.push(Arm { numbers, body });
+        }
+        let default = arms.pop().map(|arm| arm.body);
+        let default = default.unwrap_or_else(|| self.raiser.tree.block());
+        Ok(self.raiser.tree.switch(arms, default))
+    }
+
+    /// What is done where a `switch` takes an edge. A case that another goes
+    /// on into begins where that does, with what it is handed set before.
+    fn case(&mut self, edge: &Edge<'a>, falls: &Falls, place: Where) -> Result<BlockId, Unshaped> {
+        let next = falls.onto(edge.to).or(place.stop);
+        let place = Where { next, ..place };
+        self.collected(|shaper| {
+            if falls.is_entered(edge.to) {
+                shaper.tree(edge.to, place)
+            } else {
+                shaper.follow(edge, place)
+            }
+        })
+    }
+}
+
+/// A test as a truth, the other way round when `negate` is set.
+fn tested(raiser: &mut Raiser<'_>, test: &Test, negate: bool) -> Result<ExprId, Unshaped> {
+    let (op, parts) = match test {
+        Test::Truth { value, turned } => return raiser.condition(*value, *turned != negate),
+        Test::Chain(op, parts) if negate => (op.flipped(), parts),
+        Test::Chain(op, parts) => (*op, parts),
+    };
+    let mut made = tested(raiser, &parts[0], negate)?;
+    for part in &parts[1..] {
+        let part = tested(raiser, part, negate)?;
+        made = raiser.tree.binary(op, made, part, Ty::BOOL);
+    }
+    Ok(made)
+}
+
+/// The way out of a loop to `stop`, where all that lead there hand on the
+/// same.
+fn way_out<'g, 'a>(
+    graph: &'g Graph<'a>,
+    head: usize,
+    after: &[usize],
+    stop: Option<usize>,
+) -> Option<&'g Edge<'a>> {
+    let inside = graph.held_without(head, after).into_iter();
+    let edges = inside.flat_map(|node| &graph.nodes[node].exits);
+    let mut out = edges.filter(|edge| Some(edge.to) == stop);
+    let first = out.next()?;
+    out.all(|edge| edge.is_like(first)).then_some(first)
+}

@@ -468,6 +468,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ouro-tree"
+version = "0.1.0"
+dependencies = [
+ "hashbrown 0.17.2",
+ "ouro-core",
+ "ouro-ir",
+ "rustc-hash",
+ "smallvec",
+ "thiserror",
+]
+
+[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
