@@ -111,16 +111,17 @@ pub(crate) fn simplify_once(function: &mut Function) -> Result<bool, Stop> {
 
 /// Work out what the function takes and gives, once its calls are cut down.
 /// `pairs` are the functions whose results were just joined out of two
-/// registers.
+/// registers. The rest is for [`recover_signature`].
 fn sign(
     function: &mut Function,
     conventions: &Conventions,
-    (second, pairs): (Second, &[u64]),
+    (second, pairs, is_read): (Second, &[u64], bool),
 ) -> Result<Signature, Stop> {
     if !pairs.is_empty() {
         simplify_once(function)?;
     }
-    let signature = recover_signature(function, conventions, second, &mut simplify_once)?;
+    let signature =
+        recover_signature(function, conventions, (second, is_read), &mut simplify_once)?;
     if take_from_lanes(function, conventions)? {
         simplify_once(function)?;
     }
@@ -170,7 +171,7 @@ impl Steps<'_> {
             }
             Upto::Signature => {
                 self.pairs = find_pairs(function, &self.targets)?;
-                let found = (self.second, &self.pairs[..]);
+                let found = (self.second, &self.pairs[..], self.calls.is_result_read());
                 self.signature = Some(sign(function, conventions, found)?);
             }
             Upto::StackChecks => {
@@ -268,7 +269,7 @@ mod tests {
         let body = body.to_owned() + &back(&["n", "rax"]);
         let signed = |pairs: &[u64]| {
             let mut function = x86_function(&body);
-            let found = (Second::Unsaid, pairs);
+            let found = (Second::Unsaid, pairs, true);
             sign(&mut function, &x86(), found).unwrap();
             printed(&function)
         };
@@ -393,7 +394,7 @@ mod tests {
             self.note(false);
             let (function, conventions) = (&mut self.function, &self.conventions);
             let pairs = find_pairs(function, &targets).unwrap();
-            let found = sign(function, conventions, (second, &pairs)).unwrap();
+            let found = sign(function, conventions, (second, &pairs, true)).unwrap();
             self.note(false);
             self.simplify();
             found

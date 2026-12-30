@@ -209,6 +209,12 @@ impl Calls for Others<'_> {
     fn gives_pair(&mut self) -> Result<bool, Stop> {
         Ok(self.known.is_pair_read(self.job.entry))
     }
+
+    // ponytail: the code of the function alone decides. A caller that reads
+    // what is there on some ways out only then reads nothing known.
+    fn is_result_read(&self) -> bool {
+        false
+    }
 }
 
 /// How the lifter is told what an argument of `printf` is read as.

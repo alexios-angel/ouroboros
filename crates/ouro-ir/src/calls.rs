@@ -182,6 +182,13 @@ pub trait Calls {
     ///
     /// When the Python fails, or answers with something else.
     fn gives_pair(&mut self) -> Result<bool, Stop>;
+
+    /// Whether a caller of the function may read a result that is not there on
+    /// every way out. The Python asks the callers later, and takes away what
+    /// none of them reads.
+    fn is_result_read(&self) -> bool {
+        true
+    }
 }
 
 /// What [`Calls::takes`] says of a floating-point number.

@@ -5,14 +5,15 @@ use ouro_core::Opcode::{
     FloatToFloat, Floor, IntAdd, IntAnd, IntOr, IntSExt, IntToFloat, IntXor, IntZExt, Piece, Round,
     SubPiece,
 };
-use ouro_core::number::ZERO;
+use ouro_core::number::{ZERO, mask};
 use rustc_hash::FxHashSet;
 
-use crate::function::{Def, Function, OpId, ValueId};
+use crate::function::{Def, Function, OpId, Operands, Use, ValueId};
 use crate::inputs::inputs_of;
 use crate::kinds::{High, Kind, Pcode};
 use crate::place::Place;
 use crate::stop::Stop;
+use crate::worklist::Values;
 
 /// The widths a floating-point number has: a float, a double and the x87's own.
 pub(crate) const fn is_width(size: u32) -> bool {
@@ -115,13 +116,6 @@ impl<'a> Web<'a> {
         found
     }
 
-    /// The readers but for those that only keep a value in the function's own frame.
-    pub(crate) fn readers_outside_the_frame(&self) -> Vec<OpId> {
-        let mut readers = self.readers();
-        readers.retain(|reader| !self.is_in_frame(*reader));
-        readers
-    }
-
     /// Whether an operation only keeps a value in the function's own frame.
     fn is_in_frame(&self, op: OpId) -> bool {
         let function = self.function;
@@ -137,54 +131,53 @@ impl<'a> Web<'a> {
         maker.is_some_and(|maker| function[maker].kind == Pcode::Input { varnode })
     }
 
-    /// The operations that read a constant of the web, and at which place.
-    fn readers_of_constants(&self) -> impl Iterator<Item = (OpId, u32)> {
+    /// What a reader of a value hands it on as: the argument of a block, or
+    /// the value widened, cut or put beside another.
+    fn handed_on(&self, reader: Use) -> Option<ValueId> {
         let function = self.function;
-        let leaves = self.leaves.iter();
-        let constants = leaves.filter(|leaf| function.constant(**leaf).is_some());
-        constants
-            .flat_map(|leaf| function.readers(*leaf))
-            .map(|read| (read.op, read.index))
+        let argument = function.handed_on_as(reader);
+        argument.or_else(|| carries(&function[reader.op].kind).then(|| function.result(reader.op)))
     }
 
-    /// Whether something reads a value of the web for itself, or a constant
-    /// of it, or is handed one by a branch.
-    pub(crate) fn is_used(&self) -> bool {
-        let function = self.function;
-        let mut constants = self.readers_of_constants();
-        if !self.readers_outside_the_frame().is_empty()
-            || constants.any(|(op, _)| !hands_on(&function[op].kind))
-        {
-            return true;
-        }
-        self.members.iter().any(|value| self.is_handed_out(*value))
+    /// Whether an operation only ends the function, or makes another value of
+    /// the web, as a sum in a loop does.
+    fn is_on_the_way(&self, op: OpId) -> bool {
+        let made = self.function.results(op).next();
+        matches!(self.function[op].kind, Kind::Pcode(Pcode::Return { .. }))
+            || made.is_some_and(|made| self.members.contains(&made))
     }
 
-    /// Whether a branch hands a value of the web to a variable that is not in it.
-    fn is_handed_out(&self, value: ValueId) -> bool {
-        let readers = self.function.readers(value);
-        let mut taken = readers.filter_map(|reader| self.function.handed_on_as(reader));
-        taken.any(|value| !self.members.contains(&value))
+    /// What a value is handed on or cut from.
+    fn made_of(&self, value: ValueId) -> Result<Vec<ValueId>, Stop> {
+        let function = self.function;
+        Ok(match function[value].def {
+            Def::Argument { block, index } => function.arriving(block, index)?,
+            Def::Result { op, .. } if carries(&function[op].kind) => function[op].operands.to_vec(),
+            Def::Result { .. } => Vec::new(),
+        })
     }
 
-    /// Whether the function makes every value of the web and reads it for
-    /// nothing but to make another and to hand it on. A compiler leaves out
-    /// what nobody reads, so somebody after the function does.
-    pub(crate) fn is_only_handed_on(&self) -> Result<bool, Stop> {
-        let function = self.function;
-        for leaf in &self.leaves {
-            let is_made = shows_real(function, *leaf)? && !gives_real(function, *leaf);
-            if function.constant(*leaf).is_none() && !is_made {
-                return Ok(false);
+    /// The leaves that are made for nothing but to be handed back.
+    pub(crate) fn made_for_the_return(&self) -> Result<Vec<ValueId>, Stop> {
+        let mut handed = Values::default();
+        handed.add(self.leaves.iter().copied());
+        let mut used = Values::default();
+        while let Some(value) = handed.next() {
+            let readers = self.function.readers(value);
+            handed.add(readers.filter_map(|reader| self.handed_on(reader)));
+            let mut readers = self.function.readers(value);
+            let is_use = |reader| self.handed_on(reader).is_none();
+            if readers.any(|reader| is_use(reader) && !self.is_on_the_way(reader.op)) {
+                used.add([value]);
             }
         }
-        let makes_another = |op: &OpId| {
-            let mut results = function.results(*op);
-            results
-                .next()
-                .is_some_and(|made| self.members.contains(&made))
-        };
-        Ok(self.readers().iter().all(makes_another))
+        // What a value that is used was handed on from is used as well.
+        while let Some(value) = used.next() {
+            let from = self.made_of(value)?.into_iter();
+            used.add(from.filter(|from| handed.met(*from)));
+        }
+        let leaves = self.leaves.iter().copied();
+        Ok(leaves.filter(|leaf| !used.met(*leaf)).collect())
     }
 
     /// How wide the floating-point number is that the web shows, if it shows one.
@@ -201,12 +194,44 @@ impl<'a> Web<'a> {
     /// Whether a value of the web is stored outside the frame. When all it
     /// comes from are constants, it is if anything stores the same number: one
     /// zero serves all who need it.
-    pub(crate) fn is_stored(&self) -> bool {
-        let stores = |op: OpId| self.function[op].kind == Pcode::Store;
-        let is_constant = |leaf: &ValueId| self.function.constant(*leaf).is_some();
-        let mut constants = self.readers_of_constants();
-        self.leaves.iter().all(is_constant) && constants.any(|(op, index)| stores(op) && index == 1)
-            || self.readers_outside_the_frame().into_iter().any(stores)
+    pub(crate) fn is_stored(&self) -> Result<bool, Stop> {
+        let function = self.function;
+        let is_constant = |leaf: &ValueId| function.constant(*leaf).is_some();
+        if self.leaves.iter().all(is_constant) && self.is_a_constant_stored()? {
+            return Ok(true);
+        }
+        let is_kept = |op: &OpId| function[*op].kind == Pcode::Store && !self.is_in_frame(*op);
+        Ok(self.readers().iter().any(is_kept))
+    }
+
+    /// Whether anything stores a constant of the web.
+    fn is_a_constant_stored(&self) -> Result<bool, Stop> {
+        for op in self.function.every_op() {
+            if self.stores_a_constant(op)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether an operation stores a constant of the web, or a wider one that
+    /// has it in its low bytes.
+    fn stores_a_constant(&self, op: OpId) -> Result<bool, Stop> {
+        let function = self.function;
+        let stored = function[op].operands.get(1);
+        let stored = stored.filter(|_| function[op].kind == Pcode::Store);
+        let known = stored.and_then(|stored| Some((*stored, function.constant(*stored)?)));
+        let Some((stored, number)) = known else {
+            return Ok(false);
+        };
+        for leaf in &self.leaves {
+            let size = function.size_of(*leaf)?;
+            let low = mask(size).map(|mask| number & mask);
+            if size <= function.size_of(stored)? && low == function.constant(*leaf) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -218,7 +243,7 @@ const fn carries(kind: &Kind) -> bool {
 
 /// Whether an operation only hands on what it reads: a branch, a return, or a
 /// call that is yet to be told which registers it reads.
-fn hands_on(kind: &Kind) -> bool {
+pub(crate) fn hands_on(kind: &Kind) -> bool {
     match kind {
         Kind::Pcode(Pcode::Call { inputs, .. } | Pcode::CallInd { inputs, .. }) => inputs.is_some(),
         Kind::Pcode(Pcode::Return { .. }) | Kind::Cf(_) => true,
@@ -248,15 +273,39 @@ pub(crate) fn gives_real(function: &Function, value: ValueId) -> bool {
     )
 }
 
+/// Whether a value is a constant, or what the program holds at an address it
+/// states, or the low bytes of that.
+fn is_stated(function: &Function, mut value: ValueId) -> bool {
+    while let Some(whole) = low_part(function, value) {
+        value = whole;
+    }
+    let maker = function.maker(value).map(|maker| &function[maker]);
+    let load = maker.filter(|op| op.kind == Pcode::Load);
+    let address = load.and_then(|load| load.operands.first());
+    function.constant(*address.unwrap_or(&value)).is_some()
+}
+
+/// Whether a value is another one with its sign changed, taken away or taken
+/// from a third. That is done to the bits of a number, some of which are
+/// masked.
+fn has_a_new_sign(function: &Function, value: ValueId) -> bool {
+    let is_masked = |sides: Operands| sides.iter().any(|side| is_stated(function, *side));
+    let is_mask = |side: &ValueId| {
+        is_stated(function, *side) || inputs_of(function, *side, IntAnd).is_some_and(is_masked)
+    };
+    let mut bits = [IntAnd, IntOr, IntXor].into_iter();
+    let sides = bits.find_map(|opcode| inputs_of(function, value, opcode));
+    sides.is_some_and(|sides| sides.iter().any(is_mask))
+}
+
 /// Whether a value, found in a floating-point register, is a number made to
 /// be there.
 pub(crate) fn shows_real(function: &Function, value: ValueId) -> Result<bool, Stop> {
     if !is_width(function.size_of(value)?) {
         return Ok(false);
     }
-    // A sign is changed or taken away with an operation on a number's bits.
-    let is_made = opcode_of(function, value)
-        .is_some_and(|opcode| makes_real(opcode) || matches!(opcode, IntAnd | IntOr | IntXor));
+    let is_made =
+        opcode_of(function, value).is_some_and(makes_real) || has_a_new_sign(function, value);
     let maker = function.maker(value);
     let is_loaded = maker.is_some_and(|maker| function[maker].kind == Pcode::Load);
     Ok(is_made || is_loaded || gives_real(function, value))

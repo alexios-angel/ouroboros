@@ -227,18 +227,15 @@ uint64_t FUN_00001000(uint64_t param_1)
     fn a_result_that_nobody_reads_is_none() {
         let call = vec![op(Call, "", "@1800:8")];
         let nought = vec![op(Copy, "r0:8", "#0:8")];
-        // It is five, or whatever it was before.
-        let sometimes = [
-            vec![
-                op(IntNotEqual, "u0:1", "r38:8 #0:8"),
-                op(CBranch, "", "@1808:8 u0:1"),
-            ],
-            vec![op(Copy, "r0:8", "#5:8")],
+        // One byte is new, and the others are of something else.
+        let partly = [
+            vec![op(Load, "r0:8", "#3:4 r38:8")],
+            vec![op(Copy, "r0:1", "#5:1")],
             back(),
         ];
-        let text = decompiled(b"", &[call.clone(), nought, back()], &sometimes);
+        let text = decompiled(b"", &[call.clone(), nought, back()], &partly);
         assert!(text.contains("void FUN_00001800("), "{text}");
-        let text = decompiled(b"", &[call, back()], &sometimes);
+        let text = decompiled(b"", &[call, back()], &partly);
         assert!(text.contains("uint64_t FUN_00001800("), "{text}");
     }
 

@@ -3,7 +3,7 @@ use crate::given::result_width;
 use crate::heritage::simplify_once;
 use crate::pairs::Second;
 use crate::prototype::{Signature, recover_signature};
-use crate::testing::{RDI, RSI, RSP, XMM0, XMM1, back, printed, untrimmed, x86, x86_function};
+use crate::testing::{RAX, RDI, RSI, RSP, XMM0, XMM1, back, printed, untrimmed, x86, x86_function};
 use crate::web::opcode_of;
 use ouro_core::number::Number;
 
@@ -36,12 +36,15 @@ fn wide(value: u32) -> String {
     format!("%w = \"pcode.const\"() <{{value = {value} : i128}}> : () -> i128\n")
 }
 
+/// Nothing is known of the second register for a result, nor of a caller that
+/// reads the first.
+const UNSAID: (Second, bool) = (Second::Unsaid, false);
+
 /// What a function of these parts, which leaves `values` in the registers
 /// of a result, takes and hands back.
 fn signed(parts: &[&str], values: [&str; 2], conventions: &Conventions) -> (Function, Signature) {
     let mut function = x86_function(&(parts.concat() + &back(&values)));
-    let second = Second::Unsaid;
-    let signature = recover_signature(&mut function, conventions, second, &mut simplify_once);
+    let signature = recover_signature(&mut function, conventions, UNSAID, &mut simplify_once);
     let signature = signature.unwrap();
     (function, signature)
 }
@@ -147,6 +150,46 @@ shapes! {
     a_constant_stored_but_a_number_loaded_on_the_other_way: [
         store("rdi", "half"), EITHER.concat()
     ], ["rax", "v"] => (0, 1, Some(8));
+    // A copy of two words goes through the wide register, and one of them is
+    // left there.
+    half_of_what_is_copied: [
+        LOAD, "%u = \"pcode.load\"(%rsi) : (i64) -> i64\n\
+         %w = \"pcode.piece\"(%u, %r) : (i64, i64) -> i128\n\
+         \"pcode.store\"(%rdi, %w) : (i64, i128) -> ()\n"
+    ], ["address", "r"] => (0, 2, None);
+    // A zero stored with one operation leaves its low half behind.
+    a_zero_stored_that_is_wider_than_a_number: [
+        wide(0), "\"pcode.store\"(%rdi, %w) : (i64, i128) -> ()\n",
+        "%n = \"pcode.const\"() <{value = 0 : i64}> : () -> i64\n"
+    ], ["rax", "n"] => (0, 1, None);
+    // The register for numbers holds what the caller had there on one way out.
+    a_number_on_one_way_alone: [
+        "%y = \"pcode.subpiece\"(%xmm0, %zero) : (i128, i32) -> i64\n",
+        EITHER.concat().replace("%half", "%y")
+    ], ["rax", "v"] => (0, 1, None);
+    a_parameter_handed_back_on_one_way: [
+        LOW, TWICE.replace("%r", "%d"), store("rdi", "d"), EITHER.concat().replace("%half", "%x")
+    ], ["rax", "v"] => (1, 2, Some(8));
+    // The other register holds the same on every way out, which is made for
+    // nobody else.
+    a_number_with_a_sign_of_its_own_beside_a_constant: [
+        LOW, STATED, "%s = \"pcode.int_xor\"(%x, %r) : (i64, i64) -> i64\n",
+        store("rdi", "eight")
+    ], ["eight", "s"] => (0, 1, None);
+    a_number_with_the_sign_taken_away: [
+        LOW, "%m = \"pcode.load\"(%address) : (i64) -> i128\n\
+              %c = \"pcode.subpiece\"(%m, %zero) : (i128, i32) -> i64\n\
+              %s = \"pcode.int_and\"(%x, %c) : (i64, i64) -> i64\n"
+    ], ["rax", "s"] => (1, 1, Some(8));
+    a_number_with_the_sign_of_another: [
+        LOW, LOW.replace("%x ", "%y ").replace("xmm0", "xmm1"), STATED,
+        "%a = \"pcode.int_and\"(%x, %rdi) : (i64, i64) -> i64\n\
+         %b = \"pcode.int_and\"(%r, %y) : (i64, i64) -> i64\n\
+         %s = \"pcode.int_or\"(%a, %b) : (i64, i64) -> i64\n"
+    ], ["rax", "s"] => (2, 3, Some(8));
+    bits_that_nothing_masks: [
+        LOW, "%s = \"pcode.int_xor\"(%x, %rdi) : (i64, i64) -> i64\n"
+    ], ["rax", "s"] => (0, 1, None);
     a_whole_vector_kept: [
         LOW, "\"pcode.store\"(%rdi, %xmm0) : (i64, i128) -> ()\n"
     ], ["rax", "x"] => (0, 1, None);
@@ -178,10 +221,110 @@ fn a_function_that_leaves_one_register_hands_back_no_number() {
 }
 
 #[test]
+fn a_result_is_there_on_every_way_out() {
+    let returns = |handed: &str, conventions: &Conventions| {
+        let either = EITHER.concat().replace("%half", handed);
+        signed(&[&either], ["v", "xmm0: i128"], conventions)
+            .1
+            .returns
+    };
+    assert!(returns("%half", &x86()));
+    assert!(!returns("%rax", &x86()));
+    // Where the first argument comes in the same register, it is given back.
+    let integers = vec![RAX, RSI];
+    let same = Conventions { integers, ..x86() };
+    assert!(returns("%rax", &same));
+}
+
+#[test]
+fn a_result_that_a_caller_reads_may_be_missing_on_some_way_out() {
+    let returns = |handed: &str, is_read: bool| {
+        let either = EITHER.concat().replace("%half", handed);
+        let mut function = x86_function(&(either + &back(&["v"])));
+        let asked = (Second::Unsaid, is_read);
+        let found = recover_signature(&mut function, &x86(), asked, &mut simplify_once);
+        let left = function.exits();
+        let count = function[left[0]].operands.len();
+        assert_eq!(count, usize::from(found.unwrap().returns));
+        count == 1
+    };
+    assert!(returns("%rax", true) && !returns("%rax", false));
+    assert!(returns("%half", true) && returns("%half", false));
+    // One that is there on no way out is none, whoever reads it.
+    let mut function = x86_function(&back(&["rax"]));
+    let asked = (Second::Unsaid, true);
+    let found = recover_signature(&mut function, &x86(), asked, &mut simplify_once);
+    assert!(!found.unwrap().returns);
+}
+
+/// A call at address 4096, and a return of `values` behind it, at `at`.
+fn call_and_return(values: &str, at: u32) -> String {
+    format!(
+        "%c = \"high.call\"() <{{callee = \"f\"}}> {{at = 4096 : ui64}} : () -> i64\n\
+         %u = \"pcode.undef\"() : () -> i64\n\
+         \"pcode.return\"({values}) {{at = {at} : ui64}} : (i64, i64) -> ()\n"
+    )
+}
+
+#[test]
+fn a_call_that_never_comes_back_is_no_way_out() {
+    // One way ends in the call, the other hands `values` back.
+    let signed = |at: u32, values: [&str; 2]| {
+        let split = "cf.cond_br %t, ^bad, ^good\n^bad:\n";
+        let bad = call_and_return("%u, %u", at);
+        let parts = [TEST, split, &bad, "^good:\n", LOW, TWICE];
+        let (_, signature) = signed(&parts, values, &x86());
+        (signature.returns, signature.real_result)
+    };
+    assert_eq!(signed(4096, ["rdi", "rdi"]), (true, None));
+    assert_eq!(signed(4096, ["rax", "r"]), (true, Some(8)));
+    // A return of the function's own is one, whatever comes before it.
+    assert_eq!(signed(4100, ["rdi", "rdi"]), (false, None));
+    assert_eq!(signed(4100, ["rax", "r"]), (false, None));
+}
+
+#[test]
+fn a_number_in_two_registers_is_there_where_one_half_is() {
+    let joined = |name: &str, [high, low]: [&str; 2]| {
+        format!("%{name} = \"pcode.piece\"(%{high}, %{low}) : (i64, i64) -> i128\n")
+    };
+    // One way hands these halves back, right after a call or not, and the
+    // other two values of its own.
+    let returns = |at: u32, halves: [&str; 2]| {
+        let split = "cf.cond_br %t, ^bad, ^good\n^bad:\n";
+        let call = "%c = \"high.call\"() <{callee = \"f\"}> {at = 4096 : ui64} : () -> i64\n\
+                    %u = \"pcode.undef\"() : () -> i64\n";
+        let end = format!("\"pcode.return\"(%p) {{at = {at} : ui64}} : (i128) -> ()\n^good:\n");
+        let parts = [TEST, split, call, &joined("p", halves), &end];
+        let body =
+            parts.concat() + &joined("q", ["rdi", "rsi"]) + "\"pcode.return\"(%q) : (i128) -> ()\n";
+        let mut function = x86_function(&body);
+        let pair = (Second::Pair, false);
+        let found = recover_signature(&mut function, &x86(), pair, &mut simplify_once);
+        found.unwrap().returns
+    };
+    assert!(returns(4096, ["u", "u"]));
+    assert!(!returns(4100, ["u", "u"]));
+    assert!(returns(4100, ["rdi", "u"]));
+    assert!(returns(4100, ["u", "rdi"]));
+}
+
+#[test]
+fn what_a_function_that_is_jumped_to_gives_is_handed_back() {
+    let returns = |values: &str| {
+        let mut function = x86_function(&call_and_return(values, 4096));
+        let found = recover_signature(&mut function, &x86(), UNSAID, &mut simplify_once);
+        found.unwrap().returns
+    };
+    assert!(returns("%c, %u"));
+    assert!(!returns("%u, %u"));
+}
+
+#[test]
 fn what_is_done_with_the_second_register_is_kept_with_the_signature() {
     let mut function = x86_function(&back(&["rax", "rax"]));
     let simplify = &mut |_: &mut Function| Ok(true);
-    let found = recover_signature(&mut function, &x86(), Second::Kept, simplify);
+    let found = recover_signature(&mut function, &x86(), (Second::Kept, false), simplify);
     assert_eq!(found.unwrap().second, Second::Kept);
 }
 
@@ -214,8 +357,11 @@ fn a_function_holds_a_number_when_it_reads_one_from_a_register_for_them() {
         let function = x86_function(&(body.to_owned() + &back(&[handed])));
         holds_reals(&function, &x86()).unwrap()
     };
-    assert!(holds(LOW, "x"));
-    assert!(holds(&LOW.replace("xmm0", "xmm1"), "x"));
+    let twice = [LOW, TWICE].concat();
+    assert!(holds(&twice, "r"));
+    assert!(holds(&twice.replace("xmm0", "xmm1"), "r"));
+    // One that is only cut to be handed back is read by nobody.
+    assert!(!holds(LOW, "x"));
     // Whole numbers come in other registers.
     assert!(!holds(SUM, "n"));
     assert!(!holds("", "rdi"));

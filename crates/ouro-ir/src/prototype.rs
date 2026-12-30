@@ -10,9 +10,9 @@ use ouro_core::Opcode;
 
 use crate::Stop;
 use crate::function::{Function, ValueId};
-use crate::given::result_width;
+use crate::given::{hands_back, result_width};
 use crate::kinds::{Kind, Pcode};
-use crate::pairs::{Second, is_untouched, replace_return};
+use crate::pairs::{Second, replace_return};
 use crate::place::Place;
 use crate::reals::{find_real_results, holds_reals, real_parameters, return_reals};
 use crate::ssa::Conventions;
@@ -114,11 +114,11 @@ pub(crate) fn parameters_up_to(registers: &[Place], read: Place) -> usize {
 /// Count the parameters the function reads, see whether it hands a value
 /// back, and leave every return with that value or with none. `result` is the
 /// register a result comes back in, which hands nothing back as the caller
-/// left it.
+/// left it, and whether a caller may read one that is not always there.
 fn own_signature(
     function: &mut Function,
     conventions: &Conventions,
-    result: Option<Place>,
+    result: (Option<Place>, bool),
 ) -> Result<Signature, Stop> {
     let mut params = 0;
     for op in function.ops_in_order() {
@@ -128,12 +128,8 @@ fn own_signature(
             params = params.max(parameters_up_to(&conventions.integers, varnode));
         }
     }
-    let exits = function.exits();
-    let returns = exits.iter().any(|exit| {
-        let first = function[*exit].operands.first();
-        first.is_some_and(|value| !is_untouched(function, *value, result))
-    });
-    for exit in exits {
+    let returns = hands_back(function, conventions, result)?;
+    for exit in function.exits() {
         let kept = function[exit].operands.first().copied().filter(|_| returns);
         let kept: Vec<ValueId> = kept.into_iter().collect();
         replace_return(function, exit, &kept)?;
@@ -147,11 +143,12 @@ fn own_signature(
 
 /// Work out what the function takes and hands back, and have it read and hand
 /// back only that. `second` is what it does with the second register of a
-/// result, and `simplify` tidies up what a step leaves.
+/// result, `is_read` whether a caller may read a result that is not there on
+/// every way out, and `simplify` tidies up what a step leaves.
 pub(crate) fn recover_signature(
     function: &mut Function,
     conventions: &Conventions,
-    second: Second,
+    (second, is_read): (Second, bool),
     simplify: &mut dyn FnMut(&mut Function) -> Result<bool, Stop>,
 ) -> Result<Signature, Stop> {
     let real_result = result_width(function, conventions)?;
@@ -160,7 +157,7 @@ pub(crate) fn recover_signature(
         simplify(function)?;
     }
     let whole_result = conventions.integer_result.filter(|_| real_result.is_none());
-    let signature = own_signature(function, conventions, whole_result)?;
+    let signature = own_signature(function, conventions, (whole_result, is_read))?;
     let mut found = BTreeMap::new();
     if holds_reals(function, conventions)? {
         // What only the register a result is not in read is no parameter.
@@ -202,7 +199,7 @@ mod tests {
 
     /// What a function takes and gives by the registers of these tests.
     fn sign(function: &mut Function) -> Result<Signature, Stop> {
-        own_signature(function, &conventions(), Some(register(0, 8)))
+        own_signature(function, &conventions(), (Some(register(0, 8)), false))
     }
 
     /// A return of `values`, that came from 0x1009.
@@ -303,18 +300,17 @@ mod tests {
 
     #[test]
     fn a_value_nothing_is_known_of_is_not_handed_back_and_any_other_is() {
-        // Two ways out: one returns what nothing is known of, and the other
-        // what it was handed.
-        let function = |handed: bool| {
+        // Two ways lead to one return, which hands back what it is handed.
+        let function = |is_known: bool| {
             let mut build = Build::new(&[64]);
             let first = build.block(&[]);
             let second = build.block(&[QUAD]);
             let unknown = build.op(first, Pcode::Undef, &[], QUAD);
-            build.split(first, unknown, (second, &[unknown]), (second, &[unknown]));
+            let made = build.op(first, IntAdd, &[unknown, unknown], QUAD);
+            let handed = [if is_known { made } else { unknown }];
+            build.split(first, unknown, (second, &handed), (second, &handed));
             let argument = build.argument(second, 0);
-            let made = build.op(second, IntAdd, &[argument, argument], QUAD);
-            let back = if handed { argument } else { unknown };
-            ret(&mut build, second, &[back, made]);
+            ret(&mut build, second, &[argument, made]);
             build.done()
         };
         let mut unknown = function(false);

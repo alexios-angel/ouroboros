@@ -122,6 +122,11 @@ impl Values {
         let found = values.into_iter().filter(|value| self.seen.insert(*value));
         self.left.extend(found);
     }
+
+    /// Whether a value was found, looked at or not.
+    pub(crate) fn met(&self, value: ValueId) -> bool {
+        self.seen.contains(&value)
+    }
 }
 
 impl From<ValueId> for Values {

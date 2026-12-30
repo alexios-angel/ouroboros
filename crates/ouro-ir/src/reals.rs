@@ -16,7 +16,6 @@ use std::collections::BTreeMap;
 
 use ouro_core::Opcode::{Copy, IntZExt, SubPiece};
 use ouro_core::floating;
-use rustc_hash::FxHashSet;
 
 use crate::Stop;
 use crate::function::{Function, NewOp, OpId, Use, ValueId};
@@ -25,7 +24,8 @@ use crate::make::{compute, constant_of, int_type};
 use crate::pairs::forget;
 use crate::place::Place;
 use crate::ssa::Conventions;
-use crate::web::{Web, gives_real, is_width, low_part};
+use crate::web::{Web, gives_real, hands_on, is_width, low_part};
+use crate::worklist::Values;
 use ouro_core::number::ZERO;
 
 /// The widest register a number is kept in, for a register whose name may be
@@ -72,35 +72,29 @@ pub(crate) fn return_reals(function: &mut Function, width: u32) -> Result<(), St
     Ok(())
 }
 
-/// What `reader` reads of a value as a number by itself: all of it, or the
-/// low bytes it cuts from it. None for one that hands it on or reads others.
-fn read_by(function: &Function, value: ValueId, reader: Use) -> Option<ValueId> {
-    match function[reader.op].kind {
-        Kind::Cf(_) | Kind::Pcode(Pcode::Return { .. }) => None,
-        Kind::Compute(SubPiece) => {
-            let cut = function.result(reader.op);
-            let is_low = reader.index == 0 && low_part(function, cut).is_some();
-            is_low.then_some(cut)
-        }
-        _ => Some(value),
-    }
+/// The low bytes of a value that `reader` cuts from it, when it does that.
+fn cut_by(function: &Function, reader: Use) -> Option<ValueId> {
+    let is_cut = reader.index == 0 && function[reader.op].kind == SubPiece;
+    let cut = is_cut.then(|| function.result(reader.op))?;
+    low_part(function, cut).map(|_| cut)
 }
 
 /// How many of a value's low bytes are read as a number by themselves. None
 /// when none are, or when more are than a floating-point number has.
-fn read_width(function: &Function, value: ValueId) -> Result<Option<u32>, Stop> {
+pub(crate) fn read_width(function: &Function, value: ValueId) -> Result<Option<u32>, Stop> {
     let mut widest = None;
-    let mut seen = FxHashSet::default();
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
-        if !seen.insert(value) {
-            continue;
-        }
+    let mut handed = Values::from(value);
+    while let Some(value) = handed.next() {
         for reader in function.readers(value) {
-            pending.extend(function.handed_on_as(reader));
-            let read = read_by(function, value, reader);
-            let width = read.map(|read| function.size_of(read)).transpose()?;
-            widest = widest.max(width.filter(|width| is_width(*width)));
+            handed.add(function.handed_on_as(reader));
+            handed.add(cut_by(function, reader));
+        }
+        let mut kinds = function
+            .readers(value)
+            .map(|reader| &function[reader.op].kind);
+        if kinds.any(|kind| !hands_on(kind) && *kind != SubPiece) {
+            let width = function.size_of(value)?;
+            widest = widest.max(Some(width).filter(|width| is_width(*width)));
         }
     }
     Ok(widest)
@@ -190,7 +184,7 @@ pub(crate) fn passed_width(
     // What an earlier call handed back may be kept for later.
     let is_kept =
         |leaf: &ValueId| gives_real(function, *leaf) && is_used_beside(function, *leaf, call);
-    if !web.readers().is_empty() || web.is_stored() || web.leaves.iter().any(is_kept) {
+    if !web.readers().is_empty() || web.is_stored()? || web.leaves.iter().any(is_kept) {
         return Ok(None);
     }
     if let Some(width) = web.width()? {
