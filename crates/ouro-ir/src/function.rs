@@ -116,7 +116,25 @@ pub struct Value {
 
 /// The values an operation reads. Nearly every operation reads one or two.
 pub(crate) type Operands = SmallVec<[ValueId; 2]>;
-type Slots = SmallVec<[UseId; 2]>;
+
+/// The links of an operation's operands, or of its successors: so many, one
+/// after the other. None are left once the operation let go of them.
+#[derive(Clone, Copy, Default)]
+struct Slots {
+    first: u32,
+    count: u32,
+}
+
+impl Slots {
+    fn iter(self) -> impl Iterator<Item = UseId> {
+        (self.first..self.first + self.count).map(UseId)
+    }
+
+    /// The link at a place, if there are that many.
+    fn at(self, index: usize) -> Option<UseId> {
+        (index < self.count as usize).then(|| UseId(self.first + index as u32))
+    }
+}
 
 /// An operation of a [`Function`].
 #[derive(Clone)]
@@ -559,15 +577,17 @@ impl Function {
 /// Changing a function. Each of these is one method of xDSL, and does what it
 /// does in the order it does it.
 impl Function {
-    fn new_use(&mut self, op: OpId, index: usize) -> UseId {
-        let slot = UseId::new(self.uses.len());
-        self.uses.push(Use {
+    /// Links for so many operands, or successors, of an operation.
+    fn new_uses(&mut self, op: OpId, count: usize) -> Slots {
+        let first = UseId::new(self.uses.len()).0;
+        let count = count as u32;
+        self.uses.extend((0..count).map(|index| Use {
             op,
-            index: index as u32,
+            index,
             prev: None,
             next: None,
-        });
-        slot
+        }));
+        Slots { first, count }
     }
 
     pub(crate) fn new_value(&mut self, ty: TypeId, def: Def) -> ValueId {
@@ -584,26 +604,20 @@ impl Function {
     fn read(&mut self, value: ValueId, slot: UseId) {
         if value == ValueId::ERASED {
             self.erased_reads += 1;
-        } else {
-            add_use(
-                &mut self.values[value.index()].first_use,
-                &mut self.uses,
-                slot,
-            );
+            return;
         }
+        let held = &mut self.values[value.index()];
+        add_use(&mut held.first_use, &mut self.uses, slot);
     }
 
     /// `value.remove_use(use)`.
     fn unread(&mut self, value: ValueId, slot: UseId) {
         if value == ValueId::ERASED {
             self.erased_reads -= 1;
-        } else {
-            remove_use(
-                &mut self.values[value.index()].first_use,
-                &mut self.uses,
-                slot,
-            );
+            return;
         }
+        let held = &mut self.values[value.index()];
+        remove_use(&mut held.first_use, &mut self.uses, slot);
     }
 
     /// Add a block with arguments of these types at the end of the function.
@@ -637,9 +651,9 @@ impl Function {
         self.ops.push(Op {
             kind: written.kind,
             operands: written.operands.into(),
-            operand_uses: SmallVec::new(),
+            operand_uses: Slots::default(),
             successors: written.successors.into(),
-            successor_uses: SmallVec::new(),
+            successor_uses: Slots::default(),
             first_result,
             results: written.result_types.len() as u32,
             at: written.at,
@@ -649,12 +663,8 @@ impl Function {
             prev: before,
             next: None,
         });
-        self[op].operand_uses = (0..written.operands.len())
-            .map(|index| self.new_use(op, index))
-            .collect();
-        self[op].successor_uses = (0..written.successors.len())
-            .map(|index| self.new_use(op, index))
-            .collect();
+        self[op].operand_uses = self.new_uses(op, written.operands.len());
+        self[op].successor_uses = self.new_uses(op, written.successors.len());
         match before {
             Some(before) => self[before].next = Some(op),
             None => self[block].first_op = Some(op),
@@ -665,12 +675,12 @@ impl Function {
 
     /// The link that is operand `index` of `op`, when it has that many.
     pub(crate) fn operand_slot(&self, op: OpId, index: usize) -> Option<UseId> {
-        self[op].operand_uses.get(index).copied()
+        self[op].operand_uses.at(index)
     }
 
     /// The link that is successor `index` of `op`, when it has that many.
     pub(crate) fn successor_slot(&self, op: OpId, index: usize) -> Option<UseId> {
-        self[op].successor_uses.get(index).copied()
+        self[op].successor_uses.at(index)
     }
 
     /// How many links there are: one for each operand and each successor.
@@ -718,20 +728,16 @@ impl Function {
             let index = index as u32;
             self.new_value(*ty, Def::Result { op, index });
         }
-        let operand_uses: Slots = (0..new.operands.len())
-            .map(|index| self.new_use(op, index))
-            .collect();
-        for (value, slot) in new.operands.iter().zip(&operand_uses) {
-            self.read(*value, *slot);
+        let operand_uses = self.new_uses(op, new.operands.len());
+        for (value, slot) in new.operands.iter().zip(operand_uses.iter()) {
+            self.read(*value, slot);
         }
-        let successor_uses: Slots = (0..new.successors.len())
-            .map(|index| self.new_use(op, index))
-            .collect();
-        for (block, slot) in new.successors.iter().zip(&successor_uses) {
+        let successor_uses = self.new_uses(op, new.successors.len());
+        for (block, slot) in new.successors.iter().zip(successor_uses.iter()) {
             add_use(
                 &mut self.blocks[block.index()].first_use,
                 &mut self.uses,
-                *slot,
+                slot,
             );
         }
         self.ops.push(Op {
@@ -937,28 +943,26 @@ impl Function {
 
     /// `op.operands[index] = value`: the operand keeps its place among its
     /// operation's, leaves the old value's readers and becomes the newest
-    /// reader of the new one.
+    /// reader of the new one. One that was erased reads nothing any more.
     pub(crate) fn set_operand(&mut self, op: OpId, index: usize, value: ValueId) {
-        let slot = self[op].operand_uses[index];
-        let old = self[op].operands[index];
+        let Some(slot) = self[op].operand_uses.at(index) else {
+            return;
+        };
+        let old = std::mem::replace(&mut self[op].operands[index], value);
         self.unread(old, slot);
         self.read(value, slot);
-        self[op].operands[index] = value;
     }
 
     /// `op.set_operands(new)`: every old operand stops reading, the first
     /// first, and then every new one starts, the first first.
     pub(crate) fn set_operands(&mut self, op: OpId, new: &[ValueId]) {
-        let fresh: Slots = (0..new.len())
-            .map(|index| self.new_use(op, index))
-            .collect();
+        let fresh = self.new_uses(op, new.len());
         let old = std::mem::take(&mut self[op].operands);
-        let old_uses = std::mem::take(&mut self[op].operand_uses);
-        for (value, slot) in old.iter().zip(&old_uses) {
-            self.unread(*value, *slot);
+        for (value, slot) in old.iter().zip(self[op].operand_uses.iter()) {
+            self.unread(*value, slot);
         }
-        for (value, slot) in new.iter().zip(&fresh) {
-            self.read(*value, *slot);
+        for (value, slot) in new.iter().zip(fresh.iter()) {
+            self.read(*value, slot);
         }
         self[op].operands = new.into();
         self[op].operand_uses = fresh;
@@ -970,9 +974,9 @@ impl Function {
         if old == new {
             return;
         }
-        let readers: SmallVec<[Use; 8]> = self.readers(old).collect();
-        for reader in readers {
-            self.set_operand(reader.op, reader.index as usize, new);
+        while let Some(newest) = self[old].first_use {
+            let Use { op, index, .. } = self[newest];
+            self.set_operand(op, index as usize, new);
         }
     }
 
@@ -995,7 +999,9 @@ impl Function {
 
     /// `op.successors[index] = block`.
     pub(crate) fn set_successor(&mut self, op: OpId, index: usize, block: BlockId) {
-        let slot = self[op].successor_uses[index];
+        let Some(slot) = self[op].successor_uses.at(index) else {
+            return;
+        };
         let old = self[op].successors[index];
         remove_use(
             &mut self.blocks[old.index()].first_use,
@@ -1058,18 +1064,20 @@ impl Function {
     /// What `op.drop_all_references()` does for the operation itself.
     fn drop_own_references(&mut self, op: OpId) {
         self[op].block = None;
-        let operands = self[op].operands.clone();
         let operand_uses = std::mem::take(&mut self[op].operand_uses);
-        for (value, slot) in operands.iter().zip(&operand_uses) {
-            self.unread(*value, *slot);
+        for (index, slot) in operand_uses.iter().enumerate() {
+            self.unread(self[op].operands[index], slot);
+        }
+        if self[op].successors.is_empty() {
+            return;
         }
         let successors = std::mem::take(&mut self[op].successors);
         let successor_uses = std::mem::take(&mut self[op].successor_uses);
-        for (block, slot) in successors.iter().zip(&successor_uses) {
+        for (block, slot) in successors.iter().zip(successor_uses.iter()) {
             remove_use(
                 &mut self.blocks[block.index()].first_use,
                 &mut self.uses,
-                *slot,
+                slot,
             );
         }
     }
