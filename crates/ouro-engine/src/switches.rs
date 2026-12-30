@@ -475,7 +475,10 @@ mod tests {
     fn a_condition_can_pick_one_of_two_places() {
         assert_eq!(between(way(3), way(1)), Some(vec![way(1), way(3)]));
         assert_eq!(between(way(3), way(3)), Some(vec![way(3)]));
-        assert_eq!(between(way(3), CODE + 4), Some(vec![CODE + 4, way(3)]));
+        // At one that is known, and right behind the last of these.
+        for place in [CODE + 4, CODE + 12] {
+            assert_eq!(between(way(3), place), Some(vec![place, way(3)]));
+        }
         // In the middle of an instruction, in another function, no code at all.
         for wrong in [CODE + 5, CODE + 0x900, CONSTANTS + 8] {
             assert_eq!(between(way(3), wrong), None, "{wrong:x}");

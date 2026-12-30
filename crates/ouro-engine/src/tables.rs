@@ -152,7 +152,7 @@ impl Search<'_> {
 
 #[cfg(test)]
 mod tests {
-    use ouro_core::Opcode::{Branch, BranchInd, CBranch, Copy, IntAdd, Load, Store};
+    use ouro_core::Opcode::{Branch, BranchInd, CBranch, Copy, IntAdd, IntMult, Load, Store};
 
     use super::*;
     use crate::ground::Jumps;
@@ -224,6 +224,13 @@ mod tests {
         let put = vec![op(Store, "", "#3:4 r20:8 r8:8")];
         let take = vec![op(Load, "r8:8", "#3:4 r20:8")];
         assert!(found(set("r8:8"), put, take));
+        // What an index picks may be another place each time.
+        for (opcode, index) in [(IntAdd, "r20:8 r30:8"), (IntMult, "r20:8 #8:8")] {
+            let picked = op(opcode, "u0:8", index);
+            let put = vec![picked.clone(), op(Store, "", "#3:4 u0:8 r8:8")];
+            let take = vec![picked, op(Load, "r8:8", "#3:4 u0:8")];
+            assert!(!found(set("r8:8"), put, take), "{index}");
+        }
     }
 
     #[test]
