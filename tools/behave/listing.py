@@ -111,6 +111,13 @@ class Another:
     # What the plain one is given after its own arguments.
     fixed: tuple[int, ...] = ()
 
+    def own(self, takes: Sequence[Kind | None]) -> list[Kind | None]:
+        """What this one takes where the plain one takes `takes`."""
+        kinds = list(takes[: len(takes) - len(self.fixed)])
+        for at in self.more:
+            kinds.insert(at, WORD)
+        return kinds
+
     def takes(self, own: list[Kind | None]) -> tuple[Kind | None, ...]:
         """What the plain one takes where this one is given `own`."""
         kept = [kind for at, kind in enumerate(own) if at not in self.more]

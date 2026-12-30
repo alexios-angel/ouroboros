@@ -35,6 +35,9 @@ started: one function runs at a time, and what it calls never runs.
   known, because there is no such code, the start says nothing.
 - A function of the program that never touches the place of a result gives nothing back. The
   original may still have its own result there, so the two are also compared that way.
+- What the C leaves out of a call, or says it does not know, is not passed. So who is called
+  is run once more with something else there, and if it makes something of that, the two are
+  different.
 - Asking the system for a service is a call too: of `sys_` with its name, or of `syscall` with
   its number. The name alone is the library's function, which gives back something else.
 - A start at which the original touches the lowest addresses, divides by zero, runs for more

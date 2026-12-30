@@ -2,21 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from bisect import bisect_left
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
+from functools import partial
+from itertools import takewhile
 
 from ouroboros.abi.libraries import interfaces
 
-from .listing import WORD, Kind, given_back
+from .listing import ANOTHER, WORD, Another, Kind, Site, given_back
 from .program import KERNEL, SERVICE, services
 from .run import CALLS, INTEGER, REAL, RETURNS, RSP, STAYS, Call, Code, Passed, Run, Setting
-from .start import Start, places
+from .start import STACK_END, Start, places
 
 # What a call gives back if nobody says which: a whole number, or a real one.
 EITHER = (WORD, Kind(64, real=True))
 # Where a function can find something when it starts, whatever it takes.
 WORDS_ABOVE = 8
 ALL = (*(WORD for _ in INTEGER), *(EITHER[1] for _ in REAL), *(WORD for _ in range(WORDS_ABOVE)))
+# The places of all these, and what is put there to see whether somebody looks at it.
+PLACES = [*places(ALL)]
+NOTHING = 0x2B2B_2B2B_2B2B_2B2B
 # How many calls deep what is passed is followed, and how often it has to turn out that who
 # is called does not look at something before that is believed.
 DEEPEST, CONVINCED = 6, 20
@@ -58,10 +64,14 @@ class Follower(Run):
         self.inside: list[Call] = []
         # What cannot be known of what it passes, if there is something.
         self.doubt = ""
+        # What a call of it would have to pass to be one of the original.
+        self.needs: Callable[[], Sequence[Kind | None]] | None = None
         super().__init__(setting, code, start, len(old.calls) if old.end == STAYS else CALLS)
 
     def _called(self, call: Call) -> None:
+        self.needs = None
         twin = self._twin(call)
+        call = replace(call, needs=self.needs if twin is None else None)
         if twin is not None:
             self.apart = [one for one in self.apart if one is not twin]
             call = replace(call, passed=twin.passed)
@@ -94,7 +104,9 @@ class Follower(Run):
         """The calls of the original that one of the C may be: the next ones of the same
         function, and the one most like it. Where C says of every function what it takes, only
         the very same will do, and that needs no search."""
-        others = [one for one in self.apart if one.who == call.who] if self.setting.bare else []
+        others = [one for one in self.apart if one.who == call.who]
+        if not self.setting.bare:
+            others = [one for one in others if not self._unlike(one, call)]
         return [*others[:NEAR], *sorted(others, key=lambda one: self._unlike(one, call))[:1]]
 
     def _unlike(self, one: Call, call: Call) -> int:
@@ -106,12 +118,16 @@ class Follower(Run):
     def _doubt(self, one: Call, call: Call) -> str | None:
         """What cannot be known if a call of the C is taken for one of the original: nothing if
         nobody can tell the two apart, and None if somebody can."""
-        other = replace(one, passed=self._given(one, call))
         gives = given_back([call.site] if call.site else [], EITHER)
+        both = Followed(self.setting, self.start, one, one, self.old.code.start, gives)
         try:
-            return "" if Followed(self.setting, self.start, one, other, gives).same() else None
+            if not replace(both, other=replace(one, passed=self._given(one, call))).same():
+                return None
         except UnknownError as reason:
             return f"{reason}"
+        needs = self._needs(both, call.site) if call.site else None
+        self.needs = self.needs or needs
+        return None if needs else ""
 
     def _given(self, one: Call, call: Call) -> Passed:
         """What the original passes, but for what the C is known to pass something else for."""
@@ -128,6 +144,26 @@ class Follower(Run):
                 held[where][at : at + size] = getattr(call.passed, where)[at : at + size]
         return Passed(**{name: tuple(words) for name, words in held.items()})
 
+    def _needs(self, both: Followed, site: Site) -> Callable[[], Sequence[Kind | None]] | None:
+        """Says what a call would have to pass, if the C leaves something out or does not know
+        it though who is called makes something of it. None if there is no such."""
+        takes = ANOTHER.get(site.name or "", Another("")).own(site.takes)
+        said = [place for place, kind in zip(places(takes), takes, strict=True) if kind]
+        top, shown = both.one.top + 8, self._shown(both.one)
+        left = [
+            (where, at)
+            for where, at in PLACES
+            if (where, at) not in said and (where != "above" or top + 8 * at < shown)
+        ]
+        return partial(both.first_missed, takes, left) if both.misses(left) else None
+
+    def _shown(self, one: Call) -> int:
+        """From where on others may have been told of what is on the stack at a call of the
+        original. Who reads there may not have been passed it."""
+        calls = [*takewhile(lambda call: call is not one, self.old.calls), one]
+        words = [word for call in calls for word in call.passed.whole]
+        return min((word for word in words if one.top < word < STACK_END), default=STACK_END)
+
 
 @dataclass(frozen=True, slots=True)
 class Followed:
@@ -142,10 +178,15 @@ class Followed:
     start: Start
     one: Call
     other: Call
+    # Whose call it is. What a function looks at can hang on what it is told besides, and one
+    # caller mostly tells it the same.
+    caller: int
     # What of the result somebody may look at.
     gives: Sequence[Kind] = EITHER
     # How many calls were followed to come to these.
     deep: int = 0
+    # The runs from calls of the original, which many others are held against.
+    runs: dict[int, Run] = field(default_factory=dict)
 
     def same(self) -> bool:
         """Whether nobody can tell the two apart."""
@@ -160,17 +201,52 @@ class Followed:
         code = Code.of(self.setting.program, one.who)
         if not code.own or self.deep == DEEPEST:
             raise UnknownError(self._unknown())
-        places = zip(one.passed.words, other.passed.words, strict=True)
-        asked = one.who, tuple(at for at, (mine, its) in enumerate(places) if mine != its)
+        places = zip(
+            [*one.passed.words, one.stack], [*other.passed.words, other.stack], strict=True
+        )
+        apart = [(self.caller, one.who, at) for at, (mine, its) in enumerate(places) if mine != its]
         ignored = self.setting.program.ignored
-        if ignored[asked] < CONVINCED:
-            runs = self._run(code, one), self._run(code, other)
-            if not self._alike(*runs):
-                return False
-            if runs[0].end not in (RETURNS, STAYS):
-                raise UnknownError(self._unknown())
-            ignored[asked] += 1
+        if all(ignored[asked] >= CONVINCED for asked in apart):
+            return True
+        if id(one) not in self.runs:
+            self.runs[id(one)] = self._run(code, one)
+        mine = self.runs[id(one)]
+        if not self._alike(mine, self._run(code, other)):
+            for asked in apart:
+                del ignored[asked]
+            return False
+        if mine.end not in (RETURNS, STAYS):
+            raise UnknownError(self._unknown())
+        ignored.update(apart)
         return True
+
+    def misses(self, places: Sequence[tuple[str, int]]) -> bool:
+        """Whether who is called makes something of what is in one of some places. If nobody
+        knows, C that passes nothing there may be right."""
+        held = {
+            name: tuple(
+                NOTHING if (name, at) in places else word
+                for at, word in enumerate(getattr(self.one.passed, name))
+            )
+            for name in ("whole", "real", "above")
+        }
+        other = replace(self.one, passed=Passed(**held))
+        try:
+            return not replace(self, other=other).same()
+        except UnknownError:
+            return False
+
+    def first_missed(
+        self, takes: Sequence[Kind | None], left: Sequence[tuple[str, int]]
+    ) -> Sequence[Kind | None]:
+        """What a call passes, with the first of the places left out that is missed."""
+        # The more is left out the more is missed, so this is found by halves.
+        ends = range(len(left) - 1)
+        last = left[bisect_left(ends, True, key=lambda at: self.misses(left[: at + 1]))]
+        more = EITHER[1] if last[0] == "real" else WORD
+        whole = [*takes, *(more for _ in ALL)]
+        at = [*places(whole)].index(last)
+        return *whole[:at], more, *takes[at + 1 :]
 
     def _unknown(self) -> str:
         who, program = self.one.who, self.setting.program
@@ -190,7 +266,7 @@ class Followed:
     def _is_given_the_same(self, who: str) -> bool:
         """Whether a library's function is given the same, by what its header says it takes."""
         known = interfaces().functions.get(who)
-        if known is None or known.variadic or not {kind[:1] for kind in known.takes} <= {*"iupf"}:
+        if known is None or not {kind[:1] for kind in known.takes} <= {*"iupf"}:
             raise UnknownError(self._unknown())
         takes = [Kind(8 * int(kind[1:]), real=kind[0] == "f") for kind in known.takes]
         one, other = (
@@ -200,6 +276,8 @@ class Followed:
             ]
             for call in (self.one, self.other)
         )
+        if known.variadic and one == other:
+            raise UnknownError(self._unknown())
         return one == other
 
     def _run(self, code: Code, call: Call) -> Run:
@@ -210,12 +288,27 @@ class Followed:
         start = replace(self.start, given=given, memory=memory, top=call.top)
         return Run(Setting(self.setting.program, ALL), code, start)
 
+    def _given_back(self, run: Run, call: Call) -> Iterator[tuple[int, int | None]]:
+        """The parts of what a run of who is called gives back, each with what was there before.
+        If a part is only that, it is no result: the upper half of a wide number, or a real one
+        that nobody says is given back."""
+        for kind in self.gives if run.end == RETURNS else ():
+            number = run.result(kind)
+            if kind.real:
+                said = len(self.gives) == 1
+                yield number, None if said else call.passed.value(("real", 0), kind)
+            else:
+                yield WORD.cut(number), None
+                yield number >> 64, call.passed.whole[2]
+
     def _alike(self, one: Run, other: Run) -> bool:
         """Whether two runs of who is called did the same, as far as others can tell."""
         if (one.end, one.memory, len(one.calls)) != (other.end, other.memory, len(other.calls)):
             return False
-        if any(one.result(kind) != other.result(kind) for kind in self.gives):
-            return False
-        deeper = replace(self, gives=EITHER, deep=self.deep + 1)
+        back = self._given_back(one, self.one), self._given_back(other, self.other)
+        for (mine, was), (its, had) in zip(*back, strict=True):
+            if mine != its and (mine, its) != (was, had):
+                return False
+        deeper = replace(self, caller=self.one.who, gives=EITHER, deep=self.deep + 1)
         both = zip(one.calls, other.calls, strict=True)
         return all(replace(deeper, one=mine, other=its).same() for mine, its in both)

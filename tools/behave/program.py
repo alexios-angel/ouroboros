@@ -115,9 +115,9 @@ class Program:
         self.known |= {SERVICE, *ANOTHER, *DONE_HERE}
         self.known |= {f"{KERNEL}{name}" for name, _count in services().values()}
         self.known |= {another.plain for another in ANOTHER.values()}
-        # How often a function did the same though something else was passed, by the function
-        # and by which places that was in.
-        self.ignored = Counter[tuple[int, tuple[int, ...]]]()
+        # How often in a row a function did the same though something else was passed, by who
+        # called it, by the function, and by each place that was in.
+        self.ignored = Counter[tuple[int, int, int]]()
         # Where the code of a function is, for those that were asked about.
         self.owned: dict[int, list[tuple[int, int]]] = {}
         # Which functions change nothing, and which give nothing back, for those that were asked

@@ -354,7 +354,8 @@ class Together:
 
     def _call_differs(self, one: Call, other: Call) -> str | None:
         takes = other.site.takes if other.site and one.plain == other.plain else None
-        mine, its = self.setting.shown(one, takes), self.setting.shown(other)
+        mine = self.setting.shown(one, other.needs() if other.needs else takes)
+        its = self.setting.shown(other)
         if mine != its:
             return f"the original has {mine}, and the C {its}"
         why = self.memory_differs(one.memory, other.memory)

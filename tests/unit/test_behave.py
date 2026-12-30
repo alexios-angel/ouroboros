@@ -33,7 +33,8 @@ ORIGINAL = """
 
 uint32_t count, last;
 const char text[] = "a text";
-void (*hook)(uint32_t);
+/* Nobody is there. */
+void (*hook)(uint32_t) = (void *)0x620000001230;
 
 CALLED uint32_t square(uint32_t a) { return a * a; }
 CALLED uint32_t note(uint32_t a) { last = a; return count++; }
@@ -85,6 +86,10 @@ CALLED unsigned __int128 both(uint64_t a) { count++; return (unsigned __int128)a
 uint64_t takes_half(uint64_t a) { return both(a) >> 64; }
 float thirds(float a) { return third(a + 1); }
 uint32_t gets(void) { uint32_t a; leaves_unset(&a); return a; }
+uint32_t ignored(uint32_t a) { leaves_unset(&last); return a; }
+uint32_t squares(uint32_t a) { return square(a + 1); }
+CALLED uint32_t adds(const uint32_t *a) { return last = a[0] + a[1] + a[2] + a[3]; }
+uint32_t shows(uint32_t a) { uint32_t of[4] = {a, a, a, a}; return adds(of); }
 void strides(uint8_t *to) { for (int i = 0; i < 600; i++) to[4096 * i] = 1; }
 uint32_t highest(void) { return *(volatile uint32_t *)-8; }
 uint32_t where(void) { volatile uint32_t a = 1; return (uint32_t)(uintptr_t)&a ^ 0x1234; }
@@ -133,6 +138,7 @@ uint32_t many(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64
 double half(double a);
 void say(const char *what, ...);
 void stop(uint32_t a);
+void leaves_unset(uint32_t *a);
 typedef void by_number(uint32_t);
 struct both { uint64_t a, b, c; };
 static inline uint32_t helped(uint32_t a)
@@ -214,8 +220,8 @@ RIGHT = {
     "a call of an address": (
         "uint32_t through(uint32_t a)\n{\n    ((by_number *)hook)(a);\n    return a;\n}"
     ),
-    "an argument the C knows nothing of": (
-        "uint32_t calls(uint32_t a)\n{\n    return note(0 /* undefined */);\n}"
+    "an argument that is unknown and that nobody looks at": (
+        "uint32_t ignored(uint32_t a)\n{\n    leaves_unset(0 /* undefined */);\n    return a;\n}"
     ),
     "numbers of 128 bits": (
         "uint64_t wide(uint64_t a, uint64_t b, uint64_t c)\n"
@@ -238,6 +244,10 @@ RIGHT = {
 
 # The C, and what has to stand in the reason.
 WRONG = {
+    "an argument that is unknown": (
+        "uint32_t calls(uint32_t a)\n{\n    return note(0 /* undefined */);\n}",
+        "call 1: the original has note(1), and the C note(?)",
+    ),
     "a number": ("uint32_t twice(uint32_t a)\n{\n    return a * 3;\n}", "gives back"),
     "a branch that is hardly ever taken": (
         "uint32_t rare(uint32_t a)\n{\n    if (a == 0x12345) return 8;\n    return a;\n}",
@@ -376,7 +386,7 @@ BARE_RIGHT = {
     ),
     "a service of the system": (
         "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
-        "{\n    return syscall(1, param_1, param_2);\n}"
+        "{\n    uint64_t in_RDX;\n\n    return syscall(1, param_1, param_2, in_RDX);\n}"
     ),
     "a service by its name": (
         "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
@@ -456,6 +466,18 @@ BARE_RIGHT = {
         "    return *local_1 == 0 ? 2 : 1;\n}"
     ),
 }
+BARE_RIGHT |= {
+    "an array on the stack that somebody is told of": (
+        "uint32_t FUN_{shows}(uint32_t param_1)\n"
+        "{\n    uint32_t frame_28[4];\n\n    frame_28[0] = param_1;\n"
+        "    frame_28[1] = param_1;\n    frame_28[2] = param_1;\n    frame_28[3] = param_1;\n"
+        "    return FUN_{adds}(frame_28);\n}"
+    ),
+    "half of a result that was there before": (
+        "uint128_t FUN_{squares}(uint32_t param_1)\n"
+        "{\n    return (uint128_t)FUN_{square}(param_1 + 1);\n}"
+    ),
+}
 BARE_WRONG = {
     "an argument that is read": (
         "uint64_t FUN_{calls}(uint32_t param_1)\n{\n    return FUN_{note}(param_1 + 2, 7);\n}",
@@ -465,6 +487,20 @@ BARE_WRONG = {
         "uint32_t FUN_{passes_many}(uint32_t param_1)\n"
         "{\n    return FUN_{many}(1, 2, 3, 4, 5, 6, param_1, 9);\n}",
         ", and the C many(1, 2, 3, 4, 5, 6, 0, 9)",
+    ),
+    "a call that passes nothing": (
+        "uint64_t FUN_{calls}(uint32_t param_1)\n{\n    return FUN_{note}();\n}",
+        "call 1: the original has note(1), and the C note()",
+    ),
+    "an argument on the stack that is left out": (
+        "uint32_t FUN_{passes_many}(uint32_t param_1)\n"
+        "{\n    return FUN_{many}(1, 2, 3, 4, 5, 6);\n}",
+        "call 1: the original has many(1, 2, 3, 4, 5, 6, 0), and the C many(1, 2, 3, 4, 5, 6)",
+    ),
+    "a real number that is left out": (
+        "float FUN_{third}(float param_1)\n{\n    return param_1 / 3;\n}\n\n"
+        "float FUN_{thirds}(float param_1)\n{\n    return FUN_{third}();\n}",
+        "), and the C third()",
     ),
     "a copy that is given nothing": (
         "uint64_t FUN_{picked}(uint64_t param_1, uint64_t param_2)\n"
@@ -495,7 +531,7 @@ BARE_WRONG = {
     ),
     "what the system gives back is lost": (
         "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
-        "{\n    syscall();\n    return 1;\n}",
+        "{\n    uint64_t in_RDX;\n\n    syscall(1, param_1, param_2, in_RDX);\n    return 1;\n}",
         ", and the C 1",
     ),
     "what the system is given": (

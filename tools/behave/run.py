@@ -7,7 +7,7 @@ import math
 import random
 import struct
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -135,6 +135,9 @@ class Call:
     top: int = TOP
     # The call in the C that it is of, for the new code.
     site: Site | None = None
+    # Says what it would have to pass, up to the first thing that it leaves out though who is
+    # called makes something of it. None if there is no such.
+    needs: Callable[[], Sequence[Kind | None]] | None = None
 
     @property
     def plain(self) -> str | int:
@@ -202,9 +205,7 @@ class Setting:
     def arguments(self, call: Call, takes: Sequence[Kind | None]) -> list[object]:
         """What is passed to the plain function that is called, or that this one stands for."""
         another = ANOTHER.get(call.who, Another(""))
-        kinds = list(takes[: len(takes) - len(another.fixed)])
-        for at in another.more:
-            kinds.insert(at, WORD)
+        kinds = another.own(takes)
         found = [
             None if kind is None else self.plain(call.passed.value(place, kind))
             for place, kind in zip(places(kinds), kinds, strict=True)
