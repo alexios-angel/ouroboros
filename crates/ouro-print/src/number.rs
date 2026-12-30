@@ -3,9 +3,34 @@
 use std::fmt::{Debug, Write as _};
 
 use ouro_core::floating;
-use ouro_tree::Digits;
+use ouro_tree::{Digits, Ty};
 
 use crate::long_double;
+
+/// Write the number of a type that has these bits, as something can start with
+/// it. None where C has no constant for it, as for an infinity.
+#[must_use = "nothing whole was written where it is none"]
+pub fn write_number(out: &mut String, bits: u128, ty: Ty) -> Option<()> {
+    if let Some(width) = ty.real_bits() {
+        digits(out, bits, width)?;
+        out.push_str(ending(width));
+        return Some(());
+    }
+    let (width, signed) = ty.whole()?;
+    if width > 64 {
+        wide(out, (bits >> 64) as u64, bits as u64);
+        return Some(());
+    }
+    let above = 128 - width;
+    let bits = bits << above;
+    let number = if signed {
+        bits.cast_signed() >> above
+    } else {
+        (bits >> above).cast_signed()
+    };
+    whole(out, number, signed, false);
+    Some(())
+}
 
 /// Write a number in decimal digits.
 pub(crate) fn decimal(out: &mut String, mut number: u64) {
@@ -190,6 +215,28 @@ mod tests {
             ten_bytes(infinity),
             "as_long_double(0x7fff8000000000000000)"
         );
+    }
+
+    #[test]
+    fn a_number_is_written_from_its_bits() {
+        let written = |bits, ty| {
+            let mut out = String::new();
+            write_number(&mut out, bits, ty).map(|()| out)
+        };
+        let whole = |bits, width, signed| written(bits, Ty::int(width, signed)).unwrap();
+        assert_eq!(whole(0xff, 8, false), "255");
+        assert_eq!(whole(0xff, 8, true), "-1");
+        // What stands above it is none of it.
+        assert_eq!(whole(0x1_0000_0002, 32, false), "2");
+        assert_eq!(
+            whole(1 << 64 | 2, 128, false),
+            "((uint128_t)0x1 << 64 | 0x2)"
+        );
+        let half = f32::to_bits(0.5).into();
+        assert_eq!(written(half, Ty::real(32)).unwrap(), "0.5f");
+        let endless = f64::INFINITY.to_bits().into();
+        assert_eq!(written(endless, Ty::real(64)), None);
+        assert_eq!(written(0, Ty::VOID), None);
     }
 
     #[test]

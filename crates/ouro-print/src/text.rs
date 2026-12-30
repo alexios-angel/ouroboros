@@ -8,7 +8,7 @@ use ouro_tree::Language;
 /// Write bytes, given as text of a letter each, as a literal. C takes every
 /// digit after `\x` for one of the number, so one that such a digit follows
 /// is written in base eight, where a number has three digits at most.
-pub(crate) fn quote(out: &mut String, text: &str) {
+pub fn quote(out: &mut String, text: &str) {
     out.push('"');
     let mut letters = text.chars().peekable();
     while let Some(letter) = letters.next() {
