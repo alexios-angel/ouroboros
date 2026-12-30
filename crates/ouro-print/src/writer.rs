@@ -3,22 +3,13 @@
 use ouro_core::Opcode;
 use ouro_core::number::Number;
 use ouro_tree::{
-    BlockId, CallId, Callee, ExprId, ExprKind, Exprs, Intrinsic, Label, Operator, Prefix, StmtId,
-    StmtKind, SwitchId, Tree, Ty, Type, VarId, VarName,
+    BlockId, CallId, Callee, ExprId, ExprKind, Exprs, Intrinsic, Label, Language, Operator, Prefix,
+    StmtId, StmtKind, SwitchId, Tree, Ty, Type, VarId, VarName, is_unset,
 };
 
 use crate::number;
 use crate::text::{fitting, quote};
 use crate::ty::Kinds;
-
-/// A language of C's family.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Language {
-    /// C11.
-    C,
-    /// C++17.
-    Cxx,
-}
 
 /// What the program calls what it has at an address. Each name has to be one
 /// that the language can write.
@@ -62,10 +53,6 @@ const fn level_of(op: Operator) -> u8 {
         Operator::Either => LOGIC_OR,
     }
 }
-
-/// What the name begins with of a value that was in a register or on the
-/// stack when the function was entered.
-const UNSET: [&str; 3] = ["in_", "stack_", "uninit_"];
 
 /// Write a function: its heading, its variables and its statements.
 pub fn write_function(
@@ -190,7 +177,7 @@ impl Writer<'_> {
                 continue;
             };
             let text = tree.texts.get(name);
-            if UNSET.iter().any(|start| text.starts_with(start)) {
+            if is_unset(text) {
                 match found.iter_mut().find(|(known, _)| *known == name) {
                     Some((_, ty)) => *ty = tree[expr].ty,
                     None => found.push((name, tree[expr].ty)),

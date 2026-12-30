@@ -19,5 +19,6 @@ mod text;
 mod ty;
 mod writer;
 
+pub use ouro_tree::Language;
 pub use text::{fits, fitting};
-pub use writer::{Language, Names, write_function, write_heading};
+pub use writer::{Names, write_function, write_heading};

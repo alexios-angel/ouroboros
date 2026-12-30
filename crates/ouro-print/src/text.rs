@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use crate::writer::Language;
+use ouro_tree::Language;
 
 /// Write bytes, given as text of a letter each, as a literal. C takes every
 /// digit after `\x` for one of the number, so one that such a digit follows

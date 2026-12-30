@@ -14,6 +14,7 @@
 //! | `exprs`    | what several passes ask of an expression                |
 //! | `editor`   | a tree while a pass changes it                          |
 //! | `liveness` | which variables are read later than one is set          |
+//! | `language` | what C reads in the text of a number and an operator    |
 //! | `raise`    | a function in SSA form made a tree                      |
 //! | `shape`    | its blocks and branches as loops, `if` and `switch`     |
 //! | `passes`   | what makes a tree read better, one file for each pass   |
@@ -22,6 +23,7 @@
 
 mod editor;
 mod exprs;
+mod language;
 mod liveness;
 pub mod passes;
 mod raise;
@@ -35,6 +37,7 @@ mod uses;
 mod walk;
 
 pub use editor::Editor;
+pub use language::{Digits, Language, is_unset};
 pub use raise::{Around, Called, raise};
 pub use shape::Unshaped;
 pub use text::{Text, Texts};

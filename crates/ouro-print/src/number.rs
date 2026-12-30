@@ -3,6 +3,7 @@
 use std::fmt::{Debug, Write as _};
 
 use ouro_core::floating;
+use ouro_tree::Digits;
 
 use crate::long_double;
 
@@ -29,38 +30,21 @@ pub(crate) fn hexadecimal(out: &mut String, number: u64) {
     out.extend((0..count).rev().map(|at| char::from(digit(at))));
 }
 
-/// Whether a number reads best in decimal: a small one does, and one with no
-/// more digits other than 0 there than it has other than 0 and f in
-/// hexadecimal, as 1000000007, 86400 or 1200 have, and not 0x400, 0xffff or an
-/// address. After rev.ng's choice of base by the digits.
-fn is_round(number: u64) -> bool {
-    if number < 1024 {
-        return true;
-    }
-    let (mut left, mut tens) = (number, 0);
-    while left != 0 {
-        tens += u32::from(left % 10 != 0);
-        left /= 10;
-    }
-    let (mut left, mut sixteens) = (number, 0);
-    while left != 0 {
-        sixteens += u32::from(!matches!(left & 15, 0 | 15));
-        left >>= 4;
-    }
-    tens <= sixteens
-}
-
-/// Write a whole number of a type of so many bits. A mask is written in
-/// hexadecimal. The digits of a large number say what C takes it for only in
-/// hexadecimal, so in decimal a letter does.
+/// Write a whole number of a type with a sign or without. A mask is written in
+/// hexadecimal.
 pub(crate) fn whole(out: &mut String, number: i128, signed: bool, is_mask: bool) {
     if number < 0 {
         // Nothing wider than 64 bits has a sign here.
         return below_zero(out, number.unsigned_abs() as u64);
     }
     let number = number as u64;
-    if base(out, number, is_mask) && number >> 31 != 0 && !signed {
-        out.push('U');
+    match Digits::of(number, signed, is_mask) {
+        Digits::Decimal => decimal(out, number),
+        Digits::Unsigned => {
+            decimal(out, number);
+            out.push('U');
+        }
+        Digits::Hexadecimal => hexadecimal(out, number),
     }
 }
 
@@ -74,19 +58,8 @@ fn below_zero(out: &mut String, under: u64) {
         return out.push_str("INT64_MIN");
     }
     out.push('-');
-    base(out, under, false);
+    whole(out, under.into(), true, false);
     out.push_str(if under >> 31 == 0 { "" } else { "LL" });
-}
-
-/// Write a number in the base it reads best in, and tell whether that is ten.
-fn base(out: &mut String, number: u64, is_mask: bool) -> bool {
-    let is_decimal = !is_mask && is_round(number);
-    if is_decimal {
-        decimal(out, number);
-    } else {
-        hexadecimal(out, number);
-    }
-    is_decimal
 }
 
 /// Write a number of more than 64 bits, which C has no digits for.
