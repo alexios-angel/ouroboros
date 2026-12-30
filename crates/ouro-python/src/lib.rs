@@ -27,6 +27,7 @@ mod host;
 mod lift;
 mod numbers;
 mod objects;
+mod pointers;
 mod simplify;
 mod valuesets;
 
@@ -54,6 +55,8 @@ mod module {
     use crate::lift::lift;
     #[pymodule_export]
     use crate::numbers::evaluate;
+    #[pymodule_export]
+    use crate::pointers::Pointers;
     #[pymodule_export]
     use crate::simplify::{promote, settle, simplify, structure};
     #[pymodule_export]

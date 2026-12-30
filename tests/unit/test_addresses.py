@@ -77,6 +77,22 @@ def test_an_address_of_data_says_how_far_into_which_object_it_is(tmp_path: Path)
         assert read is not None and said(read) == ("DAT_00002008", None, None)
 
 
+def test_data_may_hold_an_address_it_has_the_bytes_of(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "data.ouro") as program:
+        there = (0x402010).to_bytes(8, "little")
+        code, data = b"\0" * 8 + (0x402018).to_bytes(4, "little"), b"\1" + there + bytes(64)
+        program.add_segment(".text", 0x401000, 12, 0, 0, executable=True, data=code)
+        program.add_segment(".rodata", 0x402000, 0x40, 0, 0, data=bytes(0x40))
+        program.add_segment(".data", 0x403000, len(data), 0, 0, writable=True, data=data)
+        assert program.data_may_hold(0x402010)
+        # Only code has the bytes of this one, and none those of the next.
+        assert not program.data_may_hold(0x402018)
+        assert not program.data_may_hold(0x402020)
+        # What memory holds is looked through again once it has changed.
+        program.write(0x403020, (0x402020).to_bytes(4, "little"))
+        assert program.data_may_hold(0x402020)
+
+
 # An address an index is added to, the bytes the index counts in, the addresses the code
 # makes, and what the address is counted from where that is not what holds it.
 BASES = [

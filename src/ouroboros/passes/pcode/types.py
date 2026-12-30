@@ -224,14 +224,7 @@ class Addresses:
 
     def is_named(self, address: int) -> bool:
         """Whether code refers to an address, or some data may be a pointer to it."""
-        # ponytail: looks through all the data for each text that follows another; keep the
-        # pointers of the data in a set if a program of many such texts gets slow.
-        written = (address & 0xFFFFFFFF).to_bytes(4, "little")
-        return any(True for _ in self.program.xrefs_to(address)) or any(
-            written in self.program.read(one.start, one.file_size)
-            for one in self.program.segments()
-            if not one.executable
-        )
+        return any(self.program.xrefs_to(address)) or self.program.data_may_hold(address)
 
     def is_whole(self, address: int, length: int) -> bool:
         """Whether nothing but more text follows text of that length at `address`, so that it

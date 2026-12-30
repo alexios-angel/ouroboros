@@ -17,6 +17,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
+from ouroboros._ouro import Pointers
 from ouroboros.core.bits import as_signed
 from ouroboros.core.events import FUNCTION_CREATED, SYMBOL_RENAMED, EventBus
 from ouroboros.core.io import BinaryBuffer
@@ -167,6 +168,9 @@ class ProgramDB:
             # read has a patch near it, and this says so without asking the file.
             self._patch_starts: list[int] | None = None
             self._has_recovered: bool | None = None
+            # The addresses the data may hold, found when first asked for, with what
+            # `memory_changes` was then.
+            self._pointers: tuple[int, Pointers] | None = None
             # How often what `read` gives may have changed since the file was opened:
             # a segment, a patch or recovered code added, or work rolled back.
             self.memory_changes = 0
@@ -636,6 +640,17 @@ class ProgramDB:
             "SELECT key FROM meta WHERE key GLOB ? ORDER BY key", (f"inlined.{'.'.join(ends)}",)
         )
         return [int(key.split(".")[2 if callee is None else 1], 16) for (key,) in rows]
+
+    def data_may_hold(self, address: int) -> bool:
+        """Whether some data may be a pointer to an address in memory that is only read."""
+        if self._pointers is None or self._pointers[0] != self.memory_changes:
+            segments = self.segments()
+            data = [self.read(s.start, s.file_size) for s in segments if not s.executable]
+            kept = [segment for segment in segments if not segment.writable]
+            start = min((segment.start for segment in kept), default=0)
+            stop = max((segment.stop for segment in kept), default=0)
+            self._pointers = self.memory_changes, Pointers(data, start, stop)
+        return self._pointers[1].hold(address)
 
     def is_patched(self, address: int) -> bool:
         """Whether loading the program changed what is at `address`: an address, as a rule,

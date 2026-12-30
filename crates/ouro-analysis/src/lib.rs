@@ -18,6 +18,9 @@
 //!
 //! [`vsa`] puts them together and answers where each computed jump can go.
 //!
+//! [`Pointers`] is a question about the data of the whole program: which
+//! addresses it may hold.
+//!
 //! # What there is no room for
 //!
 //! A plain number is a `u128`, as wide as a register of sixteen bytes, and an
@@ -35,6 +38,7 @@ mod arithmetic;
 mod branches;
 mod engine;
 pub mod graph;
+mod pointers;
 mod reads;
 pub mod state;
 mod step;
@@ -44,6 +48,7 @@ pub mod value_set;
 pub mod vsa;
 
 pub use graph::{Graph, Point};
+pub use pointers::Pointers;
 pub use state::{Comparison, Key, STACK, Same, State, Test, Tested};
 pub use value_set::{Plain, Single, Stack, ValueSet};
 pub use vsa::{Program, Solved, Told, ValueSets};
