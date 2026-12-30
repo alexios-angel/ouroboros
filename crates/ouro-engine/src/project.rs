@@ -1,0 +1,572 @@
+//! A folder of source files with their headers, as people keep a program.
+//!
+//! A function goes into the file that it was compiled from, as far as
+//! `ouro-files` can tell. What only one file uses is `static` there, and what
+//! others use stands in the header beside it.
+//!
+//! | Module     | What is in it                                      |
+//! |------------|----------------------------------------------------|
+//! | `mentions` | what a function mentions that stands elsewhere     |
+//! | `plan`     | which file has what, and which of it others use    |
+//! | `needs`    | what has to stand before the functions of a file   |
+//! | `source`   | a source file and its header                       |
+
+use std::io;
+use std::path::Path;
+use std::sync::OnceLock;
+use std::{fmt, fs};
+
+use lz4_flex::block::{compress_prepend_size, decompress_size_prepended};
+use ouro_files::{Facts, Files};
+use rayon::prelude::*;
+
+use crate::ground::Ground;
+use crate::maker::Look;
+use crate::whole::Made;
+
+mod mentions;
+mod needs;
+mod plan;
+mod source;
+
+use mentions::Mentions;
+use plan::Plan;
+use source::Writer;
+
+/// What every file includes: what the C uses that C itself does not have.
+pub(crate) const OURO: &str = include_str!("project/ouro.h");
+
+/// How many files were written.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Written {
+    /// The source files.
+    pub sources: usize,
+    /// The headers, with the one that all files share.
+    pub headers: usize,
+}
+
+impl fmt::Display for Written {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} source files, {} headers", self.sources, self.headers)
+    }
+}
+
+/// A project that is being written.
+pub(crate) struct Project<'a> {
+    folder: &'a Path,
+    ground: &'a Ground<'a>,
+    /// Which function calls which other.
+    calls: Vec<(u32, u32)>,
+    /// Which function uses which address.
+    refers: Vec<(u32, u64)>,
+    /// What there is of each function that is done.
+    kept: Vec<OnceLock<Kept>>,
+}
+
+/// What there is of a function until its file is written.
+pub(crate) struct Kept {
+    /// Its C, packed: that of a large program is more than memory should hold.
+    packed: Box<[u8]>,
+    /// What stands before its body. Empty for a function that has no C.
+    heading: Box<str>,
+    mentions: Mentions,
+}
+
+impl<'a> Project<'a> {
+    pub fn new(
+        folder: &'a Path,
+        ground: &'a Ground<'a>,
+        looks: &[Option<Look>],
+    ) -> io::Result<Self> {
+        fs::create_dir_all(folder)?;
+        let index_of = |address: &u64| Some(ground.functions.index_of(*address)? as u32);
+        let looks = || (0..looks.len() as u32).into_par_iter().zip(looks);
+        let calls = looks().flat_map_iter(|(from, look)| {
+            let calls = look.iter().flat_map(|look| &look.calls);
+            calls.filter_map(move |(to, _)| Some((from, index_of(to)?)))
+        });
+        let refers = looks().flat_map_iter(|(from, look)| {
+            let names = look.iter().flat_map(|look| &look.names);
+            let used = names.filter(|name| name.is_taken || name.is_reached);
+            used.map(move |name| (from, name.address))
+        });
+        Ok(Self {
+            folder,
+            ground,
+            calls: calls.collect(),
+            refers: refers.collect(),
+            kept: ground
+                .functions
+                .starts()
+                .iter()
+                .map(|_| OnceLock::new())
+                .collect(),
+        })
+    }
+
+    /// Find out which functions are of one source file.
+    pub fn files(&self) -> Files {
+        let facts = Facts {
+            program: self.ground.program,
+            starts: self.ground.functions.starts(),
+            calls: &self.calls,
+            refers: &self.refers,
+        };
+        facts.files()
+    }
+
+    /// Keep a function until the files are written. One that only leads to a
+    /// library is the linker's work, and no source file has it.
+    pub fn keep(&self, made: &Made<'_>) {
+        if self.ground.header(made.entry).is_some() {
+            return;
+        }
+        let kept = match &made.text {
+            Ok(text) => Kept {
+                packed: compress_prepend_size(text.as_bytes()).into(),
+                heading: text.split("\n{\n").next().unwrap_or_default().into(),
+                mentions: Mentions::of(made.tree, self.ground),
+            },
+            Err(refused) => Kept {
+                packed: compress_prepend_size(refused.instead_of(made.entry).as_bytes()).into(),
+                heading: Box::default(),
+                mentions: Mentions::default(),
+            },
+        };
+        // Each function is made once.
+        let _ = self.kept[made.index].set(kept);
+    }
+
+    /// Write the files, once every function is done.
+    pub fn write(self, files: Files) -> io::Result<Written> {
+        let kept: Vec<Option<Kept>> = self.kept.into_iter().map(OnceLock::into_inner).collect();
+        let plan = Plan::of(files, &kept, self.ground);
+        let writer = Writer {
+            ground: self.ground,
+            plan: &plan,
+            kept: &kept,
+        };
+        put(&self.folder.join("ouro.h"), OURO)?;
+        let files = (0..plan.files.names.len()).into_par_iter();
+        let written = files.map(|file| {
+            let paths = [&plan.files.names[file], &plan.headers[file]];
+            put_both(
+                self.folder,
+                paths,
+                [&writer.source(file), writer.header(file).as_bytes()],
+            )
+        });
+        let written = written.try_reduce(Written::default, |one, other| Ok(one.and(other)))?;
+        Ok(written.and(Written {
+            sources: 0,
+            headers: 1,
+        }))
+    }
+}
+
+impl Kept {
+    /// Its C.
+    fn text(&self) -> Vec<u8> {
+        decompress_size_prepended(&self.packed).expect("it was packed here")
+    }
+
+    /// Whether it has C. One that has none has a comment that says why.
+    fn has_c(&self) -> bool {
+        !self.heading.is_empty()
+    }
+}
+
+impl Written {
+    const fn and(self, other: Self) -> Self {
+        Self {
+            sources: self.sources + other.sources,
+            headers: self.headers + other.headers,
+        }
+    }
+}
+
+/// Write a source file and its header, each if there is anything in it.
+fn put_both(folder: &Path, paths: [&String; 2], texts: [&[u8]; 2]) -> io::Result<Written> {
+    let each = paths.into_iter().zip(texts);
+    for (path, text) in each.filter(|(_, text)| !text.is_empty()) {
+        put(&folder.join(path), text)?;
+    }
+    let [sources, headers] = texts.map(|text| usize::from(!text.is_empty()));
+    Ok(Written { sources, headers })
+}
+
+/// Write a file, and the folders it is in.
+fn put(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
+    let folder = path.parent().map_or(Ok(()), fs::create_dir_all);
+    let written = folder.and_then(|()| fs::write(path, text));
+    written.map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use ouro_core::Opcode::{Call, Copy, Load, Return, Store};
+    use ouro_ir::objects::Reference;
+    use ouro_program::Program;
+    use ouro_sleigh::pcode::PcodeOp;
+    use ouro_tree::{ExprKind, StmtKind, Tree, Ty, Type};
+
+    use super::*;
+    use crate::ground::Functions;
+    use crate::library::Library;
+    use crate::results::Use;
+    use crate::survey::survey;
+    use crate::testing::{CODE, Folder, ground, op, put as put_code};
+    use crate::whole::Whole;
+
+    /// A small program that takes functions from a library.
+    const BASIC: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/corpus/elf-x86_64/basic.O2"
+    );
+
+    /// The files of a program with two functions, the second of which starts at
+    /// 1800. Each function is of the source file that has its number.
+    fn written(name: &str, code: [&[Vec<PcodeOp>]; 2], files: [&str; 2]) -> Vec<(String, String)> {
+        let mut constants = b"hello\0".to_vec();
+        constants.resize(0x20, 0);
+        let given = ground(&constants);
+        put_code(&given, &[(CODE, code[0]), (CODE + 0x800, code[1])]);
+        let names = files.map(str::to_owned).to_vec();
+        let of = vec![0, u32::from(files[0] != files[1])];
+        divided(name, &given, Files { of, names })
+    }
+
+    /// The files of a program that is divided in this way.
+    fn divided(name: &str, given: &Ground<'_>, files: Files) -> Vec<(String, String)> {
+        let folder = Folder::new(name);
+        let (ground, looks) = survey(given.program, given.target, &[]);
+        let project = Project::new(folder.path(), &ground, &looks).unwrap();
+        Whole::make(Instant::now(), &ground, looks, &|made| project.keep(&made));
+        let written = project.write(files).unwrap();
+        let files = found(&folder);
+        assert_eq!(written.sources + written.headers, files.len() + 1);
+        files
+    }
+
+    /// The files in a folder, but for the one that all have.
+    fn found(folder: &Folder) -> Vec<(String, String)> {
+        let mut files = folder.files();
+        files.retain(|(path, text)| path != "ouro.h" || text != OURO);
+        files
+    }
+
+    /// The tree of a function that gives this back.
+    fn tree_with(kind: ExprKind) -> Tree {
+        let mut tree = Tree::default();
+        let given = tree.expr(kind, Ty::CODE);
+        let given = tree.stmt(StmtKind::Return(Some(given)));
+        let body = tree.block();
+        tree[body].push(given);
+        tree.body = Some(body);
+        tree
+    }
+
+    fn back() -> Vec<PcodeOp> {
+        vec![op(Return, "", "r0:8")]
+    }
+
+    /// Calls the second function with a text.
+    fn calls() -> Vec<Vec<PcodeOp>> {
+        vec![
+            vec![op(Copy, "r38:8", "#2000:8")],
+            vec![op(Call, "", "@1800:8")],
+            back(),
+        ]
+    }
+
+    fn reads() -> Vec<Vec<PcodeOp>> {
+        vec![vec![op(Load, "r0:8", "#3:4 r38:8")], back()]
+    }
+
+    /// Files as `written` gives them. Before the text of each stands what it is
+    /// called, as `=== a.c`.
+    fn files(text: &str) -> Vec<(String, String)> {
+        let files = text.split("=== ").skip(1);
+        let files = files.map(|file| file.split_once('\n').unwrap());
+        files
+            .map(|(path, text)| (path.to_owned(), text.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn what_another_file_uses_stands_in_a_header() {
+        // The system starts the program at the first function, so that is not
+        // `static` either.
+        let wanted = "\
+=== a.c
+#include \"ouro.h\"
+#include \"a.h\"
+
+#include \"lib/b.h\"
+
+uint64_t FUN_00001000(void)
+{
+    return FUN_00001800((uint64_t *)\"hello\");
+}
+=== a.h
+#pragma once
+
+#include \"ouro.h\"
+
+uint64_t FUN_00001000(void);
+=== lib/b.cc
+#include \"ouro.h\"
+#include \"lib/b.h\"
+
+uint64_t FUN_00001800(uint64_t *param_1)
+{
+    return *param_1;
+}
+=== lib/b.h
+#pragma once
+
+#include \"ouro.h\"
+
+uint64_t FUN_00001800(uint64_t *param_1);
+";
+        let found = written("header", [&calls(), &reads()], ["a.c", "lib/b.cc"]);
+        assert_eq!(found, files(wanted));
+    }
+
+    #[test]
+    fn what_only_its_file_uses_is_static_and_declared_before() {
+        let wanted = "\
+#include \"ouro.h\"
+#include \"a.h\"
+
+static uint64_t FUN_00001800(uint64_t *param_1);
+
+uint64_t FUN_00001000(void)
+{
+    return FUN_00001800((uint64_t *)\"hello\");
+}
+
+static uint64_t FUN_00001800(uint64_t *param_1)
+{
+    return *param_1;
+}
+";
+        let found = written("static", [&calls(), &reads()], ["a.c", "a.c"]);
+        assert_eq!(found[0], ("a.c".to_owned(), wanted.to_owned()));
+    }
+
+    #[test]
+    fn what_has_no_c_is_declared_all_the_same() {
+        let found = written("refused", [&calls(), &[]], ["a.c", "a.c"]);
+        let wanted = "\
+#include \"ouro.h\"
+#include \"a.h\"
+
+uint64_t FUN_00001800(ANYTHING);
+
+uint64_t FUN_00001000(void)
+{
+    return FUN_00001800((uint64_t)\"hello\");
+}
+
+/* The function at 0x1800 has no C: ";
+        assert!(found[0].1.starts_with(wanted), "{}", found[0].1);
+    }
+
+    #[test]
+    fn what_is_in_memory_is_defined_once() {
+        let to = |place: &str| vec![op(Store, "", &format!("#3:4 #{place}:8 r38:8"))];
+        let first = [to("2010"), vec![op(Call, "", "@1800:8")], back()];
+        let second = [to("2010"), to("2018"), back()];
+        let wanted = "\
+=== a.c
+#include \"ouro.h\"
+#include \"a.h\"
+
+#include \"b.h\"
+
+void FUN_00001000(uint64_t param_1)
+{
+    DAT_00002010 = param_1;
+    FUN_00001800(param_1);
+}
+=== a.h
+#pragma once
+
+#include \"ouro.h\"
+
+void FUN_00001000(uint64_t param_1);
+=== b.c
+#include \"ouro.h\"
+#include \"b.h\"
+
+uint64_t DAT_00002010;
+static uint64_t DAT_00002018;
+
+void FUN_00001800(uint64_t param_1)
+{
+    DAT_00002010 = param_1;
+    DAT_00002018 = param_1;
+}
+=== b.h
+#pragma once
+
+#include \"ouro.h\"
+
+extern uint64_t DAT_00002010;
+
+void FUN_00001800(uint64_t param_1);
+";
+        let found = written("data", [&first, &second], ["a.c", "b.c"]);
+        assert_eq!(found, files(wanted));
+    }
+
+    /// What is known of a program before anything was looked at.
+    fn unseen<'a>(program: &'a Program<'a>) -> Ground<'a> {
+        let starts = program.functions().iter().map(|start| start.address);
+        Ground {
+            program,
+            library: Library::of(program),
+            functions: Functions::new(starts.collect()),
+            ..ground(b"")
+        }
+    }
+
+    /// Keep functions as if they were made. Each takes the address of the first.
+    fn keep(project: &Project<'_>, names: [&str; 3]) -> [usize; 3] {
+        let (program, functions) = (project.ground.program, &project.ground.functions);
+        let named = |name| {
+            let mut starts = functions.starts().iter();
+            starts.position(|start| program.name_at(*start) == Some(name))
+        };
+        let made = names.map(|name| named(name).unwrap());
+        let mut tree = tree_with(ExprKind::Function(functions.starts()[made[0]]));
+        let file = tree.texts.add("FILE");
+        tree.types.add(Type::Struct(file));
+        for index in made {
+            project.keep(&Made {
+                index,
+                entry: functions.starts()[index],
+                text: Ok("FILE *f(void)\n{\n}\n\n"),
+                tree: &tree,
+            });
+        }
+        made
+    }
+
+    /// Two files, one function of so many being alone in the second.
+    fn apart(count: usize, alone: usize) -> Files {
+        Files {
+            of: (0..count).map(|one| u32::from(one == alone)).collect(),
+            names: ["a.c", "b.c"].map(str::to_owned).to_vec(),
+        }
+    }
+
+    #[test]
+    fn what_only_leads_to_a_library_is_not_written() {
+        let bytes = fs::read(BASIC).unwrap();
+        let program = Program::read(&bytes).unwrap();
+        let given = unseen(&program);
+        let folder = Folder::new("stub");
+        let project = Project::new(folder.path(), &given, &[]).unwrap();
+        let [stub, _, other] = keep(&project, ["strtol", "main", "fib"]);
+        assert!(project.kept[stub].get().is_none());
+        let files = apart(given.functions.starts().len(), other);
+        project.write(files).unwrap();
+        // The system asks for `main` and for `_start`, of which there is no C.
+        let wanted = "\
+=== a.c
+#include \"ouro.h\"
+#include \"a.h\"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+FILE *f(void)
+{
+}
+=== a.h
+#pragma once
+
+#include \"ouro.h\"
+
+#include <stdio.h>
+
+FILE *f(void);
+uint64_t _start(ANYTHING);
+=== b.c
+#include \"ouro.h\"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+static FILE *f(void)
+{
+}
+";
+        assert_eq!(found(&folder), self::files(wanted));
+    }
+
+    #[test]
+    fn a_function_is_of_the_file_of_what_it_uses() {
+        let given = ground(b"");
+        let named = |address, is_taken, is_reached| Reference {
+            address,
+            is_taken,
+            is_reached,
+        };
+        let look = Look {
+            calls: vec![(CODE + 0x800, Use::default()), (0x1900, Use::default())],
+            names: vec![
+                named(0x2000, true, false),
+                named(0x2008, false, true),
+                // It only jumps there.
+                named(0x2010, false, false),
+            ],
+            ..Look::default()
+        };
+        let folder = Folder::new("facts");
+        let project = Project::new(folder.path(), &given, &[None, Some(look)]).unwrap();
+        assert_eq!(project.calls, [(1, 1)]);
+        assert_eq!(project.refers, [(1, 0x2000), (1, 0x2008)]);
+    }
+
+    #[test]
+    fn any_number_of_threads_writes_the_same() {
+        // Each function calls two others, and writes to what those of other
+        // files write to.
+        let start = |number: u64| CODE + 0x20 * number;
+        let code = (0..100_u64).map(|number| {
+            let place = 0x2000 + 8 * (number % 7);
+            let mut code = vec![vec![op(Store, "", &format!("#3:4 #{place:x}:8 r38:8"))]];
+            let called = [2 * number + 1, 2 * number + 2].map(start);
+            let called = called.into_iter().filter(|called| *called < start(100));
+            code.extend(called.map(|called| vec![op(Call, "", &format!("@{called:x}:8"))]));
+            code.push(back());
+            (start(number), code)
+        });
+        let code: Vec<_> = code.collect();
+        let code: Vec<_> = code
+            .iter()
+            .map(|(start, code)| (*start, &code[..]))
+            .collect();
+        let given = ground(&[0; 0x40]);
+        put_code(&given, &code);
+        let with = |threads: usize| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+            let files = Files {
+                of: (0..100).map(|number| number % 6).collect(),
+                names: (0..6).map(|number| format!("{number}.c")).collect(),
+            };
+            let name = format!("threads-{threads}");
+            pool.build()
+                .unwrap()
+                .install(|| divided(&name, &given, files))
+        };
+        let two = with(2);
+        assert_eq!(two.len(), 12, "each file has a header");
+        assert_eq!(two, with(8));
+    }
+}

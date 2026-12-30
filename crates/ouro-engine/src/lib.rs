@@ -17,6 +17,7 @@
 //! | `survey`   | the first look at all functions                           |
 //! | `order`    | who is worked on after whom                               |
 //! | `whole`    | all functions, each after those it calls                  |
+//! | `project`  | a folder of source files with their headers               |
 
 mod around;
 mod body;
@@ -28,6 +29,7 @@ mod known;
 mod library;
 mod maker;
 mod order;
+mod project;
 mod results;
 mod slice;
 mod survey;
@@ -40,5 +42,6 @@ mod way;
 mod whole;
 
 pub use maker::Refused;
+pub use project::Written;
 pub use target::{Target, Untold};
 pub use whole::{Made, Report, Taker, Whole};

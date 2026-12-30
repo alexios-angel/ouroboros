@@ -4,8 +4,9 @@
 //! decompiled after those it calls, so that a call has what its callee takes.
 
 use std::cell::RefCell;
-use std::fmt;
+use std::path::Path;
 use std::time::{Duration, Instant};
+use std::{fmt, io};
 
 use ouro_program::Program;
 use ouro_tree::Tree;
@@ -15,6 +16,7 @@ use crate::ground::{Ground, Jumps};
 use crate::known::{Memory, Surveyed};
 use crate::maker::{Maker, Refused};
 use crate::order::Order;
+use crate::project::{Project, Written};
 use crate::results::Calls;
 use crate::survey::{Looks, survey};
 use crate::target::Target;
@@ -91,6 +93,29 @@ impl Whole<'_> {
         Ok(pool.install(|| self.run(take)))
     }
 
+    /// Decompile the functions into a folder of source files with their
+    /// headers, and hand each to `take` too.
+    ///
+    /// # Errors
+    ///
+    /// When the system gives no threads, or when something cannot be written.
+    pub fn write_project(&self, folder: &Path, take: Taker<'_>) -> io::Result<(Report, Written)> {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(self.threads);
+        let pool = pool.stack_size(STACK).build().map_err(io::Error::other)?;
+        pool.install(|| {
+            let began = Instant::now();
+            let (ground, looks) = survey(self.program, self.target, self.only);
+            let project = Project::new(folder, &ground, &looks)?;
+            let keep = |made: Made<'_>| {
+                project.keep(&made);
+                take(made);
+            };
+            let make = || Self::make(began, &ground, looks, &keep);
+            let (files, report) = rayon::join(|| project.files(), make);
+            Ok((report, project.write(files)?))
+        })
+    }
+
     fn run(&self, take: Taker<'_>) -> Report {
         let began = Instant::now();
         let (ground, looks) = survey(self.program, self.target, self.only);
@@ -98,7 +123,12 @@ impl Whole<'_> {
     }
 
     /// Decompile the functions of a program that was looked at since `began`.
-    fn make(began: Instant, ground: &Ground<'_>, looks: Looks, take: Taker<'_>) -> Report {
+    pub(crate) fn make(
+        began: Instant,
+        ground: &Ground<'_>,
+        looks: Looks,
+        take: Taker<'_>,
+    ) -> Report {
         let calls = Calls::of(ground, &looks);
         let order = Order::of(&calls.lists);
         let memory = Memory::of(ground);
@@ -184,7 +214,7 @@ mod tests {
     use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
-    use crate::testing::{CODE, ground, op, put};
+    use crate::testing::{CODE, Folder, ground, op, put};
 
     /// The C of the functions of a program with these constants, whose first
     /// function and one more, 0x800 further on, have this code.
@@ -214,6 +244,27 @@ mod tests {
 
     fn back() -> Vec<PcodeOp> {
         vec![op(Return, "", "r0:8")]
+    }
+
+    #[test]
+    fn a_project_has_what_is_handed_out() {
+        let ground = ground(b"");
+        let call = vec![op(Call, "", "@1800:8")];
+        put(
+            &ground,
+            &[(CODE, &[call, back()][..]), (CODE + 0x800, &[back()])],
+        );
+        let folder = Folder::new("whole");
+        let texts = Mutex::new(Vec::new());
+        let take = |made: Made<'_>| texts.lock().unwrap().push(made.text.unwrap().to_owned());
+        let project = whole(&ground).write_project(folder.path(), &take).unwrap();
+        assert_eq!(project.1.to_string(), "1 source files, 2 headers");
+        let files = folder.files();
+        let texts = texts.into_inner().unwrap();
+        assert_eq!(texts.len(), 2);
+        for text in texts {
+            assert!(files[0].1.contains(text.trim_end()), "{files:?}");
+        }
     }
 
     #[test]

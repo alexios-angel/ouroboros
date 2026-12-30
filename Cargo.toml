@@ -60,6 +60,9 @@ hashbrown = { version = "0.17", default-features = false }
 indexmap = "2.15"
 # The words and signs of a text, found by a machine made when this is built.
 logos = { version = "0.16", features = ["forbid_unsafe"] }
+# Packs the C of a function until the source file it belongs to is written: that of a large
+# program is gigabytes, and a third of it is left.
+lz4_flex = { version = "1.0", default-features = false, features = ["alloc"] }
 # A number wider than Rust's own passes to and from a Python integer as a
 # `BigUint`, which `pyo3` knows. The rule of the group `mba` works with numbers
 # that have a sign and no widest, as the Python does: `BigInt`, and the

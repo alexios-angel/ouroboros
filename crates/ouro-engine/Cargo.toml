@@ -9,8 +9,10 @@ publish.workspace = true
 
 [dependencies]
 clap.workspace = true
+lz4_flex.workspace = true
 ouro-analysis.workspace = true
 ouro-core.workspace = true
+ouro-files.workspace = true
 ouro-ir.workspace = true
 ouro-library.workspace = true
 ouro-print.workspace = true

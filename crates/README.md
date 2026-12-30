@@ -12,7 +12,7 @@ package. The Python calls it. Nothing is written in both, but for one clean-up n
 | `crates/ouro-program` | a program's file: its memory, its functions, their names and what it takes from other programs | |
 | `crates/ouro-tree` | the syntax tree of the languages of C's family: how a function becomes one, and the passes that make it read better | |
 | `crates/ouro-print` | that tree written as C or C++ | |
-| `crates/ouro-engine` | a whole program at once, on all cores: every function through all of the above, each after those it calls. It has a program of its own, which needs no Python | |
+| `crates/ouro-engine` | a whole program at once, on all cores: every function through all of the above, each after those it calls. It has a program of its own, which needs no Python and writes the C as source files with their headers | |
 | `crates/ouro-files` | which functions of a program came from one source file and what that file is called, for a program that has lost all symbols: by the order of the linker, the calls, the data, the tables of functions and the names of source files in the data | |
 | `crates/ouro-library` | what the headers of well-known libraries say: what each function takes and gives, the named constants it accepts and what to include for it; which functions never return; and what a format of `printf` says of the arguments after it | |
 | `crates/ouro-python` | the bindings only: no other crate knows Python | the extension module `_ouro` |
@@ -52,6 +52,7 @@ or plainer to read than writing the same thing here would.
 | `logos` | `ouro-ir`, `ouro-library`, `ouro-tree` | the words and signs in the text form of a function, and the pieces of a format of `printf` and of a function's type |
 | `chumsky` | `ouro-ir` | the grammar of that text |
 | `clap` | `ouro-engine`, an example of `ouro-sleigh` | the arguments of the programs |
+| `lz4_flex` | `ouro-engine` | the C of each function, packed until its source file is written: that of a large program is gigabytes |
 | `rayon` | `ouro-engine` | the work on all cores |
 | `cpp_demangle`, `msvc-demangler`, `rustc-demangle` | `ouro-library` | the names of functions in the source, read out of the symbols that compilers of C++ and Rust make of them |
 | `plimsoll-number` | `ouro-print` | the decimal digits of a `long double`. The release of [Plimsoll](https://github.com/alexios-angel/plimsoll) is not on crates.io, so `Cargo.toml` names its commit |

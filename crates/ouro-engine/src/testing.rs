@@ -4,6 +4,9 @@
 //! `u0:8` for a temporary, `#10:8` for a number, and `@1000:8` for a place in
 //! memory. All numbers but the sizes are in base sixteen.
 
+use std::path::{Path, PathBuf};
+use std::{env, fs, process};
+
 use ouro_core::Opcode;
 use ouro_ir::objects::Reference;
 use ouro_program::Program;
@@ -116,6 +119,50 @@ pub(crate) fn jump(table: u64) -> Vec<PcodeOp> {
         op(IntAdd, "r8:8", &format!("r8:8 #{table:x}:8")),
         op(BranchInd, "", "r8:8"),
     ]
+}
+
+/// An empty folder for one test, which is deleted after it.
+pub(crate) struct Folder(PathBuf);
+
+impl Folder {
+    pub fn new(name: &str) -> Self {
+        let path = env::temp_dir().join(format!("ouro-engine-{name}-{}", process::id()));
+        // One that was left over by a test that was stopped.
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// All files in it, each with its path from here and its text.
+    pub fn files(&self) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        files_in(&self.0, "", &mut found);
+        found.sort_unstable();
+        found
+    }
+}
+
+/// Find the files in a folder that has this path, and those below it.
+fn files_in(folder: &Path, path: &str, found: &mut Vec<(String, String)>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let entry = entry.unwrap();
+        let name = format!("{path}{}", entry.file_name().to_str().unwrap());
+        if entry.path().is_dir() {
+            files_in(&entry.path(), &format!("{name}/"), found);
+        } else {
+            found.push((name, fs::read_to_string(entry.path()).unwrap()));
+        }
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 /// A program for x86-64 with a page of code and its constants.

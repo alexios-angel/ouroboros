@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use clap::Parser;
-use ouro_engine::{Made, Refused, Target, Whole};
+use ouro_engine::{Made, Refused, Report, Target, Whole};
 use ouro_program::Program;
 
 /// How many functions go into one file.
@@ -22,9 +22,14 @@ struct Arguments {
     /// The folder that says what the processor is: `image` and `target.json`.
     #[arg(long)]
     target: PathBuf,
-    /// The folder to write the C to. Without it nothing is written.
+    /// The folder to write the C to: source files with their headers. Without
+    /// it nothing is written.
     #[arg(long)]
     out: Option<PathBuf>,
+    /// Write no source files, but some functions into each file, in the order
+    /// of their addresses and with nothing before them.
+    #[arg(long, requires = "out")]
+    functions: bool,
     /// Only the function that starts here, and those it calls. May be given
     /// more than once.
     #[arg(long, value_parser = address)]
@@ -42,7 +47,6 @@ fn main() -> Result<(), Failure> {
     let bytes = fs::read(&arguments.program)?;
     let program = Program::read(&bytes)?;
     let target = target_in(&arguments.target)?;
-    let output = Output::new(arguments.out)?;
     let reading = began.elapsed();
     let whole = Whole {
         program: &program,
@@ -50,13 +54,29 @@ fn main() -> Result<(), Failure> {
         only: &arguments.only,
         threads: arguments.threads,
     };
-    let report = whole.decompile(&|made| output.take(&made))?;
-    output.finish();
+    let report = write(&whole, &arguments)?;
     println!(
         "read in {reading:.2?}, {report}, all in {:.2?}",
         began.elapsed()
     );
     Ok(())
+}
+
+/// Decompile a program, and write its C in the way that is wanted.
+fn write(whole: &Whole<'_>, arguments: &Arguments) -> Result<Report, Failure> {
+    let parts = arguments.out.clone().filter(|_| arguments.functions);
+    let output = Output::new(parts)?;
+    let take = |made: Made<'_>| output.take(&made);
+    let report = match &arguments.out {
+        Some(folder) if !arguments.functions => {
+            let (report, written) = whole.write_project(folder, &take)?;
+            println!("{written}");
+            report
+        }
+        _ => whole.decompile(&take)?,
+    };
+    output.finish();
+    Ok(report)
 }
 
 /// An address: a hexadecimal number, with or without `0x`.
