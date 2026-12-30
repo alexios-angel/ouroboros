@@ -224,9 +224,10 @@ impl<'a> Addresses<'a> {
 
     /// The object that ends right at an address which is in none, or begins
     /// right after it: `line + 80` or `line - 1`. Memory that is only read may
-    /// hold a constant there that nothing names.
+    /// hold a constant there that nothing names. What the code itself reads or
+    /// writes there is an object of its own.
     fn beside(&self, address: u64) -> Option<Object> {
-        if !self.is_made(address) {
+        if !self.is_made(address) || self.objects.facts.is_reached(address) {
             return None;
         }
         self.objects.ended_at(address).or_else(|| {
@@ -246,7 +247,7 @@ impl<'a> Addresses<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::objects::{Facts, Segment};
+    use crate::objects::{Facts, Reference, Segment};
     use crate::testing::x86;
     use crate::told::{
         COUNTS, ENTRY, FACTS, LIMIT, SMALL, TABLE, Told, WRITABLE, laid_out, program, symbol,
@@ -399,6 +400,14 @@ mod tests {
             }],
             ..FACTS
         };
+        const READ: Facts<'_> = Facts {
+            references: &[Reference {
+                address: TABLE - 8,
+                is_taken: false,
+                is_reached: true,
+            }],
+            ..FACTS
+        };
         let before = |facts, address| called(&laid_out(facts, &[address]), address, Role::Value);
         let part = |name: &str, offset| Some((name.to_owned(), Some(offset)));
         assert_eq!(before(FACTS, TABLE - 1), part("table", -1));
@@ -406,5 +415,7 @@ mod tests {
         assert_eq!(before(FACTS, LIMIT - 1), part("counts", 39));
         // It may be a constant that has none.
         assert_eq!(before(FIXED, TABLE - 1), part("DAT_0010402c", 19));
+        // Something is there, as the code reads it.
+        assert_eq!(before(READ, TABLE - 8), part("DAT_00104038", 0));
     }
 }

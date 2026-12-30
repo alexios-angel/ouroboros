@@ -185,6 +185,11 @@ impl<'a> Facts<'a> {
         self.reference_to(address).is_some()
     }
 
+    /// Whether some instruction reads or writes the data at an address.
+    pub(crate) fn is_reached(&self, address: u64) -> bool {
+        self.reference_to(address).is_some_and(|to| to.is_reached)
+    }
+
     fn is_function(&self, address: u64) -> bool {
         self.functions.binary_search(&address).is_ok()
     }
@@ -352,8 +357,8 @@ impl<'a> Objects<'a> {
         let whole = self.object_at(last)?;
         let is_array = whole.stop() == address && whole.size > WIDEST;
         let begins = facts.symbols_at(address).iter().any(|one| one.size > 0);
-        let is_reached = facts.reference_to(address).is_some_and(|to| to.is_reached);
-        (is_array && !begins && !is_reached && facts.is_named(whole.address)).then_some(whole)
+        (is_array && !begins && !facts.is_reached(address) && facts.is_named(whole.address))
+            .then_some(whole)
     }
 
     /// The object that begins right after an address an index is added to,
