@@ -12,7 +12,9 @@ use std::fmt::Write as _;
 
 use around::Around;
 use ouro_print::{Language, fitting, write_function};
-use ouro_tree::{Callee, Expr, ExprKind, StmtKind, Tree, Ty, passes};
+use ouro_tree::{
+    Callee, Expr, ExprId, ExprKind, Operator, StmtKind, Tree, Ty, VarId, VarName, passes,
+};
 
 /// One function of a record.
 struct Case<'a> {
@@ -121,6 +123,107 @@ fn most_breaks_are_noticed() {
         all += broken.len();
     }
     assert!(noticed * 3 > all * 2, "{noticed} of {all}");
+}
+
+/// `first; return number;`, with a variable that nothing has set.
+fn giving(number: u64, first: impl Fn(&mut Tree, VarId) -> StmtKind) -> Tree {
+    let mut tree = Tree::default();
+    let name = VarName::Known(tree.texts.add("x"));
+    let x = tree.declare(name, Ty::INT);
+    let first = first(&mut tree, x);
+    let number = tree.number(number, Ty::INT);
+    let stmts = [first, StmtKind::Return(Some(number))].map(|kind| tree.stmt(kind));
+    let body = tree.block();
+    tree[body].extend(stmts);
+    tree.body = Some(body);
+    tree
+}
+
+/// Whether a run tells two functions apart that know no other.
+fn are_told_apart(one: &Tree, two: &Tree) -> bool {
+    let around = r#"{"names": {}, "library": [], "word": 8, "os": "linux"}"#;
+    let around: Around = serde_json::from_str(around).unwrap();
+    run::difference(one, two, &around).is_some()
+}
+
+/// Whether the runs go on past a statement, to what the function gives.
+fn is_passed(first: impl Fn(&mut Tree, VarId) -> StmtKind) -> bool {
+    are_told_apart(&giving(7, &first), &giving(8, &first))
+}
+
+/// `if (x) { x = 1; }`, or `if (x) { f(); }`.
+fn asking(tree: &mut Tree, x: VarId, calls: bool) -> StmtKind {
+    let does = if calls {
+        let callee = Callee::Named(tree.texts.add("f"));
+        tree.call(callee, &[], false, Ty::INT)
+    } else {
+        let (place, one) = (tree.var(x), tree.number(1, Ty::INT));
+        tree.assign(place, one)
+    };
+    let does = tree.stmt(StmtKind::Expr(does));
+    let (then, other) = (tree.block(), tree.block());
+    tree[then].push(does);
+    StmtKind::If(tree.read_var(x), then, other)
+}
+
+/// Nobody knows which way an `if` goes that asks for a variable nothing has set.
+/// A run goes on after it, unless others can tell the ways apart.
+#[test]
+fn a_run_goes_on_after_a_test_that_nobody_knows() {
+    assert!(is_passed(|tree, x| asking(tree, x, false)));
+    assert!(!is_passed(|tree, x| asking(tree, x, true)));
+}
+
+/// To divide by what nobody knows may end the run.
+#[test]
+fn a_run_may_end_at_a_division_by_an_unknown_number() {
+    let divided = |tree: &mut Tree, by| {
+        let one = tree.number(1, Ty::INT);
+        StmtKind::Expr(tree.binary(Operator::Div, one, by, Ty::INT))
+    };
+    assert!(is_passed(|tree, _| {
+        let two = tree.number(2, Ty::INT);
+        divided(tree, two)
+    }));
+    assert!(!is_passed(|tree, x| {
+        let unknown = tree.read_var(x);
+        divided(tree, unknown)
+    }));
+}
+
+/// `DAT = value;`
+fn setting(value: impl Fn(&mut Tree) -> ExprId) -> Tree {
+    giving(7, |tree, _| {
+        let place = tree.expr(ExprKind::Global(256), Ty::unsigned(32));
+        let value = value(tree);
+        StmtKind::Expr(tree.assign(place, value))
+    })
+}
+
+/// `DAT = DAT;` does nothing that others can tell.
+#[test]
+fn a_run_tells_no_place_that_is_set_to_what_it_holds() {
+    let nothing = giving(7, |tree, x| StmtKind::Expr(tree.read_var(x)));
+    let same = setting(|tree| {
+        let place = tree.expr(ExprKind::Global(256), Ty::unsigned(32));
+        tree.read(place)
+    });
+    assert!(!are_told_apart(&same, &nothing));
+    let other = setting(|tree| tree.number(5, Ty::unsigned(32)));
+    assert!(are_told_apart(&other, &nothing));
+}
+
+/// `DAT = 1 ? (int8_t)-1 : 0u;` sets it to 0xffffffff.
+#[test]
+fn a_choice_gives_a_value_of_its_own_type() {
+    let wide = Ty::unsigned(32);
+    let chosen = setting(|tree| {
+        let sides = [(1, Ty::BOOL), (0xff, Ty::int(8, true)), (0, wide)];
+        let [test, one, two] = sides.map(|(number, ty)| tree.number(number, ty));
+        tree.expr(ExprKind::Choose(test, one, two), wide)
+    });
+    let number = setting(|tree| tree.number(0xffff_ffff, wide));
+    assert!(!are_told_apart(&chosen, &number));
 }
 
 /// Each of its functions whose title is a sentence is there for one rule.

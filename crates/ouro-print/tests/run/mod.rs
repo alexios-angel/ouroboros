@@ -165,7 +165,7 @@ struct Run<'t> {
     /// What all that is made up comes from.
     seed: u64,
     in_memory: &'t HashSet<VarId>,
-    /// The bytes that were set since the last call.
+    /// The bytes that were changed since the last call.
     memory: BTreeMap<u64, u8>,
     /// What the function's own variables hold, those that were set.
     vars: HashMap<VarId, u64>,
@@ -252,12 +252,25 @@ impl<'t> Run<'t> {
         0x1_0000 + hash(self.tree.texts.get(name)) % 0x1000 * 16
     }
 
-    fn byte(&self, at: u64) -> u8 {
-        let made_up = || match at % 4 {
+    /// What a byte is where nothing has changed it since the last call.
+    fn unchanged(&self, at: u64) -> u8 {
+        match at % 4 {
             0 => SMALL[hash((self.seed, self.told.len(), at)) as usize % SMALL.len()] as u8,
             _ => 0,
-        };
-        self.memory.get(&at).copied().unwrap_or_else(made_up)
+        }
+    }
+
+    fn byte(&self, at: u64) -> u8 {
+        let changed = self.memory.get(&at).copied();
+        changed.unwrap_or_else(|| self.unchanged(at))
+    }
+
+    /// Set a byte. Nobody can tell that where it is what it was.
+    fn set_byte(&mut self, at: u64, byte: u8) {
+        self.memory.insert(at, byte);
+        if byte == self.unchanged(at) {
+            self.memory.remove(&at);
+        }
     }
 
     /// What a place holds.
@@ -284,8 +297,7 @@ impl<'t> Run<'t> {
             (Place::At(at @ 1..), Some(value)) if size <= 8 => {
                 let bytes = self.numbers.stored(value, ty).to_le_bytes();
                 let bytes = (0..size).zip(bytes);
-                let bytes = bytes.map(|(past, byte)| (at.wrapping_add(past), byte));
-                self.memory.extend(bytes);
+                bytes.for_each(|(past, byte)| self.set_byte(at.wrapping_add(past), byte));
             }
             _ => return Err(Halt),
         }
@@ -330,10 +342,7 @@ impl<'t> Run<'t> {
         match kind {
             ExprKind::Read(place) => self.held(place),
             ExprKind::Address(place) => self.address(place),
-            ExprKind::Cast(one) | ExprKind::Implied(one) => {
-                let value = self.value(one)?;
-                Ok(value.and_then(|value| self.numbers.converted(value, self.tree[one].ty, ty)))
-            }
+            ExprKind::Cast(one) | ExprKind::Implied(one) => self.converted(one, ty),
             ExprKind::Unary(op, one) => self.unary(op, one, ty),
             ExprKind::Binary(op, one, two) if op.joins() => self.joined(op, one, two),
             ExprKind::Binary(op, one, two) => {
@@ -341,8 +350,8 @@ impl<'t> Run<'t> {
                 self.worked(op, values, [one, two], ty)
             }
             ExprKind::Choose(test, one, two) => match self.truth(test)? {
-                Some(true) => self.value(one),
-                Some(false) => self.value(two),
+                Some(true) => self.converted(one, ty),
+                Some(false) => self.converted(two, ty),
                 None => self.unknown(&[one, two]),
             },
             ExprKind::Call(call) => self.called(expr, call),
@@ -350,6 +359,12 @@ impl<'t> Run<'t> {
             ExprKind::Step { place, .. } => self.stepped(kind, place),
             _ => Ok(self.constant(expr)),
         }
+    }
+
+    /// What an expression gives, as a value of a type.
+    fn converted(&mut self, expr: ExprId, ty: Ty) -> Result<Value, Halt> {
+        let (value, from) = (self.value(expr)?, self.tree[expr].ty);
+        Ok(value.and_then(|value| self.numbers.converted(value, from, ty)))
     }
 
     /// What needs no working out. Nothing is known here of a wide number, a
@@ -380,11 +395,29 @@ impl<'t> Run<'t> {
         }
     }
 
-    /// Nothing known, as it is not known which of some ways is taken. None of
-    /// them may do anything then.
-    fn unknown(&self, ways: &[ExprId]) -> Result<Value, Halt> {
-        let are_idle = ways.iter().all(|way| self.tree.is_idle(*way));
-        are_idle.then_some(None).ok_or(Halt)
+    /// Nothing known, as it is not known which of some ways is taken. The run
+    /// goes on where none of them could have ended it, and none does more than
+    /// set variables of the function's own, of which nothing is known then.
+    fn unknown(&mut self, ways: &[ExprId]) -> Result<Value, Halt> {
+        let mut kinds = Vec::new();
+        for way in ways {
+            let tree = self.tree;
+            tree.each_under(*way, &mut |part| kinds.push(tree[part].kind));
+        }
+        for kind in kinds {
+            let place = match kind {
+                ExprKind::Call(_)
+                | ExprKind::Deref(_)
+                | ExprKind::Element(..)
+                | ExprKind::Binary(Operator::Div | Operator::Rem, ..)
+                | ExprKind::Assign(Some(Operator::Div | Operator::Rem), ..) => return Err(Halt),
+                ExprKind::Assign(_, place, _) | ExprKind::Step { place, .. } => place,
+                _ => continue,
+            };
+            let to = self.place(place)?;
+            self.write(to, None, self.tree[place].ty)?;
+        }
+        Ok(None)
     }
 
     fn worked(
@@ -395,7 +428,10 @@ impl<'t> Run<'t> {
         ty: Ty,
     ) -> Result<Value, Halt> {
         let [Some(left), Some(right)] = values else {
-            return Ok(None);
+            // To divide by 0 ends the run.
+            let divides = matches!(op, Operator::Div | Operator::Rem);
+            let may_end = divides && values[1].is_none_or(|by| by == 0);
+            return (!may_end).then_some(None).ok_or(Halt);
         };
         let types = sides.map(|side| self.tree[side].ty);
         self.numbers
@@ -530,7 +566,7 @@ impl<'t> Run<'t> {
                 return match self.truth(test)? {
                     Some(true) => self.block(then),
                     Some(false) => self.block(other),
-                    None => Err(Halt),
+                    None => self.either(then, other),
                 };
             }
             StmtKind::While(..) | StmtKind::Do(..) | StmtKind::For { .. } => {
@@ -547,6 +583,19 @@ impl<'t> Run<'t> {
             }
             StmtKind::Label(_) | StmtKind::Comment(_) => {}
         }
+        Ok(Flow::Next)
+    }
+
+    /// Go on after an `if` where it is not known which way that takes.
+    fn either(&mut self, then: BlockId, other: BlockId) -> Result<Flow, Halt> {
+        let ways = [then, other].into_iter();
+        let stmts = ways.flat_map(|way| self.tree.stmts_under(way));
+        let exprs = stmts.map(|stmt| match self.tree[stmt].kind {
+            StmtKind::Expr(expr) | StmtKind::If(expr, ..) => Ok(expr),
+            _ => Err(Halt),
+        });
+        let exprs: Vec<_> = exprs.collect::<Result<_, _>>()?;
+        self.unknown(&exprs)?;
         Ok(Flow::Next)
     }
 
