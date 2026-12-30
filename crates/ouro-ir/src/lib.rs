@@ -21,6 +21,7 @@
 //! | `attribute`    | what an operation carries, as it looks from outside |
 //! | `place`        | a run of bytes in a register, a temporary, the stack |
 //! | `make`         | the operations the steps make often                 |
+//! | `program`      | what is asked of the program a function is read from |
 //! | `flow`         | what a function does, as its p-code says it         |
 //! | `conventions`  | what the language and the calling convention say    |
 //! | `lift`         | one function as decoded                             |
@@ -136,6 +137,7 @@ mod outside;
 mod pairs;
 mod place;
 mod places;
+mod program;
 mod prototype;
 mod reals;
 mod regions;
@@ -168,10 +170,10 @@ pub use folds::Memory;
 pub use function::{Block, BlockId, Function, Op, OpId, Use, ValueId};
 pub use heritage::{Done, Upto};
 pub use known::{Context, Known, Referred};
-pub use lift::{Callee, Machine, Program, Userop};
 pub use ouro_core::Number;
 pub use pairs::{Gives, Second};
 pub use place::{Place, Runs};
+pub use program::{Callee, Machine, Program, Userop};
 pub use prototype::Signature;
 pub use stop::Stop;
 

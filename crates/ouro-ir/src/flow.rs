@@ -23,8 +23,8 @@ use crate::Stop;
 use crate::attribute::Name;
 use crate::function::BlockId;
 use crate::kinds::{Kind, NO_PCODE, Pcode};
-use crate::lift::{Callee, Machine, Program, Userop};
 use crate::place::Place;
+use crate::program::{Callee, Machine, Program, Userop};
 
 /// What a step reads, or where it puts what it makes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
