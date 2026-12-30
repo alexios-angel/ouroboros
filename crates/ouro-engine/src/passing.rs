@@ -79,6 +79,20 @@ impl Passing {
 }
 
 #[cfg(test)]
+impl Passing {
+    /// These registers for arguments, and this one for the upper half of a
+    /// result.
+    pub const fn with(arguments: Registers, second: Registers) -> Self {
+        Self {
+            space: None,
+            lowest: Vec::new(),
+            arguments,
+            results: [0, second],
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::{ground, varnode};

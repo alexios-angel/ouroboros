@@ -238,13 +238,12 @@ impl Calls for Others<'_> {
         false
     }
 
-    /// One that takes any number of arguments keeps all registers for them, and
-    /// has a name for a few. Numbers with a fraction have registers of their
-    /// own.
+    /// Numbers with a fraction have registers of their own, of which the
+    /// callers say nothing.
     fn handed(&mut self) -> Result<Option<(usize, usize)>, Stop> {
-        let named = self.job.ground.varying.get(&self.job.entry);
+        let most = self.known.most_arguments(self.job.entry);
         let reals = self.job.ground.target.conventions.reals.len();
-        Ok(named.map(|named| (*named as usize, reals)))
+        Ok(most.map(|most| (most, reals)))
     }
 }
 

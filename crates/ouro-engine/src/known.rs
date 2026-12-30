@@ -68,6 +68,8 @@ pub(crate) struct Surveyed<'a> {
     read: Vec<bool>,
     /// For each, whether somebody reads the upper half of a wide one.
     pairs: Vec<bool>,
+    /// For each, how many arguments it has at most.
+    most: Vec<u8>,
 }
 
 impl<'a> Surveyed<'a> {
@@ -98,7 +100,9 @@ impl<'a> Surveyed<'a> {
             held: (!moves).then(|| pointers_in(program)),
             read: Vec::new(),
             pairs: calls.pairs(order, ground.target.passing.second()),
+            most: Vec::new(),
         };
+        known.most = calls.most_arguments(order, &known.pairs, &ground.target.passing);
         let starts = ground.functions.starts();
         let is_seen = |index: usize| calls.is_whole() && known.is_only_called(starts[index]);
         known.read = calls.read(|index| !is_seen(index));
@@ -128,6 +132,17 @@ impl<'a> Surveyed<'a> {
     pub fn is_pair_read(&self, entry: u64) -> bool {
         let index = self.ground.functions.index_of(entry);
         index.is_some_and(|index| self.pairs[index])
+    }
+
+    /// How many arguments it has at most in registers for whole numbers. Those
+    /// that may follow, if it takes any number of them, do not count.
+    pub fn most_arguments(&self, entry: u64) -> Option<usize> {
+        if let Some(named) = self.ground.varying.get(&entry) {
+            return Some(*named as usize);
+        }
+        let index = self.ground.functions.index_of(entry)?;
+        let most = usize::from(self.most[index]);
+        (most < self.ground.target.conventions.integers.len()).then_some(most)
     }
 }
 

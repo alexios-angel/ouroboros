@@ -17,6 +17,7 @@
 //! | `varying`  | the functions that take any number of arguments           |
 //! | `calls`    | whom each function calls, and what goes to and fro        |
 //! | `results`  | whose results are read                                    |
+//! | `arguments`| how many arguments each function has at most              |
 //! | `around`   | what the steps on one function ask about the program      |
 //! | `maker`    | one function, from its bytes to its C                     |
 //! | `survey`   | the first look at all functions                           |
@@ -25,6 +26,7 @@
 //! | `whole`    | all functions, each after those it calls                  |
 //! | `project`  | a folder of source files with their headers               |
 
+mod arguments;
 mod around;
 mod body;
 mod calls;
