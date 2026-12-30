@@ -45,6 +45,9 @@ from .start import Start, packed
 TRIES = 20
 # The new code may take a longer way, but no endless one.
 MORE_STEPS = 10 * STEPS
+# How far below its place the stack is put to see whether that place matters. No compiler can
+# count on more than that it can be divided by 16.
+ELSEWHERE = 0x12340
 TRAPPED = "stops: Invalid instruction (UC_ERR_INSN_INVALID)"
 # What of a library changes nothing that somebody else could see.
 HARMLESS = {"strlen", "strcmp", "strncmp", "strchr", "strrchr", "strstr", "memcmp", "memchr"}
@@ -206,9 +209,17 @@ class Pair:
             raise WorthlessError(new.doubt)
         if why and Careful(setting, self.old, start).blind:
             raise WorthlessError("reads from the stack what nobody has written")
+        if why and self._is_tied(setting, start, old):
+            raise WorthlessError("does something else when its stack is elsewhere")
         if why and self._steps_out(setting, start, old):
             raise WorthlessError("ends well, but the C steps out of an array of its own")
         return why
+
+    def _is_tied(self, setting: Setting, start: Start, old: Run) -> bool:
+        """Whether the original differs from itself where only its stack is elsewhere. Then it
+        makes a number from an address there, and the C has its variables at other addresses."""
+        elsewhere = replace(start, top=start.top - ELSEWHERE)
+        return bool(self._differs(old, Follower(setting, self.old, elsewhere, old)))
 
     def _differs(self, old: Run, new: Follower) -> str | None:
         together = Together(self.setting, old, new)

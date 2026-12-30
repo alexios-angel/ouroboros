@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from contextlib import closing
+from dataclasses import dataclass, replace
 from functools import cache
 from multiprocessing import parent_process
 from pathlib import Path
 from threading import Thread
 
+from ouroboros.analysis.scheduler import Scheduler
+from ouroboros.analysis.session import Analysis
+from ouroboros.db.program import ProgramDB
+
 from .listing import Listing
 from .pair import TRIES, Verdict, verdict_on
-from .program import Program
+from .program import Program, address_in
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +30,31 @@ class Job:
     listing: Path
     project: Path
     tries: int = TRIES
+
+    def missing(self) -> list[int]:
+        """Where functions are that there is C for and that the project does not have."""
+        with ProgramDB(self.project) as db:
+            places = map(address_in, Listing.of(self.listing).functions)
+            return [one for one in places if one is not None and db.function_at(one) is None]
+
+    def completed(self, scratch: Path) -> Job:
+        """The job with a project that has every function there is C for. Who wrote the C may
+        have found some that nobody calls. The project that was given stays as it is."""
+        missing = self.missing()
+        if not missing:
+            return self
+        copy = scratch / f"completed.{self.project.name}"
+        with closing(sqlite3.connect(self.project)) as given:
+            given.execute("VACUUM INTO ?", (str(copy),))
+        with ProgramDB(copy, self.program) as db, closing(Analysis(db)) as analysis:
+            for place in missing:
+                # A function that nobody calls is only kept if the program is entered there.
+                db.add_entry(place, "")
+                db.add_function(place)
+                analysis.schedule("disassemble", place)
+                analysis.schedule("function", place)
+            Scheduler(analysis).run()
+        return replace(self, project=copy)
 
 
 def pool(processes: int) -> ProcessPoolExecutor:

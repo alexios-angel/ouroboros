@@ -43,6 +43,13 @@ SYMBOLS, RELOCATIONS, EMPTY, IN_MEMORY, IS_CODE = 2, 4, 8, 2, 4
 WIDTHS = {1: (8, False), 2: (4, True), 4: (4, True), 10: (4, False), 11: (4, False), 24: (8, True)}
 
 
+def address_in(name: str) -> int | None:
+    """The address that a name made from one has, such as `FUN_00101020`."""
+    prefix, _, digits = name.partition("_")
+    made = prefix in ("FUN", "DAT") and digits and not digits.strip("0123456789abcdef")
+    return int(digits, 16) if made else None
+
+
 def signed(number: int) -> int:
     """What a number of 128 bits is if its highest bit is its sign."""
     return number - (number >> 127 << 128)
@@ -100,9 +107,9 @@ class Program:
 
     def place_of(self, name: str) -> int | None:
         """The address of what a name in the C stands for."""
-        prefix, _, digits = name.partition("_")
-        if prefix in ("FUN", "DAT") and digits and not digits.strip("0123456789abcdef"):
-            return int(digits, 16)
+        address = address_in(name)
+        if address is not None:
+            return address
         # One that a header has another use for is called so.
         return self.places.get(name, self.places.get(name.removeprefix("own_")))
 

@@ -538,6 +538,11 @@ class Careful(Run):
     def _writes(self, _uc: Any, _access: int, address: int, size: int, *_more: Any) -> None:
         self.written.update(range(address, address + size))
 
+    def _put(self, address: int, data: bytes) -> None:
+        # The emulator does not tell of what is done here.
+        self.written.update(range(address, address + len(data)))
+        super()._put(address, data)
+
     def _reads(self, _uc: Any, _access: int, address: int, size: int, *_more: Any) -> None:
         if address < self.passed:
             self.blind |= not self.written.issuperset(range(address, address + size))

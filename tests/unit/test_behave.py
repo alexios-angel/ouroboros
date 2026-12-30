@@ -22,6 +22,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 from tools.behave import pair  # noqa: E402
+from tools.behave.jobs import Job, judged  # noqa: E402
 from tools.behave.listing import Listing  # noqa: E402
 from tools.behave.program import Program  # noqa: E402
 
@@ -81,6 +82,14 @@ float thirds(float a) { return third(a + 1); }
 uint32_t gets(void) { uint32_t a; leaves_unset(&a); return a; }
 void strides(uint8_t *to) { for (int i = 0; i < 600; i++) to[4096 * i] = 1; }
 uint32_t highest(void) { return *(volatile uint32_t *)-8; }
+uint32_t where(void) { volatile uint32_t a = 1; return (uint32_t)(uintptr_t)&a ^ 0x1234; }
+CALLED void *memcpy(void *to, const void *from, uint64_t size) { count++; return to; }
+uint64_t picked(const uint64_t *from, uint64_t a)
+{
+    uint64_t of[8];
+    memcpy(of, from, 8 + a % 8 * 8);
+    return of[0];
+}
 /* Two functions that end in the same code, one that runs on into the next, and one that has
    its result before it goes on to another, which leaves that alone. */
 uint32_t front(uint32_t), back(uint32_t), runs_on(uint32_t), behind(uint32_t), keeps(uint32_t);
@@ -323,6 +332,12 @@ NOT_TOLD = {
         "uint32_t highest(void)\n{\n    return 0;\n}",
         "mostly the original stops: Invalid memory read",
     ),
+    "a function that gives back where its stack is": (
+        "uint32_t where(void)\n"
+        "{\n    volatile uint32_t a[9];\n    *a = 1;\n"
+        "    return (uint32_t)(uintptr_t)a ^ 0x1234;\n}",
+        "mostly the original does something else when its stack is elsewhere",
+    ),
     "a function that needs much memory": (
         "void strides(uint8_t *to)\n{\n    to[0] = 1;\n}",
         "mostly the original needs more than 2 MiB of memory",
@@ -353,6 +368,11 @@ BARE_RIGHT = {
     "a service that is given more than it takes": (
         "uint64_t FUN_{asks}(uint64_t param_1, uint64_t param_2)\n"
         "{\n    uint64_t in_RDX;\n\n    return syscall(1, param_1, param_2, in_RDX, 5);\n}"
+    ),
+    "a copy onto the stack": (
+        "uint64_t FUN_{picked}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    uint64_t frame_48[8];\n\n"
+        "    memcpy(frame_48, param_1, (param_2 & 7) * 8 + 8);\n    return *frame_48;\n}"
     ),
     "what nobody reads on the stack": (
         "uint32_t FUN_{passes_many}(uint32_t param_1)\n"
@@ -424,6 +444,11 @@ BARE_WRONG = {
         "uint32_t FUN_{passes_many}(uint32_t param_1)\n"
         "{\n    return FUN_{many}(1, 2, 3, 4, 5, 6, param_1, 9);\n}",
         ", and the C many(1, 2, 3, 4, 5, 6, 0, 9)",
+    ),
+    "a copy that is given nothing": (
+        "uint64_t FUN_{picked}(uint64_t param_1, uint64_t param_2)\n"
+        "{\n    uint64_t frame_48[8];\n\n    memcpy();\n    return *frame_48;\n}",
+        "the original returns, and the C ",
     ),
     "one call twice": (
         "uint32_t FUN_{two_notes}(uint32_t param_1, uint32_t param_2)\n"
@@ -578,6 +603,35 @@ def test_the_c_of_a_real_program_is_the_same(tmp_path: Path) -> None:
     verdict = pair.verdict_on(Program(tmp_path / "wide.O2.ouro"), listing, "main")
     assert (verdict.said, verdict.why, verdict.unset) == (pair.SAME, "", False)
     assert verdict.share > 0.9
+
+
+# What is `gcd` in the program with names.
+UNKNOWN = """\
+uint32_t FUN_001012b0(uint32_t param_1, uint32_t param_2)
+{
+    uint32_t local_1;
+
+    while (param_2 != 0) {
+        local_1 = param_2;
+        param_2 = param_1 % param_2;
+        param_1 = local_1;
+    }
+    return param_1;
+}
+"""
+
+
+def test_a_function_that_only_the_c_has_is_found(tmp_path: Path) -> None:
+    """Nobody calls it, and the program has no names."""
+    binary, source = CORPUS / "elf-x86_64" / "basic.stripped", tmp_path / "some.c"
+    with analysed(tmp_path, binary):
+        pass
+    source.write_text(UNKNOWN, encoding="utf-8")
+    job = Job(binary, source, tmp_path / "basic.stripped.ouro")
+    more = job.completed(tmp_path)
+    said = [judged(one, "FUN_001012b0").said for one in (job, more)]
+    assert said == [pair.NOT_TOLD, pair.SAME]
+    assert (job.missing(), more.missing()) == ([0x1012B0], [])
 
 
 def test_a_verdict_is_the_same_each_time(told: Told) -> None:

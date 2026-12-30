@@ -39,7 +39,7 @@ def job_of(program: Path, options: argparse.Namespace, scratch: Path) -> Job:
         how = ["analyze"] if options.c else ["decompile", "--high", "-o", str(listing)]
         command = [sys.executable, "-m", "ouroboros", *how, str(program)]
         subprocess.run([*command, "--project", str(project)], check=True)
-    return Job(program, listing, project, options.tries)
+    return Job(program, listing, project, options.tries).completed(scratch)
 
 
 def line(name: str, verdict: Verdict) -> str:
