@@ -5,6 +5,7 @@
 //! registers hold floating-point numbers is worked out in [`crate::reals`].
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use ouro_core::Opcode;
 
@@ -46,8 +47,11 @@ pub struct Signature {
     /// What it does with the second register of a result.
     pub second: Second,
     /// The register each parameter comes in, and after them those that more
-    /// parameters would come in.
+    /// parameters would come in. Those on the stack come after all registers.
     pub registers: Vec<Place>,
+    /// Which parameters are only there because others are on the stack. The
+    /// function reads none of them.
+    pub idle: Range<u32>,
 }
 
 impl Signature {

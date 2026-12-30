@@ -130,6 +130,7 @@ fn called_as(signature: &Signature) -> Called {
         reals: signature.reals.clone(),
         real_result: signature.real_result,
         gives,
+        idle: signature.idle.clone(),
     }
 }
 
@@ -140,6 +141,7 @@ const UNKNOWN: Called = Called {
     reals: Vec::new(),
     real_result: None,
     gives: Gives::Unknown,
+    idle: 0..0,
 };
 
 impl Calls for Others<'_> {

@@ -55,6 +55,7 @@ impl<'a, 'py> Callees<'a, 'py> {
             reals: told.reals,
             real_result: Some(told.real_result).filter(|width| *width > 0),
             gives: Gives::from_number(told.gives).ok_or(NOT_HELD)?,
+            idle: 0..0,
         })
     }
 }

@@ -67,8 +67,9 @@ class Signature(TypedDict):
     reals: list[tuple[int, int]]
     # What a signature is stored with for the second register of a result: `pair`, `keeps`.
     second: str | None
-    # The register each parameter comes in.
-    registers: list[Place]
+    # The register each parameter comes in, or its place on the stack, which has no number
+    # among the spaces.
+    registers: list[tuple[int | None, int, int]]
     # Which bytes of the registers a call of the function may leave changed, where that is
     # known: where each run of them starts and where it ends.
     overwrites: Sequence[tuple[int, int]] | None
@@ -231,16 +232,24 @@ def signature_of(found: Signature) -> dict[str, Any]:
     return signature
 
 
+def keys_of(
+    places: Iterable[tuple[int | None, int, int]], spaces: Sequence[str]
+) -> list[tuple[str, int, int]]:
+    """Places as the passes after this one have them: each by the name of its space."""
+    return [
+        (flat.STACK if space is None else spaces[space], offset, size)
+        for space, offset, size in places
+    ]
+
+
 def _noted(context: FunctionContext, answer: Answer) -> None:
     """Note what the compiled steps found of the function they answered with."""
-    spaces = context.analysis.language.spaces
     found = answer["signature"]
     assert found is not None and answer["frame"] is not None
     context.notes["pairs"] = answer["pairs"]
     context.notes["signature"] = signature_of(found)
-    context.notes["parameters"] = [
-        (spaces[space].name, offset, size) for space, offset, size in found["registers"]
-    ]
+    spaces = [space.name for space in context.analysis.language.spaces]
+    context.notes["parameters"] = keys_of(found["registers"], spaces)
     context.notes["frame"] = answer["frame"]
     if answer["rested"]:
         context.left_at_rest = frozenset((SIMPLIFY,))

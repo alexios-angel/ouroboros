@@ -36,6 +36,7 @@ impl Header {
                 reals: signature.reals.clone(),
                 real_result: signature.real_result,
                 gives: header.map_or(Gives::Unknown, |header| given(header.gives())),
+                idle: 0..0,
             },
             signature,
             texts: header.map(texts_of).unwrap_or_default(),

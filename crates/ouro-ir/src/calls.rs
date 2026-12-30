@@ -6,6 +6,8 @@
 //! knows nothing, what the caller set.
 
 use std::collections::BTreeMap;
+use std::iter::repeat_n;
+use std::ops::Range;
 
 use ouro_core::Opcode::IntAdd;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -17,10 +19,11 @@ use crate::function::{Def, Function, NewOp, OpId, Operands, TypeId, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
 use crate::pairs::{
-    Gives, SECOND, arithmetic_of, do_arithmetic, is_leftover, settle, without_leftovers,
+    Gives, SECOND, arithmetic_of, do_arithmetic, is_leftover, lost, settle, without_leftovers,
 };
 use crate::place::{Place, Runs};
 use crate::reals::{cut, passed_width, with_real_result};
+use crate::stack_parameters::LONG;
 use ouro_core::number::as_bits;
 
 /// How the number of arguments a call passes is found.
@@ -110,6 +113,9 @@ pub struct Called {
     pub real_result: Option<u32>,
     /// Which registers it gives something back in.
     pub gives: Gives,
+    /// Which arguments it does not read, while others after them are on the
+    /// stack: a caller may have left their registers as they were.
+    pub idle: Range<u32>,
 }
 
 /// What these steps ask of the program.
@@ -512,19 +518,24 @@ impl Trimmer<'_> {
 
     /// Values of `widths` bits read, before the call, off the stack, a word
     /// each from where the convention puts the first value the registers do
-    /// not hold.
+    /// not hold. A `long double` takes two words, the first of them an even one.
     fn stack_words(
         &mut self,
         op: OpId,
         widths: impl IntoIterator<Item = u32>,
         (pointer, stack): (ValueId, StackArguments),
     ) -> Result<Vec<ValueId>, Stop> {
-        let word = i64::from(stack.word);
-        let slots = (0..).map(|slot| stack.first + slot * word);
-        let words = slots.zip(widths);
-        words
-            .map(|(start, bits)| self.stack_word(op, pointer, (start, word), bits / 8))
-            .collect()
+        let mut slot: u32 = 0;
+        let mut words = Vec::new();
+        for bits in widths {
+            let room = if bits == 8 * LONG { 2 } else { 1 };
+            slot = slot.next_multiple_of(room);
+            let start = stack.first + i64::from(slot * stack.word);
+            let place = (start, stack.word.into());
+            words.push(self.stack_word(op, pointer, place, bits / 8)?);
+            slot += room;
+        }
+        Ok(words)
     }
 
     /// A value of `bytes` bytes read, before the call, out of a word of the
@@ -566,7 +577,7 @@ impl Trimmer<'_> {
     }
 
     /// What the registers hold of the `count` arguments of a call. None for
-    /// one past the registers.
+    /// one past the registers, and for a `long double`, which has none.
     fn in_registers(
         &self,
         reals: &Widths,
@@ -585,12 +596,10 @@ impl Trimmer<'_> {
         }
         let (mut real, mut whole) = (real.iter().copied(), whole.iter().copied());
         (0..count)
-            .map(|index| {
-                if is_real(index) {
-                    real.next()
-                } else {
-                    whole.next()
-                }
+            .map(|index| match reals.get(&index) {
+                Some(&LONG) => None,
+                Some(_) => real.next(),
+                None => whole.next(),
             })
             .collect()
     }
@@ -617,6 +626,9 @@ impl Trimmer<'_> {
         // What no format says the width of, and a floating-point number, is a
         // whole word.
         let bits = |index: usize| {
+            if called.reals.contains(&(index as u32, LONG)) {
+                return 8 * LONG;
+            }
             let asked = index.checked_sub(stated).and_then(|index| read.get(index));
             let asked = asked.copied().filter(|bits| *bits != REAL);
             asked.unwrap_or(8 * word)
@@ -666,7 +678,7 @@ impl Trimmer<'_> {
     /// registers, then those on the stack.
     fn pass_whole(&mut self, call: &Untrimmed, called: &Called) -> Result<Passed, Stop> {
         let mut values = call.held_in(&self.conventions.integers);
-        let registers = values.len();
+        let (registers, stated) = (values.len(), called.count.stated());
         values.truncate(argument_count(
             self.function,
             self.calls,
@@ -676,15 +688,37 @@ impl Trimmer<'_> {
         if values.len() == registers
             && let Some(stack) = self.stack_of(call)
         {
+            if stated > MOST {
+                return Err(Stop::Malformed("a call of more arguments than any has"));
+            }
             let StackArguments { word, windows, .. } = stack.1;
             let read = self.asked(called, &values, (word, windows))?;
             let read = read.filter(|read| !read.contains(&REAL));
-            let held = registers.saturating_sub(called.count.stated());
-            let beyond = read.unwrap_or_default().into_iter().skip(held);
-            values.extend(self.stack_words(call.op, beyond, stack)?);
+            let asked = read.unwrap_or_default().into_iter();
+            let asked = asked.skip(registers.saturating_sub(stated));
+            let beyond = repeat_n(8 * word, stated.saturating_sub(registers));
+            values.extend(self.stack_words(call.op, beyond.chain(asked), stack)?);
         }
-        let reals = Vec::new();
-        Ok(Passed { values, reals })
+        Ok(Passed {
+            values,
+            reals: Vec::new(),
+        })
+    }
+
+    /// Pass nothing known as what the callee does not read, but where the
+    /// caller set it. What it was called with itself is no argument here.
+    fn leave_out_idle(
+        &mut self,
+        op: OpId,
+        idle: &Range<u32>,
+        values: &mut [ValueId],
+    ) -> Result<(), Stop> {
+        for value in values.iter_mut().skip(idle.start as usize).take(idle.len()) {
+            if !is_set(self.function, *value)? {
+                *value = lost(self.function, *value, op)?;
+            }
+        }
+        Ok(())
     }
 
     /// Put in the place of a call one that is passed only `passed`, and that
@@ -750,6 +784,7 @@ impl Trimmer<'_> {
                 reals: Vec::new(),
                 real_result: None,
                 gives: Gives::Unknown,
+                idle: 0..0,
             };
         }
         // What the second result register holds as the call is made.
@@ -772,6 +807,7 @@ impl Trimmer<'_> {
         if !matches!(called.count, Count::Exactly(_)) {
             without_leftovers(self.function, call.op, &mut passed.values)?;
         }
+        self.leave_out_idle(call.op, &called.idle, &mut passed.values)?;
         let made = self.with_arguments(call, called.name, passed)?;
         match called.real_result {
             Some(width) if self.function.results(made).nth(1).is_some() => {

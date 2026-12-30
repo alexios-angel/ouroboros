@@ -33,6 +33,7 @@
 //! | `reals`        | which registers carry floating-point numbers        |
 //! | `lanes`        | such numbers taken out of the wide registers        |
 //! | `frame`        | the stack frame                                     |
+//! | `stack_parameters` | there: what the function itself takes from the stack |
 //! | `heritage`     | those steps in their order                          |
 //! | `known`        | what the two below go by, and ask of the program    |
 //! | `objects`      | where each global object of the program lies        |
@@ -149,6 +150,7 @@ mod same_sum;
 mod simplify;
 mod ssa;
 mod stack_checks;
+mod stack_parameters;
 mod stop;
 mod structuring;
 mod switches;

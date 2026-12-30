@@ -46,7 +46,8 @@ struct Signature {
     reals: Vec<(u32, u32)>,
     /// What a signature is stored with for the second register of a result.
     second: Option<&'static str>,
-    registers: Vec<Told>,
+    /// Each with the number of its space, which the stack has none of.
+    registers: Vec<(Option<u32>, i128, u32)>,
     overwrites: Option<Runs>,
 }
 
@@ -68,7 +69,10 @@ impl Described {
             registers: found
                 .registers
                 .iter()
-                .map(|home| (home.space, home.offset, home.size))
+                .map(|home| match home.stack_offset() {
+                    Some(offset) => (None, offset.into(), home.size),
+                    None => (Some(home.space), home.offset.into(), home.size),
+                })
                 .collect(),
             overwrites,
         });

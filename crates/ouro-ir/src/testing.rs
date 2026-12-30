@@ -4,6 +4,7 @@ use std::fmt::Write;
 
 use rustc_hash::FxHashMap;
 
+use crate::conventions::StackArguments;
 use crate::function::Function;
 use crate::text;
 use crate::{Called, Calls, Conventions, Count, Gives, Place, Runs, Stop};
@@ -66,6 +67,7 @@ pub(crate) const NOBODY: Called = Called {
     reals: Vec::new(),
     real_result: None,
     gives: Gives::Unknown,
+    idle: 0..0,
 };
 
 /// One thing [`Callees`] was asked.
@@ -172,6 +174,20 @@ pub(crate) fn x86() -> Conventions {
         integer_result: Some(RAX),
         reals,
         ..conventions()
+    }
+}
+
+/// The same with what the registers do not hold on the stack, a word past the
+/// pointer.
+pub(crate) fn on_the_stack() -> Conventions {
+    let stack = StackArguments {
+        first: 8,
+        word: 8,
+        windows: false,
+    };
+    Conventions {
+        stack: Some(stack),
+        ..x86()
     }
 }
 

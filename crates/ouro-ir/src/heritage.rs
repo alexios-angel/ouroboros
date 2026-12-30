@@ -8,10 +8,11 @@
 //! | `drop_stack_checks`                       | no check of the stack guard ([`crate::stack_checks`]) |
 //! | `find_pairs`, `recover_signature`         | what the function itself takes ([`crate::prototype`]), its floating-point numbers among it ([`crate::reals`]) |
 //! | `take_from_lanes`, `simplify`             | such numbers out of the wide registers they are kept in ([`crate::lanes`]) |
-//! | `recover_frame`, `simplify`               | the stack frame ([`crate::frame`])   |
+//! | `recover_frame`                           | the stack frame ([`crate::frame`])   |
+//! | `take_from_the_stack`, `simplify`         | what the function takes from the stack ([`crate::stack_parameters`]) |
 
 use crate::calls::{Calls, trim_calls};
-use crate::frame::{recover_frame, takes_from_the_stack};
+use crate::frame::recover_frame;
 use crate::function::{Function, OpId};
 use crate::lanes::take_from_lanes;
 use crate::pairs::{Second, find_pairs, join_returns};
@@ -19,6 +20,7 @@ use crate::place::Place;
 use crate::prototype::{Signature, forget_unset, leave_out_unset, recover_signature};
 use crate::ssa::{self, Changes, Conventions, Runs, Variables};
 use crate::stack_checks::drop_stack_checks;
+use crate::stack_parameters::take_from_the_stack;
 use crate::{Group, Stop, rewrite, simplify};
 use rustc_hash::FxHashMap;
 
@@ -50,7 +52,7 @@ pub enum Upto {
     Signature,
     /// The `simplify` after it.
     Signed,
-    /// `recover_frame`.
+    /// `recover_frame` and `take_from_the_stack`.
     Frame,
     /// The last `simplify`.
     Framed,
@@ -170,10 +172,7 @@ impl Steps<'_> {
                 self.second = join_returns(function, conventions, self.calls.gives_pair()?)?;
             }
             Upto::Signature => {
-                // Who passes something on the stack has set all the registers.
-                if let Some(handed) = self.calls.handed()?
-                    && !takes_from_the_stack(function, conventions)?
-                {
+                if let Some(handed) = self.calls.handed()? {
                     forget_unset(function, conventions, handed)?;
                 }
                 leave_out_unset(function);
@@ -189,6 +188,9 @@ impl Steps<'_> {
             Upto::Frame => {
                 let frame = recover_frame(function, conventions, self.calls, &mut simplify_once)?;
                 self.frame = Some(frame);
+                if let Some(signature) = &mut self.signature {
+                    take_from_the_stack(function, conventions, signature)?;
+                }
             }
         }
         Ok(false)
@@ -257,12 +259,12 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conventions::StackArguments;
     use crate::function::NewOp;
     use crate::function::testing::Build;
     use crate::kinds::Pcode;
     use crate::testing::{
-        Callees, GUARD, NOBODY, back, conventions, printed, register, x86, x86_function,
+        Callees, GUARD, NOBODY, back, conventions, on_the_stack, printed, register, x86,
+        x86_function,
     };
     use crate::wire;
     use crate::{Called, Count};
@@ -297,19 +299,13 @@ mod tests {
 
     /// What becomes of a function whose callers hand it so many arguments.
     fn handed_over(body: &str, handed: Option<(usize, usize)>) -> Done {
-        let stack = Some(StackArguments {
-            first: 8,
-            word: 8,
-            windows: false,
-        });
-        let conventions = Conventions { stack, ..x86() };
         let mut begun = Begun::decoded(x86_function(&(body.to_owned() + &back(&[]))));
         begun.after = Upto::StackChecks;
         let calls = &mut Callees {
             handed,
             ..Callees::default()
         };
-        apply(begun, (&conventions, ENTRY), Upto::Signed, calls).unwrap()
+        apply(begun, (&on_the_stack(), ENTRY), Upto::Framed, calls).unwrap()
     }
 
     /// How many parameters that function has, and how often it reads nothing
@@ -331,9 +327,10 @@ mod tests {
         ] {
             assert_eq!(taken(STORED, handed), expected, "{handed:?}");
         }
-        // Who passes something on the stack has set all the registers.
+        // A structure is passed on the stack whether registers are left or not.
+        // It comes after them all.
         let loaded = LOADED.to_owned() + STORED;
-        assert_eq!(taken(&loaded, Some((1, 2))), (2, 0));
+        assert_eq!(taken(&loaded, Some((1, 2))), (3, 1));
         // The return address is no argument.
         let returned = loaded.replace("load\"(%p)", "load\"(%rsp)");
         assert_eq!(taken(&returned, Some((1, 2))), (1, 1));

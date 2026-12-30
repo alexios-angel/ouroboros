@@ -166,11 +166,6 @@ class Stepped(NamedTuple):
     found: dict[str, Any]
 
 
-def keys_of(places: list[heritage.Place], told: heritage.Told) -> list[Any]:
-    """Places as the passes after `heritage` have them: each by the name of its space."""
-    return [(told.spaces[space], offset, size) for space, offset, size in places]
-
-
 # What there is to note of a function before anything is looked for.
 NOTHING = {"pairs": [], "signature": None, "parameters": None, "frame": None}
 
@@ -181,9 +176,26 @@ def found_by(answer: heritage.Answer, told: heritage.Told) -> dict[str, Any]:
     return {
         "pairs": answer["pairs"],
         "signature": found and heritage.signature_of(found),
-        "parameters": found and keys_of(found["registers"], told),
+        "parameters": found and heritage.keys_of(found["registers"], told.spaces),
         "frame": answer["frame"],
     }
+
+
+def check_steps(steps: list[Any], found: dict[str, Any], told: heritage.Told) -> None:
+    """Each step has found what the last one has, `found`, once it was looked for, and has
+    asked what that one asked until then.
+
+    What comes in on the stack, after what comes in registers, is only known with the frame.
+    """
+    signed = {**found, "frame": None}
+    registers = [key for key in found["parameters"] if key[0] != flat.STACK]
+    if len(registers) < len(found["parameters"]):
+        signed = found_by(steps[SIGNATURE - 1][0], told)
+        assert found["parameters"][: len(registers)] == registers == signed["parameters"]
+    for upto, (answer, asked) in enumerate(steps, 1):
+        by_then = NOTHING if upto < SIGNATURE else signed if upto < FRAME else found
+        assert found_by(answer, told) == by_then, upto
+        assert asked == steps[-1][1][: len(asked)], upto
 
 
 def step_by_step(analysis: Any, module: ModuleOp, name: str, entry: int = 0x1000) -> Stepped:
@@ -197,14 +209,9 @@ def step_by_step(analysis: Any, module: ModuleOp, name: str, entry: int = 0x1000
     # Stopped before its first step, it gives back what it was given.
     assert stopped(analysis, given, entry, 0) == (untouched(given), [])
     steps = [stopped(analysis, given, entry, upto) for upto in STEPS]
-    last, heard = steps[-1]
+    last = steps[-1][0]
     found = found_by(last, told)
-    # Each step has found what the last one has, once it was looked for.
-    signed = {**found, "frame": None}
-    for upto, (answer, asked) in enumerate(steps, 1):
-        by_then = NOTHING if upto < SIGNATURE else signed if upto < FRAME else found
-        assert found_by(answer, told) == by_then, upto
-        assert asked == heard[: len(asked)], upto
+    check_steps(steps, found, told)
     rebuild.build(region, last["function"], told.spaces)
     module.verify()
     return held(name, entry, stepped_of(given, steps, found), shape_of(module))
@@ -1262,7 +1269,8 @@ def named_in(language: Any, *names: str | None) -> list[Any]:
 def check_registers(analysis: Analysis, told: heritage.Told) -> None:
     """The registers `heritage` is told of are those of the calling convention."""
     conventions, prototype = analysis.conventions, analysis.conventions.default
-    keys, named = partial(keys_of, told=told), partial(named_in, analysis.language)
+    keys = partial(heritage.keys_of, spaces=told.spaces)
+    named = partial(named_in, analysis.language)
     # A call reads the stack pointer as well, and the second register of a result,
     # which both processors pass an argument in.
     arguments = (*prototype.integer_arguments, *prototype.float_arguments)

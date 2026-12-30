@@ -2,8 +2,8 @@ use super::*;
 use crate::function::BlockId;
 use crate::function::testing::{Build, readers, text};
 use crate::testing::{
-    Callees, NOBODY, Question, RAX, RDI, RDX, RSI, RSP, XMM0, XMM1, back, conventions, printed,
-    register, untrimmed, x86, x86_function,
+    Callees, NOBODY, Question, RAX, RDI, RDX, RSI, RSP, XMM0, XMM1, back, conventions,
+    on_the_stack, printed, register, untrimmed, x86, x86_function,
 };
 use ouro_core::number::ONE;
 
@@ -485,6 +485,7 @@ fn passing(name: &str, values: &str, reals: &str) -> String {
     let types = values.split(", ").map(|value| match value {
         "%half_word" => "i32",
         "%quarter" => "i16",
+        "%long" => "i80",
         _ => "i64",
     });
     let types = types.collect::<Vec<_>>().join(", ");
@@ -626,20 +627,6 @@ fn word(name: &str, offset: u32, bits: u32) -> String {
     )
 }
 
-/// The convention of Linux with what the registers do not hold on the stack,
-/// a word past the pointer.
-fn on_the_stack() -> Conventions {
-    let stack = StackArguments {
-        first: 8,
-        word: 8,
-        windows: false,
-    };
-    Conventions {
-        stack: Some(stack),
-        ..x86()
-    }
-}
-
 /// Say that a call of `printf` whose format asks for `takes` becomes one that
 /// is passed `values`, those at `reals` as floating-point numbers, once
 /// `before` is done.
@@ -697,15 +684,16 @@ fn a_format_whose_values_have_no_registers_reads_nothing_off_the_stack() {
         ..on_the_stack()
     };
     prints(&whole_only, &[32, 32, REAL], "", ("%address, %n", ""));
-    // Without a register for the format itself, what it asks for is not known.
+    // Without a register for the format itself, what it asks for is not known:
+    // the format is all that is passed.
     let bare = Conventions {
         integers: vec![],
         ..whole_only
     };
     let held = call("%a, %b", ["address", "n", "r", "x"]);
-    let expected = "%a, %b = \"high.call\"() <{callee = \"printf\"}> : () -> (i64, i64)\n";
+    let expected = word("format", 8, 64) + &passing("printf", "%format", "");
     let found = trimmed(&held, &bare, &printf(), &[32, 32]);
-    assert_eq!(found, Ok(printed(&whole(expected))));
+    assert_eq!(found, Ok(printed(&whole(&expected))));
 }
 
 #[test]
@@ -758,6 +746,75 @@ fn a_signature_says_what_is_on_the_stack_when_numbers_are_among_it() {
         trimmed(&held, &x86(), &odd(0xFFFF), &[]),
         Ok(printed(&whole(&expected)))
     );
+}
+
+#[test]
+fn a_call_passes_as_many_words_on_the_stack_as_the_registers_do_not_hold() {
+    let held = call("%a, %b", ["n", "rsi", "none", "none"]);
+    let passes = |conventions: &Conventions, count, before: &str, values| {
+        let found = trimmed(&held, conventions, &taking(count, &[]), &[]);
+        let expected = before.to_owned() + &passing("", values, "");
+        assert_eq!(found, Ok(printed(&whole(&expected))), "{count:?}");
+    };
+    let two = word("one", 8, 64) + &word("two", 16, 64);
+    let (all, held_only) = ("%n, %rsi, %one, %two", "%n, %rsi");
+    for count in [Count::Exactly(4), Count::AtLeast(4), Count::Mangled(4)] {
+        passes(&on_the_stack(), count, &two, all);
+        passes(&x86(), count, "", held_only);
+    }
+    passes(&on_the_stack(), Count::Exactly(2), "", held_only);
+    // As many as no compiler lets a call have are no signature's.
+    let odd = taking(Count::Exactly(0x1_0000), &[]);
+    let stop = Stop::Malformed("a call of more arguments than any has");
+    assert_eq!(trimmed(&held, &on_the_stack(), &odd, &[]), Err(stop));
+}
+
+#[test]
+fn what_a_format_asks_for_comes_after_what_is_always_passed() {
+    let called = Called {
+        count: Count::Formatted {
+            fixed: 3,
+            format: 0,
+        },
+        ..printf()
+    };
+    let held = call("%a, %b", ["address", "n", "none", "none"]);
+    let before = word("word", 8, 64) + &word("half_word", 16, 32);
+    let expected = before + &passing("printf", "%address, %n, %word, %half_word", "");
+    let found = trimmed(&held, &on_the_stack(), &called, &[32]);
+    assert_eq!(found, Ok(printed(&whole(&expected))));
+}
+
+#[test]
+fn what_a_callee_does_not_read_is_passed_only_where_the_caller_set_it() {
+    let held = call("%a, %b", ["rdi", "n", "none", "none"]);
+    let passes = |idle, before: &str, values| {
+        let called = Called {
+            idle,
+            ..taking(Count::Exactly(3), &[])
+        };
+        let expected = word("word", 8, 64) + before + &passing("", values, "");
+        let found = trimmed(&held, &on_the_stack(), &called, &[]);
+        assert_eq!(found, Ok(printed(&whole(&expected))));
+    };
+    let lost = "%lost = \"pcode.undef\"() : () -> i64\n";
+    passes(0..2, lost, "%lost, %n, %word");
+    // What it reads may be what this function was called with itself.
+    passes(1..2, "", "%rdi, %n, %word");
+}
+
+#[test]
+fn a_long_double_is_on_the_stack_where_two_words_begin() {
+    let called = Called {
+        count: Count::Exactly(5),
+        reals: vec![(0, 8), (4, 10)],
+        ..NOBODY
+    };
+    let held = call("%a, %b", ["n", "rsi", "r", "x"]);
+    let before = word("one", 8, 64) + &word("long", 24, 80);
+    let expected = before + &passing("", "%r, %n, %rsi, %one, %long", "0, 4");
+    let found = trimmed(&held, &on_the_stack(), &called, &[]);
+    assert_eq!(found, Ok(printed(&whole(&expected))));
 }
 
 #[test]
