@@ -42,7 +42,7 @@ from ouroboros.passes.clike.leaps import leapt
 from ouroboros.passes.clike.liveness import Live
 from ouroboros.passes.clike.numbers import ARITHMETIC, fit
 from ouroboros.passes.clike.operators import compound, stepped
-from ouroboros.passes.clike.returns import settings
+from ouroboros.passes.clike.returns import jumps_out, settings
 from ouroboros.passes.clike.statements import (
     assignment,
     away,
@@ -523,7 +523,7 @@ def asked_twice(loop: clike.WhileOp) -> bool:
     second = first.next_op
     if not only_leaves(second) or not leaves_for(second, clike.BreakOp) or second.next_op is None:
         return False
-    if jumps(loop, clike.BreakOp) != [second.then.block.last_op]:
+    if jumps(loop, clike.BreakOp) != [second.then.block.last_op] or jumps_out(first):
         return False
     again = first.cond.clone()
     asked = turned_test(first)
@@ -548,6 +548,9 @@ def one_loop(loop: clike.WhileOp, ends: Set[Operation]) -> bool:
     if not only_leaves(guard) or guard.parent_op() is not inner:
         return False
     rest = list(loop.body.block.ops)[1:]
+    met = {op.label for op in inner.walk() if isinstance(op, clike.GotoOp)}
+    if any(isinstance(op, clike.LabelOp) and op.label in met for op in rest):
+        return False  # no jump goes into a block
     if sum(nests(op) for top in rest for op in top.walk()) > holding(inner.body.block) - 1:
         return False
     Rewriter.erase_op(ways[0])

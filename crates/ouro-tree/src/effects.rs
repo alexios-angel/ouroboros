@@ -181,7 +181,7 @@ impl Editor<'_> {
     }
 
     /// Whether an expression sets a variable that another one uses.
-    fn sets_for(&self, expr: ExprId, other: ExprId) -> bool {
+    pub(crate) fn sets_for(&self, expr: ExprId, other: ExprId) -> bool {
         self.tree.any_under(expr, &|part| {
             let set = self.tree.set_by(part).and_then(|place| self.own(place));
             set.is_some_and(|var| self.tree.uses_var(other, var))

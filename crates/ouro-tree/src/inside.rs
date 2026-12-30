@@ -199,7 +199,10 @@ impl Editor<'_> {
     fn is_settable(&self, x: ExprId, made: ExprId, read: ExprId) -> bool {
         let tree = &*self.tree;
         let acts = !tree.parts(made).iter().all(|part| tree.is_idle(*part));
-        let meets = |part: ExprId| self.meets(part, x, acts);
+        // `x = a++` sets `a` as well.
+        let is_set =
+            |part: ExprId| matches!(tree[part].kind, ExprKind::Var(_)) && self.sets_for(made, part);
+        let meets = |part: ExprId| self.meets(part, x, acts) || acts && is_set(part);
         // What is read where `x` points waits for what `x` is set to. C leaves
         // it open for a global that points at itself, which compilers set first
         // all the same.

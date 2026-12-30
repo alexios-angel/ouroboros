@@ -557,6 +557,23 @@ def test_a_test_takes_in_what_sets_another_place_of_the_same_memory() -> None:
     assert not (joined(8, 10) or joined(8, 5) or joined(0, -2) or joined(8, 12, other=True))
 
 
+def test_a_test_takes_in_nothing_that_sets_what_it_asks_for_beside_it() -> None:
+    """`while (1) { x = y = t(); if (x == ...) break; s(); }`."""
+
+    def asked(beside: Made) -> str:
+        def both(f: Turn) -> None:
+            f.statement(f.assign(f.x, f.assign(f.y, f.call("t"))))
+            with f.branch(f.binary("==", f.read(f.x), beside(f))):
+                f.jump(clike.BreakOp)
+            f.statement(f.call("s"))
+
+        return left(both)
+
+    assert asked(lambda f: f.const(7)) == "while ((x = y = t()) != 7) { s(); } }"
+    # C leaves open which side of a `==` is worked out first.
+    assert asked(lambda f: f.read(f.y)).startswith("while (1) { x = y = t(); if (x == y) break;")
+
+
 U64 = clike.IntType.of(64)
 
 

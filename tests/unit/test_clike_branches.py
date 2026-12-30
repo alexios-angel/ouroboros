@@ -593,11 +593,13 @@ def searched(
     question: Callable[[Search], SSAValue] = lambda f: f.read(f.x),
     then: Callable[[Search], object] = lambda f: f.statement(f.call("s")),
     second: Callable[[Search], SSAValue] = lambda f: f.read(f.y),
+    leaving: Callable[[Search], object] = lambda f: None,
 ) -> str:
     """`while (1) { if (x) return 7; if (y) break; s(); }`, or with something else in it."""
     f = Search()
     with f.loop(f.const(1)):
         with f.branch(question(f)):
+            leaving(f)
             f.returning(f.const(7))
         with f.branch(second(f)):
             f.jump(clike.BreakOp)
@@ -620,6 +622,11 @@ def left_again(f: Search) -> None:
         f.jump(clike.BreakOp)
 
 
+def on_again(f: Search) -> None:
+    with f.branch(f.call("s")):
+        f.jump(clike.ContinueOp)
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -628,8 +635,16 @@ def left_again(f: Search) -> None:
         {"question": lambda f: f.binary("==", total(f), total(f))},
         {"then": left_again},
         {"then": lambda f: None},
+        {"leaving": on_again},
     ],
-    ids=["a call", "a call after it", "a long question", "a third way out", "nothing to do"],
+    ids=[
+        "a call",
+        "a call after it",
+        "a long question",
+        "a third way out",
+        "nothing to do",
+        "a way on in the first way out",
+    ],
 )
 def test_two_ways_out_stay_where_asking_again_may_not_do(changes: dict[str, Any]) -> None:
     assert searched(**changes).startswith("while (1) { if (")
@@ -691,6 +706,16 @@ def asked(f: Built) -> None:
         f.statement(f.call("t"))
 
 
+def leaping(f: Built) -> None:
+    with f.branch(f.call("b")):
+        f.leap("L")
+
+
+def met(f: Built) -> None:
+    f.label("L")
+    f.statement(f.call("t"))
+
+
 def test_an_endless_loop_that_begins_with_another_is_one_loop() -> None:
     assert two_loops() == "while (1) { r(); if (a()) { t(); continue; } s(); } }"
 
@@ -707,8 +732,9 @@ def test_what_leaves_the_outer_loop_leaves_the_one_loop() -> None:
         {"inner": lambda f: f.call("i")},
         {"last": left_again},
         {"after": asked},
+        {"last": leaping, "after": met},
     ],
-    ids=["an outer test", "an inner test", "a second way out", "more work after it"],
+    ids=["an outer test", "an inner test", "a second way out", "more work after it", "a goto"],
 )
 def test_two_loops_stay_where_one_would_not_do_the_same_or_be_deeper(
     changes: dict[str, Any],
