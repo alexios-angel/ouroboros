@@ -95,13 +95,46 @@ const NOTHING: Bits = Bits {
 };
 
 /// What is known of one value when it is followed back through no
-/// computation, through one, through two and so on. Entry `d` is the answer at
-/// depth `d`.
-type Row = SmallVec<[Bits; DEPTH + 1]>;
+/// computation, through one, through two and so on.
+///
+/// That is the same at most depths. So only those are kept where it is something
+/// else than at the one before.
+#[derive(Default, PartialEq, Eq, Debug)]
+struct Row {
+    /// How deep it was asked: it says nothing of what is beyond.
+    asked: usize,
+    /// What is known, and from which depth on. Before the first it is nothing.
+    steps: SmallVec<[(usize, Bits); 1]>,
+}
 
-/// A row that says the same at every depth.
-fn flat(bits: Bits) -> Row {
-    smallvec![bits; DEPTH + 1]
+impl Row {
+    /// The same is known from one depth on, however deep it is asked.
+    fn since(depth: usize, bits: Bits) -> Self {
+        let mut row = Self {
+            asked: DEPTH,
+            ..Self::default()
+        };
+        row.go_on(depth, bits);
+        row
+    }
+
+    /// This is known from a depth on that is beyond all it has.
+    fn go_on(&mut self, depth: usize, bits: Bits) {
+        if self.at(depth) != bits {
+            self.steps.push((depth, bits));
+        }
+    }
+
+    /// What is known at a depth.
+    fn at(&self, depth: usize) -> Bits {
+        let known = self.steps.iter().rev().find(|(from, _)| *from <= depth);
+        known.map_or(NOTHING, |(_, bits)| *bits)
+    }
+
+    /// Whether something else is known at a depth than at the one before.
+    fn turns_at(&self, depth: usize) -> bool {
+        self.steps.iter().any(|(from, _)| *from == depth)
+    }
 }
 
 /// What was found of the function as it stands.
@@ -129,10 +162,10 @@ impl Kept {
         }
     }
 
-    /// The row of a computation's input. An input it does not have is one that
-    /// nothing is known of.
-    fn of_input(&self, input: Option<&ValueId>) -> &[Bits] {
-        input.map_or(&[NOTHING; DEPTH + 1], |input| &self.rows[input])
+    /// What is known of a computation's input at a depth. An input it does not have
+    /// is one that nothing is known of.
+    fn of_input(&self, input: Option<&ValueId>, depth: usize) -> Bits {
+        input.map_or(NOTHING, |input| self.rows[input].at(depth))
     }
 }
 
@@ -202,7 +235,7 @@ fn known_bits(b: &mut Builder<'_>, value: ValueId) -> Result<Bits, Stop> {
     let kept = &mut b.kept.bits;
     let function = &*b.function;
     Search { function, kept }.by_depth(value, DEPTH)?;
-    Ok(kept.rows[&value][DEPTH])
+    Ok(kept.rows[&value].at(DEPTH))
 }
 
 /// Whether no bit may be set in both of two values. Then `|` and `^` add them up.
@@ -226,7 +259,7 @@ impl Search<'_> {
     /// once however many values are worked out from it.
     fn by_depth(&mut self, value: ValueId, depth: usize) -> Result<(), Stop> {
         let row = self.kept.rows.get(&value);
-        if row.is_some_and(|row| row.len() > depth) {
+        if row.is_some_and(|row| row.asked >= depth) {
             return Ok(());
         }
         let row = self.row(value, depth)?;
@@ -238,17 +271,15 @@ impl Search<'_> {
     fn row(&mut self, value: ValueId, depth: usize) -> Result<Row, Stop> {
         let mask = mask(self.function.size_of(value)?);
         let (Some(maker), Some(mask)) = (self.function.maker(value), mask) else {
-            return Ok(flat(NOTHING));
+            return Ok(Row::since(0, NOTHING));
         };
         match self.function[maker].kind {
             Kind::Pcode(Pcode::Const { value: ones }) => {
                 let zeros = !ones & mask;
-                Ok(flat(Bits { zeros, ones }))
+                Ok(Row::since(0, Bits { zeros, ones }))
             }
             Kind::Compute(opcode) if is_truth(opcode) => {
-                let mut row = flat(NOTHING.and_zero(mask & !ONE));
-                row[0] = NOTHING;
-                Ok(row)
+                Ok(Row::since(1, NOTHING.and_zero(mask & !ONE)))
             }
             _ => self.computed(maker, depth),
         }
@@ -257,10 +288,10 @@ impl Search<'_> {
     /// The same of what an operation makes that may be followed.
     fn computed(&mut self, maker: OpId, depth: usize) -> Result<Row, Stop> {
         let Some(before) = depth.checked_sub(1) else {
-            return Ok(smallvec![NOTHING]);
+            return Ok(Row::default());
         };
         let Some(followed) = Followed::of(self.function, maker)? else {
-            return Ok(flat(NOTHING));
+            return Ok(Row::since(0, NOTHING));
         };
         for input in followed.inputs {
             self.by_depth(*input, before)?;
@@ -303,18 +334,19 @@ impl<'f> Followed<'f> {
     /// What is known of the result at each depth from none to `depth`, which is
     /// one at least. The rows of the inputs are kept already.
     fn row(&self, kept: &Kept, depth: usize) -> Result<Row, Stop> {
-        let first = kept.of_input(self.inputs.first());
-        let second = kept.of_input(self.inputs.get(1));
-        let given = |depth: usize| (first[depth], second[depth]);
-        let mut row: Row = smallvec![NOTHING, self.result(first[0], second[0])?];
-        for before in 1..depth {
-            // Most rows say the same at every depth, and that is worked out once.
-            let known = if given(before) == given(before - 1) {
-                row[before]
-            } else {
-                self.result(first[before], second[before])?
-            };
-            row.push(known);
+        let mut row = Row {
+            asked: depth,
+            ..Row::default()
+        };
+        for before in 0..depth {
+            let turns = |input| kept.rows[input].turns_at(before);
+            // Where nothing else is known of the inputs than at the depth before,
+            // nothing else is of the result.
+            if before == 0 || self.inputs.iter().any(turns) {
+                let [first, second] =
+                    [0, 1].map(|index| kept.of_input(self.inputs.get(index), before));
+                row.go_on(before + 1, self.result(first, second)?);
+            }
         }
         Ok(row)
     }
@@ -503,7 +535,7 @@ mod tests {
     fn known(function: &Function, value: ValueId) -> Result<Bits, Stop> {
         let mut kept = Kept::default();
         search(function, &mut kept).by_depth(value, DEPTH)?;
-        Ok(kept.rows[&value][DEPTH])
+        Ok(kept.rows[&value].at(DEPTH))
     }
 
     /// Run the rules of this group alone over a function.
@@ -577,9 +609,11 @@ mod tests {
         let mut kept = Kept::default();
         search(&function, &mut kept).by_depth(less, DEPTH).unwrap();
         let row = &kept.rows[&less];
-        assert_eq!(row.len(), DEPTH + 1);
-        assert_eq!(row[0], NOTHING);
-        assert!(row[1..].iter().all(|known| *known == bits(0xfe, 0)));
+        assert_eq!(row.asked, DEPTH);
+        assert_eq!(row.at(0), NOTHING);
+        assert!((1..=DEPTH).all(|depth| row.at(depth) == bits(0xfe, 0)));
+        // What is the same at most depths is kept once.
+        assert_eq!(row.steps.len(), 1);
     }
 
     #[test]
@@ -595,18 +629,34 @@ mod tests {
 
         let mut kept = Kept::default();
         search(&function, &mut kept).by_depth(copy, 1).unwrap();
+        let said = |kept: &Kept, value| -> Vec<Bits> {
+            let row = &kept.rows[&value];
+            (0..=row.asked).map(|depth| row.at(depth)).collect()
+        };
         // The copy is followed through itself, and what it copies not at all.
-        assert_eq!(kept.rows[&copy].as_slice(), [NOTHING, NOTHING]);
-        assert_eq!(kept.rows[&masked].as_slice(), [NOTHING]);
+        assert_eq!(said(&kept, copy), [NOTHING, NOTHING]);
+        assert_eq!(said(&kept, masked), [NOTHING]);
         search(&function, &mut kept).by_depth(copy, 2).unwrap();
-        assert_eq!(
-            kept.rows[&copy].as_slice(),
-            [NOTHING, NOTHING, bits(0xffff_ff00, 0)]
-        );
-        assert_eq!(
-            kept.rows[&masked].as_slice(),
-            [NOTHING, bits(0xffff_ff00, 0)]
-        );
+        assert_eq!(said(&kept, copy), [NOTHING, NOTHING, bits(0xffff_ff00, 0)]);
+        assert_eq!(said(&kept, masked), [NOTHING, bits(0xffff_ff00, 0)]);
+    }
+
+    #[test]
+    fn more_is_known_one_computation_after_it_is_of_either_input() {
+        let mut build = Build::new(&[32, 8]);
+        let entry = build.block(&[0, 1]);
+        let (x, byte) = (build.argument(entry, 0), build.argument(entry, 1));
+        let wide = build.op(entry, IntZExt, &[byte], 0);
+        let copy = build.op(entry, Copy, &[wide], 0);
+        let both = [[copy, x], [x, copy]].map(|inputs| build.op(entry, IntAnd, &inputs, 0));
+        build.other(entry, &both, &[]);
+        let function = build.done();
+
+        let mut kept = Kept::default();
+        for made in both {
+            search(&function, &mut kept).by_depth(made, DEPTH).unwrap();
+            assert_eq!(kept.rows[&made].steps[..], [(3, bits(0xffff_ff00, 0))]);
+        }
     }
 
     /// A computation: of what kind, and which of the values before it it reads.
@@ -659,10 +709,10 @@ mod tests {
             for (any, depth) in asked {
                 let (value, worth) = values[any % values.len()];
                 search(&function, &mut kept).by_depth(value, depth).unwrap();
-                let found = kept.rows[&value][depth];
+                let found = kept.rows[&value].at(depth);
                 let mut alone = Kept::default();
                 search(&function, &mut alone).by_depth(value, depth).unwrap();
-                prop_assert_eq!(found, alone.rows[&value][depth]);
+                prop_assert_eq!(found, alone.rows[&value].at(depth));
                 if let Some(worth) = worth {
                     prop_assert_eq!(worth & found.zeros, ZERO);
                     prop_assert_eq!(worth & found.ones, found.ones);
