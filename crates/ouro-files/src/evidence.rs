@@ -4,6 +4,8 @@ use crate::data::{Data, Use, uses};
 use crate::groups::Groups;
 use crate::links::{Found, Link};
 use crate::order::Order;
+use crate::pointers::Pointers;
+use crate::said::{self, Said, said};
 use crate::starts::Starts;
 use crate::tables::Tables;
 use crate::weigh::{Rates, pairs_within, usual_pairs};
@@ -17,7 +19,7 @@ const COST: f32 = 3.0;
 /// More change nothing.
 const ROUNDS: usize = 2;
 
-pub(crate) struct Evidence {
+pub(crate) struct Evidence<'a> {
     /// Whether a file surely begins at each place.
     pub begins: Vec<bool>,
     /// The links of each function to those before it.
@@ -27,17 +29,22 @@ pub(crate) struct Evidence {
     pub ready: Vec<f32>,
     /// What speaks against a file that begins at each place.
     pub costs: Vec<f32>,
+    /// The names of source files that functions use.
+    pub said: Vec<Said<'a>>,
 }
 
-impl Evidence {
-    pub fn of(facts: &Facts<'_>, starts: &Starts<'_>, order: &Order) -> Self {
+impl<'a> Evidence<'a> {
+    pub fn of(facts: &Facts<'a>, starts: &Starts<'_>, order: &Order) -> Self {
         let callers = callers(facts, order);
-        let uses = uses(facts, order);
-        let tables = Tables::of(facts, starts, order);
+        let pointers = Pointers::of(facts);
+        let mut uses = uses(facts, order);
+        let said = said(facts, &pointers, &mut uses);
+        let tables = Tables::of(&pointers, starts, order);
         let mut found = Found::new(order.count);
         calls::join(&callers, &mut found);
         Data { facts, order }.join(&uses, &mut found);
         tables.join(&uses, &mut found);
+        said::join(&said, &mut found);
 
         let taken = taken(&uses, starts, order);
         let pointed = taken.chain(tables.slots.iter().map(|(_, place)| *place));
@@ -47,6 +54,7 @@ impl Evidence {
             links: Groups::of(order.count, found.links.iter().copied()),
             ready: ready(&found.few),
             costs: costs(&ways, &filling::weights(facts, starts, order)),
+            said,
         }
     }
 
@@ -107,7 +115,7 @@ mod tests {
     use crate::tests::{CONSTANTS, Chance, made, starts};
     use ouro_program::Program;
 
-    fn evidence(facts: &Facts<'_>) -> Evidence {
+    fn evidence<'a>(facts: &Facts<'a>) -> Evidence<'a> {
         let starts = Starts::new(facts.starts);
         Evidence::of(facts, &starts, &Order::of(facts, &starts))
     }
@@ -118,12 +126,13 @@ mod tests {
         let words = [sorted[5], sorted[6], 1, 1, 1, 1, 1, 1, 1];
         let bytes = made(9, &words.map(u64::to_le_bytes).concat());
         let own = CONSTANTS + 64;
-        let evidence = evidence(&Facts {
+        let facts = Facts {
             program: &Program::read(&bytes).unwrap(),
             starts: &sorted,
             calls: &[(0, 1)],
             refers: &[(2, own), (3, own), (8, sorted[7])],
-        });
+        };
+        let evidence = evidence(&facts);
         let row = |place: usize| {
             let links = evidence.links.at(place).iter();
             let rows = links.map(|link| usize::from(link.cell) / DISTANCES.len());
@@ -134,8 +143,7 @@ mod tests {
         assert_eq!(evidence.ready, ready(&few));
         // Those in the table are only known by pointers, and so is the one
         // whose address is taken.
-        let pointed = COST - GAPS[1][1];
-        assert_eq!(evidence.costs[6..8], [pointed; 2]);
+        assert_eq!(evidence.costs[6..8], [COST - GAPS[1][1]; 2]);
     }
 
     /// What the functions of files of 200 use: each has a constant, which one
@@ -157,12 +165,13 @@ mod tests {
     #[test]
     fn large_files_are_seen_to_be_large() {
         let bytes = made(4000, &vec![0xff; 32_000]);
-        let evidence = evidence(&Facts {
+        let facts = Facts {
             program: &Program::read(&bytes).unwrap(),
             starts: &starts(4000),
             calls: &[],
             refers: &constants_of_large_files(4000),
-        });
+        };
+        let evidence = evidence(&facts);
         let count = |begins: &[bool]| begins.iter().filter(|begins| **begins).count();
         let rates = Rates::of(&evidence.links, &evidence.begins);
         let first = count(&evidence.divide(&rates.weigh(&usual_pairs(4000))));

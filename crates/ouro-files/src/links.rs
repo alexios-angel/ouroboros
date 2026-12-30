@@ -35,8 +35,12 @@ pub(crate) const LATER: usize = 30;
 pub(crate) const EARLIER: usize = 35;
 /// Both call the same function, and none between them does.
 pub(crate) const BOTH: usize = 40;
+/// Both say the name of the same source file, and none between them says one.
+pub(crate) const SAME_NAME: usize = 45;
+/// They say the names of two source files.
+pub(crate) const OTHER_NAME: usize = 46;
 /// How many rows there are.
-pub(crate) const ROWS: usize = 45;
+pub(crate) const ROWS: usize = 47;
 
 /// The class of each distance, from one on.
 const CLASSES: [u8; FAR] = {

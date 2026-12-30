@@ -68,6 +68,11 @@ pub(crate) const LINKS: [[f32; DISTANCES.len()]; ROWS] = [
     [2.07, 1.52, 1.67, 1.53, 1.28, 0.81, 0.80, 0.35, 0.24, 0.18, -1.22],
     [1.64, 1.29, 0.37, 0.76, 0.23, -0.07, -0.29, -0.40, -0.67, -0.95, -2.01],
     [1.27, 0.42, -0.03, -0.05, -0.26, -0.51, -0.61, -0.70, -0.84, -1.07, -1.37],
+    // Both say the name of the same source file.
+    [3.04, 2.16, 2.20, 3.30, 3.36, 3.18, 3.76, 3.83, 4.37, 0.0, 0.0],
+    // They say the names of two. It was seldom seen as near as in the first four
+    // classes, so these have the number of the fifth.
+    [-2.92, -2.92, -2.92, -2.92, -2.92, -3.05, -4.24, -4.22, -4.22, -3.20, -2.52],
 ];
 
 /// What it says for a border how the functions before and after a gap are

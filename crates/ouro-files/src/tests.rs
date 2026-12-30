@@ -5,7 +5,7 @@ use std::path::Path;
 
 use ouro_program::{Program, Sources};
 
-use crate::Facts;
+use crate::{Facts, Files};
 
 /// Where a program that is made here has its code, and what it cannot change.
 pub(crate) const CODE: u64 = 0x10_0000;
@@ -116,9 +116,8 @@ fn right(ours: &[u32], truth: &[u32]) -> usize {
 }
 
 impl Source {
-    /// Both measures: in the right file, and kept together. The program has
-    /// these constants.
-    fn measure(&self, constants: &[u8]) -> (usize, usize) {
+    /// What is made of the program where it has these constants.
+    fn files(&self, constants: &[u8]) -> Files {
         let bytes = made(self.of.len(), constants);
         let facts = Facts {
             program: &Program::read(&bytes).unwrap(),
@@ -126,7 +125,12 @@ impl Source {
             calls: &self.calls,
             refers: &self.refers,
         };
-        let of = facts.files().of;
+        facts.files()
+    }
+
+    /// Both measures: in the right file, and kept together.
+    fn measure(&self, constants: &[u8]) -> (usize, usize) {
+        let of = self.files(constants).of;
         (right(&of, &self.of), right(&self.of, &of))
     }
 }
@@ -223,4 +227,91 @@ fn stubs_are_in_a_file_of_their_own() {
     for (start, file) in functions.iter().zip(&files.of) {
         assert_eq!(start.said_by.has(Sources::STUB), *file == last, "{start:?}");
     }
+}
+
+/// The files of a program in which twelve functions say each of these names.
+fn files_that_say(names: &[&str]) -> Files {
+    let mut source = Source::default();
+    let mut constants = Vec::new();
+    for (file, name) in (0..).zip(names) {
+        source.of.extend([file; 12]);
+        let address = CONSTANTS + constants.len() as u64;
+        let functions = file * 12..file * 12 + 12;
+        source
+            .refers
+            .extend(functions.map(|function| (function, address)));
+        constants.extend(name.bytes().chain([0]));
+    }
+    source.files(&constants)
+}
+
+#[test]
+fn the_first_and_the_last_function_can_name_a_file() {
+    let mut source = Source::new(200);
+    let mut constants = vec![0xff; source.of.len() * 16];
+    for file in source.of.chunk_by(|one, other| one == other) {
+        let name = CONSTANTS + constants.len() as u64;
+        constants.extend(format!("net/{:03}.cc\0", file[0]).bytes());
+        let first = source.of.partition_point(|other| *other < file[0]) as u32;
+        let last = first + file.len() as u32 - 1;
+        source.refers.extend([(first, name), (last, name)]);
+    }
+    source.refers.sort_unstable();
+    let files = source.files(&constants);
+    let of = files.of.iter().map(|file| &files.names[*file as usize]);
+    let right = of
+        .zip(&source.of)
+        .filter(|(ours, truth)| **ours == format!("net/{truth:03}.cc"));
+    let right = right.count() * 100 / source.of.len();
+    assert!(right >= 95, "{right}");
+    // No file is torn: both parts would have the same name.
+    assert!(!files.names.iter().any(|name| name.ends_with("_2.cc")));
+}
+
+#[test]
+fn all_between_two_functions_of_one_name_is_of_that_file() {
+    // Without the names these would be 20 files.
+    let mut source = Source::new(20);
+    let mut constants = vec![0xff; source.of.len() * 16];
+    let name = CONSTANTS + constants.len() as u64;
+    constants.extend(b"net/all.cc\0");
+    let last = source.of.len() as u32 - 1;
+    source.refers.extend([(0, name), (last, name)]);
+    source.refers.sort_unstable();
+    assert_eq!(source.files(&constants).names, ["net/all.cc"]);
+}
+
+#[test]
+fn files_have_the_names_that_functions_say() {
+    let files = files_that_say(&["../../net/a.cc", "../../net/b.cc", "../../base/c.cc"]);
+    assert_eq!(files.names, ["net/a.cc", "net/b.cc", "base/c.cc"]);
+    assert_eq!(files.of, [[0; 12], [1; 12], [2; 12]].concat());
+}
+
+#[test]
+fn a_hostile_program_gets_safe_names() {
+    let long = format!("{}/x.c", "a".repeat(5000));
+    let files = files_that_say(&[
+        "../../../etc/passwd.c",
+        "/etc/cron.d/run.c",
+        "C:\\Windows\\..\\..\\x.c",
+        "a\n#include b.c",
+        "\x1b[2Jx.c",
+        "x.c",
+        "../x.c",
+        "X.c",
+        &long,
+        "-o/~/.ssh/aux.c",
+    ]);
+    // The other names are refused.
+    let names = [
+        "etc/passwd.c",
+        "etc/cron.d/run.c",
+        "x_3.c",
+        "x.c",
+        "x_4.c",
+        "X_2.c",
+        "o/_/ssh/_aux.c",
+    ];
+    assert_eq!(files.names, names);
 }

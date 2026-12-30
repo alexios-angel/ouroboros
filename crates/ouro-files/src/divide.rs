@@ -12,7 +12,7 @@ use crate::weigh::Weights;
 
 /// The files that are not finished yet.
 struct Open<'a> {
-    evidence: &'a Evidence,
+    evidence: &'a Evidence<'a>,
     weights: &'a Weights,
     /// Where the last sure border is.
     border: usize,
@@ -25,7 +25,7 @@ struct Open<'a> {
     linked: [f64; FAR + 1],
 }
 
-impl Evidence {
+impl Evidence<'_> {
     /// Whether a file begins at each place, in the best way to divide the
     /// program.
     pub fn divide(&self, weights: &Weights) -> Vec<bool> {
@@ -110,11 +110,11 @@ impl Open<'_> {
 mod tests {
     use super::*;
     use crate::groups::Groups;
-    use crate::links::{Found, ROWS, TABLE};
+    use crate::links::{Found, TABLE};
     use crate::tests::Chance;
 
     /// What it is worth to divide the functions so, counted pair by pair.
-    fn worth(evidence: &Evidence, weights: &Weights, begins: &[bool]) -> f64 {
+    fn worth(evidence: &Evidence<'_>, weights: &Weights, begins: &[bool]) -> f64 {
         let mut sum = 0.0;
         for later in 1..begins.len() {
             if begins[later] && !evidence.begins[later] {
@@ -137,7 +137,7 @@ mod tests {
     }
 
     /// Evidence for some functions, made up by chance.
-    fn some(chance: &mut Chance, functions: u32) -> (Evidence, Weights) {
+    fn some(chance: &mut Chance, functions: u32) -> (Evidence<'static>, Weights) {
         let mut found = Found::new(functions as usize);
         for _ in 0..chance.below(12) {
             found.join(
@@ -158,13 +158,13 @@ mod tests {
             ready: (0..functions).map(|_| number(12)).collect(),
             costs: (0..functions).map(|_| number(24) - 0.5).collect(),
             begins: (0..functions).map(|_| number(7) == 0.0).collect(),
+            said: Vec::new(),
         };
         (evidence, weights)
     }
 
     #[test]
     fn no_other_way_to_divide_is_worth_more() {
-        assert_eq!(ROWS, 45);
         let mut chance = Chance(7);
         for _ in 0..500 {
             let functions = 1 + chance.below(9);
@@ -202,6 +202,7 @@ mod tests {
             ready: vec![1.0; 3000],
             costs: vec![1.0; 3000],
             begins: vec![false; 3000],
+            said: Vec::new(),
         };
         let weights = Weights {
             links: [2.0; _],

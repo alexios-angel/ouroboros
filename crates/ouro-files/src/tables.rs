@@ -1,10 +1,10 @@
 //! Links by tables of functions: what a class can do, and lists of functions
 //! that are called by number.
 
-use crate::Facts;
 use crate::data::{Use, by_address};
 use crate::links::{DOWN_TABLE, Found, OWN_TABLE, TABLE, UP_TABLE};
 use crate::order::Order;
+use crate::pointers::Pointers;
 use crate::starts::Starts;
 
 /// How far into a table a function is looked for.
@@ -19,22 +19,14 @@ pub(crate) struct Tables {
 }
 
 impl Tables {
-    pub fn of(facts: &Facts<'_>, starts: &Starts<'_>, order: &Order) -> Self {
-        let is_narrow = facts.program.language().split(':').nth(2) == Some("32");
-        let word = if is_narrow { 4 } else { 8 };
-        let slot =
-            |(slot, target): (u64, u64)| Some((slot, order.place_of(starts.number_at(target)?)?));
-        let pointers = facts.program.pointers();
-        // A program that always has the same place in memory needs no help of
-        // the loader: its pointers are plain numbers.
-        let slots = if pointers.len() * 100 < facts.starts.len() {
-            numbers(facts, word).filter_map(slot).collect()
-        } else {
-            pointers.iter().copied().filter_map(slot).collect()
-        };
+    pub fn of(pointers: &Pointers<'_>, starts: &Starts<'_>, order: &Order) -> Self {
+        let slots = pointers.list.iter().filter_map(|(slot, target)| {
+            let place = order.place_of(starts.number_at(*target)?)?;
+            Some((*slot, place))
+        });
         Self {
-            word: word as u64,
-            slots,
+            word: pointers.word as u64,
+            slots: slots.collect(),
         }
     }
 
@@ -77,31 +69,10 @@ fn nearest_user(table: &[Use], slot: u64, place: u32) -> Option<u32> {
     others.min_by_key(|user| user.abs_diff(place))
 }
 
-/// All numbers in the data that are as wide as an address, and where they are.
-fn numbers(facts: &Facts<'_>, word: usize) -> impl Iterator<Item = (u64, u64)> {
-    let segments = facts.program.segments().iter();
-    let data = segments.filter(|segment| !segment.executable);
-    data.flat_map(move |segment| {
-        let odd = segment.start.wrapping_neg() as usize % word;
-        let words = segment
-            .bytes
-            .get(odd..)
-            .unwrap_or_default()
-            .chunks_exact(word);
-        words.enumerate().map(move |(at, bytes)| {
-            let slot = segment.start.wrapping_add((odd + at * word) as u64);
-            let from_high = bytes.iter().rev();
-            (
-                slot,
-                from_high.fold(0, |number, byte| number << 8 | u64::from(*byte)),
-            )
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Facts;
     use crate::tests::{CONSTANTS, CORPUS, made, starts};
     use ouro_program::Program;
 
@@ -126,7 +97,8 @@ mod tests {
             refers: &[],
         };
         let starts = Starts::new(sorted);
-        Tables::of(&facts, &starts, &Order::of(&facts, &starts))
+        let order = Order::of(&facts, &starts);
+        Tables::of(&Pointers::of(&facts), &starts, &order)
     }
 
     #[test]
@@ -177,25 +149,5 @@ mod tests {
             ["frame_dummy", "__do_global_dtors_aux"]
         );
         assert_eq!(tables.word, 8);
-    }
-
-    #[test]
-    fn an_address_can_have_four_bytes() {
-        let bytes = std::fs::read(format!("{CORPUS}/elf-i386/stubs.O1")).unwrap();
-        assert_eq!(tables(&bytes, &[]).word, 4);
-    }
-
-    #[test]
-    fn numbers_are_read_where_an_address_can_be() {
-        let bytes = made(1, &[1, 0, 0, 0, 2, 0, 0, 0, 3]);
-        let facts = Facts {
-            program: &Program::read(&bytes).unwrap(),
-            starts: &[],
-            calls: &[],
-            refers: &[],
-        };
-        let read = |word| numbers(&facts, word).collect::<Vec<_>>();
-        assert_eq!(read(4), [(CONSTANTS, 1), (CONSTANTS + 4, 2)]);
-        assert_eq!(read(8), [(CONSTANTS, 2 << 32 | 1)]);
     }
 }

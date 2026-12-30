@@ -9,6 +9,10 @@
 //! the functions. Such links are gathered (`links`), and the program is
 //! divided so that as many as possible hold (`divide`).
 //!
+//! Some functions use the name of their source file: `assert` does, and so does
+//! what writes a log (`said`). A file is called what most of its functions say,
+//! and one without a name lies in the folder of its neighbours (`names`).
+//!
 //! What each kind of link says was counted in programs whose files are known
 //! (`weights`). How often there are links is counted in the program at hand,
 //! and so is how many of them lead across a sure border (`weigh`).
@@ -20,8 +24,13 @@ mod evidence;
 mod filling;
 mod groups;
 mod links;
+mod names;
 mod order;
+mod paths;
+mod pointers;
 mod reached;
+mod said;
+mod source_name;
 mod starts;
 mod tables;
 #[cfg(test)]
@@ -72,20 +81,19 @@ impl Facts<'_> {
     pub fn files(&self) -> Files {
         let starts = Starts::new(self.starts);
         let order = Order::of(self, &starts);
-        let begins = Evidence::of(self, &starts, &order).files();
-        let mut files = Files {
-            of: vec![0; self.starts.len()],
-            names: Vec::new(),
-        };
-        let begins = begins.iter().chain(&order.begins[order.count..]);
-        for (function, begins) in order.functions.iter().zip(begins) {
-            if *begins {
-                files
-                    .names
-                    .push(format!("file_{:05}.cc", files.names.len()));
-            }
-            files.of[*function as usize] = files.names.len() as u32 - 1;
+        let evidence = Evidence::of(self, &starts, &order);
+        let mut begins = evidence.files();
+        begins.extend(&order.begins[order.count..]);
+        names::join_same(&evidence.said, &order.begins, &mut begins);
+        let numbers = names::numbers(&begins);
+        let mut of = vec![0; self.starts.len()];
+        for (function, file) in order.functions.iter().zip(&numbers) {
+            of[*function as usize] = *file;
         }
-        files
+        let called = names::called(&evidence.said, &numbers);
+        Files {
+            of,
+            names: names::paths(&called, names::ending(self.program)),
+        }
     }
 }
