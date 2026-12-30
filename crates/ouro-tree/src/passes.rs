@@ -9,6 +9,7 @@ mod loops;
 mod narrow;
 mod negatives;
 mod operators;
+mod pointers;
 mod returns;
 
 pub use casts::c_casts;
@@ -20,3 +21,4 @@ pub use loops::loops;
 pub use narrow::narrow;
 pub use negatives::c_negatives;
 pub use operators::operators;
+pub use pointers::pointers;

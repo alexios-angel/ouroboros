@@ -151,6 +151,7 @@ impl Maker {
         let (tree, ground) = (&mut self.tree, job.ground);
         passes::copies(tree, job.entry);
         passes::coalesce(tree);
+        passes::pointers(tree);
         passes::narrow(tree);
         passes::c_library(tree, ground);
         passes::operators(tree);

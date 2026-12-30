@@ -646,6 +646,7 @@ version = "0.1.0"
 dependencies = [
  "hashbrown 0.17.2",
  "logos",
+ "num-integer",
  "ouro-core",
  "ouro-ir",
  "ouro-library",

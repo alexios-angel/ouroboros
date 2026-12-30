@@ -128,6 +128,11 @@ fn copies() {
 }
 
 #[test]
+fn pointers() {
+    check("pointers", |tree, _| passes::pointers(tree));
+}
+
+#[test]
 fn coalesce() {
     check("coalesce", |tree, _| passes::coalesce(tree));
 }

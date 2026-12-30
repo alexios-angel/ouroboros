@@ -99,7 +99,7 @@ fn given(tree: &mut Tree, var: VarId) -> Option<StmtId> {
 /// How a changed function first does something else than it did. None where no
 /// run shows any such thing.
 pub fn difference(before: &Tree, after: &Tree) -> Option<String> {
-    let before = as_pure(before, after);
+    let before = as_found(before, after);
     let in_memory = in_memory(&before);
     (0..RUNS).find_map(|seed| {
         let [one, two] = [&before, after].map(|tree| Run::of(tree, &in_memory, seed));
@@ -117,13 +117,22 @@ pub fn difference(before: &Tree, after: &Tree) -> Option<String> {
     })
 }
 
-/// A function as it was before a pass, with what the pass found out of its
-/// calls: one that changes nothing did not do so before.
-fn as_pure(before: &Tree, after: &Tree) -> Tree {
+/// A function as it was before a pass, with what the pass found out: a call that
+/// changes nothing did not do so before, and a parameter that is an address was
+/// given one.
+fn as_found(before: &Tree, after: &Tree) -> Tree {
     let mut before = before.clone();
     for expr in before.all_exprs() {
         if let ExprKind::Call(call) = before[expr].kind {
             before[call].pure |= after[call].pure;
+        }
+    }
+    // A pass adds types, and leaves those that are there at their places.
+    before.types.clone_from(&after.types);
+    for param in before.params.clone() {
+        let ty = after[param].ty;
+        if after.types.pointee(ty).is_some() {
+            before[param].ty = ty;
         }
     }
     before

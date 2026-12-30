@@ -266,6 +266,9 @@ uint64_t FUN_00001000(uint64_t param_1)
         ];
         let second = [vec![op(Load, "r0:8", "#3:4 r38:8")], back()];
         let text = decompiled(b"hello\0", &first, &second);
-        assert!(text.contains("FUN_00001800((uint64_t)\"hello\")"), "{text}");
+        assert!(
+            text.contains("FUN_00001800((uint64_t *)\"hello\")"),
+            "{text}"
+        );
     }
 }

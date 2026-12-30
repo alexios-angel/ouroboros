@@ -1,7 +1,7 @@
 //! A tree while a pass changes it.
 
-use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
-use crate::ty::Type;
+use crate::tree::{BlockId, Expr, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
+use crate::ty::{Ty, Type};
 use crate::uses::{Above, Uses};
 use crate::walk::Parts;
 
@@ -171,6 +171,25 @@ impl<'t> Editor<'t> {
     pub(crate) fn put(&mut self, expr: ExprId, other: ExprId) {
         self.tree.put(expr, other);
         self.hold_parts(expr);
+    }
+
+    /// Have an assignment set a variable of type `ty`: to a value of that type,
+    /// or to 0, as it is; to one that was cast from that type, as it was
+    /// before; and to anything else by a cast.
+    pub(crate) fn set_as(&mut self, assign: ExprId, ty: Ty) {
+        let tree = &mut *self.tree;
+        let ExprKind::Assign(op, place, mut value) = tree[assign].kind else {
+            return;
+        };
+        if tree[value].ty != ty && tree.number_of(value) != Some(0) {
+            let inner = tree.before_cast(value);
+            let inner = inner.filter(|inner| tree[*inner].ty == ty);
+            value = inner.unwrap_or_else(|| tree.cast(ty, value));
+            self.hold_parts(value);
+        }
+        let kind = ExprKind::Assign(op, place, value);
+        self.tree[assign] = Expr { kind, ty };
+        self.hold_parts(assign);
     }
 
     /// Have the value of an expression be what `other` gives, as its own type.

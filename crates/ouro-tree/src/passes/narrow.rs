@@ -4,7 +4,7 @@
 //! code is here.
 
 use crate::editor::Editor;
-use crate::tree::{Expr, ExprId, ExprKind, Tree, VarId};
+use crate::tree::{ExprId, ExprKind, Tree, VarId};
 use crate::ty::Ty;
 use crate::uses::Above;
 
@@ -60,7 +60,7 @@ impl Narrow<'_> {
             let place = self.0.uses.of_var(var)[at];
             self.0.tree[place].ty = ty;
             if let Some(assign) = self.0.set_alone(place) {
-                self.set_as(assign, ty);
+                self.0.set_as(assign, ty);
             } else if let Some(read) = self.0.read_of(place) {
                 self.read_as(read, ty);
             }
@@ -78,26 +78,6 @@ impl Narrow<'_> {
         self.0.tree[read].ty = ty;
         self.0.tree.put(cast, read);
         self.0.uses.set_above(place, Above::Expr(cast));
-    }
-
-    /// Set a variable of type `ty`: to a value of that type, or to 0, as it
-    /// is; to one that was cast from that type, as it was before; and to
-    /// anything else by a cast.
-    fn set_as(&mut self, assign: ExprId, ty: Ty) {
-        let tree = &mut *self.0.tree;
-        let ExprKind::Assign(op, place, value) = tree[assign].kind else {
-            return;
-        };
-        let inner = tree.before_cast(value);
-        let value = if tree[value].ty == ty || tree.number_of(value) == Some(0) {
-            value
-        } else if let Some(inner) = inner.filter(|inner| tree[*inner].ty == ty) {
-            inner
-        } else {
-            tree.cast(ty, value)
-        };
-        let kind = ExprKind::Assign(op, place, value);
-        tree[assign] = Expr { kind, ty };
     }
 
     /// Whether a variable of a whole number is set to truths alone, by

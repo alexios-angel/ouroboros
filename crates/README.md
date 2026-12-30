@@ -47,7 +47,7 @@ or plainer to read than writing the same thing here would.
 | --- | --- | --- |
 | `pyo3` | `ouro-python` | the extension module |
 | `num-bigint` | `ouro-python`, `ouro-ir` | a number wider than 64 bits, to and from a Python integer; and the numbers with a sign and no widest that the rule of `mba` finds its multipliers with |
-| `num-integer` | `ouro-ir`, `ouro-analysis` | division that rounds down, as Python's does, for those; and the greatest common divisor that is a set's stride |
+| `num-integer` | `ouro-ir`, `ouro-analysis`, `ouro-tree` | division that rounds down, as Python's does, for those; and the greatest common divisor that is a set's stride, or how far apart all that a pointer reaches is |
 | `indexmap` | `ouro-analysis`, `ouro-ir`, `ouro-solver` | a map or a set that keeps its keys in the order they were put in, as a Python dictionary does: what the value sets find depends on that order, and so does what the lifting makes of the blocks of a cycle |
 | `logos` | `ouro-ir`, `ouro-library`, `ouro-tree` | the words and signs in the text form of a function, and the pieces of a format of `printf` and of a function's type |
 | `chumsky` | `ouro-ir` | the grammar of that text |

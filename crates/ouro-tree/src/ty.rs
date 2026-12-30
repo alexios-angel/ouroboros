@@ -77,6 +77,15 @@ impl Ty {
             _ => Some(self.0 >> 2),
         }
     }
+
+    /// How many bytes a number has, where it has whole ones.
+    #[must_use]
+    pub const fn bytes(self) -> Option<u32> {
+        match self.bits() {
+            Some(bits) if bits % 8 == 0 => Some(bits / 8),
+            _ => None,
+        }
+    }
 }
 
 /// What a type is.
