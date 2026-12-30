@@ -15,7 +15,7 @@ use ouro_tree::{Around, Prototype, Widths};
 
 use crate::body::Body;
 use crate::code::Code;
-use crate::ground::{Ground, Job};
+use crate::ground::{Found, Ground, Job};
 use crate::known::Surveyed;
 use crate::library::Header;
 
@@ -81,6 +81,24 @@ impl Decoded<'_> {
     }
 }
 
+/// What a function may know of the others while all of them are worked on.
+#[derive(Clone, Copy)]
+pub(crate) struct Here<'a> {
+    pub ground: &'a Ground<'a>,
+    /// The functions that it calls, the lowest address first.
+    pub calls: &'a [u64],
+}
+
+impl<'a> Here<'a> {
+    /// What was found of a function that is called here. It was worked on
+    /// before, or comes later for sure where the two call each other in a
+    /// circle. Whether any other is done by now is a matter of luck.
+    pub fn found(&self, address: u64) -> Option<&'a Found> {
+        self.calls.binary_search(&address).ok()?;
+        self.ground.functions.found(address)
+    }
+}
+
 /// What the steps after lifting ask about the other functions.
 pub(crate) struct Others<'a> {
     /// The function that asks.
@@ -90,16 +108,22 @@ pub(crate) struct Others<'a> {
 }
 
 impl Others<'_> {
-    fn found(&self, address: u64) -> Option<&Signature> {
-        self.job.ground.functions.found(address)?.signature.as_ref()
+    fn found(&self, address: u64) -> Option<&Found> {
+        let here = Here {
+            ground: self.job.ground,
+            calls: &self.body.calls,
+        };
+        here.found(address)
     }
 
     /// What was found of the function that comes to a place in memory when the
     /// program starts. All that may be chosen do the same, so what most of them
     /// take counts.
     fn chosen(&self, slot: u64) -> Option<&Signature> {
-        let choices = self.job.ground.choices.get(&slot)?.iter();
-        let found: Vec<_> = choices.filter_map(|entry| self.found(*entry)).collect();
+        self.body.slots.contains(&slot).then_some(())?;
+        let (functions, choices) = (&self.job.ground.functions, &self.job.ground.choices);
+        let found = |entry: &u64| functions.found(*entry)?.signature.as_ref();
+        let found: Vec<_> = choices.get(&slot)?.iter().filter_map(found).collect();
         let alike = |one: &&&Signature| found.iter().filter(|two| two.params == one.params).count();
         found.iter().max_by_key(alike).copied()
     }
@@ -164,7 +188,10 @@ impl Calls for Others<'_> {
         if let Some(header) = self.job.ground.header(target) {
             return Ok(header.called.clone());
         }
-        let found = self.found(target).map(called_as);
+        let found = self.found(target);
+        let found = found
+            .and_then(|found| found.signature.as_ref())
+            .map(called_as);
         let called = found.unwrap_or_else(|| self.by_its_name(target));
         let named = self.job.ground.varying.get(&target);
         Ok(Called {
@@ -185,8 +212,9 @@ impl Calls for Others<'_> {
     }
 
     fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {
-        let found = self.job.ground.functions.found(target);
-        Ok(found.and_then(|found| found.overwrites.clone()))
+        Ok(self
+            .found(target)
+            .and_then(|found| found.overwrites.clone()))
     }
 
     fn conversions(&mut self, address: u64) -> Result<Option<u32>, Stop> {
@@ -255,22 +283,22 @@ const fn bits_of(read: Reads) -> u32 {
     }
 }
 
-impl Around for Ground<'_> {
+impl Around for Here<'_> {
     fn is_function(&self, address: u64) -> bool {
-        self.functions.is_start(address)
+        self.ground.functions.is_start(address)
     }
 
     fn register(&self, place: Place) -> Option<&str> {
-        self.target.registers.get(&place).map(String::as_str)
+        self.ground.target.registers.get(&place).map(String::as_str)
     }
 
     fn called(&self, address: u64) -> ouro_tree::Called {
-        let found = self.functions.found(address);
+        let found = self.found(address);
         let signature = found.and_then(|found| found.signature.as_ref());
         ouro_tree::Called {
             gives_signed: signature.is_some_and(|signature| signature.gives_signed),
             pure: false,
-            never_returns: !self.functions.comes_back(address),
+            never_returns: !self.ground.functions.comes_back(address),
         }
     }
 
@@ -278,13 +306,24 @@ impl Around for Ground<'_> {
         false
     }
 
-    /// A stub goes by the name of what it hands on to.
     fn library(&self, address: u64) -> Option<&str> {
-        self.header(address)?.called.name.as_deref()
+        self.ground.library_at(address)
     }
 
     fn prototype(&self, address: u64) -> Option<&Prototype> {
-        self.functions.found(address)?.prototype.as_ref()
+        self.found(address)?.prototype.as_ref()
+    }
+
+    fn widths(&self) -> Widths {
+        self.ground.widths()
+    }
+}
+
+impl Ground<'_> {
+    /// The function of a library at an address. A stub goes by the name of
+    /// what it hands on to.
+    pub fn library_at(&self, address: u64) -> Option<&str> {
+        self.header(address)?.called.name.as_deref()
     }
 
     fn widths(&self) -> Widths {
@@ -295,9 +334,7 @@ impl Around for Ground<'_> {
         };
         Widths { address, long }
     }
-}
 
-impl Ground<'_> {
     /// Write a name as the languages of C's family can have it.
     fn name(&self, kind: &str, address: u64, out: &mut String) {
         let Some(name) = self.program.name_at(address) else {
@@ -346,12 +383,30 @@ mod tests {
         }
         let (memory, jumps) = (Memory::of(&ground), Jumps::default());
         let calls = crate::calls::Calls::of(&ground, &[None, None, None, None]);
+        let mut body = Body::default();
+        body.slots.push(8);
         let mut others = Others {
             job: ground.job(16, &jumps),
-            body: &Body::default(),
+            body: &body,
             known: &Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists)),
         };
         let through = |slot| others.through(slot).unwrap().count;
         assert_eq!([8, 16].map(through), [Count::Exactly(3), Count::AsSet]);
+    }
+
+    #[test]
+    fn a_function_knows_those_it_calls() {
+        let mut ground = ground(b"");
+        ground.functions = Functions::new(vec![16, 32, 48]);
+        for index in [0, 1] {
+            ground.functions.tell(index, Found::default());
+        }
+        let here = Here {
+            ground: &ground,
+            calls: &[16, 48],
+        };
+        // The second is done, but may be so by chance. The last is not.
+        let is_known = |address| here.found(address).is_some();
+        assert_eq!([16, 32, 48].map(is_known), [true, false, false]);
     }
 }

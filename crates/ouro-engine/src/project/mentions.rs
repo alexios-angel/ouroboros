@@ -1,7 +1,7 @@
 //! What the C of a function mentions that stands outside of it.
 
 use ouro_print::{Language, fitting, write_type};
-use ouro_tree::{Around, Callee, ExprKind, Text, Tree, Ty, Type};
+use ouro_tree::{Callee, ExprKind, Text, Tree, Ty, Type};
 
 use crate::ground::Ground;
 
@@ -70,7 +70,7 @@ impl Found {
     /// The function at an address. One that only leads to a library is no part
     /// of the program's source, and goes by the name of the library's.
     fn function(&mut self, address: u64, ground: &Ground<'_>) {
-        match Around::library(ground, address) {
+        match ground.library_at(address) {
             Some(name) => self.outside.push(Outside {
                 name: fitting(name, Language::C).into(),
                 bits: 0,

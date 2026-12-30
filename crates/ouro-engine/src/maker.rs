@@ -8,7 +8,7 @@ use ouro_ir::{Context, Done, Function, Group, Layout, Signature, Upto};
 use ouro_print::{Language, Names};
 use ouro_tree::{Prototype, Tree, passes};
 
-use crate::around::{Decoded, Others};
+use crate::around::{Decoded, Here, Others};
 use crate::body::{Body, Refers};
 use crate::ground::{Found, Ground, Job, Jumps};
 use crate::known::{Nearby, Surveyed};
@@ -65,6 +65,22 @@ pub(crate) struct Look {
     pub chosen: Vec<(u64, u64)>,
     /// How many arguments it takes by name, if any number may follow them.
     pub named_arguments: Option<u32>,
+}
+
+/// Have the tree of a function say the same as people write it.
+fn tidy(tree: &mut Tree, entry: u64, here: &Here<'_>) {
+    passes::copies(tree, entry);
+    passes::returns(tree, here);
+    passes::coalesce(tree);
+    passes::pointers(tree);
+    passes::narrow(tree);
+    passes::c_library(tree, here);
+    passes::operators(tree);
+    passes::c_casts(tree, here);
+    passes::loops(tree);
+    passes::branches(tree, here);
+    passes::c_negatives(tree);
+    passes::c_convert(tree, entry, here, Language::C);
 }
 
 /// Works on one function after another. What it needs memory for it uses again
@@ -137,9 +153,13 @@ impl Maker {
         let signature = found.signature.insert(done.signature.unwrap_or_default());
         self.name(job, known, &mut done.function, signature)?;
         self.tree.clear();
-        ouro_tree::raise(&done.function, signature, job.ground, &mut self.tree)?;
+        let here = Here {
+            ground: job.ground,
+            calls: &self.body.calls,
+        };
+        ouro_tree::raise(&done.function, signature, &here, &mut self.tree)?;
         self.tree.takes_more = job.ground.varying.contains_key(&job.entry);
-        self.tidy(job);
+        tidy(&mut self.tree, job.entry, &here);
         found.prototype = Some(Prototype::of(&self.tree));
         self.print(job);
         Ok(())
@@ -159,6 +179,7 @@ impl Maker {
         let known = Nearby {
             known,
             refers: &self.refers,
+            calls: &self.body.calls,
         };
         let context = Context {
             known: &known,
@@ -168,23 +189,6 @@ impl Maker {
         // Whose result is read was seen before, by the code of all functions.
         function.forget_leftover_result(&context, signature)?;
         function.name_addresses(&context, signature)
-    }
-
-    /// Have the tree say the same as people write it.
-    fn tidy(&mut self, job: Job<'_>) {
-        let (tree, ground) = (&mut self.tree, job.ground);
-        passes::copies(tree, job.entry);
-        passes::returns(tree, ground);
-        passes::coalesce(tree);
-        passes::pointers(tree);
-        passes::narrow(tree);
-        passes::c_library(tree, ground);
-        passes::operators(tree);
-        passes::c_casts(tree, ground);
-        passes::loops(tree);
-        passes::branches(tree, ground);
-        passes::c_negatives(tree);
-        passes::c_convert(tree, job.entry, ground, Language::C);
     }
 
     fn lift(&self, job: Job<'_>, known: &Surveyed<'_>) -> Result<Done, ouro_ir::Stop> {

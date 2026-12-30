@@ -6,6 +6,7 @@ use ouro_ir::objects::{self, Facts, Objects, Symbol};
 use ouro_ir::{Known, Referred, Signature};
 use ouro_program::{Format, Program};
 
+use crate::around::Here;
 use crate::body::Refers;
 use crate::calls::Calls;
 use crate::ground::Ground;
@@ -169,6 +170,8 @@ pub(crate) struct Nearby<'a> {
     pub known: &'a Surveyed<'a>,
     /// What that function refers to.
     pub refers: &'a Refers,
+    /// The functions that it calls.
+    pub calls: &'a [u64],
 }
 
 impl Known for Nearby<'_> {
@@ -188,7 +191,8 @@ impl Known for Nearby<'_> {
         if let Some(header) = ground.header(entry) {
             return Some(&header.signature);
         }
-        ground.functions.found(entry)?.signature.as_ref()
+        let calls = self.calls;
+        Here { ground, calls }.found(entry)?.signature.as_ref()
     }
 
     fn is_result_read(&self, entry: u64) -> bool {
@@ -258,6 +262,7 @@ mod tests {
         ask(&Nearby {
             known: &Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists)),
             refers: &Refers::default(),
+            calls: &[],
         })
     }
 

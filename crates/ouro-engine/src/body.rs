@@ -46,7 +46,7 @@ pub(crate) struct Body {
     pub rows: Vec<Row>,
     /// Its blocks, each from its first address to the one after its last.
     pub spans: Vec<(u64, u64)>,
-    /// The functions it calls or jumps to, in the order they were met.
+    /// The functions it calls or jumps to, the lowest address first.
     pub calls: Vec<u64>,
     /// Its jumps to an address that is worked out.
     pub computed: Vec<u64>,
@@ -113,6 +113,8 @@ impl Body {
     /// Put the instructions in order and cut them into blocks.
     fn settle(&mut self) {
         self.spans.clear();
+        self.calls.sort_unstable();
+        self.calls.dedup();
         self.rows.sort_unstable_by_key(|row| row.address);
         // Where a jump goes into the middle of an instruction, that one and the
         // next in order overlap. It goes on to an instruction further down.

@@ -176,8 +176,6 @@ struct Flow<'a> {
     job: Job<'a>,
     body: &'a Body,
     passing: &'a Passing,
-    /// The functions that it calls, the lowest address first.
-    callees: Vec<u64>,
     steps: Vec<Step>,
     /// The blocks that control goes on to, for one block after the other.
     next: Vec<u32>,
@@ -187,14 +185,10 @@ struct Flow<'a> {
 
 impl<'a> Flow<'a> {
     fn of(body: &'a Body, job: Job<'a>) -> Self {
-        let mut callees = body.calls.clone();
-        callees.sort_unstable();
-        callees.dedup();
         let mut flow = Self {
             job,
             body,
             passing: &job.ground.target.passing,
-            callees,
             steps: Vec::new(),
             next: Vec::new(),
             ends: Vec::new(),
@@ -212,7 +206,7 @@ impl<'a> Flow<'a> {
     }
 
     fn callee(&self, address: u64) -> u32 {
-        let index = self.callees.binary_search(&address);
+        let index = self.body.calls.binary_search(&address);
         index.map_or(NOBODY, |index| index as u32)
     }
 
@@ -356,7 +350,7 @@ impl<'a> Flow<'a> {
     fn tell(&self, held: &[Option<Held>]) -> Passed {
         let mut told = Told {
             passing: self.passing,
-            uses: vec![Use::default(); self.callees.len()],
+            uses: vec![Use::default(); self.body.calls.len()],
             reads: 0,
             relays: Vec::new(),
             given: 0,
@@ -370,7 +364,7 @@ impl<'a> Flow<'a> {
                 held.take(*step, self.passing.all());
             }
         }
-        told.finish(&self.callees)
+        told.finish(&self.body.calls)
     }
 }
 
