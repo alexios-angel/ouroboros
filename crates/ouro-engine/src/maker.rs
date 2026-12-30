@@ -37,6 +37,14 @@ pub enum Refused {
     Failed,
 }
 
+impl Refused {
+    /// What stands in place of the C of the function at an address.
+    #[must_use]
+    pub fn instead_of(&self, entry: u64) -> String {
+        format!("/* The function at {entry:#x} has no C: {self}. */\n\n")
+    }
+}
+
 /// What a first look at a function finds.
 #[derive(Default)]
 pub(crate) struct Look {
@@ -91,14 +99,19 @@ impl Maker {
     }
 
     /// Decompile a function: give what those that call it have to know, and
-    /// its C.
-    pub fn make(&mut self, job: Job<'_>, known: &Surveyed<'_>) -> (Found, Result<&str, Refused>) {
+    /// whether it has C.
+    pub fn make(&mut self, job: Job<'_>, known: &Surveyed<'_>) -> (Found, Result<(), Refused>) {
         let mut found = Found::default();
         let made = catch_unwind(AssertUnwindSafe(|| {
             self.take_through(job, known, &mut found)
         }));
         let made = made.unwrap_or(Err(Refused::Failed));
-        (found, made.map(|()| self.text.as_str()))
+        (found, made)
+    }
+
+    /// The C of the function that was made last, and what it was written from.
+    pub fn made(&self) -> (&str, &Tree) {
+        (&self.text, &self.tree)
     }
 
     /// Take a function through all steps.

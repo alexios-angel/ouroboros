@@ -8,14 +8,15 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use ouro_program::Program;
+use ouro_tree::Tree;
 use rayon::prelude::*;
 
-use crate::ground::Jumps;
+use crate::ground::{Ground, Jumps};
 use crate::known::{Memory, Surveyed};
 use crate::maker::{Maker, Refused};
 use crate::order::Order;
 use crate::results::Calls;
-use crate::survey::survey;
+use crate::survey::{Looks, survey};
 use crate::target::Target;
 
 /// How many bytes of stack a thread has. Expressions and statements within
@@ -32,6 +33,8 @@ pub struct Made<'a> {
     pub entry: u64,
     /// Its C, or why it has none.
     pub text: Result<&'a str, Refused>,
+    /// What its C was written from.
+    pub tree: &'a Tree,
 }
 
 /// Who gets each function when it is done. The threads call it at the same
@@ -91,12 +94,17 @@ impl Whole<'_> {
     fn run(&self, take: Taker<'_>) -> Report {
         let began = Instant::now();
         let (ground, looks) = survey(self.program, self.target, self.only);
-        let calls = Calls::of(&ground, &looks);
+        Self::make(began, &ground, looks, take)
+    }
+
+    /// Decompile the functions of a program that was looked at since `began`.
+    fn make(began: Instant, ground: &Ground<'_>, looks: Looks, take: Taker<'_>) -> Report {
+        let calls = Calls::of(ground, &looks);
         let order = Order::of(&calls.lists);
-        let memory = Memory::of(&ground);
+        let memory = Memory::of(ground);
         let looking = began.elapsed();
         let work = Work {
-            known: &Surveyed::of(&ground, &memory, &calls),
+            known: &Surveyed::of(ground, &memory, &calls),
             jumps: looks.into_iter().map(|look| Some(look?.jumps)).collect(),
             order,
             take,
@@ -155,9 +163,16 @@ impl Work<'_> {
         };
         let ground = self.known.ground;
         let entry = ground.functions.starts()[index];
-        let (found, text) = maker.make(ground.job(entry, jumps), self.known);
+        let (found, made) = maker.make(ground.job(entry, jumps), self.known);
         ground.functions.tell(index, found);
-        (self.take)(Made { index, entry, text });
+        let (text, tree) = maker.made();
+        let text = made.map(|()| text);
+        (self.take)(Made {
+            index,
+            entry,
+            text,
+            tree,
+        });
     }
 }
 
@@ -177,15 +192,24 @@ mod tests {
         let ground = ground(constants);
         put(&ground, &[(CODE, first), (CODE + 0x800, second)]);
         let texts = Mutex::new(vec![String::new(); 2]);
-        let whole = Whole {
+        let take = |made: Made<'_>| {
+            assert!(
+                made.tree.body.is_some(),
+                "it is what the C was written from"
+            );
+            texts.lock().unwrap()[made.index] = made.text.unwrap().into();
+        };
+        whole(&ground).decompile(&take).unwrap();
+        texts.into_inner().unwrap().concat()
+    }
+
+    fn whole(ground: &Ground<'static>) -> Whole<'static> {
+        Whole {
             program: ground.program,
             target: ground.target,
             only: &[],
             threads: 1,
-        };
-        let take = |made: Made<'_>| texts.lock().unwrap()[made.index] = made.text.unwrap().into();
-        whole.decompile(&take).unwrap();
-        texts.into_inner().unwrap().concat()
+        }
     }
 
     fn back() -> Vec<PcodeOp> {

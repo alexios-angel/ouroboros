@@ -111,7 +111,7 @@ impl Output {
     /// What stands in place of the C of a function that has none.
     fn excuse(&self, entry: u64, refused: &Refused) -> String {
         let why = refused.to_string();
-        let text = format!("/* The function at {entry:#x} has no C: {why}. */\n\n");
+        let text = refused.instead_of(entry);
         *self.refused.lock().unwrap().entry(why).or_default() += 1;
         text
     }
