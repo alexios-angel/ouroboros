@@ -165,6 +165,13 @@ impl<'data> Program<'data> {
         Some(Pointer::Address(self.pointers[at].1))
     }
 
+    /// Each address that the loader puts an address of the program at, and that
+    /// one, from low to high.
+    #[must_use]
+    pub fn pointers(&self) -> &[(u64, u64)] {
+        &self.pointers
+    }
+
     fn import_at(&self, slot: u64) -> Option<&Import<'data>> {
         let at = self.imports.binary_search_by_key(&slot, |i| i.slot).ok()?;
         Some(&self.imports[at])

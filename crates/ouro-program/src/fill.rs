@@ -151,6 +151,7 @@ mod tests {
         program.settle_pointers();
         program.settle();
         assert_eq!(program.name_at(8), Some("first"));
+        assert_eq!(program.pointers(), [(8, 2), (9, 1)]);
         assert_eq!(program.pointer_at(8), Some(Pointer::Address(2)));
         assert_eq!(program.pointer_at(7), None);
         let import = &program.imports()[0];
