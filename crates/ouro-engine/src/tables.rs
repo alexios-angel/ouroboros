@@ -8,7 +8,7 @@
 
 use ouro_core::Opcode;
 use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
 use crate::body::Body;
 use crate::ground::Ground;
@@ -19,8 +19,54 @@ pub(crate) struct Search<'a> {
     pub ground: &'a Ground<'a>,
 }
 
-/// The registers and temporaries whose last value is still to be found.
-type Wanted = SmallVec<[Varnode; 8]>;
+/// What the address of a jump is made from, as far as the last value of it is
+/// still to be found.
+#[derive(Default)]
+struct Wanted {
+    /// Registers and temporaries.
+    held: SmallVec<[Varnode; 8]>,
+    /// Places in memory.
+    slots: SmallVec<[Slot; 2]>,
+}
+
+/// A place in memory by what its address is: a register, and a number more.
+type Slot = (Varnode, u64);
+
+/// The place that an operation reads or writes, if its address is such a one.
+fn slot_of(ops: &[PcodeOp], index: usize) -> Option<Slot> {
+    let address = ops[index].inputs.get(1)?;
+    let mut before = ops[..index].iter().rev();
+    let Some(maker) = before.find(|op| op.output.as_ref() == Some(address)) else {
+        return Some((*address, 0));
+    };
+    match maker.inputs[..] {
+        [from, more] | [more, from]
+            if maker.opcode == Opcode::IntAdd && more.space == CONST_SPACE =>
+        {
+            Some((from, more.offset))
+        }
+        _ => None,
+    }
+}
+
+impl Wanted {
+    /// Whether this is wanted. It is no more, as what makes it is found.
+    fn takes(&mut self, made: &Varnode) -> bool {
+        let before = self.held.len();
+        self.held.retain(|held| !held.overlaps(made));
+        self.held.len() < before
+    }
+
+    /// The same of what the store of this index writes.
+    fn takes_slot(&mut self, ops: &[PcodeOp], index: usize) -> bool {
+        let before = self.slots.len();
+        if before > 0 {
+            let written = slot_of(ops, index);
+            self.slots.retain(|slot| Some(*slot) != written);
+        }
+        self.slots.len() < before
+    }
+}
 
 impl Search<'_> {
     /// Whether the jump at an address may go through a table.
@@ -32,26 +78,34 @@ impl Search<'_> {
         let Some(op) = ops.iter().find(|op| op.opcode == Opcode::BranchInd) else {
             return false;
         };
-        let mut wanted: Wanted = smallvec![];
-        wanted.extend(op.inputs.first().copied());
-        if wanted.iter().any(|held| self.is_address(held)) {
-            return true;
-        }
-        self.found_before(index, &mut wanted) || self.found_anywhere(&wanted)
+        let Some(address) = op.inputs.first() else {
+            return false;
+        };
+        // What leads to the jump may stand right above it even where control
+        // does not come from there.
+        let asks = |jumps_too| {
+            let mut wanted = Wanted::default();
+            wanted.held.push(*address);
+            self.found_before(index, jumps_too, &mut wanted) || self.found_anywhere(&wanted.held)
+        };
+        self.is_address(address) || asks(false) || asks(true)
     }
 
-    /// Whether the straight run of instructions up to the jump names an
-    /// address that goes into what is wanted.
-    fn found_before(&self, jump: usize, wanted: &mut Wanted) -> bool {
+    /// Whether the instructions that stand right before the jump name an address
+    /// that goes into what is wanted. With `jumps_too`, one that does not go on
+    /// to the next is no end of them.
+    fn found_before(&self, jump: usize, jumps_too: bool, wanted: &mut Wanted) -> bool {
         let rows = &self.body.rows[..=jump];
         let mut next = rows[jump].end();
-        for row in rows.iter().rev() {
-            if row.end() != next || wanted.is_empty() {
+        for (away, row) in rows.iter().rev().enumerate() {
+            let goes_on = row.end() == next && (row.falls || jumps_too || away == 0);
+            if !goes_on || wanted.held.is_empty() && wanted.slots.is_empty() {
                 break;
             }
             next = row.address;
-            let ops = self.body.ops_of(row).iter().rev();
-            if ops.into_iter().any(|op| self.goes_into(op, wanted)) {
+            let ops = self.body.ops_of(row);
+            let mut indices = (0..ops.len()).rev();
+            if indices.any(|index| self.goes_into(ops, index, wanted)) {
                 return true;
             }
         }
@@ -60,23 +114,24 @@ impl Search<'_> {
 
     /// Take an operation that makes something wanted: from here on, what it
     /// reads is wanted in its place. True where one of that is an address.
-    fn goes_into(&self, op: &PcodeOp, wanted: &mut Wanted) -> bool {
-        let Some(made) = &op.output else {
-            return false;
+    fn goes_into(&self, ops: &[PcodeOp], index: usize, wanted: &mut Wanted) -> bool {
+        let op = &ops[index];
+        let read = match &op.output {
+            Some(made) if wanted.takes(made) => &op.inputs[..],
+            None if op.opcode == Opcode::Store && wanted.takes_slot(ops, index) => &op.inputs[2..],
+            _ => return false,
         };
-        let before = wanted.len();
-        wanted.retain(|held| !held.overlaps(made));
-        if wanted.len() == before {
-            return false;
+        if op.opcode == Opcode::Load {
+            wanted.slots.extend(slot_of(ops, index));
         }
-        let read = op.inputs.iter().filter(|held| held.space != CONST_SPACE);
-        wanted.extend(read.copied());
-        op.inputs.iter().any(|held| self.is_address(held))
+        let held = read.iter().filter(|held| held.space != CONST_SPACE);
+        wanted.held.extend(held.copied());
+        read.iter().any(|held| self.is_address(held))
     }
 
     /// Whether any instruction puts an address into a register that is still
     /// wanted, as one before a loop does for the jump in it.
-    fn found_anywhere(&self, wanted: &Wanted) -> bool {
+    fn found_anywhere(&self, wanted: &[Varnode]) -> bool {
         let ops = self.body.rows.iter().flat_map(|row| self.body.ops_of(row));
         let mut named = ops.filter(|op| op.inputs.iter().any(|held| self.is_address(held)));
         named.any(|op| {
@@ -97,7 +152,7 @@ impl Search<'_> {
 
 #[cfg(test)]
 mod tests {
-    use ouro_core::Opcode::{Branch, BranchInd, Copy, IntAdd, Load};
+    use ouro_core::Opcode::{Branch, BranchInd, CBranch, Copy, IntAdd, Load, Store};
 
     use super::*;
     use crate::ground::Jumps;
@@ -147,6 +202,57 @@ mod tests {
         let far = |register| may_be(&[(CODE, &named(register)), (0x1040, &jump)]);
         assert!(far("r30:8"));
         assert!(!far("r18:8"), "the jump is not made from that");
+    }
+
+    #[test]
+    fn the_address_can_be_kept_on_the_stack() {
+        let set = |register| vec![op(Copy, register, "#1050:8")];
+        let below = |down: u64| {
+            let down = down.wrapping_neg();
+            op(IntAdd, "u0:8", &format!("r20:8 #{down:x}:8"))
+        };
+        let put = |place| vec![below(place), op(Store, "", "#3:4 u0:8 r8:8")];
+        let take = vec![below(16), op(Load, "r8:8", "#3:4 u0:8")];
+        let found = |set: Vec<PcodeOp>, put: Vec<PcodeOp>, take: Vec<PcodeOp>| {
+            let code = [set, put, take, vec![op(BranchInd, "", "r8:8")]];
+            may_be(&[(CODE, &[go(0x1034)]), (0x1034, &code)])
+        };
+        assert!(found(set("r8:8"), put(16), take.clone()));
+        assert!(!found(set("r8:8"), put(24), take.clone()), "elsewhere");
+        assert!(!found(set("r18:8"), put(16), take), "another register");
+        // Right where a register points.
+        let put = vec![op(Store, "", "#3:4 r20:8 r8:8")];
+        let take = vec![op(Load, "r8:8", "#3:4 r20:8")];
+        assert!(found(set("r8:8"), put, take));
+    }
+
+    #[test]
+    fn what_goes_elsewhere_does_not_lead_to_the_jump() {
+        let named = vec![op(Copy, "r30:8", "#2000:8")];
+        let ask = vec![op(CBranch, "", "@1038:8 r38:1")];
+        let over = vec![op(Copy, "r30:8", "r18:8")];
+        let jump = through(op(IntAdd, "u0:8", "r30:8 r38:8"));
+        assert!(may_be(&[
+            (CODE, &[named, ask, go(0x1040)]),
+            (0x1038, &[over, go(CODE)]),
+            (0x1040, &[jump]),
+        ]));
+    }
+
+    #[test]
+    fn what_stands_right_above_the_jump_can_lead_to_it_all_the_same() {
+        let found = |start: u64| {
+            let named = vec![op(Copy, "r30:8", "#2000:8")];
+            let made = vec![op(IntAdd, "r10:8", "r30:8 r38:8")];
+            let jump = vec![op(BranchInd, "", "r10:8")];
+            may_be(&[
+                (CODE, &[named, go(start)]),
+                (start, &[made, go(0x1040)]),
+                (0x1040, &[jump]),
+            ])
+        };
+        assert!(found(0x1038));
+        assert!(!found(0x1030), "there is a gap");
     }
 
     #[test]
