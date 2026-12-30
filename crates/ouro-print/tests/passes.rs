@@ -6,6 +6,7 @@
 //! is written there: for a change that is meant to change it.
 
 mod around;
+mod run;
 
 use std::fmt::Write as _;
 
@@ -50,8 +51,12 @@ impl<'a> Case<'a> {
     }
 }
 
-/// Run a pass over each function of its record, and compare the C.
-fn check(pass: &str, run: impl Fn(&mut Tree, &Around)) {
+/// Passes that are to change what a function calls or gives to that.
+const CHANGE_CALLS: [&str; 2] = ["c_convert", "c_library"];
+
+/// Run a pass over each function of its record, compare the C, and see whether
+/// the function still does what it did.
+fn check(pass: &str, change: impl Fn(&mut Tree, &Around)) {
     let path = format!("{}/tests/passes/{pass}.txt", env!("CARGO_MANIFEST_DIR"));
     let record = std::fs::read_to_string(&path).unwrap();
     let is_recording = std::env::var_os("OURO_RECORD").is_some();
@@ -64,14 +69,54 @@ fn check(pass: &str, run: impl Fn(&mut Tree, &Around)) {
             "{} before the pass",
             case.title
         );
-        run(&mut case.tree, &case.around);
+        let before = run::all_set(&case.tree);
+        change(&mut case.tree, &case.around);
         let made = case.written();
+        if !CHANGE_CALLS.contains(&pass) {
+            let mut after = before.clone();
+            change(&mut after, &case.around);
+            assert_eq!(run::difference(&before, &after), None, "{}", case.title);
+        }
         assert!(is_recording || made == case.after, "{}\n{made}", case.title);
         write!(again, "=== {}\n--- after\n{made}\n", case.given).unwrap();
     }
     if is_recording {
         std::fs::write(path, again).unwrap();
     }
+}
+
+/// A tree broken in one place, for each place: with another number, or with the
+/// opposite of a comparison.
+fn broken(tree: &Tree) -> Vec<Tree> {
+    let exprs = tree.all_exprs().into_iter();
+    let broken = exprs.filter_map(|expr| {
+        let kind = match tree[expr].kind {
+            ExprKind::Const(number) => ExprKind::Const(number ^ 1),
+            ExprKind::Binary(op, one, two) => ExprKind::Binary(op.opposite()?, one, two),
+            _ => return None,
+        };
+        let mut broken = tree.clone();
+        broken[expr].kind = kind;
+        Some(broken)
+    });
+    broken.collect()
+}
+
+/// What the runs are worth: they notice more than two breaks of three. They
+/// miss one where no run gets to, a bound that is one off when no run has the
+/// number between, and a value that nobody sees later.
+#[test]
+fn most_breaks_are_noticed() {
+    let cases = include_str!("passes/loops.txt").split("=== ").skip(1);
+    let (mut noticed, mut all) = (0, 0);
+    for case in cases {
+        let tree = run::all_set(&Case::read(case).tree);
+        let broken = broken(&tree);
+        let found = broken.iter().map(|each| run::difference(&tree, each));
+        noticed += found.flatten().count();
+        all += broken.len();
+    }
+    assert!(noticed * 3 > all * 2, "{noticed} of {all}");
 }
 
 #[test]
