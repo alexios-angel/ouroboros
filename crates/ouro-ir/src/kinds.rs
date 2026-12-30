@@ -92,6 +92,15 @@ impl Kind {
         }
     }
 
+    /// Whether one operation of this kind may stand in for another that reads
+    /// the same: it only works something out, whenever it is asked.
+    pub(crate) const fn may_repeat(&self) -> bool {
+        matches!(
+            self,
+            Self::Compute(_) | Self::Pcode(Pcode::Const { .. } | Pcode::Bool)
+        )
+    }
+
     /// Whether it is a call.
     pub(crate) const fn is_call(&self) -> bool {
         matches!(

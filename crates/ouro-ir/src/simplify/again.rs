@@ -25,6 +25,7 @@ fn forget(function: &mut Function) {
         function.is_quiet_no_more(op);
     }
     function.changed = new.changed;
+    function.due = new.due;
 }
 
 /// [`simplify`], for a function that forgets.

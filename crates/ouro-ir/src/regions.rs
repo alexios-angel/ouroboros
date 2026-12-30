@@ -44,7 +44,7 @@ pub(crate) fn clean_regions(function: &mut Function) -> Result<Cleaned, Stop> {
 
 /// `erase_unreachable_blocks`: true if a block went.
 pub(crate) fn erase_unreachable_blocks(function: &mut Function) -> Result<bool, Stop> {
-    let Some(entry) = function.entry() else {
+    let Some(entry) = function.entry().filter(|_| function.due.ways) else {
         return Ok(false);
     };
     if function[entry].next.is_none() {
@@ -68,6 +68,7 @@ pub(crate) fn erase_unreachable_blocks(function: &mut Function) -> Result<bool, 
             "a value of a block nothing reaches is still read",
         ));
     }
+    function.due.ways = false;
     Ok(!dead.is_empty())
 }
 

@@ -21,12 +21,15 @@ use ouro_core::number::ZERO;
 /// through its low half; this gives it its own width back.
 pub(crate) fn narrow_arguments(function: &mut Function) -> Result<bool, Stop> {
     let mut changed = false;
+    if !std::mem::take(&mut function.due.narrow) {
+        return Ok(false);
+    }
     let blocks: Vec<BlockId> = function.blocks_in_order().skip(1).collect();
     for block in blocks {
         // A narrowed argument takes the place of the wide one, so the places
         // of the arguments after it stay as they were.
-        let arguments = function[block].args.clone();
-        for (index, argument) in arguments.into_iter().enumerate() {
+        for index in 0..function[block].args.len() {
+            let argument = function[block].args[index];
             let Some(width) = widest_part_read(function, argument)? else {
                 continue;
             };
@@ -188,7 +191,7 @@ impl Seen {
 /// Where one computation is made twice, the second where the first is in
 /// reach, keep the first. True if one went.
 pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
-    let Some(entry) = function.entry() else {
+    let Some(entry) = function.entry().filter(|_| function.due.repeats) else {
         return Ok(false);
     };
     let tree = DominatorTree::of(function, entry)?;
@@ -209,6 +212,8 @@ pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
         walk.extend(children.map(|child| Visit::Enter(*child)));
         changed |= keep_first_of_each(function, block, &mut seen)?;
     }
+    // What reads the first now was looked at after it, so no repeat is left.
+    function.due.repeats = false;
     Ok(changed)
 }
 
@@ -236,6 +241,9 @@ fn keep_first_of_each(
 
 /// A read of memory nobody reads the result of goes. True if one went.
 pub(crate) fn drop_unused_loads(function: &mut Function) -> Result<bool, Stop> {
+    if !std::mem::take(&mut function.due.loads) {
+        return Ok(false);
+    }
     let mut loads = Vec::new();
     for block in function.blocks_in_order() {
         loads.extend(
@@ -355,6 +363,26 @@ mod tests {
     }
 
     #[test]
+    fn a_repeat_comes_into_reach_where_a_branch_leads_elsewhere() {
+        let mut build = Build::new(&[32, 8]);
+        let entry = build.block(&[0, 1]);
+        let (x, flag) = (build.argument(entry, 0), build.argument(entry, 1));
+        let (left, right) = (build.block(&[]), build.block(&[]));
+        build.split(entry, flag, (left, &[]), (right, &[]));
+        build.op(left, IntAdd, &[x, x], 0);
+        build.branch(left, right, &[]);
+        let two = build.op(right, IntAdd, &[x, x], 0);
+        build.other(right, &[two], &[]);
+        let mut function = build.done();
+        assert_eq!(merge_repeats(&mut function), Ok(false));
+
+        // Now the only way to the right is through the left.
+        let edge = function.successor_edges(entry).nth(1).unwrap();
+        function.redirect(edge, left).unwrap();
+        assert_eq!(merge_repeats(&mut function), Ok(true));
+    }
+
+    #[test]
     fn a_load_nobody_reads_goes_and_the_next_round_takes_what_it_read() {
         let mut build = Build::new(&[64]);
         let entry = build.block(&[0]);
@@ -394,6 +422,67 @@ mod tests {
             ]
         );
         assert_eq!(narrow_arguments(&mut function), Ok(false));
+    }
+
+    #[test]
+    fn a_new_argument_is_made_as_wide_as_it_is_read() {
+        let mut build = Build::new(&[64, 32]);
+        let entry = build.block(&[0]);
+        let next = build.block(&[]);
+        build.branch(entry, next, &[]);
+        let zero = build.constant(next, 0, 1);
+        let end = build.other(next, &[zero], &[]);
+        let (wide, mut function) = (build.argument(entry, 0), build.done());
+        assert_eq!(narrow_arguments(&mut function), Ok(false));
+
+        let taken = function.add_arg(next, function[wide].ty);
+        let edge = function.successor_edges(entry).next().unwrap();
+        function.append(edge, &[wide]).unwrap();
+        let low = function.make(SubPiece, &[taken, zero], function[zero].ty);
+        function.insert_before(low, end).unwrap();
+        assert_eq!(narrow_arguments(&mut function), Ok(true));
+    }
+
+    /// A function whose second block reads the high half of what it takes, and the
+    /// whole of it. With it, the two that read it.
+    fn read_twice() -> (Function, [OpId; 2]) {
+        let mut build = Build::new(&[64, 32]);
+        let (entry, join) = (build.block(&[0]), build.block(&[0]));
+        build.branch(entry, join, &[build.argument(entry, 0)]);
+        let taken = build.argument(join, 0);
+        let four = build.constant(join, 4, 1);
+        let part = build.op(join, SubPiece, &[taken, four], 1);
+        let whole = build.op(join, IntAdd, &[taken, taken], 0);
+        build.other(join, &[part], &[]);
+        let function = build.done();
+        let readers = [part, whole].map(|value| function.maker(value).unwrap());
+        (function, readers)
+    }
+
+    /// Have the part of a value begin with its first byte.
+    fn begin_at_the_start(function: &mut Function, part: OpId) {
+        let skipped = function[part].operands[1];
+        let zero = function.make_constant(function[skipped].ty, ZERO);
+        function.insert_before(zero, part).unwrap();
+        function.set_operand(part, 1, function.result(zero));
+    }
+
+    #[test]
+    fn an_argument_is_made_narrow_when_nothing_reads_the_whole_any_more() {
+        let (mut function, [part, whole]) = read_twice();
+        begin_at_the_start(&mut function, part);
+        assert_eq!(narrow_arguments(&mut function), Ok(false));
+        function.erase_op(whole, true).unwrap();
+        assert_eq!(narrow_arguments(&mut function), Ok(true));
+    }
+
+    #[test]
+    fn an_argument_is_made_narrow_when_its_high_half_is_read_no_more() {
+        let (mut function, [part, whole]) = read_twice();
+        function.erase_op(whole, true).unwrap();
+        assert_eq!(narrow_arguments(&mut function), Ok(false));
+        begin_at_the_start(&mut function, part);
+        assert_eq!(narrow_arguments(&mut function), Ok(true));
     }
 
     #[test]

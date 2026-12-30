@@ -20,6 +20,7 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::kinds::{Cf, Kind, Pcode};
+use ouro_core::Opcode::SubPiece;
 use ouro_core::number::Number;
 
 /// Makes the type of an index into one of the lists of a [`Function`].
@@ -257,6 +258,23 @@ pub(crate) struct Written {
     pub blocks: usize,
 }
 
+/// Which clean-ups may find something in a function. Every change says whom it
+/// concerns, and a clean-up that nothing concerned since it last ran has
+/// nothing to find.
+#[derive(Clone, Copy, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each is of another clean-up")]
+pub(crate) struct Due {
+    /// `narrow_arguments`: an argument has other readers.
+    pub narrow: bool,
+    /// `merge_repeats`: a computation is new or reads something else, or a
+    /// block leads elsewhere.
+    pub repeats: bool,
+    /// `drop_unused_loads`: a load has no readers.
+    pub loads: bool,
+    /// `erase_unreachable_blocks`: a block leads elsewhere.
+    pub ways: bool,
+}
+
 /// One function.
 #[derive(Clone)]
 pub struct Function {
@@ -279,6 +297,7 @@ pub struct Function {
     /// The computations that were given something else to read since the rules
     /// last heard of it. None as long as no rule was ever asked.
     pub(crate) changed: Option<Vec<OpId>>,
+    pub(crate) due: Due,
 }
 
 /// Lets a list of a [`Function`] be reached as `function[id]`.
@@ -402,6 +421,12 @@ impl Function {
             type_of_width,
             changes: 0,
             changed: None,
+            due: Due {
+                narrow: true,
+                repeats: true,
+                loads: true,
+                ways: true,
+            },
         }
     }
 
@@ -623,6 +648,7 @@ impl Function {
         }
         let held = &mut self.values[value.index()];
         add_use(&mut held.first_use, &mut self.uses, slot);
+        self.due.narrow |= matches!(held.def, Def::Argument { .. });
     }
 
     /// `value.remove_use(use)`.
@@ -633,6 +659,16 @@ impl Function {
         }
         let held = &mut self.values[value.index()];
         remove_use(&mut held.first_use, &mut self.uses, slot);
+        match held.def {
+            Def::Argument { .. } => self.due.narrow = true,
+            Def::Result { op, .. } if held.first_use.is_none() => self.may_be_dead(op),
+            Def::Result { .. } => {}
+        }
+    }
+
+    /// Nothing reads a result of an operation.
+    fn may_be_dead(&mut self, op: OpId) {
+        self.due.loads |= self[op].kind == Pcode::Load;
     }
 
     /// Add a block with arguments of these types at the end of the function.
@@ -798,6 +834,17 @@ impl Function {
     fn comes_in(&mut self, op: OpId, block: BlockId) {
         self[op].block = Some(block);
         self.is_quiet_no_more(op);
+        self.may_be_dead(op);
+        self.due.repeats |= self[op].kind.may_repeat();
+        if !self[op].successors.is_empty() {
+            self.leads_anew();
+        }
+    }
+
+    /// A block leads elsewhere than before, or is new, or is gone.
+    const fn leads_anew(&mut self) {
+        self.due.repeats = true;
+        self.due.ways = true;
     }
 
     /// `block.insert_op_before(new, existing)`.
@@ -917,6 +964,7 @@ impl Function {
 
     /// `region.add_block(block)`: a block in no region becomes its last.
     pub(crate) fn add_block(&mut self, region: RegionId, block: BlockId) {
+        self.leads_anew();
         let before = self[region].last_block;
         self[block].region = Some(region);
         self[block].prev = before;
@@ -942,6 +990,7 @@ impl Function {
         new: BlockId,
         existing: BlockId,
     ) -> Result<(), Stop> {
+        self.leads_anew();
         let region = self.region_of(existing)?;
         let after = self[existing].next;
         self[new].region = Some(region);
@@ -961,6 +1010,7 @@ impl Function {
         new: BlockId,
         existing: BlockId,
     ) -> Result<(), Stop> {
+        self.leads_anew();
         let region = self.region_of(existing)?;
         let before = self[existing].prev;
         self[new].region = Some(region);
@@ -990,9 +1040,12 @@ impl Function {
     /// Remember an operation that reads something else than before, if it is one
     /// the rules look at.
     fn reads_anew(&mut self, op: OpId) {
-        if self[op].kind.opcode().is_none() {
+        self.due.repeats |= self[op].kind.may_repeat();
+        let Some(opcode) = self[op].kind.opcode() else {
             return;
-        }
+        };
+        // Which part of an argument it reads may have become plain.
+        self.due.narrow |= opcode == SubPiece;
         self.changes += 1;
         if let Some(changed) = &mut self.changed
             && changed.last() != Some(&op)
@@ -1048,6 +1101,7 @@ impl Function {
 
     /// `op.successors[index] = block`.
     pub(crate) fn set_successor(&mut self, op: OpId, index: usize, block: BlockId) {
+        self.leads_anew();
         let Some(slot) = self[op].successor_uses.at(index) else {
             return;
         };
@@ -1120,6 +1174,7 @@ impl Function {
         if self[op].successors.is_empty() {
             return;
         }
+        self.leads_anew();
         let successors = std::mem::take(&mut self[op].successors);
         let successor_uses = std::mem::take(&mut self[op].successor_uses);
         for (block, slot) in successors.iter().zip(successor_uses.iter()) {
@@ -1207,6 +1262,7 @@ impl Function {
         let Some(region) = self[block].region.take() else {
             return;
         };
+        self.leads_anew();
         let (before, after) = (self[block].prev.take(), self[block].next.take());
         match before {
             Some(before) => self[before].next = after,
