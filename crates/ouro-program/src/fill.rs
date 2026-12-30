@@ -2,7 +2,35 @@
 
 use std::borrow::Cow;
 
-use crate::{Format, Program, Segment, Sources};
+use crate::{Format, Program, Segment, Sources, Unreadable};
+
+/// How much of a name is read at most. One that goes on for longer is damage.
+const LONGEST: usize = 0x1_0000;
+
+/// A name as text, as far as it is text.
+pub(crate) fn text(name: &[u8]) -> &str {
+    name.utf8_chunks().next().map_or("", |chunk| chunk.valid())
+}
+
+/// The name at the front of some bytes. A zero ends it.
+pub(crate) fn name_in(bytes: &[u8]) -> &str {
+    let bytes = &bytes[..bytes.len().min(LONGEST)];
+    text(bytes.split(|byte| *byte == 0).next().unwrap_or_default())
+}
+
+/// How many bytes of a file no table was read from yet.
+///
+/// No byte of a file is in two tables. One that says otherwise could have the
+/// same table read a thousand times, so it is refused.
+pub(crate) struct Unread(pub(crate) usize);
+
+impl Unread {
+    pub(crate) fn take(&mut self, bytes: usize) -> Result<(), Unreadable> {
+        let overlap = || Unreadable::Damaged("its tables lie over one another".into());
+        self.0 = self.0.checked_sub(bytes).ok_or_else(overlap)?;
+        Ok(())
+    }
+}
 
 /// Put a list in the order of its keys, and keep the last one of each key.
 fn keep_last<T>(list: &mut Vec<T>, key: impl Fn(&T) -> u64) {

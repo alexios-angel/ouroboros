@@ -65,7 +65,8 @@ pub struct Sources(u8);
 impl Sources {
     /// The program starts there.
     pub const ENTRY: Self = Self(1);
-    /// A symbol calls it a function.
+    /// A symbol calls it a function, or others may ask for it by a name and it
+    /// is code.
     pub const SYMBOL: Self = Self(1 << 1);
     /// The table that tells how to leave each function while it runs.
     pub const UNWIND: Self = Self(1 << 2);

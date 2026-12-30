@@ -22,7 +22,35 @@ emu-elf-x86_64/fds.O1: Elf x86:LE:64:default at 0x100000, entry 0x1013c0, 26 seg
 emu-elf-x86_64/netraw.O1: Elf x86:LE:64:default at 0x0, entry 0x401000, 5 segments, 1 functions, 0 imports
 emu-elf-x86_64/pthreads.O1: Elf x86:LE:64:default at 0x100000, entry 0x101120, 26 segments, 26 functions, 12 imports
 emu-elf-x86_64/watched.O1: Elf x86:LE:64:default at 0x0, entry 0x401000, 5 segments, 1 functions, 0 imports
+emu-pe-i386/comset.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 75 functions, 45 imports
+emu-pe-i386/comwin.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 75 functions, 46 imports
+emu-pe-i386/dllwin.O1.dll: Pe x86:LE:32:default at 0x10000000, entry 0x10001250, 17 segments, 49 functions, 25 imports
+emu-pe-i386/netwin.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 76 functions, 54 imports
+emu-pe-i386/poolwin.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 87 functions, 66 imports
+emu-pe-i386/reswin.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 8 segments, 76 functions, 47 imports
+emu-pe-i386/textwin.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 76 functions, 48 imports
+emu-pe-i386/threadwin.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 78 functions, 52 imports
+emu-pe-i386/walkwin.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 76 functions, 43 imports
+emu-pe-i386/win32.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 76 functions, 43 imports
+emu-pe-i386/winapi.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 76 functions, 75 imports
+emu-pe-i386/winfs.O1.exe: Pe x86:LE:32:default at 0x400000, entry 0x401460, 7 segments, 76 functions, 59 imports
+emu-pe-x86_64/comset.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 75 functions, 46 imports
+emu-pe-x86_64/comwin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 75 functions, 47 imports
+emu-pe-x86_64/cpuwin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 76 functions, 42 imports
+emu-pe-x86_64/dllwin.O1.dll: Pe x86:LE:64:default at 0x10000000, entry 0x10001210, 19 segments, 49 functions, 25 imports
+emu-pe-x86_64/netwin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 76 functions, 55 imports
+emu-pe-x86_64/ordwin.O1.dll: Pe x86:LE:64:default at 0x281c30000, entry 0x281c31210, 19 segments, 49 functions, 23 imports
+emu-pe-x86_64/poolwin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 87 functions, 67 imports
+emu-pe-x86_64/reswin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 10 segments, 76 functions, 48 imports
+emu-pe-x86_64/sehwin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 79 functions, 43 imports
+emu-pe-x86_64/textwin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 76 functions, 49 imports
+emu-pe-x86_64/threadwin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 78 functions, 53 imports
+emu-pe-x86_64/vehwin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 78 functions, 44 imports
+emu-pe-x86_64/walkwin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 76 functions, 44 imports
+emu-pe-x86_64/winapi.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 76 functions, 76 imports
+emu-pe-x86_64/winfs.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 76 functions, 60 imports
 env-elf-x86_64/envlinux.O1: Elf x86:LE:64:default at 0x100000, entry 0x101140, 26 segments, 29 functions, 13 imports
+env-pe-x86_64/envwin.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 83 functions, 44 imports
 lang-elf-x86_64/shapes.cpp.O1: Elf x86:LE:64:default at 0x100000, entry 0x1011a0, 28 segments, 38 functions, 21 imports
 lang-elf-x86_64/shapes.rs.O1: Elf x86:LE:64:default at 0x100000, entry 0x102340, 27 segments, 23 functions, 25 imports
 lib-elf-aarch64/calls.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010710, 18 segments, 18 functions, 9 imports
@@ -48,7 +76,12 @@ obf-x86_64/vm.O0: Elf x86:LE:64:default at 0x100000, entry 0x1010a0, 26 segments
 obf-x86_64/vm.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010a0, 26 segments, 23 functions, 8 imports
 os-elf-aarch64/rawsys.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x10104f0, 18 segments, 11 functions, 2 imports
 os-elf-x86_64/rawsys.O1: Elf x86:LE:64:default at 0x100000, entry 0x101040, 24 segments, 14 functions, 5 imports
+os-pe-x86_64/pebwrite.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 79 functions, 42 imports
+os-pe-x86_64/winblock.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 79 functions, 41 imports
 packing-elf-x86_64/noisy.O1: Elf x86:LE:64:default at 0x100000, entry 0x101060, 27 segments, 12 functions, 6 imports
+pe-x86_64/basic.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 82 functions, 42 imports
+pe-x86_64/data.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 84 functions, 41 imports
+pe-x86_64/wide.O1.exe: Pe x86:LE:64:default at 0x140000000, entry 0x140001440, 9 segments, 85 functions, 41 imports
 sym-elf-aarch64/gate.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010578, 18 segments, 12 functions, 4 imports
 sym-elf-aarch64/table.O1: Elf AARCH64:LE:64:v8A at 0x0, entry 0x1010560, 18 segments, 11 functions, 4 imports
 sym-elf-x86_64/gate.O1: Elf x86:LE:64:default at 0x100000, entry 0x101080, 26 segments, 17 functions, 7 imports
@@ -197,6 +230,509 @@ unpack-elf-x86_64/selfdecode.O1: Elf x86:LE:64:default at 0x100000, entry 0x1010
 0x104060 rw-- .bss, 8 bytes, 0 in the file
   0x104060 completed.0
   0x104064 counter
+
+=== emu-pe-i386/dllwin.O1.dll
+0x10001000 r-sx .text, 4960 bytes, 4960 in the file
+  0x10001000 __CRT_INIT@12 (function: SYMBOL)
+  0x10001014 -> 0x1000500c
+  0x10001024 -> 0x1000500c
+  0x10001049 -> 0x10007124
+  0x10001056 -> 0x10005018
+  0x10001062 -> 0x1000501c
+  0x10001070 -> 0x10005000
+  0x10001083 -> 0x1000501c
+  0x1000108d -> 0x10005018
+  0x100010e1 -> 0x10007124
+  0x100010ee -> 0x10005018
+  0x100010f8 -> 0x1000501c
+  0x10001106 -> 0x1000501c
+  0x10001116 -> 0x10005000
+  0x1000112d -> 0x1000434c
+  0x10001134 -> 0x10004348
+  0x10001149 -> 0x10004344
+  0x10001150 -> 0x10004340
+  0x10001160 -> 0x1000501c
+  0x10001171 -> 0x10004020
+  0x10001192 -> 0x10004020
+  0x1000119b -> 0x1000500c
+  0x100011e2 -> 0x1000501c
+  0x100011ec -> 0x10005000
+  0x100011f7 -> 0x1000501c
+  0x10001210 -> 0x10005018
+  0x1000123b -> 0x10005018
+  0x10001250 _DllMainCRTStartup@12 (function: ENTRY | SYMBOL)
+  0x10001273 -> 0x1000300c
+  0x10001280 -> 0x1000500c
+  0x100012b8 -> 0x1000300c
+  0x100012d2 -> 0x10005030
+  0x100012dc -> 0x1000300c
+  0x10001380 _atexit (function: SYMBOL)
+  0x1000138a -> 0x10005000
+  0x100013a0 ___gcc_register_frame (function: SYMBOL)
+  0x100013a9 -> 0x100013c0
+  0x100013c0 ___gcc_deregister_frame (function: SYMBOL)
+  0x100013d0 _DllMain@12 (function: SYMBOL)
+  0x100013e8 -> 0x10004000
+  0x100013ee -> 0x10007118
+  0x100013fd -> 0x10005010
+  0x10001409 -> 0x1000400e
+  0x1000141e -> 0x10007108
+  0x10001427 answer (function: SYMBOL)
+  0x10001429 -> 0x10005010
+  0x10001440 ___do_global_dtors (function: SYMBOL)
+  0x10001441 -> 0x10003004
+  0x10001453 -> 0x10003004
+  0x1000145f -> 0x10003004
+  0x10001470 ___do_global_ctors (function: SYMBOL)
+  0x10001476 -> 0x1000432c
+  0x10001493 -> 0x1000432c
+  0x1000149f -> 0x10001440
+  0x100014c8 -> 0x1000432c
+  0x100014e0 ___main (function: SYMBOL)
+  0x100014e1 -> 0x10005014
+  0x100014f2 -> 0x10005014
+  0x10001500 ___dyn_tls_dtor@12 (function: SYMBOL | STARTER)
+  0x10001540 ___dyn_tls_init@12 (function: SYMBOL | STARTER)
+  0x10001549 -> 0x10003010
+  0x10001552 -> 0x10003010
+  0x10001575 -> 0x10004364
+  0x1000157b -> 0x10004364
+  0x1000159d -> 0x10004364
+  0x100015e0 ___tlregdtor (function: SYMBOL)
+  0x100015f0 ___report_error (function: SYMBOL)
+  0x10001608 -> 0x1000403c
+  0x10001640 _mark_section_writable (function: SYMBOL)
+  0x1000164a -> 0x10005038
+  0x10001657 -> 0x1000503c
+  0x10001691 -> 0x1000503c
+  0x100016ad -> 0x1000503c
+  0x100016cd -> 0x10007130
+  0x100016f2 -> 0x10005038
+  0x1000171a -> 0x1000503c
+  0x10001735 -> 0x1000712c
+  0x10001742 -> 0x10007114
+  0x10001749 -> 0x100040ac
+  0x10001768 -> 0x1000503c
+  0x1000177a -> 0x10004078
+  0x1000178e -> 0x10004058
+  0x100017a0 __pei386_runtime_relocator (function: SYMBOL)
+  0x100017ab -> 0x10005034
+  0x100017c2 -> 0x10005034
+  0x100017e2 -> 0x10005038
+  0x100017f2 -> 0x1000503c
+  0x100017f7 -> 0x1000432c
+  0x100017fc -> 0x1000432c
+  0x1000180f -> 0x1000432c
+  0x10001839 -> 0x1000432c
+  0x1000185c -> 0x10000000
+  0x100018ab -> 0x1000432c
+  0x100018b8 -> 0x10000000
+  0x100018be -> 0x10000000
+  0x100018c8 -> 0x10000000
+  0x100018e5 -> 0x10000000
+  0x1000190c -> 0x1000432c
+  0x10001921 -> 0x10005038
+  0x10001932 -> 0x1000712c
+  0x10001942 -> 0x1000503c
+  0x10001971 -> 0x10005038
+  0x10001982 -> 0x1000432c
+  0x1000198c -> 0x10004330
+  0x10001999 -> 0x1000432c
+  0x100019a2 -> 0x1000432c
+  0x100019ba -> 0x10000000
+  0x100019c0 -> 0x10000000
+  0x100019e4 -> 0x1000432c
+  0x100019f3 -> 0x10000000
+  0x10001a53 -> 0x10004134
+  0x10001a78 -> 0x10004334
+  0x10001a7d -> 0x10004338
+  0x10001a8a -> 0x1000432c
+  0x10001aa1 -> 0x10004108
+  0x10001ab1 -> 0x100040d4
+  0x10001ac0 ___mingwthr_run_key_dtors.part.0 (function: SYMBOL)
+  0x10001aca -> 0x10005048
+  0x10001ad0 -> 0x10007110
+  0x10001ad6 -> 0x10005040
+  0x10001aeb -> 0x10007114
+  0x10001af5 -> 0x10007128
+  0x10001b34 -> 0x10005048
+  0x10001b3a -> 0x10007120
+  0x10001b50 ____w64_mingwthr_add_key_dtor (function: SYMBOL)
+  0x10001b51 -> 0x10005044
+  0x10001b8f -> 0x10005048
+  0x10001b95 -> 0x10007110
+  0x10001b9b -> 0x10005040
+  0x10001baa -> 0x10005040
+  0x10001bb1 -> 0x10005048
+  0x10001bb7 -> 0x10007120
+  0x10001bd0 ____w64_mingwthr_remove_key_dtor (function: SYMBOL)
+  0x10001bd1 -> 0x10005044
+  0x10001be6 -> 0x10005048
+  0x10001bec -> 0x10007110
+  0x10001bf1 -> 0x10005040
+  0x10001c35 -> 0x10005048
+  0x10001c3b -> 0x10007120
+  0x10001c62 -> 0x10005040
+  0x10001c70 ___mingw_TLScallback (function: SYMBOL)
+  0x10001c88 -> 0x10005044
+  0x10001c96 -> 0x10005044
+  0x10001cb6 -> 0x10005044
+  0x10001cca -> 0x10005044
+  0x10001cd4 -> 0x10005044
+  0x10001cdc -> 0x10005040
+  0x10001d0b -> 0x10005040
+  0x10001d15 -> 0x10005044
+  0x10001d20 -> 0x10005048
+  0x10001d26 -> 0x1000710c
+  0x10001d63 -> 0x10005048
+  0x10001d69 -> 0x1000711c
+  0x10001d80 __fpreset (function: SYMBOL)
+  0x10001d90 __ValidateImageBase (function: SYMBOL)
+  0x10001dc0 __FindPESection (function: SYMBOL)
+  0x10001e00 __FindPESectionByName (function: SYMBOL)
+  0x10001e1f -> 0x10000000
+  0x10001e46 -> 0x1000003c
+  0x10001e4c -> 0x10000000
+  0x10001e5d -> 0x10000018
+  0x10001e68 -> 0x10000006
+  0x10001e72 -> 0x10000014
+  0x10001e7b -> 0x10000018
+  0x10001e8b -> 0x10000006
+  0x10001ee0 ___mingw_GetSectionForAddress (function: SYMBOL)
+  0x10001ee3 -> 0x10000000
+  0x10001eec -> 0x1000003c
+  0x10001ef2 -> 0x10000000
+  0x10001f03 -> 0x10000018
+  0x10001f15 -> 0x10000006
+  0x10001f24 -> 0x10000014
+  0x10001f31 -> 0x10000018
+  0x10001f37 -> 0x10000000
+  0x10001f80 ___mingw_GetSectionCount (function: SYMBOL)
+  0x10001f83 -> 0x10000000
+  0x10001f8c -> 0x1000003c
+  0x10001f92 -> 0x10000000
+  0x10001fa3 -> 0x10000018
+  0x10001fae -> 0x10000006
+  0x10001fc0 __FindPESectionExec (function: SYMBOL)
+  0x10001fc8 -> 0x10000000
+  0x10001fd1 -> 0x1000003c
+  0x10001fd7 -> 0x10000000
+  0x10001feb -> 0x10000018
+  0x10001ff6 -> 0x10000006
+  0x10002002 -> 0x10000014
+  0x10002009 -> 0x10000018
+  0x10002030 __GetPEImageBase (function: SYMBOL)
+  0x10002033 -> 0x10000000
+  0x1000203c -> 0x1000003c
+  0x10002042 -> 0x10000000
+  0x10002053 -> 0x10000018
+  0x1000205f -> 0x10000000
+  0x10002070 __IsNonwritableInCurrentImage (function: SYMBOL)
+  0x10002073 -> 0x10000000
+  0x10002081 -> 0x1000003c
+  0x10002087 -> 0x10000000
+  0x10002094 -> 0x10000018
+  0x100020a6 -> 0x10000006
+  0x100020b5 -> 0x10000014
+  0x100020c2 -> 0x10000018
+  0x100020c8 -> 0x10000000
+  0x10002110 ___mingw_enum_import_library_names (function: SYMBOL)
+  0x1000211d -> 0x10000000
+  0x10002127 -> 0x1000003c
+  0x1000212d -> 0x10000000
+  0x1000214b -> 0x10000018
+  0x10002155 -> 0x10000080
+  0x10002160 -> 0x10000006
+  0x1000216c -> 0x10000014
+  0x10002175 -> 0x10000018
+  0x100021a9 -> 0x10000000
+  0x100021da -> 0x10000000
+  0x100021e0 ___chkstk_ms
+  0x10002210 _vfprintf (function: SYMBOL)
+  0x10002250 _fprintf (function: SYMBOL)
+  0x10002290 ___local_stdio_printf_options (function: SYMBOL)
+  0x10002291 -> 0x10003018
+  0x100022a0 __amsg_exit (function: SYMBOL)
+  0x100022b7 -> 0x10004188
+  0x100022e0 _strlen (function: SYMBOL)
+  0x100022e2 -> 0x10007178
+  0x100022e8 _strncmp (function: SYMBOL)
+  0x100022ea -> 0x1000717c
+  0x100022f0 ___acrt_iob_func (function: SYMBOL)
+  0x100022f2 -> 0x1000716c
+  0x100022f8 ___stdio_common_vfprintf (function: SYMBOL)
+  0x100022fa -> 0x10007170
+  0x10002300 __execute_onexit_table (function: SYMBOL)
+  0x10002302 -> 0x1000714c
+  0x10002308 __exit (function: SYMBOL)
+  0x1000230a -> 0x10007150
+  0x10002310 __initialize_onexit_table (function: SYMBOL)
+  0x10002312 -> 0x10007154
+  0x10002318 __initterm (function: SYMBOL)
+  0x1000231a -> 0x10007158
+  0x10002320 __initterm_e (function: SYMBOL)
+  0x10002322 -> 0x1000715c
+  0x10002328 __register_onexit_function (function: SYMBOL)
+  0x1000232a -> 0x10007160
+  0x10002330 _abort (function: SYMBOL)
+  0x10002332 -> 0x10007164
+  0x10002338 _memcpy (function: SYMBOL)
+  0x1000233a -> 0x10007144
+  0x10002340 _calloc (function: SYMBOL)
+  0x10002342 -> 0x10007138
+  0x10002348 _free (function: SYMBOL)
+  0x1000234a -> 0x1000713c
+  0x10002350 _register_frame_ctor (function: SYMBOL)
+0x10003000 rw-- .data, 36 bytes, 36 in the file
+  0x10003000 __data_start__
+  0x10003004 -> 0x1000433c
+  0x10003008 ___native_vcclrit_reason
+  0x1000300c ___native_dllmain_reason
+  0x10003010 __CRT_MT
+  0x10003020 __imp___amsg_exit -> 0x100022a0
+0x10004000 r-s- .rdata, 872 bytes, 872 in the file
+  0x10004020 ___dyn_tls_init_callback -> 0x10001540
+  0x10004024 __tls_used -> 0x10008000
+  0x10004028 -> 0x10008004
+  0x1000402c -> 0x1000502c
+  0x10004030 -> 0x10004354
+  0x1000432c ___RUNTIME_PSEUDO_RELOC_LIST__
+  0x10004330 -> 0x10002350
+  0x10004338 ___DTOR_LIST__
+  0x10004340 ___xc_a
+  0x10004344 ___xc_z
+  0x10004348 ___xi_a
+  0x1000434c ___xi_z
+  0x10004350 ___crt_xl_start__
+  0x10004354 ___xl_c -> 0x10001540
+  0x10004358 ___xl_d -> 0x10001500
+  0x1000435c ___xl_z
+  0x10004360 ___crt_xp_start__
+0x10005000 rw-- .bss, 116 bytes, 0 in the file
+  0x10005000 __bss_start__
+  0x10005018 ___native_startup_lock
+  0x1000501c ___native_startup_state
+  0x10005020 ___mingw_initltssuo_force
+  0x10005024 ___mingw_initltsdyn_force
+  0x10005028 ___mingw_initltsdrot_force
+  0x1000502c __tls_index
+  0x10005030 ___mingw_app_type
+0x10006000 r--- .edata, 71 bytes, 71 in the file
+0x10007000 r-s- .idata, 1100 bytes, 1100 in the file
+  0x10007000 __head_lib32_libkernel32_a
+  0x10007014 __head_lib32_libapi_ms_win_crt_heap_l1_1_0_a
+  0x10007028 __head_lib32_libapi_ms_win_crt_private_l1_1_0_a
+  0x1000703c __head_lib32_libapi_ms_win_crt_runtime_l1_1_0_a
+  0x10007050 __head_lib32_libapi_ms_win_crt_stdio_l1_1_0_a
+  0x10007064 __head_lib32_libapi_ms_win_crt_string_l1_1_0_a
+  0x10007108 __imp__CreateMutexA@12 -> CreateMutexA of KERNEL32.dll
+  0x1000710c __imp__DeleteCriticalSection@4 -> DeleteCriticalSection of KERNEL32.dll
+  0x10007110 __imp__EnterCriticalSection@4 -> EnterCriticalSection of KERNEL32.dll
+  0x10007114 __imp__GetLastError@0 -> GetLastError of KERNEL32.dll
+  0x10007118 __imp__GetModuleHandleA@4 -> GetModuleHandleA of KERNEL32.dll
+  0x1000711c __imp__InitializeCriticalSection@4 -> InitializeCriticalSection of KERNEL32.dll
+  0x10007120 __imp__LeaveCriticalSection@4 -> LeaveCriticalSection of KERNEL32.dll
+  0x10007124 __imp__Sleep@4 -> Sleep of KERNEL32.dll
+  0x10007128 __imp__TlsGetValue@4 -> TlsGetValue of KERNEL32.dll
+  0x1000712c __imp__VirtualProtect@16 -> VirtualProtect of KERNEL32.dll
+  0x10007130 __imp__VirtualQuery@12 -> VirtualQuery of KERNEL32.dll
+  0x10007138 __imp__calloc -> calloc of api-ms-win-crt-heap-l1-1-0.dll
+  0x1000713c __imp__free -> free of api-ms-win-crt-heap-l1-1-0.dll
+  0x10007144 __imp__memcpy -> memcpy of api-ms-win-crt-private-l1-1-0.dll
+  0x1000714c __imp___execute_onexit_table -> _execute_onexit_table of api-ms-win-crt-runtime-l1-1-0.dll
+  0x10007150 __imp___exit -> _exit of api-ms-win-crt-runtime-l1-1-0.dll
+  0x10007154 __imp___initialize_onexit_table -> _initialize_onexit_table of api-ms-win-crt-runtime-l1-1-0.dll
+  0x10007158 __imp___initterm -> _initterm of api-ms-win-crt-runtime-l1-1-0.dll
+  0x1000715c __imp___initterm_e -> _initterm_e of api-ms-win-crt-runtime-l1-1-0.dll
+  0x10007160 __imp___register_onexit_function -> _register_onexit_function of api-ms-win-crt-runtime-l1-1-0.dll
+  0x10007164 __imp__abort -> abort of api-ms-win-crt-runtime-l1-1-0.dll
+  0x1000716c __imp____acrt_iob_func -> __acrt_iob_func of api-ms-win-crt-stdio-l1-1-0.dll
+  0x10007170 __imp____stdio_common_vfprintf -> __stdio_common_vfprintf of api-ms-win-crt-stdio-l1-1-0.dll
+  0x10007178 __imp__strlen -> strlen of api-ms-win-crt-string-l1-1-0.dll
+  0x1000717c __imp__strncmp -> strncmp of api-ms-win-crt-string-l1-1-0.dll
+  0x10007184 __IAT_end__
+  0x10007358 __lib32_libkernel32_a_iname
+  0x10007370 __lib32_libapi_ms_win_crt_heap_l1_1_0_a_iname
+  0x10007394 __lib32_libapi_ms_win_crt_private_l1_1_0_a_iname
+  0x100073d4 __lib32_libapi_ms_win_crt_runtime_l1_1_0_a_iname
+  0x10007400 __lib32_libapi_ms_win_crt_stdio_l1_1_0_a_iname
+  0x10007428 __lib32_libapi_ms_win_crt_string_l1_1_0_a_iname
+0x10008000 rw-- .tls, 8 bytes, 8 in the file
+  0x10008000 ___tls_start__
+  0x10008004 __tls_end
+0x10009000 r--- .reloc, 456 bytes, 456 in the file
+0x1000a000 r--- .debug_aranges, 528 bytes, 528 in the file
+0x1000b000 r--- .debug_info, 32916 bytes, 32916 in the file
+0x10014000 r--- .debug_abbrev, 5966 bytes, 5966 in the file
+0x10016000 r--- .debug_line, 5885 bytes, 5885 in the file
+0x10018000 r--- .debug_frame, 1376 bytes, 1376 in the file
+0x10019000 r--- .debug_str, 386 bytes, 386 in the file
+0x1001a000 r--- .debug_line_str, 6069 bytes, 6069 in the file
+0x1001c000 r--- .debug_loclists, 2662 bytes, 2662 in the file
+0x1001d000 r--- .debug_rnglists, 372 bytes, 372 in the file
+
+=== emu-pe-x86_64/ordwin.O1.dll
+0x281c31000 r--x .text, 4848 bytes, 4848 in the file
+  0x281c31000 _CRT_INIT (function of 520 bytes: SYMBOL | UNWIND)
+  0x281c31210 DllMainCRTStartup (function of 235 bytes: ENTRY | SYMBOL | UNWIND)
+  0x281c31300 atexit (function of 15 bytes: SYMBOL | UNWIND)
+  0x281c31310 __gcc_register_frame (function of 12 bytes: SYMBOL | UNWIND)
+  0x281c31320 __gcc_deregister_frame (function of 1 bytes: SYMBOL | UNWIND)
+  0x281c31330 ordinal_3 (function of 6 bytes: SYMBOL | UNWIND)
+  0x281c31340 __do_global_dtors (function of 66 bytes: SYMBOL | UNWIND)
+  0x281c31390 __do_global_ctors (function of 114 bytes: SYMBOL | UNWIND)
+  0x281c31410 __main (function of 31 bytes: SYMBOL | UNWIND)
+  0x281c31430 __dyn_tls_dtor (function of 21 bytes: SYMBOL | UNWIND | STARTER)
+  0x281c31450 __dyn_tls_init (function of 123 bytes: SYMBOL | UNWIND | STARTER)
+  0x281c314d0 __tlregdtor (function of 3 bytes: SYMBOL | UNWIND)
+  0x281c314e0 __report_error (function of 94 bytes: SYMBOL | UNWIND)
+  0x281c31540 mark_section_writable (function of 354 bytes: SYMBOL | UNWIND)
+  0x281c316b0 _pei386_runtime_relocator (function of 928 bytes: SYMBOL | UNWIND)
+  0x281c31a60 __mingwthr_run_key_dtors.part.0 (function of 103 bytes: SYMBOL | UNWIND)
+  0x281c31ad0 ___w64_mingwthr_add_key_dtor (function of 150 bytes: SYMBOL | UNWIND)
+  0x281c31b70 ___w64_mingwthr_remove_key_dtor (function of 145 bytes: SYMBOL | UNWIND)
+  0x281c31c10 __mingw_TLScallback (function of 242 bytes: SYMBOL | UNWIND)
+  0x281c31d20 _fpreset (function of 3 bytes: SYMBOL | UNWIND)
+  0x281c31d30 _ValidateImageBase (function of 44 bytes: SYMBOL | UNWIND)
+  0x281c31d60 _FindPESection (function of 80 bytes: SYMBOL | UNWIND)
+  0x281c31db0 _FindPESectionByName (function of 150 bytes: SYMBOL | UNWIND)
+  0x281c31e50 __mingw_GetSectionForAddress (function of 113 bytes: SYMBOL | UNWIND)
+  0x281c31ed0 __mingw_GetSectionCount (function of 45 bytes: SYMBOL | UNWIND)
+  0x281c31f00 _FindPESectionExec (function of 108 bytes: SYMBOL | UNWIND)
+  0x281c31f70 _GetPEImageBase (function of 48 bytes: SYMBOL | UNWIND)
+  0x281c31fa0 _IsNonwritableInCurrentImage (function of 129 bytes: SYMBOL | UNWIND)
+  0x281c32030 __mingw_enum_import_library_names (function of 184 bytes: SYMBOL | UNWIND)
+  0x281c320f0 ___chkstk_ms
+  0x281c32130 DllMain (function of 6 bytes: SYMBOL | UNWIND)
+  0x281c32140 vfprintf (function of 51 bytes: SYMBOL | UNWIND)
+  0x281c32180 fprintf (function of 68 bytes: SYMBOL | UNWIND)
+  0x281c321d0 __local_stdio_printf_options (function of 8 bytes: SYMBOL | UNWIND)
+  0x281c321e0 _amsg_exit (function of 46 bytes: SYMBOL | UNWIND)
+  0x281c32210 strlen (function: SYMBOL)
+  0x281c32218 strncmp (function: SYMBOL)
+  0x281c32220 __acrt_iob_func (function: SYMBOL)
+  0x281c32228 __stdio_common_vfprintf (function: SYMBOL)
+  0x281c32230 _execute_onexit_table (function: SYMBOL)
+  0x281c32238 _exit (function: SYMBOL)
+  0x281c32240 _initialize_onexit_table (function: SYMBOL)
+  0x281c32248 _initterm (function: SYMBOL)
+  0x281c32250 _initterm_e (function: SYMBOL)
+  0x281c32258 _register_onexit_function (function: SYMBOL)
+  0x281c32260 abort (function: SYMBOL)
+  0x281c32270 memcpy (function: SYMBOL)
+  0x281c32280 calloc (function: SYMBOL)
+  0x281c32288 free (function: SYMBOL)
+  0x281c32290 VirtualQuery
+  0x281c32298 VirtualProtect
+  0x281c322a0 TlsGetValue
+  0x281c322a8 Sleep
+  0x281c322b0 LeaveCriticalSection
+  0x281c322b8 InitializeCriticalSection
+  0x281c322c0 GetLastError
+  0x281c322c8 EnterCriticalSection
+  0x281c322d0 DeleteCriticalSection
+  0x281c322e0 register_frame_ctor (function of 5 bytes: SYMBOL | UNWIND)
+0x281c33000 rw-- .data, 96 bytes, 96 in the file
+  0x281c33000 __data_start__
+  0x281c33010 -> 0x281c34580
+  0x281c33020 __native_vcclrit_reason
+  0x281c33024 __native_dllmain_reason
+  0x281c33030 _CRT_MT
+  0x281c33050 __imp__amsg_exit -> 0x281c321e0
+0x281c34000 r-s- .rdata, 1496 bytes, 1496 in the file
+  0x281c34000 __dyn_tls_init_callback -> 0x281c31450
+  0x281c34020 _tls_used -> 0x281c3a000
+  0x281c34028 -> 0x281c3a008
+  0x281c34030 -> 0x281c3704c
+  0x281c34038 -> 0x281c345b0
+  0x281c341e0 -> 0x281c33030
+  0x281c341f0 -> 0x281c34560
+  0x281c34200 -> 0x281c30000
+  0x281c34210 -> 0x281c34560
+  0x281c34220 -> 0x281c34560
+  0x281c34230 -> 0x281c34000
+  0x281c34240 -> 0x281c37050
+  0x281c34250 -> 0x281c33024
+  0x281c34260 -> 0x281c37030
+  0x281c34270 -> 0x281c37038
+  0x281c34280 -> 0x281c34588
+  0x281c34290 -> 0x281c34590
+  0x281c342a0 -> 0x281c34598
+  0x281c342b0 -> 0x281c345a0
+  0x281c34560 ___RUNTIME_PSEUDO_RELOC_LIST__
+  0x281c34568 -> 0x281c322e0
+  0x281c34578 ___DTOR_LIST__
+  0x281c34588 ___crt_xc_start__
+  0x281c34590 __xc_z
+  0x281c34598 ___crt_xi_start__
+  0x281c345a0 __xi_z
+  0x281c345a8 __xl_a
+  0x281c345b0 __xl_c -> 0x281c31450
+  0x281c345b8 __xl_d -> 0x281c31430
+  0x281c345c0 __xl_z
+  0x281c345c8 ___crt_xp_start__
+0x281c35000 r--- .pdata, 420 bytes, 420 in the file
+0x281c36000 r--- .xdata, 276 bytes, 276 in the file
+0x281c37000 rw-- .bss, 272 bytes, 0 in the file
+  0x281c37000 __bss_start__
+  0x281c37030 __native_startup_lock
+  0x281c37038 __native_startup_state
+  0x281c37040 __mingw_initltssuo_force
+  0x281c37044 __mingw_initltsdyn_force
+  0x281c37048 __mingw_initltsdrot_force
+  0x281c3704c _tls_index
+  0x281c37050 __mingw_app_type
+0x281c38000 r--- .edata, 66 bytes, 66 in the file
+0x281c39000 r-s- .idata, 1276 bytes, 1276 in the file
+  0x281c39000 _head_lib64_libkernel32_a
+  0x281c39014 _head_lib64_libapi_ms_win_crt_heap_l1_1_0_a
+  0x281c39028 _head_lib64_libapi_ms_win_crt_private_l1_1_0_a
+  0x281c3903c _head_lib64_libapi_ms_win_crt_runtime_l1_1_0_a
+  0x281c39050 _head_lib64_libapi_ms_win_crt_stdio_l1_1_0_a
+  0x281c39064 _head_lib64_libapi_ms_win_crt_string_l1_1_0_a
+  0x281c39178 __imp_DeleteCriticalSection -> DeleteCriticalSection of KERNEL32.dll
+  0x281c39180 __imp_EnterCriticalSection -> EnterCriticalSection of KERNEL32.dll
+  0x281c39188 __imp_GetLastError -> GetLastError of KERNEL32.dll
+  0x281c39190 __imp_InitializeCriticalSection -> InitializeCriticalSection of KERNEL32.dll
+  0x281c39198 __imp_LeaveCriticalSection -> LeaveCriticalSection of KERNEL32.dll
+  0x281c391a0 __imp_Sleep -> Sleep of KERNEL32.dll
+  0x281c391a8 __imp_TlsGetValue -> TlsGetValue of KERNEL32.dll
+  0x281c391b0 __imp_VirtualProtect -> VirtualProtect of KERNEL32.dll
+  0x281c391b8 __imp_VirtualQuery -> VirtualQuery of KERNEL32.dll
+  0x281c391c8 __imp_calloc -> calloc of api-ms-win-crt-heap-l1-1-0.dll
+  0x281c391d0 __imp_free -> free of api-ms-win-crt-heap-l1-1-0.dll
+  0x281c391e0 __imp_memcpy -> memcpy of api-ms-win-crt-private-l1-1-0.dll
+  0x281c391f0 __imp__execute_onexit_table -> _execute_onexit_table of api-ms-win-crt-runtime-l1-1-0.dll
+  0x281c391f8 __imp__exit -> _exit of api-ms-win-crt-runtime-l1-1-0.dll
+  0x281c39200 __imp__initialize_onexit_table -> _initialize_onexit_table of api-ms-win-crt-runtime-l1-1-0.dll
+  0x281c39208 __imp__initterm -> _initterm of api-ms-win-crt-runtime-l1-1-0.dll
+  0x281c39210 __imp__initterm_e -> _initterm_e of api-ms-win-crt-runtime-l1-1-0.dll
+  0x281c39218 __imp__register_onexit_function -> _register_onexit_function of api-ms-win-crt-runtime-l1-1-0.dll
+  0x281c39220 __imp_abort -> abort of api-ms-win-crt-runtime-l1-1-0.dll
+  0x281c39230 __imp___acrt_iob_func -> __acrt_iob_func of api-ms-win-crt-stdio-l1-1-0.dll
+  0x281c39238 __imp___stdio_common_vfprintf -> __stdio_common_vfprintf of api-ms-win-crt-stdio-l1-1-0.dll
+  0x281c39248 __imp_strlen -> strlen of api-ms-win-crt-string-l1-1-0.dll
+  0x281c39250 __imp_strncmp -> strncmp of api-ms-win-crt-string-l1-1-0.dll
+  0x281c39260 __IAT_end__
+  0x281c39408 __lib64_libkernel32_a_iname
+  0x281c39420 __lib64_libapi_ms_win_crt_heap_l1_1_0_a_iname
+  0x281c39444 __lib64_libapi_ms_win_crt_private_l1_1_0_a_iname
+  0x281c39484 __lib64_libapi_ms_win_crt_runtime_l1_1_0_a_iname
+  0x281c394b0 __lib64_libapi_ms_win_crt_stdio_l1_1_0_a_iname
+  0x281c394d8 __lib64_libapi_ms_win_crt_string_l1_1_0_a_iname
+0x281c3a000 rw-- .tls, 16 bytes, 16 in the file
+  0x281c3a000 ___tls_start__
+  0x281c3a008 _tls_end
+0x281c3b000 r--- .reloc, 64 bytes, 64 in the file
+0x281c3c000 r--- .debug_aranges, 816 bytes, 816 in the file
+0x281c3d000 r--- .debug_info, 35978 bytes, 35978 in the file
+0x281c46000 r--- .debug_abbrev, 6178 bytes, 6178 in the file
+0x281c48000 r--- .debug_line, 6232 bytes, 6232 in the file
+0x281c4a000 r--- .debug_frame, 1696 bytes, 1696 in the file
+0x281c4b000 r--- .debug_str, 390 bytes, 390 in the file
+0x281c4c000 r--- .debug_line_str, 6544 bytes, 6544 in the file
+0x281c4e000 r--- .debug_loclists, 4395 bytes, 4395 in the file
+0x281c50000 r--- .debug_rnglists, 375 bytes, 375 in the file
 
 === nosh-elf-x86_64/basic.O1
 0x400000 r--- load0, 1336 bytes, 1336 in the file

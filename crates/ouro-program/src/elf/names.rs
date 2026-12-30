@@ -5,6 +5,7 @@ use object::elf;
 use object::read::elf::{FileHeader, SectionHeader, Sym, SymbolTable};
 
 use super::Reader;
+use crate::fill::text;
 use crate::{Sources, Start, Unreadable};
 
 /// Whether a symbol names the part of a function that its compiler moved away,
@@ -47,8 +48,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
 
     fn symbol(&mut self, symbol: &Elf::Sym, name: &'data [u8]) {
         let address = self.at(symbol.st_value(self.endian).into());
-        self.program
-            .add_name(address, String::from_utf8_lossy(name));
+        self.program.add_name(address, text(name));
         if symbol.st_type() != elf::STT_FUNC {
             return;
         }

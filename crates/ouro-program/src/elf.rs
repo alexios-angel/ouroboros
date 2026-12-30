@@ -12,6 +12,7 @@ use object::elf::{self, Machine};
 use object::read::elf::{FileHeader, ProgramHeader, SectionHeader, SectionTable};
 use object::{Endian, Endianness};
 
+use crate::fill::{Unread, text};
 use crate::{Format, Program, Segment, Sources, Start, Unreadable};
 
 /// Where a program that can run anywhere is put. Ghidra puts it there too, and
@@ -27,8 +28,7 @@ struct Reader<'data, Elf: FileHeader<Endian = Endianness>> {
     /// How many bytes an address has.
     word: u8,
     sections: SectionTable<'data, Elf>,
-    /// How many bytes of the file no table was read from yet.
-    unread: usize,
+    unread: Unread,
     program: Program<'data>,
 }
 
@@ -74,7 +74,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             machine,
             word: if wide { 8 } else { 4 },
             sections: SectionTable::new(headers, names.unwrap_or_default()),
-            unread: data.len(),
+            unread: Unread(data.len()),
             program: Program::new(Format::Elf, language),
         })
     }
@@ -99,13 +99,9 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     }
 
     /// How many bytes of a table the file has. To ask is to read it.
-    ///
-    /// No byte of a file is in two tables. One that says otherwise could have
-    /// the same table read a thousand times, so it is refused.
     fn table(&mut self, section: &Elf::SectionHeader) -> Result<usize, Unreadable> {
         let held = section.data(self.endian, self.data)?.len();
-        let overlap = || Unreadable::Damaged("its tables lie over one another".into());
-        self.unread = self.unread.checked_sub(held).ok_or_else(overlap)?;
+        self.unread.take(held)?;
         Ok(held)
     }
 
@@ -202,7 +198,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     fn segment(&self, section: &Elf::SectionHeader) -> Result<Segment<'data>, Unreadable> {
         let flags = section.sh_flags(self.endian);
         Ok(Segment {
-            name: String::from_utf8_lossy(self.name_of(section)),
+            name: text(self.name_of(section)).into(),
             start: section.sh_addr(self.endian).into(),
             size: section.sh_size(self.endian).into(),
             bytes: section.data(self.endian, self.data)?,

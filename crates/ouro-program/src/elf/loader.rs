@@ -5,6 +5,7 @@ use object::elf::{self, Machine, RelocationType};
 use object::read::elf::{Crel, FileHeader, SectionHeader, Sym, SymbolTable};
 
 use super::Reader;
+use crate::fill::text;
 use crate::{Import, Unreadable};
 
 /// What the loader does for a relocation.
@@ -110,16 +111,15 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             (Some(Action::Relative), _) => self.point(slot, added),
             (Some(action), Some(symbol)) => {
                 let name = symbols.symbol_name(self.endian, symbol);
-                let name = String::from_utf8_lossy(name.unwrap_or_default());
+                let name = text(name.unwrap_or_default());
                 let value: u64 = symbol.st_value(self.endian).into();
                 if action == Action::Copy {
                     self.program.add_name(slot, name);
                 } else if symbol.is_undefined(self.endian) {
-                    let library = None;
                     self.program.imports.push(Import {
                         slot,
-                        name,
-                        library,
+                        name: name.into(),
+                        library: None,
                     });
                 } else {
                     let added = if action == Action::Sum { added } else { 0 };

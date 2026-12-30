@@ -1,8 +1,8 @@
 //! What the file of a program says of it: its memory, its names, what it
 //! takes from other programs, and where its functions start.
 //!
-//! [`Program::read`] reads an ELF file. Nothing of the program is run. Every
-//! address is one the program has in memory: a program that can be put
+//! [`Program::read`] reads ELF and PE files. Nothing of the program is run.
+//! Every address is one the program has in memory: a program that can be put
 //! anywhere is put at [`Program::base`].
 //!
 //! Where a file says a thing twice, what it says first counts.
@@ -10,6 +10,7 @@
 mod elf;
 mod facts;
 mod fill;
+mod pe;
 mod unwind;
 
 use std::borrow::Cow;
@@ -43,7 +44,7 @@ pub struct Program<'data> {
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
 pub enum Unreadable {
     /// It is not a program of a format known here.
-    #[error("the file is not an ELF program")]
+    #[error("the file is not an ELF or PE program")]
     Format,
     /// It is for a processor not known here, with this number in its format.
     #[error("the file is for a processor that is not known: number {0:#x} of its format")]
@@ -64,6 +65,8 @@ impl From<object::read::Error> for Unreadable {
 pub enum Format {
     /// Linux and most other systems like Unix.
     Elf,
+    /// Windows.
+    Pe,
 }
 
 impl<'data> Program<'data> {
@@ -75,11 +78,14 @@ impl<'data> Program<'data> {
     /// format and processor.
     pub fn read(data: &'data [u8]) -> Result<Self, Unreadable> {
         use object::elf::{FileHeader32, FileHeader64};
+        use object::pe::{ImageNtHeaders32, ImageNtHeaders64};
         let mut program = match FileKind::parse(data) {
-            Ok(FileKind::Elf32) => elf::read::<FileHeader32<Endianness>>(data)?,
-            Ok(FileKind::Elf64) => elf::read::<FileHeader64<Endianness>>(data)?,
-            _ => return Err(Unreadable::Format),
-        };
+            Ok(FileKind::Elf32) => elf::read::<FileHeader32<Endianness>>(data),
+            Ok(FileKind::Elf64) => elf::read::<FileHeader64<Endianness>>(data),
+            Ok(FileKind::Pe32) => pe::read::<ImageNtHeaders32>(data),
+            Ok(FileKind::Pe64) => pe::read::<ImageNtHeaders64>(data),
+            _ => Err(Unreadable::Format),
+        }?;
         program.settle();
         Ok(program)
     }

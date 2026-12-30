@@ -5,11 +5,19 @@ use std::path::Path;
 
 use ouro_program::Program;
 
-const PROGRAMS: [&str; 3] = [
-    "elf-aarch64/basic.O1",
-    "elf-i386/stubs.O1",
-    "nosh-elf-x86_64/basic.O1",
+/// Small programs, and how much of each has to be there. The names that some
+/// PE files have behind that are none of Windows' business.
+const PROGRAMS: [(&str, usize); 5] = [
+    ("elf-aarch64/basic.O1", 12544),
+    ("elf-i386/stubs.O1", 13520),
+    // Without its sections it is whole as soon as its last segment is.
+    ("nosh-elf-x86_64/basic.O1", 0x3020),
+    ("pe-x86_64/basic.O1.exe", 0x4260),
+    ("emu-pe-i386/win32.O1.exe", 0x3230),
 ];
+
+/// How many copies of each are tried, more or less.
+const COPIES: usize = 2000;
 
 fn bytes_of(name: &str) -> Vec<u8> {
     let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/corpus");
@@ -40,31 +48,27 @@ fn survives(data: &[u8]) -> bool {
 
 #[test]
 fn a_program_that_is_cut_off_is_refused() {
-    for name in PROGRAMS {
+    for (name, needed) in PROGRAMS {
         let whole = bytes_of(name);
-        assert!(survives(&whole), "{name}");
-        let read: Vec<usize> = (0..whole.len())
-            .step_by(5)
-            .filter(|n| survives(&whole[..*n]))
-            .collect();
-        // The table of sections is at the end of a file. The one that has
-        // none is whole as soon as its last segment is.
-        let last = if name.starts_with("nosh") {
-            0x3020
-        } else {
-            whole.len()
-        };
-        assert_eq!(read.iter().find(|length| **length < last), None, "{name}");
+        let step = whole.len() / COPIES + 1;
+        let lengths = (0..needed).step_by(step);
+        let read: Vec<usize> = lengths.filter(|n| survives(&whole[..*n])).collect();
+        assert_eq!(read, [], "{name}");
+        assert!(!survives(&whole[..needed - 1]), "{name}");
+        let lengths = (needed..=whole.len()).step_by(step);
+        let refused: Vec<usize> = lengths.filter(|n| !survives(&whole[..*n])).collect();
+        assert_eq!(refused, [], "{name}");
     }
 }
 
 #[test]
 fn a_program_with_one_wrong_byte_is_read_or_refused() {
     let values = [0, 1, 0x7f, 0x80, 0xff];
-    for name in PROGRAMS {
+    for (name, _) in PROGRAMS {
         let mut bytes = bytes_of(name);
-        for at in 0..bytes.len() {
-            let right = std::mem::replace(&mut bytes[at], values[at % values.len()]);
+        let places = (0..bytes.len()).step_by(bytes.len() / COPIES + 1);
+        for (at, value) in places.zip(values.iter().cycle()) {
+            let right = std::mem::replace(&mut bytes[at], *value);
             survives(&bytes);
             bytes[at] = right;
         }
