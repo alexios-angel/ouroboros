@@ -50,6 +50,7 @@ impl<Pe: ImageNtHeaders> Reader<'_, Pe> {
             self.program.imports.push(Import {
                 slot: slots.wrapping_add(place),
                 name,
+                added: 0,
                 library,
             });
         }

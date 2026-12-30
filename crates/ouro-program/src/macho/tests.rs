@@ -128,11 +128,17 @@ fn a_chain_is_followed_from_slot_to_slot() {
     let base = WIDE.base;
     // One form counts from the base, and the other has whole addresses.
     for (kind, from) in [(6, 0), (2, base)] {
-        let slots = [from | 8 | next(8), 1 << 63 | next(16), 7, from | 16];
+        // The slot for the name wants an address that is 24 bytes further.
+        let slots = [
+            from | 8 | next(8),
+            1 << 63 | 24 << 24 | next(16),
+            7,
+            from | 16,
+        ];
         let data = chained(kind, slots);
         let program = Program::read(&data).unwrap();
         let import = &program.imports()[0];
-        assert_eq!(import.name, "puts");
+        assert_eq!((&*import.name, import.added), ("puts", 24));
         let found = [0, 8, 16, 24].map(|slot| program.pointer_at(base + 0x400 + slot));
         let address = |place| Some(Pointer::Address(base + place));
         assert_eq!(
@@ -158,7 +164,8 @@ fn a_chain_that_asks_for_no_name_of_the_file_is_refused() {
 /// A 64-bit program has the name in the list of those that are asked for late.
 fn listed(form: Form, kind: SectionFlags, addresses: &[u8]) -> Vec<u8> {
     let third = 8 * form.words as u8;
-    let names = [b"\x11\x40_puts\0\x51\x71", &[third, 0x90][..]].concat();
+    // It wants an address that is 24 bytes past that of the name.
+    let names = [b"\x11\x40_puts\0\x51\x71", &[third, 0x60, 24, 0x90][..]].concat();
     let mut lists = [0; 10];
     lists[..2].copy_from_slice(&[0x500, addresses.len() as u32]);
     lists[4 * form.words - 2..][..2].copy_from_slice(&[0x600, names.len() as u32]);
@@ -186,7 +193,7 @@ fn a_slot_is_as_wide_as_an_address() {
         let found = [0, 1, 2].map(|index| program.pointer_at(slot(index)));
         let address = |place| Some(Pointer::Address(form.base + place));
         let import = &program.imports()[0];
-        assert_eq!(import.name, "puts");
+        assert_eq!((&*import.name, import.added), ("puts", 24));
         assert_eq!(
             found,
             [address(8), address(16), Some(Pointer::Import(import))]

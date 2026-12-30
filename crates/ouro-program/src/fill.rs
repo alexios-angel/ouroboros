@@ -71,6 +71,7 @@ impl<'data> Program<'data> {
             pointers: Vec::new(),
             chosen: Vec::new(),
             imports: Vec::new(),
+            copies: Vec::new(),
             unwind: None,
         }
     }
@@ -105,6 +106,7 @@ impl<'data> Program<'data> {
     pub(crate) fn settle(&mut self) {
         self.names.sort_by_key(|name| name.0);
         self.names.dedup_by_key(|name| name.0);
+        self.copies.sort_unstable();
         // Of two for one address the longer one counts.
         keep_last(&mut self.sizes, |size| size.0);
         self.settle_starts();
@@ -150,6 +152,7 @@ mod tests {
             .map(|name| Import {
                 slot: 4,
                 name: name.into(),
+                added: 0,
                 library: None,
             })
             .into();

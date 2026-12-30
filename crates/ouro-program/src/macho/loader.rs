@@ -49,7 +49,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
             if stub > 0 {
                 self.stub(address, address.wrapping_add(size.into()), name);
             } else if !own {
-                self.import(address, name);
+                self.import(address, name, 0);
             }
         }
     }
@@ -64,10 +64,11 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
         Some((name, symbol.n_type().typ() == macho::N_SECT))
     }
 
-    fn import(&mut self, slot: u64, name: &'data [u8]) {
+    fn import(&mut self, slot: u64, name: &'data [u8], added: i64) {
         self.program.imports.push(Import {
             slot,
             name: own_name(name).into(),
+            added,
             library: None,
         });
     }
@@ -116,7 +117,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
         for bind in first.chain(lists.lazy_binds(endian, data, size)?) {
             let bind = bind?;
             let slot = self.slot(bind.segment_index.into(), bind.segment_offset)?;
-            self.import(slot, bind.symbol);
+            self.import(slot, bind.symbol, bind.addend);
         }
         Ok(())
     }
@@ -139,7 +140,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
         };
         let table = table.chained_fixups(self.endian, self.data)?;
         let imports = table.imports(self.endian)?;
-        let names = imports.map(|import| import.map(|import| import.name));
+        let names = imports.map(|import| import.map(|import| (import.name, import.addend)));
         let names: Vec<_> = names.collect::<Result<_, _>>()?;
         for chains in table.segments(self.endian)? {
             self.chains_of(&chains?, &names)?;
@@ -151,7 +152,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
     fn chains_of(
         &mut self,
         chains: &DyldChainedSegment<'data, Endianness>,
-        names: &[&'data [u8]],
+        names: &[(&'data [u8], i64)],
     ) -> Result<(), Unreadable> {
         let (base, index) = (self.program.base, chains.index() as usize);
         let segment = self.segments.get(index);
@@ -161,10 +162,13 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
             let slot = self.slot(index, offset)?;
             match fixup {
                 Fixup::Rebase(to) => {
-                    let target = base.wrapping_add(to.target_offset);
-                    self.program.pointers.push((slot, target));
+                    let to = base.wrapping_add(to.target_offset);
+                    self.program.pointers.push((slot, to));
                 }
-                Fixup::Bind(to) => self.import(slot, numbered(names, to.ordinal)?),
+                Fixup::Bind(to) => {
+                    let (name, added) = numbered(names, to.ordinal)?;
+                    self.import(slot, name, added.wrapping_add(to.addend.into()));
+                }
                 _ => {}
             }
         }
@@ -173,7 +177,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
 }
 
 /// The name with a number.
-fn numbered<'data>(names: &[&'data [u8]], number: u32) -> Result<&'data [u8], Unreadable> {
+fn numbered<Name: Copy>(names: &[Name], number: u32) -> Result<Name, Unreadable> {
     let name = names.get(number as usize).copied();
     name.ok_or_else(|| Unreadable::Damaged("a slot is for a name that is not there".into()))
 }

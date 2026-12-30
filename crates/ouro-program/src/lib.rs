@@ -45,6 +45,8 @@ pub struct Program<'data> {
     /// chooses, and that function.
     chosen: Vec<(u64, u64)>,
     imports: Vec<Import<'data>>,
+    /// Where the loader copies what a library has.
+    copies: Vec<u64>,
     /// How to leave each function, where an ELF file tells.
     unwind: Option<unwind::Table<'data>>,
 }
@@ -191,6 +193,13 @@ impl<'data> Program<'data> {
     fn import_at(&self, slot: u64) -> Option<&Import<'data>> {
         let at = self.imports.binary_search_by_key(&slot, |i| i.slot).ok()?;
         Some(&self.imports[at])
+    }
+
+    /// Whether the loader copies there what a library has: a variable that is
+    /// the library's by its name, and in the memory of the program.
+    #[must_use]
+    pub fn is_copied(&self, address: u64) -> bool {
+        self.copies.binary_search(&address).is_ok()
     }
 
     /// Where functions start, each address once and the lowest first.

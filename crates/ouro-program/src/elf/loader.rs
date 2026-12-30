@@ -110,26 +110,32 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     /// Note what one relocation does.
     fn relocate(&mut self, entry: &Crel, symbols: &SymbolTable<'data, Elf>) {
         let slot = self.at(entry.r_offset);
-        let added = entry.r_addend.cast_unsigned();
+        let own = entry.r_addend.cast_unsigned();
         let symbol = symbols.symbols().get(entry.r_sym as usize);
         match (action(self.machine, entry.r_type), symbol) {
-            (Some(Action::Relative), _) => self.point(slot, added),
-            (Some(Action::Chosen), _) => self.choose(slot, added),
+            (Some(Action::Relative), _) => self.point(slot, own),
+            (Some(Action::Chosen), _) => self.choose(slot, own),
             (Some(action), Some(symbol)) => {
                 let name = symbols.symbol_name(self.endian, symbol);
                 let name = text(name.unwrap_or_default());
                 let value: u64 = symbol.st_value(self.endian).into();
+                let added = if action == Action::Sum {
+                    entry.r_addend
+                } else {
+                    0
+                };
                 if action == Action::Copy {
+                    self.program.copies.push(slot);
                     self.program.add_name(slot, name);
                 } else if symbol.is_undefined(self.endian) {
                     self.program.imports.push(Import {
                         slot,
                         name: name.into(),
+                        added,
                         library: None,
                     });
                 } else {
-                    let added = if action == Action::Sum { added } else { 0 };
-                    self.point(slot, value.wrapping_add(added));
+                    self.point(slot, value.wrapping_add_signed(added));
                 }
             }
             _ => {}

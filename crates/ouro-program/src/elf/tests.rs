@@ -227,6 +227,58 @@ fn a_relocation_without_a_number_adds_the_one_in_memory() {
     assert_eq!(program.name_at(0x10_1010), Some("there"));
 }
 
+/// A program that asks twice for the address of `away`, with the same number.
+/// It has `here`, for the loader to copy there what a library has.
+fn asking() -> Vec<u8> {
+    let info = |symbol: u64, kind: elf::RelocationType| symbol << 32 | u64::from(kind.0);
+    let relocations = [
+        [0x2000, info(1, elf::R_X86_64_64), 16],
+        [0x2008, info(1, elf::R_X86_64_GLOB_DAT), 16],
+        [0x2010, info(2, elf::R_X86_64_COPY), 0],
+    ];
+    // Each has its name, then its kind and section, its address and its length.
+    let symbol = |name, section: u64, words| {
+        let kind = LITTLE.halves(&[name, 0x11 | section << 16]);
+        [kind, LITTLE.words(words)].concat()
+    };
+    let symbols = [
+        vec![0; 24],
+        symbol(1, 0, &[0, 0]),
+        symbol(6, 2, &[0x2010, 8]),
+    ];
+    let names = b"\0away\0here\0".to_vec();
+    let relocations = LITTLE.words(&relocations.concat());
+    let parts = vec![
+        code(),
+        part(".data", elf::SHT_PROGBITS, 0x2000, vec![0; 24]),
+        Part {
+            link: 4,
+            ..part(".dynsym", elf::SHT_DYNSYM, 0x3000, symbols.concat())
+        },
+        part(".dynstr", elf::SHT_STRTAB, 0x4000, names),
+        Part {
+            link: 3,
+            ..part(".rela.dyn", elf::SHT_RELA, 0x5000, relocations)
+        },
+    ];
+    LITTLE.file(elf::EM_X86_64, parts)
+}
+
+#[test]
+fn what_a_library_has_is_asked_for_with_a_number_or_copied() {
+    let file = asking();
+    let program = Program::read(&file).unwrap();
+    let imports = program.imports().iter();
+    let imports: Vec<_> = imports
+        .map(|one| (one.slot, &*one.name, one.added))
+        .collect();
+    // Only one of the two kinds adds the number.
+    assert_eq!(imports, [(0x10_2000, "away", 16), (0x10_2008, "away", 0)]);
+    let copied = [0x10_2008, 0x10_2010].map(|slot| program.is_copied(slot));
+    assert_eq!(copied, [false, true]);
+    assert_eq!(program.name_at(0x10_2010), Some("here"));
+}
+
 #[test]
 fn stubs_are_found_where_the_file_does_not_say_how_long_they_are() {
     for table in [".got", ".got.plt"] {

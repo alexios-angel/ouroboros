@@ -133,6 +133,8 @@ pub struct Import<'data> {
     pub slot: u64,
     /// Its name in the other program.
     pub name: Cow<'data, str>,
+    /// How many bytes past its address the one is that is put there.
+    pub added: i64,
     /// The other program, where the file tells.
     pub library: Option<Cow<'data, str>>,
 }
