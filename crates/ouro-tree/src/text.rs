@@ -5,10 +5,11 @@ use std::hash::{BuildHasher as _, BuildHasherDefault};
 
 use hashbrown::HashTable;
 use rustc_hash::FxHasher;
+use serde::{Deserialize, Serialize};
 
 /// A text, by its place in [`Texts`]. Two are the same text exactly when they
 /// are equal.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct Text(u32);
 
 impl Text {
@@ -22,7 +23,8 @@ impl Text {
 const ALWAYS: [&str; 3] = ["", "code", "int"];
 
 /// Every text of a tree, each kept once, one after another.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(from = "Vec<String>", into = "Vec<String>")]
 pub struct Texts {
     letters: String,
     /// Where each text ends. It starts where the one before it ends.
@@ -86,6 +88,25 @@ impl Texts {
     #[must_use]
     pub fn get(&self, text: Text) -> &str {
         spelled(&self.letters, &self.ends, text)
+    }
+}
+
+impl From<Texts> for Vec<String> {
+    fn from(texts: Texts) -> Self {
+        let all = (0..texts.ends.len()).map(|at| texts.get(Text(at as u32)).to_owned());
+        all.collect()
+    }
+}
+
+/// The texts at the places they had. That is so when no text comes twice, and
+/// those that always are there come first.
+impl From<Vec<String>> for Texts {
+    fn from(all: Vec<String>) -> Self {
+        let mut made = Self::default();
+        for text in all {
+            made.add(&text);
+        }
+        made
     }
 }
 

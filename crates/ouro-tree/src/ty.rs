@@ -1,6 +1,7 @@
 //! The types of what a tree works out and of what its variables hold.
 
 use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
 
 use crate::text::Text;
 
@@ -9,7 +10,7 @@ use crate::text::Text;
 /// Nearly every type is a number, so those are told by the value itself: how
 /// many bits, and in the lowest two whether it is signed. Any other is told by
 /// its place in [`Types`].
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct Ty(u32);
 
 const LISTED: u32 = 0;
@@ -79,7 +80,7 @@ impl Ty {
 }
 
 /// What a type is.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Type {
     /// Nothing.
     Void,
@@ -106,15 +107,41 @@ pub enum Type {
 }
 
 /// Some types, by their place in [`Types::list`].
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct TyList(u32);
 
 /// The types of a tree that are no plain numbers, each kept once.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(from = "Listed", into = "Listed")]
 pub struct Types {
     listed: Vec<Type>,
     known: FxHashMap<Type, Ty>,
     lists: Vec<Vec<Ty>>,
+}
+
+/// What is written down of [`Types`]: the rest follows from it.
+#[derive(Serialize, Deserialize)]
+struct Listed {
+    listed: Vec<Type>,
+    lists: Vec<Vec<Ty>>,
+}
+
+impl From<Types> for Listed {
+    fn from(Types { listed, lists, .. }: Types) -> Self {
+        Self { listed, lists }
+    }
+}
+
+impl From<Listed> for Types {
+    fn from(Listed { listed, lists }: Listed) -> Self {
+        let each = listed.iter().enumerate();
+        let known = each.map(|(at, held)| (*held, Ty((at as u32) << 2)));
+        Self {
+            known: known.collect(),
+            listed,
+            lists,
+        }
+    }
 }
 
 impl Default for Types {

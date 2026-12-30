@@ -11,11 +11,16 @@
 //! A place (a variable, `*p`, `p->f`, `a[i]`) is an expression of its own
 //! kind, told apart from the value it holds ([`ExprKind::Read`]) and from its
 //! address ([`ExprKind::Address`]).
+//!
+//! A tree can be written down and read again (it is `Serialize` and
+//! `Deserialize`): that is how a test keeps one, and how a front end that is
+//! not written in Rust hands one over.
 
 use std::ops::{Index, IndexMut};
 
 use ouro_core::Opcode;
 use ouro_core::number::Number;
+use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
 use crate::text::{Text, Texts};
@@ -24,7 +29,7 @@ use crate::ty::{Ty, Type, Types};
 macro_rules! ids {
     ($($(#[$doc:meta])* $name:ident in $list:ident: $item:ty;)*) => {$(
         $(#[$doc])*
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
         pub struct $name(u32);
 
         impl $name {
@@ -71,11 +76,11 @@ ids! {
 }
 
 /// Where a jump can go to.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct Label(pub u32);
 
 /// Some expressions, one after another.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, Serialize, Deserialize)]
 pub struct Exprs {
     start: u32,
     count: u32,
@@ -98,7 +103,7 @@ impl Exprs {
 /// An operator between two values. It means what C means by it, on numbers of
 /// the types the two have; what is worked out of whole numbers without a sign
 /// wraps around.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[allow(missing_docs, reason = "each is the operator of its name")]
 pub enum Operator {
     Add,
@@ -208,7 +213,7 @@ impl Operator {
 }
 
 /// An operator before one value.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Prefix {
     /// `-`
     Minus,
@@ -219,18 +224,37 @@ pub enum Prefix {
 }
 
 /// What C has no operator for and which is written as a call of a name.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Intrinsic {
     /// The bits of a whole number read as a floating-point one.
     FromBits,
     /// The bits of a floating-point number as a whole one.
     ToBits,
     /// A computation of p-code.
-    Computed(Opcode),
+    Computed(#[serde(with = "by_number")] Opcode),
+}
+
+/// Writes down a computation of p-code by the number it has there.
+mod by_number {
+    use ouro_core::Opcode;
+    use serde::{Deserialize as _, Deserializer, Serializer, de::Error as _};
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde hands it over like this"
+    )]
+    pub fn serialize<S: Serializer>(opcode: &Opcode, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_u32(opcode.number())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Opcode, D::Error> {
+        let number = u32::deserialize(from)?;
+        Opcode::from_number(number).ok_or_else(|| D::Error::custom("no operation has this number"))
+    }
 }
 
 /// What an expression is.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ExprKind {
     // Values.
     /// A number of up to 64 bits, as its bits; of a real one too.
@@ -301,7 +325,7 @@ pub enum ExprKind {
 
 /// An expression: what it is, and the type of its value. For a place that is
 /// the type of what it holds.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Expr {
     /// What it is.
     pub kind: ExprKind,
@@ -310,7 +334,7 @@ pub struct Expr {
 }
 
 /// What a call calls.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Callee {
     /// The function of a name.
     Named(Text),
@@ -321,7 +345,7 @@ pub enum Callee {
 }
 
 /// A call.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Call {
     /// What it calls.
     pub callee: Callee,
@@ -333,7 +357,7 @@ pub struct Call {
 }
 
 /// What a statement is.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum StmtKind {
     /// A variable is declared, and set to what it starts as.
     Local(VarId),
@@ -377,14 +401,14 @@ pub enum StmtKind {
 }
 
 /// A statement.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Stmt {
     /// What it is.
     pub kind: StmtKind,
 }
 
 /// One way on of a `switch`.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Arm {
     /// The numbers it is taken for.
     pub numbers: SmallVec<[i128; 2]>,
@@ -394,7 +418,7 @@ pub struct Arm {
 }
 
 /// The ways on of a `switch`.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Switch {
     /// Those that are taken for some numbers.
     pub arms: Vec<Arm>,
@@ -403,7 +427,7 @@ pub struct Switch {
 }
 
 /// How a variable is called.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum VarName {
     /// `param_1` for the first parameter.
     Param(u32),
@@ -417,7 +441,7 @@ pub enum VarName {
 }
 
 /// A variable.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Var {
     /// How it is called.
     pub name: VarName,
@@ -430,7 +454,7 @@ pub struct Var {
 }
 
 /// One function.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Tree {
     exprs: Vec<Expr>,
     lists: Vec<ExprId>,

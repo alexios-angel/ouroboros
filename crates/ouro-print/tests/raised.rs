@@ -89,7 +89,7 @@ impl Names for About {
     }
 }
 
-fn written(text: &str, name: &str, about: &About, language: Language) -> Result<String, Unshaped> {
+fn raised(text: &str, about: &About) -> Result<Tree, Unshaped> {
     let spaces: Vec<_> = about
         .spaces
         .iter()
@@ -98,8 +98,12 @@ fn written(text: &str, name: &str, about: &About, language: Language) -> Result<
     let function = Function::from_text(text, &spaces).expect("it is a function");
     let mut tree = Tree::default();
     ouro_tree::raise(&function, &about.signature(), about, &mut tree)?;
+    Ok(tree)
+}
+
+fn written(text: &str, name: &str, about: &About, language: Language) -> Result<String, Unshaped> {
     let mut out = String::new();
-    write_function(&tree, name, about, language, &mut out);
+    write_function(&raised(text, about)?, name, about, language, &mut out);
     Ok(out)
 }
 
@@ -148,6 +152,25 @@ fn the_corpus_reads_as_it_did() {
         .collect();
     assert!(different.is_empty(), "{}", different.join("\n"));
     assert_eq!(cases.len(), 150);
+}
+
+#[test]
+fn a_tree_is_read_as_it_was_written_down() {
+    let record = std::fs::read_to_string(RECORD).unwrap();
+    for case in record.split("=== ").skip(1) {
+        let parts: Vec<_> = case.split("\n---\n").collect();
+        let about: About = serde_json::from_str(parts[0].split_once('\n').unwrap().1).unwrap();
+        let tree = raised(parts[1], &about).unwrap();
+        let kept = serde_json::to_string(&tree).unwrap();
+        let again: Tree = serde_json::from_str(&kept).unwrap();
+        let read = |tree: &Tree| {
+            let mut out = String::new();
+            write_function(tree, "f", &about, Language::C, &mut out);
+            out
+        };
+        assert_eq!(read(&again), read(&tree));
+        assert_eq!(serde_json::to_string(&again).unwrap(), kept);
+    }
 }
 
 /// A function given an address in `RDI` and a number in `ESI`.
