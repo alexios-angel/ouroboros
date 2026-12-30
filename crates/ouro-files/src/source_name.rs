@@ -6,13 +6,13 @@
 /// may have to be added.
 const LONGEST: usize = 240;
 
-/// How source files end. Headers are left out: what stands in one may be
-/// written out in any file. So are endings that other files have too, such as
-/// `.d` and `.s`.
-const ENDINGS: [&str; 18] = [
-    "c", "C", "cc", "cpp", "CPP", "cxx", "c++", "m", "mm", "rs", "go", "swift", "zig", "f", "F",
-    "f90", "F90", "pas",
-];
+/// How source files of C, C++ and Objective-C end. Headers are left out: what
+/// stands in one may be written out in any file.
+const C_FAMILY: [&str; 9] = ["c", "C", "cc", "cpp", "CPP", "cxx", "c++", "m", "mm"];
+
+/// How those of other languages end. Endings that other files have too are left
+/// out, such as `.d` and `.s`.
+const OTHERS: [&str; 9] = ["rs", "go", "swift", "zig", "f", "F", "f90", "F90", "pas"];
 
 /// The name of a source file that these bytes begin with: one of that length,
 /// or one up to a zero.
@@ -34,7 +34,12 @@ pub(crate) fn source_name(bytes: &[u8], length: Option<usize>) -> Option<&str> {
 
 /// Whether source files end so.
 pub(crate) fn is_source(ending: &str) -> bool {
-    ENDINGS.contains(&ending)
+    C_FAMILY.contains(&ending) || is_of_other_language(ending)
+}
+
+/// Whether source files end so that are not of C's family.
+pub(crate) fn is_of_other_language(ending: &str) -> bool {
+    OTHERS.contains(&ending)
 }
 
 fn is_plain(byte: u8) -> bool {

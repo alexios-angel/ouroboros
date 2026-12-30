@@ -146,6 +146,8 @@ mod tests {
             None,
             Some((1, "net/b/file_00005.cpp")),
             None,
+            Some((1, "core/str.rs")),
+            None,
         ];
         let wanted = [
             "file_00000.cc",
@@ -156,6 +158,8 @@ mod tests {
             "net/b/file_00005_2.cpp",
             "net/b/file_00005.cpp",
             "file_00007.cpp",
+            "core/str.rs.c",
+            "file_00009.c",
         ];
         assert_eq!(paths(&called, "c"), wanted);
         assert_eq!(paths(&[None], "c"), ["file_00000.c"]);

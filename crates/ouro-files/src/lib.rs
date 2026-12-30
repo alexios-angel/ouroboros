@@ -16,6 +16,13 @@
 //! What each kind of link says was counted in programs whose files are known
 //! (`weights`). How often there are links is counted in the program at hand,
 //! and so is how many of them lead across a sure border (`weigh`).
+//!
+//! # What does not work
+//!
+//! - Where a small file that says its name is not told apart from a large one
+//!   that says none, both together have the name of the small one.
+//! - An object file of Rust has functions of many source files, and gets the
+//!   name of one of them.
 
 mod calls;
 mod data;

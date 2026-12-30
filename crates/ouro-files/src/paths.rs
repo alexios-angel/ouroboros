@@ -7,12 +7,13 @@ use std::collections::hash_map::Entry;
 
 use rustc_hash::FxHashMap;
 
-use crate::source_name::is_source;
+use crate::source_name::{is_of_other_language, is_source};
 
 /// A path below the folder that all files are put into, made from a name.
 ///
 /// No part of it is hidden, looks like an option, or is a name that Windows has
 /// for a device. No folder ends like a source file, so no file has its name.
+/// What is written into the files is C, and one of another language says so.
 pub(crate) fn clean(name: &str) -> String {
     let mut folders: Vec<String> = Vec::new();
     // What stands before a colon is a disk.
@@ -27,7 +28,12 @@ pub(crate) fn clean(name: &str) -> String {
         }
     }
     folders.push(safe(file));
-    folders.join("/")
+    let mut path = folders.join("/");
+    let ending = path.rsplit('.').next();
+    if ending.is_some_and(is_of_other_language) {
+        path.push_str(".c");
+    }
+    path
 }
 
 fn folder(part: &str) -> String {
@@ -103,6 +109,19 @@ mod tests {
             ("a:/b:/../x.c", "x.c"),
         ];
         assert_eq!(cases.map(|(name, _)| clean(name)), cases.map(|c| c.1));
+    }
+
+    #[test]
+    fn a_file_of_another_language_ends_as_c_does() {
+        let endings = ["rs", "go", "swift", "zig", "f90", "F", "pas"];
+        for ending in endings {
+            let name = format!("core/str.{ending}");
+            assert_eq!(clean(&name), format!("{name}.c"));
+        }
+        for ending in ["c", "C", "cc", "cpp", "cxx", "c++", "m", "mm"] {
+            let name = format!("core/str.{ending}");
+            assert_eq!(clean(&name), name);
+        }
     }
 
     #[test]
