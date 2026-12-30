@@ -7,19 +7,18 @@
 //! | `trim_calls`, `join_returns`, `simplify`  | each call with the arguments it passes ([`crate::calls`]), and results that take two registers ([`crate::pairs`]) |
 //! | `find_pairs`, `recover_signature`         | what the function itself takes ([`crate::prototype`]), its floating-point numbers among it ([`crate::reals`]) |
 //! | `take_from_lanes`                         | such numbers out of the wide registers they are kept in ([`crate::lanes`]) |
-//! | [`drop_stack_checks`], `simplify`         | no check of the stack guard          |
+//! | `drop_stack_checks`, `simplify`           | no check of the stack guard          |
 //! | `recover_frame`, `simplify`               | the stack frame ([`crate::frame`])   |
 
 use crate::calls::{Calls, trim_calls};
 use crate::frame::recover_frame;
-use crate::function::{BlockId, Function, NewOp, OpId};
-use crate::kinds::{Cf, High, Kind};
+use crate::function::{Function, OpId};
 use crate::lanes::take_from_lanes;
 use crate::pairs::{Second, find_pairs, join_returns};
 use crate::place::Place;
 use crate::prototype::{Signature, recover_signature};
-use crate::regions::erase_unreachable_blocks;
 use crate::ssa::{self, Changes, Conventions, Runs, Variables};
+use crate::stack_checks::drop_stack_checks;
 use crate::{Group, Stop, rewrite, simplify};
 use rustc_hash::FxHashMap;
 
@@ -101,63 +100,6 @@ pub struct Done {
     /// stack frame starts, counted from the stack pointer on entry, and how
     /// many bytes it is.
     pub frame: Option<Vec<(i64, i64)>>,
-}
-
-/// `drop_stack_checks`: take out the compiler's check of its stack guard,
-/// which is not the program's logic. A branch one of whose ways starts by
-/// reporting the guard overwritten goes the other way.
-pub(crate) fn drop_stack_checks(
-    function: &mut Function,
-    conventions: &Conventions,
-) -> Result<(), Stop> {
-    let mut changed = false;
-    let blocks: Vec<BlockId> = function.blocks_in_order().collect();
-    for block in blocks {
-        let Some(last) = function[block].last_op else {
-            continue;
-        };
-        if !matches!(function[last].kind, Kind::Cf(Cf::CondBranch { .. })) {
-            continue;
-        }
-        let handed = function
-            .handed(last)
-            .ok_or(Stop::Malformed("a branch two ways that hands nothing on"))?;
-        let [then, other] = function[last].successors[..] else {
-            return Err(Stop::Malformed("a branch two ways that has not two"));
-        };
-        // A way that may fail, the way then left, and which of the two that is.
-        for (failing, left, which) in [(then, other, 1), (other, then, 0)] {
-            if !reports_the_guard(function, failing, conventions) {
-                continue;
-            }
-            let (first, count) = handed[which];
-            let passed = function[last]
-                .operands
-                .get(first..first + count)
-                .ok_or(Stop::NotRepeated(
-                    "a branch that says it hands more than it reads",
-                ))?
-                .to_vec();
-            // `Rewriter.replace_op`: the new branch goes in after the old
-            // one, which is then taken out.
-            let made = function.create(NewOp::reading(Cf::Branch, &passed).leading_to(&[left]));
-            function.insert_after(made, last)?;
-            function.erase_op(last, true)?;
-            changed = true;
-            break;
-        }
-    }
-    if changed {
-        erase_unreachable_blocks(function)?;
-    }
-    Ok(())
-}
-
-/// Whether a block starts with a call of one of `GUARD_FAILURES`: the
-/// functions a compiler calls when its stack guard was overwritten.
-fn reports_the_guard(function: &Function, block: BlockId, conventions: &Conventions) -> bool {
-    let first = function[block].first_op.map(|first| &function[first].kind);
-    matches!(first, Some(Kind::High(High::Call { callee, .. })) if conventions.guards.contains(callee))
 }
 
 /// One `simplify`, with the rules of its own group. True when the function
@@ -303,8 +245,8 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::function::ValueId;
-    use crate::function::testing::{Build, readers, text};
+    use crate::function::NewOp;
+    use crate::function::testing::Build;
     use crate::kinds::Pcode;
     use crate::testing::{
         Callees, GUARD, NOBODY, back, conventions, printed, register, x86, x86_function,
@@ -313,42 +255,8 @@ mod tests {
     use crate::{Called, Count};
     use ouro_core::Opcode::IntAdd;
 
-    /// The one type the functions of the first tests have: 64 bits.
-    const QUAD: usize = 0;
     /// Where the functions of these tests start.
     const ENTRY: u64 = 0x1000;
-
-    /// A block that calls the function of a name and returns nothing.
-    fn calls(build: &mut Build, block: BlockId, name: &str) {
-        build.append(block, NewOp::reading(High::call(name.into()), &[]));
-        build.append(block, NewOp::reading(Pcode::RETURN, &[]));
-    }
-
-    /// A function that goes one of two ways by a flag: to a block that calls
-    /// the function named `name` and is handed the flag, or to one that
-    /// returns the five it is handed. `swapped` puts the call on the second
-    /// way, and `first` makes the call the first thing its block does.
-    fn guarded(name: &str, swapped: bool, first: bool) -> Function {
-        let mut build = Build::new(&[64]);
-        let entry = build.block(&[]);
-        let failed = build.block(&[QUAD]);
-        let left = build.block(&[QUAD]);
-        let flag = build.constant(entry, 1, QUAD);
-        let five = build.constant(entry, 5, QUAD);
-        let (fails, goes_on) = ((failed, &[flag][..]), (left, &[five][..]));
-        if swapped {
-            build.split(entry, flag, goes_on, fails);
-        } else {
-            build.split(entry, flag, fails, goes_on);
-        }
-        if !first {
-            build.constant(failed, 3, QUAD);
-        }
-        calls(&mut build, failed, name);
-        let handed = build.argument(left, 0);
-        build.append(left, NewOp::reading(Pcode::RETURN, &[handed]));
-        build.done()
-    }
 
     #[test]
     fn what_joining_two_results_leaves_is_tidied_up_before_the_signature_is_read() {
@@ -362,64 +270,6 @@ mod tests {
         };
         assert!(signed(&[]).contains("int_add"));
         assert!(!signed(&[ENTRY]).contains("int_add"));
-    }
-
-    #[test]
-    fn a_branch_to_the_report_of_an_overwritten_guard_goes_the_other_way() {
-        // The block that reported is gone, and the branch hands on what the
-        // way that is left was handed.
-        let expected = [
-            "^0(): v2 = const 1; v3 = const 5; br(v3) -> ^2",
-            "^2(v1): return(v1)",
-        ];
-        for swapped in [false, true] {
-            let mut function = guarded(GUARD, swapped, true);
-            drop_stack_checks(&mut function, &conventions()).unwrap();
-            assert_eq!(text(&function), expected, "swapped: {swapped}");
-            // The new branch is the only reader of what it hands on.
-            let five = ValueId::new(3);
-            assert_eq!(readers(&function, five).len(), 1);
-        }
-    }
-
-    #[test]
-    fn any_other_branch_stays_as_it_is() {
-        let untouched = |mut function: Function| {
-            let before = text(&function);
-            drop_stack_checks(&mut function, &conventions()).unwrap();
-            assert_eq!(text(&function), before);
-        };
-        // A call of a function that reports nothing of the guard.
-        untouched(guarded("abort", false, true));
-        // A block that does something before it reports.
-        untouched(guarded(GUARD, false, false));
-        untouched(guarded(GUARD, true, false));
-
-        // A branch one way to the report.
-        let mut build = Build::new(&[64]);
-        let (entry, failed) = (build.block(&[]), build.block(&[]));
-        build.branch(entry, failed, &[]);
-        calls(&mut build, failed, GUARD);
-        untouched(build.done());
-    }
-
-    #[test]
-    fn when_both_ways_report_the_first_is_the_one_that_goes() {
-        let mut build = Build::new(&[64]);
-        let entry = build.block(&[]);
-        let (one, other) = (build.block(&[]), build.block(&[]));
-        let flag = build.constant(entry, 1, QUAD);
-        build.split(entry, flag, (one, &[]), (other, &[]));
-        for block in [one, other] {
-            calls(&mut build, block, GUARD);
-        }
-        let mut function = build.done();
-        drop_stack_checks(&mut function, &conventions()).unwrap();
-        let expected = [
-            "^0(): v0 = const 1; br() -> ^2",
-            "^2(): high.call[named#__stack_chk_fail](); return()",
-        ];
-        assert_eq!(text(&function), expected);
     }
 
     #[test]

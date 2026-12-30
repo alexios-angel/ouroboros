@@ -146,6 +146,7 @@ mod rewrite;
 mod rules;
 mod simplify;
 mod ssa;
+mod stack_checks;
 mod stop;
 mod structuring;
 mod switches;
