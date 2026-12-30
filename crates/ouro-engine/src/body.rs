@@ -1,5 +1,7 @@
 //! The instructions of one function, found by following where control can go.
 
+use std::ops::Range;
+
 use ouro_core::Opcode;
 use ouro_core::number::{Number, signed};
 use ouro_ir::Place;
@@ -151,6 +153,13 @@ impl Body {
         let starts = self.spans.iter().filter_map(|span| self.index_of(span.0));
         let ends = starts.clone().skip(1).chain([self.rows.len()]);
         starts.zip(ends).map(|(start, end)| &self.rows[start..end])
+    }
+
+    /// From its first instruction to the end of its last. What is between
+    /// them may be of others.
+    pub fn range(&self) -> Range<u64> {
+        let start = self.rows.first().map_or(0, |row| row.address);
+        start..self.rows.last().map_or(0, Row::end)
     }
 
     /// The p-code of an instruction.

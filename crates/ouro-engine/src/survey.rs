@@ -7,7 +7,8 @@
 //! such a table.
 //!
 //! So it is too if one that it calls turns out never to come back: what stands
-//! after the call is then no code of it, or is reached in another way.
+//! after the call is then no code of it, or is reached in another way. The
+//! same goes for one in whose code another turns out to start.
 
 use ouro_program::Program;
 use rayon::prelude::*;
@@ -79,6 +80,7 @@ pub(crate) fn survey<'a>(
 impl Survey<'_> {
     fn look_at_all(&mut self, mut wanted: Vec<u64>) {
         while !wanted.is_empty() {
+            wanted.extend(self.split_by(&wanted));
             wanted.sort_unstable();
             wanted.dedup();
             self.ground.functions.add(&wanted);
@@ -124,15 +126,34 @@ impl Survey<'_> {
             return Vec::new();
         }
         self.ground.functions.end_with(&new);
-        let looks = self.looks.par_iter();
-        let misled =
-            looks.filter(|(_, look)| look.passed.calls.iter().any(|call| new.contains(&call.0)));
-        let misled: Vec<u64> = misled.map(|(entry, _)| *entry).collect();
-        for entry in &misled {
+        self.forget(|look| look.passed.calls.iter().any(|call| new.contains(&call.0)))
+    }
+
+    /// Give the functions in whose code one of these starts, as far as that is
+    /// new. They are wanted again: that code is not theirs.
+    fn split_by(&mut self, wanted: &[u64]) -> Vec<u64> {
+        let functions = &self.ground.functions;
+        let new = wanted.iter().filter(|start| !functions.is_start(**start));
+        let mut new: Vec<u64> = new.copied().collect();
+        if new.is_empty() {
+            return new;
+        }
+        new.sort_unstable();
+        self.forget(|look| {
+            let first = new.partition_point(|start| *start < look.range.start);
+            new.get(first).is_some_and(|start| *start < look.range.end)
+        })
+    }
+
+    /// Forget what was found of some functions, and give them.
+    fn forget(&mut self, is_wrong: impl Fn(&Look) -> bool + Sync) -> Vec<u64> {
+        let looks = self.looks.par_iter().filter(|(_, look)| is_wrong(look));
+        let wrong: Vec<u64> = looks.map(|(entry, _)| *entry).collect();
+        for entry in &wrong {
             self.looks.remove(entry);
         }
         self.aside.retain(|entry| self.looks.contains_key(entry));
-        misled
+        wrong
     }
 
     /// Go through the functions that were put aside. Those with something else
@@ -194,6 +215,12 @@ mod tests {
         (ground.functions.starts().to_vec(), looks)
     }
 
+    /// Whom a function calls that was looked at.
+    fn calls(look: Option<&Look>) -> Vec<u64> {
+        let calls = look.unwrap().passed.calls.iter();
+        calls.map(|call| call.0).collect()
+    }
+
     #[test]
     fn what_is_called_is_a_function() {
         let first = [call(SECOND), call(CONSTANTS), back()];
@@ -204,13 +231,23 @@ mod tests {
         ];
         let (starts, looks) = surveyed(&[0; 8], &[], &code);
         assert_eq!(starts, [CODE, SECOND, THIRD], "constants are no code");
-        let calls = |index: usize| {
-            let calls = looks[index].as_ref()?.passed.calls.iter();
-            Some(calls.map(|call| call.0).collect())
-        };
-        assert_eq!(calls(0), Some(vec![SECOND, CONSTANTS]));
-        assert_eq!(calls(1), Some(vec![THIRD]));
-        assert_eq!(calls(2), Some(vec![]));
+        let calls: Vec<_> = looks.iter().map(|look| calls(look.as_ref())).collect();
+        assert_eq!(calls, [vec![SECOND, CONSTANTS], vec![THIRD], vec![]]);
+    }
+
+    #[test]
+    fn a_function_ends_where_another_turns_out_to_start() {
+        // The first goes on where the third starts. Only the call of the
+        // second tells that something starts there.
+        let code: [(u64, &[_]); 3] = [
+            (CODE, &[vec![op(Branch, "", "@1900:8")]]),
+            (SECOND, &[call(THIRD), back()]),
+            (THIRD, &[call(CONSTANTS), back()]),
+        ];
+        let (starts, looks) = surveyed(&[0; 8], &[CODE, SECOND], &code);
+        assert_eq!(starts, [CODE, SECOND, THIRD]);
+        let calls: Vec<_> = looks.iter().map(|look| calls(look.as_ref())).collect();
+        assert_eq!(calls, [[THIRD], [THIRD], [CONSTANTS]]);
     }
 
     #[test]
@@ -224,10 +261,9 @@ mod tests {
         let (starts, looks) = surveyed(b"", &[], &code);
         for (entry, callee) in [(CODE, SECOND), (SECOND, THIRD)] {
             let index = starts.binary_search(&entry).unwrap();
-            let look = looks[index].as_ref().unwrap();
-            let calls: Vec<u64> = look.passed.calls.iter().map(|call| call.0).collect();
-            assert_eq!(calls, [callee]);
-            assert!(look.ends);
+            let look = looks[index].as_ref();
+            assert_eq!(calls(look), [callee]);
+            assert!(look.unwrap().ends);
         }
     }
 
