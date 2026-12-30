@@ -644,6 +644,15 @@ def test_a_snapshot_lists_modules_and_threads_and_ids_are_counted(system: Proces
     assert int.from_bytes(system.engine.read(used, 4), "little") == 8
 
 
+def test_the_only_thread_of_a_program_is_in_the_snapshot(tmp_path: Path) -> None:
+    """The program has made no second thread, and the walk ends after the first."""
+    system = machine(tmp_path, "emu-pe-x86_64/netwin.O1.exe")[1]
+    entry = filled(system, 28)
+    assert call(system, "Thread32First", 0x900, entry)[0] == 1
+    assert int.from_bytes(system.engine.read(entry + 8, 4), "little") == system.main_thread
+    assert call(system, "Thread32Next", 0x900, entry) == (0, 18)
+
+
 def test_a_directory_of_the_made_up_disk_is_listed(system: Process) -> None:
     """kernel32/tests/file.c (test_FindFirstFileA): the root lists without `.`; a missing
     file is error 2 and so is a trailing backslash; a missing directory is error 3; a walk

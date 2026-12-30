@@ -67,9 +67,11 @@ def _thread_listed(os: Windows, args: list[Value], first: bool) -> Value:
     if handle is None or not entry:
         return None
     index = walked(os, handle, 2, first)
-    if index >= len(os.threads.all):
+    # There is no list before the program makes a second thread, only the first one.
+    ids = [thread.id for thread in os.threads.all] or [os.main_thread]
+    if index >= len(ids):
         return fail(os, 18)
-    for place, value in enumerate((0, os.threads.all[index].id, hide.PID, 8, 0, 0)):
+    for place, value in enumerate((0, ids[index], hide.PID, 8, 0, 0)):
         os.put(entry + 4 + 4 * place, value)
     return 1
 
