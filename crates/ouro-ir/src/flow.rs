@@ -10,6 +10,7 @@
 //! the order in which it gained the branches that lead to it, and what the
 //! passes after this one make follows that order.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::collections::hash_map::Entry;
 use std::ops::Range;
@@ -282,6 +283,12 @@ fn input(op: &PcodeOp, index: usize) -> Result<Varnode, Stop> {
     op.inputs.get(index).copied().ok_or(Stop::NotRepeated(
         "p-code with fewer inputs than its operation takes",
     ))
+}
+
+/// Whether a load or a store is in the space of constants. What that has at an
+/// address is the address itself, so nothing can be put there.
+fn is_among_constants(op: &PcodeOp) -> Result<bool, Stop> {
+    Ok(input(op, 0)?.offset == u64::from(CONST_SPACE))
 }
 
 /// The output of an operation that has to have one.
@@ -575,10 +582,29 @@ impl Reader<'_> {
 
     /// `LOAD`: what memory holds at an address, put where the output says.
     fn load(&mut self, op: &PcodeOp) -> Result<(), Stop> {
-        let output = output(op)?;
-        self.take(input(op, 1)?)?;
+        let (address, output) = (input(op, 1)?, output(op)?);
+        if is_among_constants(op)? {
+            return self.number(address, output);
+        }
+        self.take(address)?;
         let output = self.put(output)?;
         self.step(Does::Load)?.output = Some(output);
+        Ok(())
+    }
+
+    /// A number put where `output` says, cut or widened to what fits there.
+    fn number(&mut self, number: Varnode, output: Varnode) -> Result<(), Stop> {
+        self.take(number)?;
+        let opcode = match number.size.cmp(&output.size) {
+            Ordering::Less => Opcode::IntZExt,
+            Ordering::Equal => Opcode::Copy,
+            Ordering::Greater => {
+                self.flow.inputs.push(Spot::Number(0, 4));
+                Opcode::SubPiece
+            }
+        };
+        let output = self.put(output)?;
+        self.step(Does::Compute(opcode))?.output = Some(output);
         Ok(())
     }
 
@@ -587,6 +613,9 @@ impl Reader<'_> {
         let (address, value) = (input(op, 1)?, input(op, 2)?);
         if here.calls && value.space == CONST_SPACE && value.offset == here.following {
             // The return address a call pushes is the machine's business.
+            return Ok(());
+        }
+        if is_among_constants(op)? {
             return Ok(());
         }
         self.take_all(&[address, value])?;

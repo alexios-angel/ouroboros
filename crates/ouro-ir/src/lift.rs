@@ -433,6 +433,22 @@ mod tests {
     }
 
     #[test]
+    fn a_load_from_the_space_of_constants_gives_the_address_itself() {
+        let (space, held) = (number(0, 4), register(8, 4));
+        let load = |size| op(Opcode::Load, Some(register(0, size)), &[space, held]);
+        let store = op(Opcode::Store, None, &[space, held, register(0, 4)]);
+        let mut program = program(&[(0x1000, vec![load(4), load(8), load(1), store])]);
+        let function = lifted(&mut program, 0x1000, &[(0x1000, 0x1004)]);
+        assert_eq!(
+            text(&function)[1],
+            "^1(): v0 = read[2:8:4](); v1 = COPY(v0); write[2:0:4](v1); \
+             v2 = read[2:8:4](); v3 = INT_ZEXT(v2); write[2:0:8](v3); \
+             v4 = read[2:8:4](); v5 = const 0; v6 = SUBPIECE(v4, v5); write[2:0:1](v6); \
+             return[@1000]()"
+        );
+    }
+
+    #[test]
     fn an_address_is_cut_to_the_width_of_a_pointer() {
         let narrow = Machine {
             pointer_size: 4,
