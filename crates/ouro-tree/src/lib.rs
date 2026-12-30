@@ -21,6 +21,7 @@
 //! | `language`  | what C reads in the text of a number and an operator    |
 //! | `prototype` | what a function takes and gives, apart from its tree    |
 //! | `declared`  | what a function that is called takes and gives          |
+//! | `around`    | what is asked of the program a function is part of      |
 //! | `raise`     | a function in SSA form made a tree                      |
 //! | `shape`     | its blocks and branches as loops, `if` and `switch`     |
 //! | `passes`    | what makes a tree read better, one file for each pass   |
@@ -28,6 +29,7 @@
 #![forbid(unsafe_code)]
 
 mod alike;
+mod around;
 mod compound;
 mod declared;
 mod editor;
@@ -48,11 +50,12 @@ mod ty;
 mod uses;
 mod walk;
 
+pub use around::Around;
 pub use editor::Editor;
 pub use language::{Digits, Language, is_unset};
 pub use ouro_library::printf::Widths;
 pub use prototype::Prototype;
-pub use raise::{Around, Called, raise};
+pub use raise::{Called, raise};
 pub use shape::Unshaped;
 pub use text::{Text, Texts};
 pub use tree::{

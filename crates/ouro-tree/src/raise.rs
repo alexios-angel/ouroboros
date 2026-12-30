@@ -16,10 +16,9 @@ mod values;
 use ouro_ir as ir;
 use ouro_ir::kinds::{Cf, Kind, Pcode};
 use ouro_ir::{Function, OpId, Place, Signature, ValueId};
-use ouro_library::printf::Widths;
 use rustc_hash::FxHashMap;
 
-use crate::prototype::Prototype;
+pub(crate) use crate::around::Around;
 use crate::shape::Unshaped;
 use crate::tree::{BlockId, ExprId, ExprKind, StmtKind, Tree, VarId, VarName};
 use crate::ty::Ty;
@@ -33,35 +32,6 @@ pub struct Called {
     pub gives_signed: bool,
     /// Whether it changes nothing its caller could see but what it gives.
     pub pure: bool,
-}
-
-/// What raising and the passes ask of the program around a function.
-pub trait Around {
-    /// Whether one of the program's functions starts at an address.
-    fn is_function(&self, address: u64) -> bool;
-
-    /// What a register is called, by where it is.
-    fn register(&self, place: Place) -> Option<&str>;
-
-    /// What is known of the program's function at an address.
-    fn called(&self, address: u64) -> Called;
-
-    /// Whether the function of this name splits the process that calls it in
-    /// two, which both go on from there.
-    fn forks(&self, name: &str) -> bool;
-
-    /// The library function that the program's function at an address hands on
-    /// to. None for one of the program's own.
-    fn library(&self, address: u64) -> Option<&str>;
-
-    /// What the program's own function at an address takes and gives. None
-    /// where that is not known.
-    fn prototype(&self, _: u64) -> Option<&Prototype> {
-        None
-    }
-
-    /// How wide two types of C are for the program.
-    fn widths(&self) -> Widths;
 }
 
 /// Raises one function. It has what all parts of the work need.

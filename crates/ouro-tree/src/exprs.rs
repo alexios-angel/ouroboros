@@ -1,6 +1,6 @@
 //! What several passes ask of an expression, and how a truth is turned over.
 
-use crate::raise::Around;
+use crate::around::Around;
 use crate::text::Texts;
 use crate::tree::{Callee, ExprId, ExprKind, Operator, Prefix, Tree, VarId};
 use crate::ty::Ty;
