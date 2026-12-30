@@ -169,7 +169,8 @@ def turned(branch: clike.IfOp, ends: Set[Operation]) -> None:
         return
     for op in rest:
         op.detach()
-    branch.otherwise.block.add_ops([*rest, *filter(None, ending)])
+    # The jump may stand after an `if` around this one, for others as well.
+    branch.otherwise.block.add_ops([*rest, *(jump.clone() for jump in ending if jump)])
     swapped(branch)
     block.insert_ops_after(taken(branch.otherwise.block), branch)
 
@@ -282,10 +283,11 @@ def answer(leap: clike.GotoOp, function: clike.FuncOp) -> None:
     Rewriter.replace_op(leap, [op.clone() for op in way], [])
     if any(isinstance(op, clike.GotoOp) and op.label == label.label for op in function.walk()):
         return
-    before = label.prev_op
+    before, block = label.prev_op, label.parent_block()
     Rewriter.erase_op(label)
     if away(before, frozenset()):
-        for op in reversed(way):
+        # Others come to what stands past the end of an arm.
+        for op in reversed([op for op in way if op.parent_block() is block]):
             Rewriter.erase_op(op)
 
 

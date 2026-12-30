@@ -176,6 +176,26 @@ def test_of_two_ways_that_both_leave_the_one_that_holds_less_stands_in_the_if() 
     assert ended == "if (!a()) { r(); return; } while (t()) { s(); } return; }"
 
 
+def test_a_way_out_after_a_row_is_said_in_one_of_its_arms_as_well() -> None:
+    f = Built(returns=U32)
+
+    def first() -> None:
+        with f.branch(f.call("b")):
+            leaving(1, busy)(f)
+        called(f)
+
+    def second() -> None:
+        with f.branch(f.call("c")):
+            called(f)
+
+    either(f, f.call("a"), first, second)
+    f.returning(f.const(2))
+    assert " ".join(f.printed("guards").split()).partition("{ ")[2] == (
+        "if (a()) { if (!b()) { r(); return 2; } while (t()) { s(); } return 1; }"
+        " else if (c()) { r(); } return 2; }"
+    )
+
+
 def jumping(callee: str, f: Built) -> None:
     with f.branch(f.call(callee)):
         f.leap("L")
@@ -225,6 +245,21 @@ def test_a_jump_to_a_short_way_out_is_that_way(count: int, leaves: bool) -> None
     else:
         # What is after the label goes with it where nothing else comes to it.
         assert text == f"if (a()) {{ {way} {between} " + ("}" if leaves else way)
+
+
+def test_what_comes_after_an_arm_stays_for_others() -> None:
+    f = Built(returns=U32)
+    x = f.local("x")
+    with f.branch(f.call("a")):
+        jumping("b", f)
+        leaving(2)(f)
+        f.label("L")
+        called(f)
+    called(f)
+    f.returning(f.read(x))
+    assert " ".join(f.printed("guards").split()).partition("x; ")[2] == (
+        "if (!a()) { r(); return x; } if (b()) { r(); r(); return x; } return 2; }"
+    )
 
 
 def going_on(*names: str, held: bool = False, before: tuple[str, ...] = ()) -> str:
