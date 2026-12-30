@@ -45,9 +45,9 @@ from .start import Start, packed
 TRIES = 20
 # The new code may take a longer way, but no endless one.
 MORE_STEPS = 10 * STEPS
-# How far below its place the stack is put to see whether that place matters. No compiler can
-# count on more than that it can be divided by 16.
-ELSEWHERE = 0x12340
+# How far below its place the stack is put to see whether that place matters. Compilers count
+# on 16 and on no higher power of two.
+ELSEWHERE = 0x12350
 TRAPPED = "stops: Invalid instruction (UC_ERR_INSN_INVALID)"
 # What of a library changes nothing that somebody else could see.
 HARMLESS = {"strlen", "strcmp", "strncmp", "strchr", "strrchr", "strstr", "memcmp", "memchr"}

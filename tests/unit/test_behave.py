@@ -83,6 +83,13 @@ uint32_t gets(void) { uint32_t a; leaves_unset(&a); return a; }
 void strides(uint8_t *to) { for (int i = 0; i < 600; i++) to[4096 * i] = 1; }
 uint32_t highest(void) { return *(volatile uint32_t *)-8; }
 uint32_t where(void) { volatile uint32_t a = 1; return (uint32_t)(uintptr_t)&a ^ 0x1234; }
+uint32_t aligned(void)
+{
+    volatile char of[16];
+    uintptr_t at = (uintptr_t)of;
+    __asm__("" : "+r"(at));
+    return at & 15;
+}
 CALLED void *memcpy(void *to, const void *from, uint64_t size) { count++; return to; }
 uint64_t picked(const uint64_t *from, uint64_t a)
 {
@@ -217,6 +224,7 @@ RIGHT = {
     "a call that never comes back": (
         "uint32_t stops(uint32_t a)\n{\n    if (a >= 6) stop(a);\n    return a;\n}"
     ),
+    "a stack where the caller has put it": "uint32_t aligned(void)\n{\n    return 0;\n}",
     "a copy": (
         "void copies(uint64_t *to, uint64_t *from)\n"
         "{\n    for (int i = 0; i != 9; i++) {\n        to[i] = from[i];\n    }\n}"

@@ -17,8 +17,10 @@ WORDS = PAGE // 8
 # Where the addresses that are made up lead to, and how much memory is there.
 FRESH, FRESH_SIZE = 0x6200_0000_0000, 64 * PAGE
 # The stack: its lowest address, where it is at the start, and where it ends. There is room
-# for C that has arrays of many GiB in its frame and uses little of them.
-STACK, TOP, STACK_END = 0x6F00_0000_0000, 0x7000_0080_0000, 0x7000_0081_0000
+# for C that has arrays of many GiB in its frame and uses little of them. A caller has it at
+# a number that can be divided by 16 and then pushes the address to return to, and compilers
+# count on that.
+STACK, TOP, STACK_END = 0x6F00_0000_0000, 0x7000_0080_0008, 0x7000_0081_0000
 # Numbers at which something often changes.
 ODD = (0x7F, 0x80, 0xFF, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF)
 
