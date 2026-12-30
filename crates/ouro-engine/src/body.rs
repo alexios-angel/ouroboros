@@ -232,6 +232,27 @@ pub(crate) struct Refers {
     pub pages: Vec<u64>,
 }
 
+/// Whether a number an operation works with is never an address: it says
+/// which bits are left, how far they move or how often something is taken.
+const fn only_counts(opcode: Opcode) -> bool {
+    use Opcode::{IntAnd, IntDiv, IntLeft, IntMult, IntOr, IntRem, IntRight, IntXor};
+    use Opcode::{IntSDiv, IntSRem, IntSRight};
+    matches!(
+        opcode,
+        IntAnd
+            | IntOr
+            | IntXor
+            | IntLeft
+            | IntRight
+            | IntSRight
+            | IntMult
+            | IntDiv
+            | IntSDiv
+            | IntRem
+            | IntSRem
+    )
+}
+
 /// The addresses in the program that an operation names.
 fn named_by(op: &PcodeOp, ground: &Ground<'_>) -> impl Iterator<Item = Reference> {
     let (ram, word) = (
@@ -240,9 +261,11 @@ fn named_by(op: &PcodeOp, ground: &Ground<'_>) -> impl Iterator<Item = Reference
     );
     let goes = matches!(op.opcode, Opcode::Branch | Opcode::CBranch | Opcode::Call);
     // A number of one or two bytes is no address.
+    let may_be_one = !only_counts(op.opcode);
     let held = op.inputs.iter().chain(&op.output);
-    let held =
-        held.filter(move |held| held.space == ram || held.space == CONST_SPACE && held.size > 2);
+    let held = held.filter(move |held| {
+        held.space == ram || may_be_one && held.space == CONST_SPACE && held.size > 2
+    });
     let held = held.filter(|held| ground.program.segment_at(held.offset).is_some());
     held.map(move |held| {
         let is_reached = held.space == ram;
@@ -474,7 +497,7 @@ impl Walk<'_> {
 
 #[cfg(test)]
 mod tests {
-    use ouro_core::Opcode::{Branch, CBranch, Call, Copy, Return};
+    use ouro_core::Opcode::{Branch, CBranch, Call, Copy, IntAdd, IntAnd, Return};
 
     use super::*;
     use crate::ground::Jumps;
@@ -591,6 +614,21 @@ mod tests {
             named(CONSTANTS + 0x30, false, false),
         ];
         assert_eq!(body.names(&ground), names);
+    }
+
+    #[test]
+    fn a_mask_is_no_address() {
+        let (ground, jumps) = (ground(&[0; 64]), Jumps::default());
+        let code = [
+            op(IntAnd, "r0:8", "r0:8 #2010:8"),
+            op(IntAnd, "r0:8", "r0:8 @2020:8"),
+            op(IntAdd, "r0:8", "r0:8 #2030:8"),
+            op(Return, "", "r0:8"),
+        ];
+        let names = body(&ground, &jumps, &[&code]).names(&ground);
+        let named: Vec<_> = names.iter().map(|one| one.address).collect();
+        // It may be read from one.
+        assert_eq!(named, [CONSTANTS + 0x20, CONSTANTS + 0x30]);
     }
 
     #[test]
