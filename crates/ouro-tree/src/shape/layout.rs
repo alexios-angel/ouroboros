@@ -114,11 +114,16 @@ impl<'g, 'a> Parts<'g, 'a> {
     }
 
     /// How many jumps go from what is not written after the middle to
-    /// anything else but `known`.
-    fn leaps(&self, after: &[usize], known: [Option<usize>; 2]) -> usize {
+    /// anything else but `known`. None where what is written after it leads
+    /// back to what is not: no jump goes into a block.
+    fn leaps(&self, after: &[usize], known: [Option<usize>; 2]) -> Option<usize> {
         let mut is_after = vec![false; self.firsts.len()];
         for part in after {
             is_after[*part] = true;
+        }
+        let onward = after.iter().flat_map(|part| &self.from_part[*part]);
+        if onward.filter_map(Goal::part).any(|to| !is_after[to]) {
+            return None;
         }
         let parts = self.from_part.iter().zip(&is_after);
         let within = parts.filter(|(_, is_after)| !**is_after);
@@ -127,7 +132,7 @@ impl<'g, 'a> Parts<'g, 'a> {
             Goal::Part(part) => is_after[*part] && !known.contains(&Some(self.firsts[*part])),
             Goal::Elsewhere(node) => !known.contains(&Some(*node)),
         };
-        jumps.filter(is_leap).count()
+        Some(jumps.filter(is_leap).count())
     }
 
     fn nodes(&self, parts: &[usize]) -> Vec<usize> {
@@ -158,11 +163,12 @@ pub(super) fn after_loop(
     let mut found = parts.lines();
     found.sort_by_key(|after| parts.rank(after[0], head));
     found.push(Vec::new());
-    let best = found.iter().min_by_key(|after| {
+    let counted = found.iter().filter_map(|after| {
         let known = after.first().map(|part| parts.firsts[*part]).or(next);
-        parts.leaps(after, [known, None])
+        Some((parts.leaps(after, [known, None])?, after))
     });
-    best.map_or_else(Vec::new, |after| parts.nodes(after))
+    let best = counted.min_by_key(|(leaps, _)| *leaps);
+    best.map_or_else(Vec::new, |(_, after)| parts.nodes(after))
 }
 
 /// Which case of a `switch` goes on into which, by where each begins.
@@ -227,16 +233,19 @@ pub(super) fn after_switch(
     let tried = (0..=meets.len()).filter_map(|start| {
         let after = parts.onward(meets[start..].iter().copied());
         let falls = falls(&parts, &graph.nodes[node].exits, &after)?;
-        Some((leaps(&after), after, falls))
+        Some((leaps(&after)?, after, falls))
     });
     match tried.min_by_key(|tried| tried.0) {
-        Some((count, after, falls)) if count <= leaps(&meets) => (parts.nodes(&after), falls),
+        Some((count, after, falls)) if leaps(&meets).is_none_or(|most| count <= most) => {
+            (parts.nodes(&after), falls)
+        }
         _ => (parts.nodes(&meets), Falls::default()),
     }
 }
 
 /// Which case goes on into which, with all but `after` written in the
-/// `switch`. None where a jump from one to another needs more than that.
+/// `switch`. None where a jump from one to another needs more than that, as
+/// one back to an earlier case does.
 fn falls(parts: &Parts<'_, '_>, ways: &[Edge<'_>], after: &[usize]) -> Option<Falls> {
     let mut is_within = vec![true; parts.firsts.len()];
     for part in after {
@@ -263,7 +272,9 @@ fn falls(parts: &Parts<'_, '_>, ways: &[Edge<'_>], after: &[usize]) -> Option<Fa
         onward.dedup();
         let (from, to) = match onward[..] {
             [] => continue,
-            [to] if is_start[to] => (parts.firsts[part], parts.firsts[to]),
+            [to] if is_start[to] && parts.firsts[to] > parts.firsts[part] => {
+                (parts.firsts[part], parts.firsts[to])
+            }
             _ => return None,
         };
         if from == default || found.is_entered(to) {

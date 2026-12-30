@@ -5,7 +5,6 @@ use ouro_ir::kinds::{Cf, Kind};
 use ouro_ir::{self as ir, Function, ValueId};
 use smallvec::{SmallVec, smallvec};
 
-use super::Unshaped;
 use crate::raise::Raiser;
 use crate::tree::Operator;
 
@@ -248,6 +247,9 @@ pub(super) struct Graph<'a> {
     /// How many ways lead to a node, those back to the start of a loop left
     /// out.
     pub entering: Vec<u32>,
+    /// The nodes that are gone back to without being the one place where a
+    /// loop starts: it is entered in more than one.
+    pub gone_back_to: Vec<usize>,
     /// The nodes that each one is the last gate to.
     pub children: Vec<SmallVec<[usize; 4]>>,
     /// The nodes of the loop that each one starts, none where it starts none.
@@ -260,7 +262,7 @@ pub(super) struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    pub(super) fn of(raiser: &Raiser<'a>) -> Result<Self, Unshaped> {
+    pub(super) fn of(raiser: &Raiser<'a>) -> Self {
         let mut nodes = nodes_of(raiser);
         let (_, postorder) = walked(&nodes);
         join_tests(&mut nodes, &postorder);
@@ -270,7 +272,8 @@ impl<'a> Graph<'a> {
         let count = nodes.len();
         let mut graph = Self {
             nodes,
-            entering: Vec::new(),
+            entering: vec![0; count],
+            gone_back_to: Vec::new(),
             children,
             loops: vec![Vec::new(); count],
             walk: Vec::with_capacity(count),
@@ -278,8 +281,8 @@ impl<'a> Graph<'a> {
             leave: vec![count; count],
         };
         graph.walk_gates();
-        graph.find_loops(&before)?;
-        Ok(graph)
+        graph.find_loops(&before);
+        graph
     }
 
     fn walk_gates(&mut self) {
@@ -298,36 +301,34 @@ impl<'a> Graph<'a> {
     }
 
     /// Count the ways to each node, and find what goes round.
-    fn find_loops(&mut self, before: &[SmallVec<[usize; 2]>]) -> Result<(), Unshaped> {
-        let turns = self.count_ways()?;
+    fn find_loops(&mut self, before: &[SmallVec<[usize; 2]>]) {
+        let turns = self.count_ways();
         let mut is_inside = vec![false; self.nodes.len()];
         for (first, ends) in turns.into_iter().enumerate() {
             if !ends.is_empty() {
                 self.loops[first] = body_of(first, ends.into_vec(), before, &mut is_inside);
             }
         }
-        Ok(())
     }
 
-    /// Count the ways to each node but those that go back. For each node,
-    /// gives those from which one goes back to it: a loop starts there, and
-    /// these end its turns.
-    fn count_ways(&mut self) -> Result<Vec<SmallVec<[usize; 2]>>, Unshaped> {
+    /// Count the ways to each node but those back to the start of a loop. For
+    /// each node, gives those from which one goes back to it: a loop starts
+    /// there, and these end its turns.
+    fn count_ways(&mut self) -> Vec<SmallVec<[usize; 2]>> {
         let mut turns = vec![SmallVec::new(); self.nodes.len()];
-        let mut entering = vec![0; self.nodes.len()];
         let nodes = self.nodes.iter().enumerate();
         let ways = nodes.flat_map(|(at, node)| node.exits.iter().map(move |edge| (at, edge.to)));
         for (at, to) in ways {
-            if to > at {
-                entering[to] += 1;
-            } else if self.dominates(to, at) {
+            if to <= at && self.dominates(to, at) {
                 turns[to].push(at);
-            } else {
-                return Err(Unshaped::EnteredTwice);
+                continue;
+            }
+            self.entering[to] += 1;
+            if to <= at {
+                self.gone_back_to.push(to);
             }
         }
-        self.entering = entering;
-        Ok(turns)
+        turns
     }
 
     /// Whether every way to `other` goes through `node`, which it does to

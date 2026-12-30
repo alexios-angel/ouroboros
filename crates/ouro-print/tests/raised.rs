@@ -199,14 +199,21 @@ fn small(blocks: &str, language: Language) -> Result<String, Unshaped> {
 }
 
 #[test]
-fn a_loop_with_two_ways_in_is_refused() {
+fn a_loop_with_two_ways_in_goes_round_by_a_jump_back() {
     let blocks = r#"  "cf.cond_br"(%test)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
 ^bb1:
   "cf.br"()[^bb2] : () -> ()
 ^bb2:
   "cf.br"()[^bb1] : () -> ()
 "#;
-    assert_eq!(small(blocks, Language::C), Err(Unshaped::EnteredTwice));
+    let c = small(blocks, Language::C).unwrap();
+    let wanted = "    if (param_2 != 0) goto L2;
+L1:
+L2:
+    goto L1;
+}
+";
+    assert!(c.ends_with(wanted), "{c}");
 }
 
 #[test]

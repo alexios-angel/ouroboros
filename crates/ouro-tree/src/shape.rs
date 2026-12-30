@@ -10,8 +10,9 @@
 //! wherever a jump goes to it.
 //!
 //! A jump that leaves more than one loop, or passes what comes next, is a
-//! `goto`. Each goes on to a statement further down, in a block that the
-//! `goto` stands in: none goes back, and none goes into a block.
+//! `goto`. Each goes to a statement in a block that the `goto` stands in: none
+//! goes into a block. It goes on to one further down, but where a loop is
+//! entered in more than one place: such a loop goes round by a `goto` back.
 
 mod graph;
 mod layout;
@@ -28,9 +29,6 @@ use layout::Falls;
 /// Why a function is not written as statements.
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
 pub enum Unshaped {
-    /// A loop has no one place it starts at.
-    #[error("a loop is entered in more than one place")]
-    EnteredTwice,
     /// There is an operation in it that is not raised.
     #[error("`{0}` is not raised")]
     Operation(String),
@@ -46,15 +44,20 @@ type Done = Result<(), Unshaped>;
 
 /// All the blocks of a function as statements.
 pub(crate) fn statements(raiser: &mut Raiser<'_>) -> Result<BlockId, Unshaped> {
-    let graph = Graph::of(raiser)?;
+    let graph = Graph::of(raiser);
     let count = graph.nodes.len();
+    let mut starts = vec![None; count];
+    for node in &graph.gone_back_to {
+        // It is written before the jump to it, so it has its label from now on.
+        starts[*node].get_or_insert_with(|| raiser.tree.new_label());
+    }
     let mut shaper = Shaper {
         raiser,
         graph: &graph,
         is_placed: vec![false; count],
         is_reached: vec![false; count],
         is_begun: vec![false; count],
-        starts: vec![None; count],
+        starts,
         turns: vec![None; count],
     };
     shaper.collected(|shaper| shaper.tree(0, Where::default()))
@@ -80,7 +83,7 @@ struct Shaper<'g, 'a> {
     is_placed: Vec<bool>,
     /// Those that control gets to by `break`, or by going on.
     is_reached: Vec<bool>,
-    /// The first nodes of the loops that have begun.
+    /// The first nodes of the loops that are being written.
     is_begun: Vec<bool>,
     /// The label of where the statements of a node begin, where one is
     /// jumped to.
@@ -101,6 +104,7 @@ impl<'a> Shaper<'_, 'a> {
 
     /// A node and everything only reached through it.
     fn tree(&mut self, node: usize, place: Where) -> Done {
+        self.labelled(self.starts[node]);
         if self.graph.loops[node].is_empty() {
             self.onto(node, place, None)?;
         } else {
@@ -163,7 +167,6 @@ impl<'a> Shaper<'_, 'a> {
     fn chain(&mut self, nodes: &[usize], place: Where) -> Done {
         for (index, node) in nodes.iter().enumerate() {
             if self.is_reached[*node] {
-                self.labelled(self.starts[*node]);
                 let next = nodes.get(index + 1).copied().or(place.next);
                 self.tree(*node, Where { next, ..place })?;
             }
@@ -294,6 +297,7 @@ impl<'a> Shaper<'_, 'a> {
         self.is_begun[head] = true;
         self.onto(head, place, side)?;
         self.labelled(self.turns[head]);
+        self.is_begun[head] = false;
         Ok(())
     }
 
