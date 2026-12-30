@@ -576,10 +576,13 @@ def measure(files: list[File]) -> Measured:
     return Measured(code, found, weights)
 
 
-def module_of(path: Path) -> Name:
-    """The full name of the module that the file `path` holds."""
+def module_of(path: Path, others: list[Path]) -> Name:
+    """The full name of the module that the file `path` holds, which is one of `others`."""
     parts = path.with_suffix("").parts
     parts = (parts[1].replace("-", "_"), *parts[3:]) if parts[0] == "crates" else parts[1:]
+    if parts[-1] == "main" and path.with_name("lib.rs") in others:
+        # A program next to a library is a crate of its own.
+        return (" ".join(parts),)
     return parts[:-1] if parts[-1] in ("lib", "main", "mod", "__init__") else parts
 
 
@@ -587,7 +590,7 @@ def files_of(root: Path, language: type[File]) -> list[File]:
     """All files of one language in the tree `root`, in the order of their names."""
     paths = [path.relative_to(root) for glob in language.globbed for path in root.glob(glob)]
     return [
-        language(path.as_posix(), module_of(path), bytearray((root / path).read_bytes()))
+        language(path.as_posix(), module_of(path, paths), bytearray((root / path).read_bytes()))
         for path in sorted(paths)
     ]
 

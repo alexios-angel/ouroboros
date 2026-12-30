@@ -11,12 +11,13 @@ from tools.maintain import MODEL, File, Measured, Python, Rust, Unit
 
 def measured(language: type[File], sources: dict[str, str]) -> Measured:
     """The numbers of made-up files: `a/b` is the file `b` of the crate or package `a`."""
-    files = []
+    texts = {}
     for name, text in sorted(sources.items()):
         crate, _, rest = name.partition("/")
         path = f"src/ouroboros/{name}.py" if language is Python else f"crates/{crate}/src/{rest}.rs"
-        files.append(language(path, maintain.module_of(Path(path)), bytearray(text.encode())))
-    return maintain.measure(files)
+        texts[Path(path)] = bytearray(text.encode())
+    modules = {path: maintain.module_of(path, list(texts)) for path in texts}
+    return maintain.measure([language(str(at), modules[at], texts[at]) for at in texts])
 
 
 def only_unit(language: type[File], text: str) -> Unit:
@@ -275,6 +276,13 @@ def test_a_name_may_be_that_of_a_crate_or_module_too():
         },
     )
     assert users(found) == {"crates/a/src/same.rs": 2}
+
+
+def test_a_program_next_to_a_library_uses_it_from_outside():
+    files = {"a/main": "mod thing;\nuse thing::Thing;", "a/thing": "pub struct Thing;"}
+    assert users(measured(Rust, files)) == {"crates/a/src/thing.rs": 1}
+    files = {**files, "a/lib": "mod thing;\npub use thing::Thing;", "a/main": "use a::Thing;"}
+    assert users(measured(Rust, files)) == {"crates/a/src/thing.rs": 2}
 
 
 def test_the_ways_to_import_something_in_python():
