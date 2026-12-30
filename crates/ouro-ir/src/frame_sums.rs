@@ -7,7 +7,7 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::conventions::Conventions;
-use crate::frame::{Addresses, keeps, signed};
+use crate::frame::{Entered, signed};
 use crate::function::{Def, Function, OpId, Use, ValueId};
 use crate::inputs::{inputs_of, sides};
 use crate::kinds::Pcode;
@@ -90,7 +90,7 @@ fn add_sums(function: &Function, value: ValueId, found: &mut Vec<ValueId>) {
 }
 
 /// The stack pointer as the function was entered, wherever that is read.
-fn pointers(function: &Function, conventions: &Conventions) -> Vec<ValueId> {
+pub(crate) fn pointers(function: &Function, conventions: &Conventions) -> Vec<ValueId> {
     let varnode = conventions.pointer;
     let ops = function.every_op();
     let entries = ops.filter(|op| function[*op].kind == Pcode::Input { varnode });
@@ -105,7 +105,11 @@ pub(crate) fn gather_constants(
 ) -> Result<bool, Stop> {
     let mut changed = false;
     for pointer in pointers(function, conventions) {
-        for total in sums_to_gather(function, pointer, conventions)? {
+        let entered = Entered {
+            function,
+            conventions,
+        };
+        for total in sums_to_gather(entered, pointer)? {
             changed |= gathered(function, total, pointer)?;
         }
     }
@@ -114,15 +118,12 @@ pub(crate) fn gather_constants(
 
 /// The sums with the stack pointer, without those with an address in them that
 /// is used by itself.
-fn sums_to_gather(
-    function: &Function,
-    pointer: ValueId,
-    conventions: &Conventions,
-) -> Result<Vec<ValueId>, Stop> {
+fn sums_to_gather(entered: Entered<'_>, pointer: ValueId) -> Result<Vec<ValueId>, Stop> {
+    let function = entered.function;
     let mut totals = sums_with(function, pointer);
     let mut apart = FxHashSet::default();
     for one in &totals {
-        if terms_of(function, *one)?.0 == [pointer] && !keeps(function, *one, conventions) {
+        if terms_of(function, *one)?.0 == [pointer] && !entered.keeps(*one) {
             apart.extend(sums_with(function, *one));
         }
     }
@@ -240,32 +241,9 @@ fn strides(function: &Function, argument: ValueId) -> Result<Steps, Stop> {
     Ok(found)
 }
 
-/// Where in the frame a pointer began that a loop moves on by constants. None
-/// when it may have begun in more than one place, or outside the frame.
-pub(crate) fn walked_from(
-    function: &Function,
-    value: ValueId,
-    addresses: &Addresses,
-) -> Result<Option<i64>, Stop> {
-    let mut began = Vec::new();
-    let mut reached = Values::from(value);
-    while let Some(one) = reached.next() {
-        if let Some(offset) = addresses.offset(one) {
-            began.push(offset);
-        } else if let Some(from) = came_from(function, one)? {
-            reached.add(from);
-        } else {
-            return Ok(None);
-        }
-    }
-    began.dedup();
-    let first = began.pop();
-    Ok(first.filter(|_| began.is_empty()))
-}
-
 /// What a pointer was before constants were added to it, or what is handed on
 /// as it, when it is an argument of a block. None for any other value.
-fn came_from(function: &Function, value: ValueId) -> Result<Option<Vec<ValueId>>, Stop> {
+pub(crate) fn came_from(function: &Function, value: ValueId) -> Result<Option<Vec<ValueId>>, Stop> {
     if function.maker(value).is_none() {
         return handed_as(function, value).map(Some);
     }
