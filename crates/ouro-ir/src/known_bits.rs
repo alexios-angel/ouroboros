@@ -35,6 +35,59 @@ struct Bits {
     ones: Number,
 }
 
+impl Bits {
+    /// The bits known to be the one or the other.
+    fn known(self) -> Number {
+        self.zeros | self.ones
+    }
+
+    fn not(self) -> Self {
+        Self {
+            zeros: self.ones,
+            ones: self.zeros,
+        }
+    }
+
+    fn and(self, other: Self) -> Self {
+        Self {
+            zeros: self.zeros | other.zeros,
+            ones: self.ones & other.ones,
+        }
+    }
+
+    fn or(self, other: Self) -> Self {
+        Self {
+            zeros: self.zeros & other.zeros,
+            ones: self.ones | other.ones,
+        }
+    }
+
+    fn xor(self, other: Self) -> Self {
+        let known = self.known() & other.known();
+        let differ = self.ones ^ other.ones;
+        Self {
+            zeros: !differ & known,
+            ones: differ & known,
+        }
+    }
+
+    /// The bits of the value once `change` was done to each half of them.
+    fn each(self, change: impl Fn(Number) -> Number) -> Self {
+        Self {
+            zeros: change(self.zeros),
+            ones: change(self.ones),
+        }
+    }
+
+    /// The same bits, with these known to be zero as well.
+    fn and_zero(self, zeros: Number) -> Self {
+        Self {
+            zeros: self.zeros | zeros,
+            ones: self.ones,
+        }
+    }
+}
+
 /// Nothing is known.
 const NOTHING: Bits = Bits {
     zeros: ZERO,
@@ -61,6 +114,12 @@ impl Kept {
     /// Forget everything: the function is another now.
     pub(crate) fn clear(&mut self) {
         self.rows.clear();
+    }
+
+    /// The row of a computation's input. An input it does not have is one that
+    /// nothing is known of.
+    fn of_input(&self, input: Option<&ValueId>) -> &[Bits] {
+        input.map_or(&[NOTHING; DEPTH + 1], |input| &self.rows[input])
     }
 }
 
@@ -112,26 +171,24 @@ fn trailing(known: Number) -> u32 {
 /// Whether one of two values is the other with an odd number added to it or
 /// taken from it.
 fn apart_by_odd(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
-    for (one, other) in [(a, b), (b, a)] {
-        let sum = inputs_of(function, one, IntAdd);
-        let Some(sides) = sum.or_else(|| inputs_of(function, one, IntSub)) else {
-            continue;
-        };
-        if at(&sides, 0)? == other
-            && function
-                .constant(at(&sides, 1)?)
-                .is_some_and(|step| step.bit(0))
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(is_odd_step_from(function, a, b)? || is_odd_step_from(function, b, a)?)
+}
+
+/// Whether `value` is `other` with an odd number added to it or taken from it.
+fn is_odd_step_from(function: &Function, value: ValueId, other: ValueId) -> Result<bool, Stop> {
+    let sum = inputs_of(function, value, IntAdd);
+    let Some(sides) = sum.or_else(|| inputs_of(function, value, IntSub)) else {
+        return Ok(false);
+    };
+    let is_odd = |number: Number| number.bit(0);
+    Ok(at(&sides, 0)? == other && function.constant(at(&sides, 1)?).is_some_and(is_odd))
 }
 
 /// The bits of `value` known to be zero and those known to be one.
 fn known_bits(b: &mut Builder<'_>, value: ValueId) -> Result<Bits, Stop> {
     let kept = &mut b.kept.bits;
-    by_depth(b.function, kept, value, DEPTH)?;
+    let function = &*b.function;
+    Search { function, kept }.by_depth(value, DEPTH)?;
     Ok(kept.rows[&value][DEPTH])
 }
 
@@ -141,215 +198,226 @@ pub(crate) fn share_no_bit(b: &mut Builder<'_>, x: ValueId, y: ValueId) -> Resul
     Ok(Some(clear) == mask(b.function.size_of(x)?))
 }
 
-/// See to it that the row kept for `value` says what is known of it at each
-/// depth from none to `depth`.
-///
-/// The answer at one depth comes from the inputs' answers at the depth
-/// before, so a row is made from the inputs' rows, and a value is looked at
-/// once however many values are worked out from it.
-fn by_depth(
-    function: &Function,
-    kept: &mut Kept,
-    value: ValueId,
-    depth: usize,
-) -> Result<(), Stop> {
-    if kept.rows.get(&value).is_some_and(|row| row.len() > depth) {
-        return Ok(());
+/// A function, and what was found so far of the bits of its values.
+struct Search<'f> {
+    function: &'f Function,
+    kept: &'f mut Kept,
+}
+
+impl Search<'_> {
+    /// See to it that the row kept for `value` says what is known of it at each
+    /// depth from none to `depth`.
+    ///
+    /// The answer at one depth comes from the inputs' answers at the depth
+    /// before, so a row is made from the inputs' rows, and a value is looked at
+    /// once however many values are worked out from it.
+    fn by_depth(&mut self, value: ValueId, depth: usize) -> Result<(), Stop> {
+        let row = self.kept.rows.get(&value);
+        if row.is_some_and(|row| row.len() > depth) {
+            return Ok(());
+        }
+        let row = self.row(value, depth)?;
+        self.kept.rows.insert(value, row);
+        Ok(())
     }
-    let mask = mask(function.size_of(value)?);
-    let mut found = flat(NOTHING);
-    if let (Some(maker), Some(mask)) = (function.maker(value), mask) {
-        match function[maker].kind {
-            Kind::Pcode(Pcode::Const { value: number }) => {
-                found = flat(Bits {
-                    zeros: !number & mask,
-                    ones: number,
-                });
+
+    /// What is known of a value at each depth from none to `depth` at least.
+    fn row(&mut self, value: ValueId, depth: usize) -> Result<Row, Stop> {
+        let mask = mask(self.function.size_of(value)?);
+        let (Some(maker), Some(mask)) = (self.function.maker(value), mask) else {
+            return Ok(flat(NOTHING));
+        };
+        match self.function[maker].kind {
+            Kind::Pcode(Pcode::Const { value: ones }) => {
+                let zeros = !ones & mask;
+                Ok(flat(Bits { zeros, ones }))
             }
             Kind::Compute(opcode) if is_truth(opcode) => {
-                found = flat(Bits {
-                    zeros: mask & !ONE,
-                    ones: ZERO,
-                });
-                found[0] = NOTHING;
+                let mut row = flat(NOTHING.and_zero(mask & !ONE));
+                row[0] = NOTHING;
+                Ok(row)
             }
-            Kind::Compute(opcode) if is_followed(opcode) => {
-                found = row(function, kept, maker, mask, depth)?;
-            }
-            _ => {}
+            _ => self.computed(maker, depth),
         }
     }
-    kept.rows.insert(value, found);
-    Ok(())
-}
 
-/// What is known of a followed computation's result at each depth from none to
-/// `depth`.
-fn row(
-    function: &Function,
-    kept: &mut Kept,
-    maker: OpId,
-    mask: Number,
-    depth: usize,
-) -> Result<Row, Stop> {
-    let mut row = Row::new();
-    row.push(NOTHING);
-    if depth == 0 {
-        return Ok(row);
-    }
-    let inputs = &function[maker].operands;
-    let first = at(inputs, 0)?;
-    by_depth(function, kept, first, depth - 1)?;
-    let second = inputs.get(1).copied();
-    if let Some(second) = second {
-        by_depth(function, kept, second, depth - 1)?;
-    }
-    // Most rows say the same at every depth, and that is worked out once.
-    let mut last: Option<((Bits, Bits), Bits)> = None;
-    for before in 0..depth {
-        let pair = (
-            kept.rows[&first][before],
-            second.map_or(NOTHING, |second| kept.rows[&second][before]),
-        );
-        let known = match last {
-            Some((seen, known)) if seen == pair => known,
-            _ => through(function, maker, mask, pair.0, pair.1)?,
+    /// The same of what an operation makes that may be followed.
+    fn computed(&mut self, maker: OpId, depth: usize) -> Result<Row, Stop> {
+        let Some(before) = depth.checked_sub(1) else {
+            return Ok(smallvec![NOTHING]);
         };
-        last = Some((pair, known));
-        row.push(known);
+        let Some(followed) = Followed::of(self.function, maker)? else {
+            return Ok(flat(NOTHING));
+        };
+        for input in followed.inputs {
+            self.by_depth(*input, before)?;
+        }
+        followed.row(self.kept, depth)
     }
-    Ok(row)
 }
 
-/// What `through` is asked of an operation that works out no value.
-const NO_COMPUTATION: Stop = Stop::NotRepeated("the bits of what no computation makes");
-
-/// What a computation makes known of its result, from what is known of its
-/// inputs. `mask` is all ones as wide as the result.
-fn through(
-    function: &Function,
-    maker: OpId,
+/// A computation whose bits are followed back through its inputs.
+struct Followed<'f> {
+    function: &'f Function,
+    opcode: Opcode,
+    inputs: &'f [ValueId],
+    /// All ones as wide as the result.
     mask: Number,
-    first: Bits,
-    second: Bits,
-) -> Result<Bits, Stop> {
-    let opcode = function[maker].kind.opcode().ok_or(NO_COMPUTATION)?;
-    let inputs = &function[maker].operands;
-    let (za, oa) = (first.zeros, first.ones);
-    let (zb, ob) = (second.zeros, second.ones);
-    let Some(width) = width_of(function, at(inputs, 0)?)? else {
-        return Ok(NOTHING);
-    };
-    Ok(match opcode {
-        Copy => first,
-        IntAnd => Bits {
-            zeros: za | zb,
-            ones: oa & ob,
-        },
-        IntOr => Bits {
-            zeros: za & zb,
-            ones: oa | ob,
-        },
-        IntXor => {
-            let known = (za | oa) & (zb | ob);
-            Bits {
-                zeros: !(oa ^ ob) & known,
-                ones: (oa ^ ob) & known,
-            }
-        }
-        IntNot => Bits {
-            zeros: oa,
-            ones: za,
-        },
-        IntZExt => Bits {
-            zeros: za | (mask & !low_ones(width)),
-            ones: oa,
-        },
-        IntSExt => {
-            // The bits above the input are copies of its highest.
-            let high = mask & !low_ones(width);
-            let sign = width as usize - 1;
-            Bits {
-                zeros: if za.bit(sign) { za | high } else { za },
-                ones: if oa.bit(sign) { oa | high } else { oa },
-            }
-        }
-        SubPiece => {
-            let skipped = function.constant(at(inputs, 1)?);
-            match skipped.and_then(|skipped| below(skipped, WIDEST / 8)) {
-                Some(bytes) => {
-                    let shift = 8 * bytes as usize;
-                    Bits {
-                        zeros: (za >> shift) & mask,
-                        ones: (oa >> shift) & mask,
-                    }
-                }
-                // Every bit a number has is shifted out.
-                None => NOTHING,
-            }
-        }
-        Piece => {
-            let Some(low) = width_of(function, at(inputs, 1)?)? else {
-                return Ok(NOTHING);
-            };
-            Bits {
-                zeros: (za << low as usize) | zb,
-                ones: (oa << low as usize) | ob,
-            }
-        }
-        IntLeft | IntRight => {
-            let by = function.constant(at(inputs, 1)?);
-            let Some(shift) = by.and_then(|by| below(by, width)) else {
-                return Ok(NOTHING);
-            };
-            if opcode == IntLeft {
-                Bits {
-                    zeros: ((za << shift as usize) | low_ones(shift)) & mask,
-                    ones: (oa << shift as usize) & mask,
-                }
-            } else {
-                Bits {
-                    zeros: (za >> shift as usize) | (mask & !(mask >> shift as usize)),
-                    ones: oa >> shift as usize,
-                }
-            }
-        }
-        IntAdd | IntSub | IntMult => low_bits(function, maker, width, first, second)?,
-        _ => NOTHING,
-    })
+    /// How many bits wide the first input is.
+    width: u32,
 }
 
-/// The low bits of a sum, a difference or a product, which depend only on the
-/// low bits of the inputs. `width` is that of the first input, in bits.
-fn low_bits(
-    function: &Function,
-    maker: OpId,
-    width: u32,
-    first: Bits,
-    second: Bits,
-) -> Result<Bits, Stop> {
-    let opcode = function[maker].kind.opcode().ok_or(NO_COMPUTATION)?;
-    let (za, oa) = (first.zeros, first.ones);
-    let (zb, ob) = (second.zeros, second.ones);
-    let settled = low_ones(trailing(za | oa).min(trailing(zb | ob)));
-    let size = width / 8;
-    let Some(low) = evaluate(opcode, &[oa & settled, ob & settled], &[size, size], size) else {
-        return Ok(NOTHING);
-    };
-    let (mut zeros, ones) = (!low & settled, low & settled);
-    if opcode == IntMult {
-        zeros |= low_ones(width.min(trailing(za) + trailing(zb)));
+impl<'f> Followed<'f> {
+    /// The computation an operation is. None where it is none that is followed,
+    /// and where a number does not hold what it works with.
+    fn of(function: &'f Function, maker: OpId) -> Result<Option<Self>, Stop> {
+        let opcode = function[maker].kind.opcode();
+        let Some(opcode) = opcode.filter(|opcode| is_followed(*opcode)) else {
+            return Ok(None);
+        };
         let inputs = &function[maker].operands;
-        let (x, y) = (at(inputs, 0)?, at(inputs, 1)?);
-        if apart_by_odd(function, x, y)? {
+        let mask = mask(function.size_of(function.result(maker))?);
+        let width = width_of(function, at(inputs, 0)?)?;
+        Ok(mask.zip(width).map(|(mask, width)| Self {
+            function,
+            opcode,
+            inputs,
+            mask,
+            width,
+        }))
+    }
+
+    /// What is known of the result at each depth from none to `depth`, which is
+    /// one at least. The rows of the inputs are kept already.
+    fn row(&self, kept: &Kept, depth: usize) -> Result<Row, Stop> {
+        let first = kept.of_input(self.inputs.first());
+        let second = kept.of_input(self.inputs.get(1));
+        let given = |depth: usize| (first[depth], second[depth]);
+        let mut row: Row = smallvec![NOTHING, self.result(first[0], second[0])?];
+        for before in 1..depth {
+            // Most rows say the same at every depth, and that is worked out once.
+            let known = if given(before) == given(before - 1) {
+                row[before]
+            } else {
+                self.result(first[before], second[before])?
+            };
+            row.push(known);
+        }
+        Ok(row)
+    }
+
+    /// What is known of the result, from what is known of the inputs.
+    fn result(&self, first: Bits, second: Bits) -> Result<Bits, Stop> {
+        match self.opcode {
+            Copy | IntAnd | IntOr | IntXor | IntNot => Ok(self.bitwise(first, second)),
+            IntAdd | IntSub | IntMult => self.low_bits(first, second),
+            _ => self.moved(first, second),
+        }
+    }
+
+    /// The same where each bit comes from the bits in its own place.
+    fn bitwise(&self, first: Bits, second: Bits) -> Bits {
+        match self.opcode {
+            IntAnd => first.and(second),
+            IntOr => first.or(second),
+            IntXor => first.xor(second),
+            IntNot => first.not(),
+            _ => first,
+        }
+    }
+
+    /// The same where the bits are only put in another place.
+    fn moved(&self, first: Bits, second: Bits) -> Result<Bits, Stop> {
+        match self.opcode {
+            IntZExt | IntSExt => Ok(self.widened(first)),
+            SubPiece => self.part(first),
+            Piece => self.joined(first, second),
+            IntLeft | IntRight => self.shifted(first),
+            _ => Ok(NOTHING),
+        }
+    }
+
+    fn widened(&self, known: Bits) -> Bits {
+        let high = self.mask & !low_ones(self.width);
+        if self.opcode == IntZExt {
+            return known.and_zero(high);
+        }
+        // The bits above the input are copies of its highest.
+        let sign = self.width as usize - 1;
+        known.each(|bits| if bits.bit(sign) { bits | high } else { bits })
+    }
+
+    fn part(&self, known: Bits) -> Result<Bits, Stop> {
+        // With more bytes skipped, every bit a number has is shifted out.
+        let Some(bytes) = self.second_below(WIDEST / 8)? else {
+            return Ok(NOTHING);
+        };
+        Ok(known.each(|bits| (bits >> (8 * bytes)) & self.mask))
+    }
+
+    fn joined(&self, high: Bits, low: Bits) -> Result<Bits, Stop> {
+        let Some(width) = width_of(self.function, at(self.inputs, 1)?)? else {
+            return Ok(NOTHING);
+        };
+        let high = high.each(|bits| bits << width as usize);
+        Ok(Bits {
+            zeros: high.zeros | low.zeros,
+            ones: high.ones | low.ones,
+        })
+    }
+
+    fn shifted(&self, known: Bits) -> Result<Bits, Stop> {
+        let Some(by) = self.second_below(self.width)? else {
+            return Ok(NOTHING);
+        };
+        Ok(if self.opcode == IntLeft {
+            let moved = known.each(|bits| (bits << by) & self.mask);
+            moved.and_zero(low_ones::<512, 8>(by as u32) & self.mask)
+        } else {
+            let moved = known.each(|bits| bits >> by);
+            moved.and_zero(self.mask & !(self.mask >> by))
+        })
+    }
+
+    /// The second input, where it is a constant below `limit`.
+    fn second_below(&self, limit: u32) -> Result<Option<usize>, Stop> {
+        let number = self.function.constant(at(self.inputs, 1)?);
+        let count = number.and_then(|number| below(number, limit));
+        Ok(count.map(|count| count as usize))
+    }
+
+    /// The low bits of a sum, a difference or a product, which depend only on
+    /// the low bits of the inputs.
+    fn low_bits(&self, first: Bits, second: Bits) -> Result<Bits, Stop> {
+        let settled = low_ones(trailing(first.known()).min(trailing(second.known())));
+        let size = self.width / 8;
+        let inputs = [first.ones & settled, second.ones & settled];
+        let Some(low) = evaluate(self.opcode, &inputs, &[size, size], size) else {
+            return Ok(NOTHING);
+        };
+        let (zeros, ones) = (!low & settled, low & settled);
+        let known = Bits { zeros, ones };
+        if self.opcode == IntMult {
+            return Ok(known.and_zero(self.zeros_of_product(first, second)?));
+        }
+        Ok(known)
+    }
+
+    /// The low bits that are zero in a product whatever its inputs' ones are.
+    fn zeros_of_product(&self, first: Bits, second: Bits) -> Result<Number, Stop> {
+        let zeros = trailing(first.zeros) + trailing(second.zeros);
+        let zeros = low_ones(self.width.min(zeros));
+        let (x, y) = (at(self.inputs, 0)?, at(self.inputs, 1)?);
+        Ok(if apart_by_odd(self.function, x, y)? {
             // Of two numbers an odd step apart one is even, and so is the product.
-            zeros |= ONE;
+            zeros | ONE
         } else if x == y {
             // A square is 0 or 1 modulo 4.
-            zeros |= Number::from(2_u32);
-        }
+            zeros | Number::from(2_u32)
+        } else {
+            zeros
+        })
     }
-    Ok(Bits { zeros, ones })
 }
 
 fn every_bit_is_known(b: &mut Builder<'_>, op: OpId) -> Answer {
@@ -406,10 +474,22 @@ mod tests {
         }
     }
 
+    fn search<'f>(function: &'f Function, kept: &'f mut Kept) -> Search<'f> {
+        Search { function, kept }
+    }
+
+    /// What a value's computation makes known of it, from what is known of its
+    /// two inputs.
+    fn through(function: &Function, value: ValueId, first: Bits, second: Bits) -> Bits {
+        let maker = function.maker(value).unwrap();
+        let followed = Followed::of(function, maker).unwrap().unwrap();
+        followed.result(first, second).unwrap()
+    }
+
     /// What is known of a value, asked as a rule asks it.
     fn known(function: &Function, value: ValueId) -> Result<Bits, Stop> {
         let mut kept = Kept::default();
-        by_depth(function, &mut kept, value, DEPTH)?;
+        search(function, &mut kept).by_depth(value, DEPTH)?;
         Ok(kept.rows[&value][DEPTH])
     }
 
@@ -482,7 +562,7 @@ mod tests {
         let function = build.done();
 
         let mut kept = Kept::default();
-        by_depth(&function, &mut kept, less, DEPTH).unwrap();
+        search(&function, &mut kept).by_depth(less, DEPTH).unwrap();
         let row = &kept.rows[&less];
         assert_eq!(row.len(), DEPTH + 1);
         assert_eq!(row[0], NOTHING);
@@ -501,11 +581,11 @@ mod tests {
         let function = build.done();
 
         let mut kept = Kept::default();
-        by_depth(&function, &mut kept, copy, 1).unwrap();
+        search(&function, &mut kept).by_depth(copy, 1).unwrap();
         // The copy is followed through itself, and what it copies not at all.
         assert_eq!(kept.rows[&copy].as_slice(), [NOTHING, NOTHING]);
         assert_eq!(kept.rows[&masked].as_slice(), [NOTHING]);
-        by_depth(&function, &mut kept, copy, 2).unwrap();
+        search(&function, &mut kept).by_depth(copy, 2).unwrap();
         assert_eq!(
             kept.rows[&copy].as_slice(),
             [NOTHING, NOTHING, bits(0xffff_ff00, 0)]
@@ -565,10 +645,10 @@ mod tests {
             let mut kept = Kept::default();
             for (any, depth) in asked {
                 let (value, worth) = values[any % values.len()];
-                by_depth(&function, &mut kept, value, depth).unwrap();
+                search(&function, &mut kept).by_depth(value, depth).unwrap();
                 let found = kept.rows[&value][depth];
                 let mut alone = Kept::default();
-                by_depth(&function, &mut alone, value, depth).unwrap();
+                search(&function, &mut alone).by_depth(value, depth).unwrap();
                 prop_assert_eq!(found, alone.rows[&value][depth]);
                 if let Some(worth) = worth {
                     prop_assert_eq!(worth & found.zeros, ZERO);
@@ -589,9 +669,7 @@ mod tests {
         let made = build.op(entry, opcode, &[x, y], result);
         build.other(entry, &[made], &[]);
         let function = build.done();
-        let maker = function.maker(made).unwrap();
-        let mask = mask(function.size_of(made).unwrap()).unwrap();
-        through(&function, maker, mask, first, second).unwrap()
+        through(&function, made, first, second)
     }
 
     #[test]
@@ -629,9 +707,7 @@ mod tests {
         let made = build.op(entry, opcode, &[x, by], result);
         build.other(entry, &[made], &[]);
         let function = build.done();
-        let maker = function.maker(made).unwrap();
-        let mask = mask(function.size_of(made).unwrap()).unwrap();
-        through(&function, maker, mask, first, NOTHING).unwrap()
+        through(&function, made, first, NOTHING)
     }
 
     #[test]
@@ -669,19 +745,12 @@ mod tests {
         let made = build.op(entry, Piece, &[x, y], 0);
         build.other(entry, &[made], &[]);
         let function = build.done();
-        let maker = function.maker(made).unwrap();
         let top = Bits {
             zeros: ONE,
             ones: ZERO,
         };
-        assert_eq!(
-            through(&function, maker, Number::MAX, top, NOTHING),
-            Ok(NOTHING)
-        );
-        assert_eq!(
-            through(&function, maker, Number::MAX, NOTHING, top),
-            Ok(top)
-        );
+        assert_eq!(through(&function, made, top, NOTHING), NOTHING);
+        assert_eq!(through(&function, made, NOTHING, top), top);
     }
 
     #[test]
