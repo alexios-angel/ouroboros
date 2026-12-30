@@ -1,0 +1,289 @@
+"""A function and its C, held against each other."""
+
+from __future__ import annotations
+
+import json
+import struct
+import tempfile
+from collections import Counter
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from .listing import SITE, TESTED, WORD, Listing, NotToldError, clang, numbers_in, understood
+from .program import DONE_HERE, NEW, STRIDE, Built, Program
+from .run import INTEGER, RETURNS, SITES, STAYS, STEPS, Call, Careful, Code, Run, Setting, written
+from .start import Start, packed
+
+TRIES = 20
+# The new code may take a longer way, but no endless one.
+MORE_STEPS = 10 * STEPS
+TRAPPED = "stops: Invalid instruction (UC_ERR_INSN_INVALID)"
+# What of a library changes nothing that somebody else could see.
+HARMLESS = {"strlen", "strcmp", "strncmp", "strchr", "strrchr", "strstr", "memcmp", "memchr"}
+SAME, DIFFERENT, NOT_TOLD = "same", "different", "not told"
+
+
+def is_harmless(program: Program, who: str | int) -> bool:
+    """Whether a function changes nothing that somebody else could see. `ouro` has to say so,
+    and no run of the function may show it wrong."""
+    if isinstance(who, str):
+        return who in HARMLESS
+    if who not in program.harmless:
+        # One that calls itself is so if the rest of it is.
+        program.harmless[who] = True
+        program.harmless[who] = _claims_no_change(program, who) and _changes_nothing(program, who)
+    return program.harmless[who]
+
+
+def _claims_no_change(program: Program, who: int) -> bool:
+    function = program.db.function_at(who) if who < 1 << 63 else None
+    told = json.loads(function.signature) if function and function.signature else {}
+    return told.get("changes") is False
+
+
+def _changes_nothing(program: Program, who: int) -> bool:
+    setting = Setting(program, [WORD] * len(INTEGER))
+    for seed in range(TRIES):
+        run = Run(setting, Code(who, program.own(who)), Start.of(seed, setting.takes))
+        if run.memory or not all(is_harmless(program, call.who) for call in run.calls):
+            return False
+    return True
+
+
+class WorthlessError(Exception):
+    """A start at which the original does nothing that can be compared."""
+
+
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    said: str
+    why: str = ""
+    # From how many starts the two were compared, and how much of the original's code ran.
+    tries: int = 0
+    seen: float = 0.0
+
+
+class Pair:
+    """A function of the program and the C that was written for it."""
+
+    def __init__(self, program: Program, listing: Listing, name: str, scratch: Path) -> None:
+        self.program = program
+        entry = program.place_of(name)
+        if entry is None:
+            raise NotToldError("the program has no function of this name")
+        tested = understood(listing.alone(name), listing.helpers, scratch)
+        self.source = scratch / "tested.c"
+        self.source.write_bytes(tested.rewritten())
+        built = self._built()
+        self.names, self.gives = tuple(tested.takes), tested.gives
+        self.setting = Setting(program, tuple(tested.takes.values()), tested.sites, built)
+        self.old = Code(entry, program.own(entry))
+        called = {program.who_is(site.name) for site in tested.sites if site.name}
+        known = frozenset(who for who in called if isinstance(who, int) and program.db.spans(who))
+        own = sorted([(NEW, built.stop), *(one for who in known for one in program.own(who))])
+        self.new = Code(built.start, own, MORE_STEPS, built.parts, known)
+        self.guarded: Code | None = None
+        self.hints = tuple(sorted(numbers_in(listing.functions[name])))
+        # The bytes of the original that were run at some start.
+        self.seen: set[int] = set()
+
+    def _built(self, *options: str) -> Built:
+        made = self.source.with_suffix(".o")
+        clang(*options, "-c", "-o", str(made), str(self.source))
+        return Built(made, self._place)
+
+    def _steps_out(self, start: Start, old: Run) -> bool:
+        """Whether the C reaches beyond an array of its own from this start. It is compiled
+        once more to know, so that it stops where it does."""
+        if self.guarded is None:
+            built = self._built("-fsanitize=bounds", "-fsanitize-trap=bounds")
+            own = [(NEW, built.stop), *(one for one in self.new.own if one[0] < NEW)]
+            self.guarded = replace(self.new, start=built.start, own=sorted(own), parts=built.parts)
+        return Run(self.setting, self.guarded, start, old).end == TRAPPED
+
+    def _place(self, name: str) -> int | None:
+        """The address of what the new code names, None for what is its own."""
+        if name.startswith(SITE):
+            return SITES + STRIDE * int(name.removeprefix(SITE))
+        if name in DONE_HERE:
+            return self.program.done_here(name)
+        return None if name == TESTED else self.program.place_of(name)
+
+    # What is the same
+
+    def compare(self, start: Start) -> str | None:
+        """What the C does otherwise from a start, or None if nothing."""
+        old = Run(self.setting, self.old, start)
+        if old.end not in (RETURNS, STAYS):
+            raise WorthlessError(old.end)
+        for place, size in old.seen:
+            self.seen.update(range(place, place + size))
+        why = self._differs(old, Run(self.setting, self.new, start, old))
+        if why and Careful(self.setting, self.old, start).blind:
+            raise WorthlessError("reads from the stack what nobody has written")
+        if why and self._steps_out(start, old):
+            raise WorthlessError("ends well, but the C steps out of an array of its own")
+        return why
+
+    def _differs(self, old: Run, new: Run) -> str | None:
+        together = Together(self.setting, old, new)
+        if why := together.calls_differ():
+            return why
+        if new.end != old.end:
+            return f"the original {old.end}, and the C {new.end}"
+        if old.end == STAYS:
+            return None
+        if why := together.memory_differs(old.memory, new.memory):
+            return f"at the end {why}"
+        mine, its = (self.setting.plain(run.result(self.gives)) for run in (old, new))
+        if self.gives.bits and mine != its:
+            return f"gives back {written(mine)}, and the C {written(its)}"
+        return None
+
+    def share_seen(self) -> float:
+        """How much of the original's code was run at some start."""
+        spans = self.program.db.spans(self.old.start)
+        every = {at for start, stop in spans for at in range(start, stop)}
+        return len(every & self.seen) / max(len(every), 1)
+
+    # The search
+
+    def judge(self, tries: int) -> Verdict:
+        """Start both from one seed after the other, until they do not do the same."""
+        told, reasons = 0, Counter[str]()
+        for seed in range(tries):
+            start = Start.of(seed, self.setting.takes, self.hints)
+            try:
+                why = self.compare(start)
+            except WorthlessError as reason:
+                reasons[str(reason)] += 1
+                continue
+            told += 1
+            if why:
+                start, why = self._smallest(start, why)
+                return Verdict(DIFFERENT, f"{self._told(start)}: {why}", told, self.share_seen())
+        if not told:
+            ((reason, _),) = reasons.most_common(1)
+            return Verdict(NOT_TOLD, f"no start is worth anything: mostly the original {reason}")
+        return Verdict(SAME, tries=told, seen=self.share_seen())
+
+    def _smallest(self, start: Start, why: str) -> tuple[Start, str]:
+        """Make each number that is given as small as it can be while the two still differ."""
+        for at in range(len(start.given)):
+            start, why = self._smaller(start, at) or (start, why)
+        return start, why
+
+    def _smaller(self, start: Start, at: int) -> tuple[Start, str] | None:
+        kind = self.setting.takes[at]
+        for number in range(17):
+            small = packed(number, kind) if kind.real else number
+            tried = replace(start, given=(*start.given[:at], small, *start.given[at + 1 :]))
+            if why := self._still_differs(tried):
+                return tried, why
+        return None
+
+    def _still_differs(self, start: Start) -> str | None:
+        try:
+            return self.compare(start)
+        except WorthlessError:
+            return None
+
+    def _told(self, start: Start) -> str:
+        takes = zip(self.names, self.setting.takes, start.given, strict=True)
+        given = [f"{name} = {written(kind.cut(number))}" for name, kind, number in takes]
+        return ", ".join([f"seed {start.seed}", *given])
+
+
+@dataclass(frozen=True, slots=True)
+class Together:
+    """A run of the original and one of the new code, from the same start."""
+
+    setting: Setting
+    old: Run
+    new: Run
+
+    def calls_differ(self) -> str | None:
+        """The first call that the two do not both make. Where they make the same in another
+        order, this is None if the order cannot matter."""
+        why = self._in_order(self.old.calls, self.new.calls)
+        if why is None:
+            return None
+        old, free = self._apart(self.old.calls)
+        new, its = self._apart(self.new.calls)
+        if not free or len(free) != len(its):
+            return why
+        return self._in_order(old, new) or self._in_any_order(free, its)
+
+    def _apart(self, calls: list[Call]) -> tuple[list[Call], list[tuple[int, Call]]]:
+        """The calls that change something, and those that do not, each of these with how many
+        of the others come before it."""
+        bound: list[Call] = []
+        free: list[tuple[int, Call]] = []
+        for call in calls:
+            if is_harmless(self.setting.program, call.who):
+                free.append((len(bound), call))
+            else:
+                bound.append(call)
+        return bound, free
+
+    def _in_order(self, old: list[Call], new: list[Call]) -> str | None:
+        for at, one in enumerate(old):
+            why = self._call_differs(one, new[at]) if at < len(new) else ""
+            if why is not None:
+                why = self._meant(one) or why
+            if why:
+                return f"call {at + 1}: {why}"
+        for calls, more, whose in ((old, new, "original"), (new, old, "C")):
+            if len(calls) > len(more):
+                return f"only the {whose} goes on to call {self.setting.shown(calls[len(more)])}"
+        return None
+
+    def _meant(self, one: Call) -> str | None:
+        """How a call that the original makes differs from one of the same function that ran in
+        place, because the C passes something else."""
+        same = (other for other in self.new.inside if other.plain == one.plain)
+        return next(filter(None, (self._call_differs(one, other) for other in same)), None)
+
+    def _in_any_order(self, old: list[tuple[int, Call]], new: list[tuple[int, Call]]) -> str | None:
+        """What only the original calls between two calls that change something."""
+        for before, one in old:
+            near = (held for held in new if held[0] == before)
+            same = next((held for held in near if not self._call_differs(one, held[1])), None)
+            if same is None:
+                return f"only the original calls {self.setting.shown(one)}"
+            new.remove(same)
+        return None
+
+    def _call_differs(self, one: Call, other: Call) -> str | None:
+        takes = other.site.takes if other.site and one.plain == other.plain else None
+        mine, its = self.setting.shown(one, takes), self.setting.shown(other)
+        if mine != its:
+            return f"the original has {mine}, and the C {its}"
+        why = self.memory_differs(one.memory, other.memory)
+        return f"at {mine} {why}" if why else None
+
+    def memory_differs(self, one: dict[int, bytes], other: dict[int, bytes]) -> str | None:
+        """The first place where memory does not hold the same."""
+        for page in sorted(one.keys() | other.keys()):
+            first = self.old.pages.get(page) or self.new.pages[page]
+            why = self._page_differs(page, one.get(page, first), other.get(page, first))
+            if why:
+                return why
+        return None
+
+    def _page_differs(self, page: int, mine: bytes, its: bytes) -> str | None:
+        plain = self.setting.plain
+        words = zip(struct.iter_unpack("<Q", mine), struct.iter_unpack("<Q", its), strict=True)
+        for at, ((this,), (that,)) in enumerate(words):
+            if this != that and plain(this) != plain(that):
+                return f"{page + 8 * at:#x} holds {this:#x}, and with the C {that:#x}"
+        return None
+
+
+def verdict_on(program: Program, listing: Listing, name: str, tries: int = TRIES) -> Verdict:
+    """What can be said of one function."""
+    with tempfile.TemporaryDirectory() as scratch:
+        try:
+            return Pair(program, listing, name, Path(scratch)).judge(tries)
+        except NotToldError as reason:
+            return Verdict(NOT_TOLD, str(reason))

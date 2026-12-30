@@ -1,0 +1,228 @@
+"""The program that the C is of, and the new code beside it."""
+
+from __future__ import annotations
+
+import operator
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from typing import Any
+
+from ouroboros.abi.libraries import interfaces
+from ouroboros.core.io import BinaryBuffer
+from ouroboros.core.languages import LANGUAGES
+from ouroboros.db.program import ProgramDB
+from ouroboros.loaders.elf import Elf
+
+from .listing import TESTED, NotToldError
+
+PAGE = 0x1000
+# Where things are that the program does not have. It lies far below them.
+NEW = 0x6000_0000_0000
+CALLED = 0x6100_0000_0000
+# Each thing that is called has so many bytes in the place that `CALLED` starts.
+STRIDE = 16
+
+# What nobody comes back from.
+NEVER = {"abort", "exit", "_exit", "longjmp", "__stack_chk_fail", "__assert_fail"}
+# How much of a text is looked at.
+TEXT = 256
+# What the numbers in an ELF file stand for: kinds of sections, and what one is for.
+SYMBOLS, RELOCATIONS, EMPTY, IN_MEMORY, IS_CODE = 2, 4, 8, 2, 4
+# How many bytes each kind of relocation fills in, and whether it counts from there.
+WIDTHS = {1: (8, False), 2: (4, True), 4: (4, True), 10: (4, False), 11: (4, False), 24: (8, True)}
+
+
+def signed(number: int) -> int:
+    """What a number of 128 bits is if its highest bit is its sign."""
+    return number - (number >> 127 << 128)
+
+
+def divided(one: int, other: int) -> int:
+    """The quotient of two numbers with a sign, cut towards zero as a machine does it."""
+    one, other = signed(one), signed(other)
+    whole = abs(one) // abs(other)
+    return (whole if (one < 0) == (other < 0) else -whole) & (1 << 128) - 1
+
+
+# What a compiler calls to divide numbers of 128 bits.
+DIVISIONS = {
+    "__udivti3": operator.floordiv,
+    "__umodti3": operator.mod,
+    "__divti3": divided,
+    "__modti3": lambda one, other: one - divided(one, other) * other & (1 << 128) - 1,
+}
+DONE_HERE = [*DIVISIONS, "memcpy", "memmove", "memset"]
+
+
+class Program:
+    """What is known of the program: its memory, and who is where in it."""
+
+    def __init__(self, project: Path) -> None:
+        self.db = ProgramDB(project)
+        self.segments = self.db.segments()
+        slots = [(slot, name) for slot, name, _library in self.db.imports()]
+        # What the program takes from libraries, each at a place of its own.
+        self.imports = sorted({name for _slot, name in slots})
+        places = {name: CALLED + STRIDE * at for at, name in enumerate(self.imports)}
+        # Where the program looks for each, which the system would fill in.
+        self.slots = {slot: places[name] for slot, name in slots}
+        fitting = LANGUAGES["c"].fitting
+        symbols = self.db.execute("SELECT name, address FROM symbols")
+        functions = self.db.execute("SELECT name, entry FROM functions WHERE name NOT LIKE 'FUN%'")
+        self.places = {fitting(name): address for name, address in [*symbols, *functions]} | places
+        # Which functions change nothing, for those that were asked about.
+        self.harmless: dict[str | int, bool] = {}
+
+    def place_of(self, name: str) -> int | None:
+        """The address of what a name in the C stands for."""
+        prefix, _, digits = name.partition("_")
+        if prefix in ("FUN", "DAT") and digits and not digits.strip("0123456789abcdef"):
+            return int(digits, 16)
+        # One that a header has another use for is called so.
+        return self.places.get(name, self.places.get(name.removeprefix("own_")))
+
+    def who(self, address: int) -> str | int:
+        """Who is at an address: the name of what a library has, else where the function is."""
+        known = [*self.imports, *DONE_HERE]
+        if CALLED <= address < CALLED + STRIDE * len(known):
+            return self.plain_name(known[(address - CALLED) // STRIDE])
+        # A database holds no number above this one, and no program an address.
+        if address >= 1 << 63:
+            return address
+        address = self.db.call_target(address)
+        function = self.db.function_at(address)
+        if function is None or not function.thunk:
+            return address
+        place = self.places.get(function.thunk, address)
+        return address if place == address else self.who(place)
+
+    def who_is(self, name: str) -> str | int:
+        """Who has a name in the C."""
+        place = self.place_of(name)
+        return self.plain_name(name) if place is None else self.who(place)
+
+    def plain_name(self, name: str) -> str:
+        """What a header calls a function that a linker knows by another name."""
+        known = interfaces().functions.get(name)
+        return known.name if known else name
+
+    def done_here(self, name: str) -> int:
+        """The address of a function that is not called but done here, whoever has it."""
+        return CALLED + STRIDE * (len(self.imports) + DONE_HERE.index(name))
+
+    def name_of(self, who: str | int) -> str:
+        if isinstance(who, str):
+            return who
+        function = self.db.function_at(who) if who < 1 << 63 else None
+        return function.name if function else f"what is at {who:#x}"
+
+    def never_returns(self, who: str | int) -> bool:
+        place = self.places.get(who) if isinstance(who, str) else who
+        function = None if place is None or place >= 1 << 63 else self.db.function_at(place)
+        return who in NEVER or (function is not None and function.noreturn)
+
+    def own(self, entry: int) -> list[tuple[int, int]]:
+        """Where the code of a function is. What fills the room between two pieces of it
+        counts as part of it, but not another function."""
+        found: list[tuple[int, int]] = []
+        for start, stop in sorted(self.db.spans(entry)):
+            between = (found[-1][1], start - 1) if found else (0, start - 1)
+            query = "SELECT count(*) FROM functions WHERE entry BETWEEN ? AND ?"
+            if found and not self.db.execute(query, between).fetchone()[0]:
+                found[-1] = found[-1][0], stop
+            else:
+                found.append((start, stop))
+        return found
+
+    def page(self, start: int, other: bytes) -> bytes | None:
+        """What a page of the program's memory holds, or None where it has none. What the
+        file says nothing of is as in `other`."""
+        held = [one for one in self.segments if one.start < start + PAGE and start < one.stop]
+        if not held:
+            return None
+        data = bytearray(other)
+        for one in held:
+            low, high = max(one.start, start), min(one.start + one.file_size, start + PAGE)
+            if low < high:
+                data[low - start : high - start] = self.db.read(low, high - low)
+        for slot in range(start, start + PAGE, 8):
+            if slot in self.slots:
+                data[slot - start : slot - start + 8] = self.slots[slot].to_bytes(8, "little")
+        return bytes(data)
+
+    def text(self, address: int) -> bytes | None:
+        """What is at an address that is only read, up to the first zero byte."""
+        segment = self.db.segment_at(address) if address < 1 << 63 else None
+        if segment is None or segment.writable or segment.executable:
+            return None
+        return self.db.read(address, TEXT).partition(b"\0")[0]
+
+
+class Built:
+    """The new code in memory, beside the program."""
+
+    def __init__(self, path: Path, places: Any) -> None:
+        self.parts: dict[int, bytearray] = {}
+        self.at: dict[int, int] = {}
+        # What gives the address of a name that the new code does not have itself.
+        self.places = places
+        with BinaryBuffer(path) as buf:
+            elf = Elf(buf)
+            self._place(elf, buf)
+            table = next(section for section in elf.sections if section.type == SYMBOLS)
+            symbols = elf.symbols(table)
+            for start, section in self._relocated(elf):
+                self._fill(start, symbols, elf.relocations(section))
+        tested = next(symbol for symbol in symbols if symbol.name == TESTED)
+        self.start = self.at[tested.section] + tested.value
+
+    def _place(self, elf: Elf, buf: BinaryBuffer) -> None:
+        """Give each section a place, the code first."""
+        at = NEW
+        kept = [(i, one) for i, one in enumerate(elf.sections) if one.flags & IN_MEMORY]
+        for index, section in sorted(kept, key=lambda one: not one[1].flags & IS_CODE):
+            data = bytes(section.size)
+            if section.type != EMPTY:
+                data = buf.read(section.offset, section.size)
+            self.at[index], self.parts[at] = at, bytearray(data)
+            at += (section.size + 2 * PAGE) & -PAGE
+            if section.flags & IS_CODE:
+                self.stop = at
+
+    def _relocated(self, elf: Elf) -> Iterator[tuple[int, Any]]:
+        """Where each section is that addresses are missing in, and the one that has them."""
+        named = {elf.sections[index].name: start for index, start in self.at.items()}
+        for section in elf.sections:
+            target = section.name.removeprefix(".rela")
+            if section.type == RELOCATIONS and target in named:
+                yield named[target], section
+
+    def _fill(self, start: int, symbols: Sequence[Any], wanted: Sequence[Any]) -> None:
+        """Write the addresses that a section asks for."""
+        for offset, kind, number, addend in wanted:
+            self._write(start, offset, kind, self._found(symbols[number]) + (addend or 0))
+
+    def _found(self, symbol: Any) -> int:
+        """Where a symbol is: where the program has it, else where the new code does."""
+        known = self.places(symbol.name) if symbol.name else None
+        if known is not None:
+            return known
+        if symbol.section in self.at:
+            return self.at[symbol.section] + symbol.value
+        raise NotToldError(f"`{symbol.name}` is nowhere in the program")
+
+    def _write(self, start: int, offset: int, kind: int, value: int) -> None:
+        if kind not in WIDTHS:
+            raise NotToldError(f"the new code has a relocation of type {kind}")
+        size, relative = WIDTHS[kind]
+        value = value - start - offset if relative else value
+        self.parts[start][offset : offset + size] = (value & (1 << 8 * size) - 1).to_bytes(
+            size, "little"
+        )
+
+    def text(self, address: int) -> bytes | None:
+        """What is at an address of the new code's own, up to the first zero byte."""
+        for start, data in self.parts.items():
+            if start <= address < start + len(data):
+                return bytes(data[address - start :][:TEXT]).partition(b"\0")[0]
+        return None
