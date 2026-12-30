@@ -227,12 +227,14 @@ impl<'a> Web<'a> {
         Ok(widest)
     }
 
-    /// Whether a value of the web is stored outside the frame. A constant is,
-    /// when anything stores the same number: one zero serves all who need it.
+    /// Whether a value of the web is stored outside the frame. When all it
+    /// comes from are constants, it is if anything stores the same number: one
+    /// zero serves all who need it.
     fn is_stored(&self) -> bool {
         let stores = |op: OpId| self.function[op].kind == Pcode::Store;
+        let is_constant = |leaf: &ValueId| self.function.constant(*leaf).is_some();
         let mut constants = self.readers_of_constants();
-        constants.any(|(op, index)| stores(op) && index == 1)
+        self.leaves.iter().all(is_constant) && constants.any(|(op, index)| stores(op) && index == 1)
             || self.readers_outside_the_frame().into_iter().any(stores)
     }
 }

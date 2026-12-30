@@ -21,6 +21,14 @@ fn store(address: &str, value: &str) -> String {
     format!("\"pcode.store\"(%{address}, %{value}) : (i64, i64) -> ()\n")
 }
 
+/// What sets `%v` to a number loaded on one way and to a constant on the other.
+const EITHER: [&str; 3] = [
+    "%t = \"pcode.bool\"(%rdi) : (i64) -> i1\n\
+     cf.cond_br %t, ^one, ^both(%half : i64)\n^one:\n",
+    LOAD,
+    "cf.br ^both(%r : i64)\n^both(%v: i64):\n",
+];
+
 /// A constant as wide as a register for numbers.
 fn wide(value: u32) -> String {
     format!("%w = \"pcode.const\"() <{{value = {value} : i128}}> : () -> i128\n")
@@ -134,6 +142,9 @@ shapes! {
     a_whole_constant_beside_a_number_worked_out: [LOW, TWICE], ["eight", "r"] => (0, 0, None);
     a_constant_beside_a_whole_number: [SUM], ["n", "half"] => (0, 2, None);
     a_constant_stored: [store("rdi", "half")], ["rax", "half"] => (0, 1, None);
+    a_constant_stored_but_a_number_loaded_on_the_other_way: [
+        store("rdi", "half"), EITHER.concat()
+    ], ["rax", "v"] => (0, 1, Some(8));
     a_whole_vector_kept: [
         LOW, "\"pcode.store\"(%rdi, %xmm0) : (i64, i128) -> ()\n"
     ], ["rax", "x"] => (0, 1, None);
@@ -287,6 +298,13 @@ fn a_number_left_from_other_work_is_passed_to_no_call() {
     // Nothing says that the caller's own number or an address is for it.
     assert_eq!(passed(&[], "xmm0: i128"), None);
     assert_eq!(passed(&[], "address"), None);
+}
+
+#[test]
+fn a_number_made_on_one_way_is_passed_though_the_constant_of_the_other_is_stored() {
+    let either = EITHER.concat();
+    assert_eq!(passed(&[&store("rsi", "half"), &either], "v"), Some(8));
+    assert_eq!(passed(&[&either, &store("rsi", "v")], "v"), None);
 }
 
 #[test]
