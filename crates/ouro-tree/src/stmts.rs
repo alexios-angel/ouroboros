@@ -36,6 +36,15 @@ impl Tree {
         set.is_some_and(|(place, _)| self.var_of(place) == Some(var))
     }
 
+    /// Whether a statement may run again what it holds.
+    pub(crate) fn is_loop(&self, stmt: StmtId) -> bool {
+        let kind = self[stmt].kind;
+        matches!(
+            kind,
+            StmtKind::While(..) | StmtKind::Do(..) | StmtKind::For { .. }
+        )
+    }
+
     /// The statements of a `while (1)`.
     pub(crate) fn endless(&self, stmt: StmtId) -> Option<BlockId> {
         let StmtKind::While(test, body) = self[stmt].kind else {
@@ -64,9 +73,8 @@ impl Tree {
             let held = self[*stmt].kind;
             // Any in such a one is about that.
             let is_own = match held {
-                StmtKind::While(..) | StmtKind::Do(..) | StmtKind::For { .. } => true,
                 StmtKind::Switch(..) => kind == StmtKind::Break,
-                _ => false,
+                _ => self.is_loop(*stmt),
             };
             if held == kind {
                 found.push(*stmt);

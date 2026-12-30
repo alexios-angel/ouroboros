@@ -1,7 +1,5 @@
 //! A tree while a pass changes it.
 
-use rustc_hash::FxHashSet;
-
 use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
 use crate::ty::Type;
 use crate::uses::{Above, Uses};
@@ -172,8 +170,23 @@ impl<'t> Editor<'t> {
     /// Have what is `other` stand where `expr` stands, as [`Tree::put`] does.
     pub(crate) fn put(&mut self, expr: ExprId, other: ExprId) {
         self.tree.put(expr, other);
-        let uses = &mut self.uses;
-        let above = Above::Expr(expr);
+        self.hold_parts(expr);
+    }
+
+    /// Have the value of an expression be what `other` gives, as its own type.
+    pub(crate) fn write_as(&mut self, expr: ExprId, other: ExprId) {
+        if self.tree[expr].ty == self.tree[other].ty {
+            self.put(expr, other);
+        } else {
+            self.tree[expr].kind = ExprKind::Cast(other);
+            self.hold_parts(expr);
+        }
+    }
+
+    /// Say that the parts of an expression stand under it, once they are its
+    /// parts.
+    pub(crate) fn hold_parts(&mut self, expr: ExprId) {
+        let (uses, above) = (&mut self.uses, Above::Expr(expr));
         self.tree
             .each_part(expr, |part| uses.set_above(part, above));
     }
@@ -214,9 +227,9 @@ impl<'t> Editor<'t> {
         }
         blocks.sort_unstable();
         blocks.dedup();
-        let out: FxHashSet<_> = stmts.iter().collect();
         for block in &blocks {
-            self.tree[*block].retain(|stmt| !out.contains(stmt));
+            let uses = &self.uses;
+            self.tree[*block].retain(|stmt| uses.block_of(*stmt).is_some());
         }
         blocks.retain(|block| self.tree[*block].is_empty());
         for block in blocks {

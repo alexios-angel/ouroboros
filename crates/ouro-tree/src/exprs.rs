@@ -116,6 +116,17 @@ impl Tree {
         self.unary(Prefix::IsFalse, expr)
     }
 
+    /// The same for a truth whose number is asked for as well: `!x` turns over to
+    /// `x` then only where that is 0 or 1.
+    pub(crate) fn negated_number(&mut self, expr: ExprId) -> ExprId {
+        match self[expr].kind {
+            ExprKind::Unary(Prefix::IsFalse, inner) if !self.is_truth(inner) => {
+                self.unary(Prefix::IsFalse, expr)
+            }
+            _ => self.negated(expr),
+        }
+    }
+
     /// What says the opposite of a comparison, or of truths that are joined.
     /// None for anything else, and for a comparison of floating-point numbers:
     /// a NaN is neither less than a number nor not less.
@@ -136,5 +147,19 @@ impl Tree {
     #[must_use]
     pub fn is_truth(&self, expr: ExprId) -> bool {
         self[expr].ty == Ty::BOOL
+    }
+
+    /// The truth that a value is, by itself or made a whole number.
+    pub(crate) fn truth_in(&self, value: ExprId) -> Option<ExprId> {
+        Some(self.before_whole(value)).filter(|truth| self.is_truth(*truth))
+    }
+
+    /// What a value was before it was made a whole number of more than one bit:
+    /// 0 and 1 stay what they were.
+    pub(crate) fn before_whole(&self, value: ExprId) -> ExprId {
+        let inner = self.before_cast(value);
+        inner
+            .filter(|_| self.whole_bits(value) > 1)
+            .unwrap_or(value)
     }
 }

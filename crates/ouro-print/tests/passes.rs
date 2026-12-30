@@ -119,6 +119,14 @@ fn most_breaks_are_noticed() {
     assert!(noticed * 3 > all * 2, "{noticed} of {all}");
 }
 
+/// Each of its functions whose title is a sentence is there for one rule.
+#[test]
+fn copies() {
+    check("copies", |tree, around| {
+        passes::copies(tree, around.entry);
+    });
+}
+
 #[test]
 fn coalesce() {
     check("coalesce", |tree, _| passes::coalesce(tree));

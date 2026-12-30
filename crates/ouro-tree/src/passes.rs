@@ -3,6 +3,7 @@
 mod casts;
 mod coalesce;
 mod convert;
+mod copies;
 mod library;
 mod loops;
 mod narrow;
@@ -13,6 +14,7 @@ mod returns;
 pub use casts::c_casts;
 pub use coalesce::coalesce;
 pub use convert::c_convert;
+pub use copies::copies;
 pub use library::c_library;
 pub use loops::loops;
 pub use narrow::narrow;

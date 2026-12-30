@@ -351,7 +351,7 @@ impl Loops<'_> {
         let uses = &self.edit.uses;
         let around = |stmt| uses.block_of(stmt).and_then(|block| uses.holder_of(block));
         let mut whole = around(leaving);
-        while whole.is_some_and(|whole| !self.is_loop(whole)) {
+        while whole.is_some_and(|whole| !self.edit.tree.is_loop(whole)) {
             whole = whole.and_then(around);
         }
         while self.is_last(stmt)

@@ -48,13 +48,6 @@ pub fn operators(tree: &mut Tree) {
 
 /// Truths.
 impl Tree {
-    /// The truth that a value is, by itself or made a whole number.
-    fn truth_in(&self, value: ExprId) -> Option<ExprId> {
-        let inner = self.before_cast(value);
-        let truth = inner.filter(|_| self.whole_bits(value) > 1);
-        Some(truth.unwrap_or(value)).filter(|truth| self.is_truth(*truth))
-    }
-
     /// Write a choice between a truth `u` and 0 or 1 as `&&` or `||`, which
     /// work `u` out exactly when the choice would. It is made a number again
     /// where `u` was one.

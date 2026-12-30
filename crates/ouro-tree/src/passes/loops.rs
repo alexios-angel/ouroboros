@@ -24,7 +24,9 @@ pub fn loops(tree: &mut Tree) {
     let mut pass = Loops { edit, after: None };
     let left = pass.begun();
     let stmts = pass.edit.tree.all_stmts();
-    let (loops, others): (Vec<_>, Vec<_>) = stmts.into_iter().partition(|stmt| pass.is_loop(*stmt));
+    let (loops, others): (Vec<_>, Vec<_>) = stmts
+        .into_iter()
+        .partition(|stmt| pass.edit.tree.is_loop(*stmt));
     if !loops.is_empty() {
         pass.after = After::of(&pass.edit);
     }
@@ -59,14 +61,6 @@ impl Loops<'_> {
                 step(self, *each);
             }
         }
-    }
-
-    fn is_loop(&self, stmt: StmtId) -> bool {
-        let kind = self.edit.tree[stmt].kind;
-        matches!(
-            kind,
-            StmtKind::While(..) | StmtKind::Do(..) | StmtKind::For { .. }
-        )
     }
 
     /// Have each `while (1)` begin where it did before a compiler turned it,

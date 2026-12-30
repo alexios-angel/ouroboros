@@ -149,6 +149,7 @@ impl Maker {
     /// Have the tree say the same as people write it.
     fn tidy(&mut self, job: Job<'_>) {
         let (tree, ground) = (&mut self.tree, job.ground);
+        passes::copies(tree, job.entry);
         passes::coalesce(tree);
         passes::narrow(tree);
         passes::c_library(tree, ground);

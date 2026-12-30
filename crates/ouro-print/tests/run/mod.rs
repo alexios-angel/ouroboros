@@ -99,9 +99,10 @@ fn given(tree: &mut Tree, var: VarId) -> Option<StmtId> {
 /// How a changed function first does something else than it did. None where no
 /// run shows any such thing.
 pub fn difference(before: &Tree, after: &Tree) -> Option<String> {
-    let in_memory = in_memory(before);
+    let before = as_pure(before, after);
+    let in_memory = in_memory(&before);
     (0..RUNS).find_map(|seed| {
-        let [one, two] = [before, after].map(|tree| Run::of(tree, &in_memory, seed));
+        let [one, two] = [&before, after].map(|tree| Run::of(tree, &in_memory, seed));
         let pairs = one.told.iter().zip(&two.told);
         let same = pairs.take_while(|(one, two)| one == two).count();
         let both = [&one, &two].map(|run| run.told.get(same));
@@ -114,6 +115,18 @@ pub fn difference(before: &Tree, after: &Tree) -> Option<String> {
         let is_told = is_told || one.outlasts(&two) || two.outlasts(&one);
         is_told.then(|| format!("run {seed}, {same} calls before it: {both:x?}"))
     })
+}
+
+/// A function as it was before a pass, with what the pass found out of its
+/// calls: one that changes nothing did not do so before.
+fn as_pure(before: &Tree, after: &Tree) -> Tree {
+    let mut before = before.clone();
+    for expr in before.all_exprs() {
+        if let ExprKind::Call(call) = before[expr].kind {
+            before[call].pure |= after[call].pure;
+        }
+    }
+    before
 }
 
 /// The variables that have an address, by which others may reach them.

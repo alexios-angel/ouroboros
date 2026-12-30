@@ -180,7 +180,7 @@ impl Loops<'_> {
             let is_left = !is_switch && tree.is_left(block);
             !is_left && !self.goes_on(block)
         };
-        self.is_loop(stmt) || !is_jump && blocks.all(stays)
+        tree.is_loop(stmt) || !is_jump && blocks.all(stays)
     }
 
     /// Write `while (1) { x = e; if (!t) break; ... }` as `x = e; while (1) {

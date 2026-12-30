@@ -2,7 +2,7 @@
 //! places with it.
 
 use crate::editor::Editor;
-use crate::tree::{ExprId, ExprKind, Operator, Tree, VarId};
+use crate::tree::{CallId, Callee, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree, VarId};
 use crate::ty::Type;
 use crate::uses::Above;
 
@@ -30,6 +30,43 @@ impl Tree {
             ExprKind::Read(place) => Some(place),
             _ => None,
         }
+    }
+
+    /// Whether a place is the function's own: a variable, a part of one, or an
+    /// element of one of its arrays. Nobody else sees what is put there.
+    pub(crate) fn is_own(&self, place: ExprId) -> bool {
+        match self[place].kind {
+            ExprKind::Var(_) => true,
+            ExprKind::Member(base, _) => self.is_own(base),
+            ExprKind::Element(base, _) => self.read_by(base).is_some_and(|array| {
+                matches!(self.types.get(self[array].ty), Type::Array(..)) && self.is_own(array)
+            }),
+            _ => false,
+        }
+    }
+
+    /// Whether the function, with these statements and beginning at `entry`,
+    /// changes anything that its caller could see: it sets a place that is not
+    /// its own, or calls another one that may. Where it does not, no more do
+    /// its calls of itself, and this says so of them.
+    pub(crate) fn settle(&mut self, stmts: &[StmtId], entry: u64) -> bool {
+        let (tree, own) = (&*self, Callee::Function(entry));
+        let changes = |part: ExprId| match tree[part].kind {
+            ExprKind::Call(call) => !tree[call].pure && tree[call].callee != own,
+            _ => tree.set_by(part).is_some_and(|place| !tree.is_own(place)),
+        };
+        let any_changes = |stmt: &StmtId| {
+            let exprs = tree.exprs_of(*stmt);
+            let is_jump = matches!(tree[*stmt].kind, StmtKind::Jump(_));
+            is_jump || exprs.iter().any(|expr| tree.any_under(*expr, &changes))
+        };
+        if stmts.iter().any(any_changes) {
+            return true;
+        }
+        for at in 0..self.calls().len() {
+            self[CallId::new(at)].pure = true;
+        }
+        false
     }
 
     /// Whether an expression works out its first part before the others, and
@@ -177,8 +214,9 @@ impl Editor<'_> {
                 return false;
             }
             let is_place = |part: ExprId| matches!(tree[part].kind, ExprKind::Var(_));
+            let is_free = |part: ExprId| is_place(part) || is_idle && tree.is_idle(part);
             let mut beside = parts.iter().filter(|part| **part != inner);
-            if !beside.all(|part| is_place(*part) || self.may_trade(value, *part)) {
+            if !beside.all(|part| is_free(*part) || self.may_trade(value, *part)) {
                 return false;
             }
             inner = outer;
@@ -191,7 +229,6 @@ impl Editor<'_> {
 mod tests {
     use super::*;
     use crate::small::Small;
-    use crate::tree::{Callee, StmtKind};
     use crate::ty::Ty;
 
     fn may_trade(small: &mut Small, work: ExprId, beside: ExprId) -> bool {
@@ -202,6 +239,38 @@ mod tests {
     fn call(small: &mut Small, pure: bool) -> ExprId {
         let callee = Callee::Function(16);
         small.tree.call(callee, &[], pure, Ty::INT)
+    }
+
+    /// Whether a function that begins at `entry` and does no more than this
+    /// changes anything its caller could see.
+    fn changes(small: &mut Small, work: ExprId, entry: u64) -> bool {
+        small.run([StmtKind::Expr(work)]);
+        let stmts = small.tree.all_stmts();
+        small.tree.settle(&stmts, entry)
+    }
+
+    #[test]
+    fn a_call_of_itself_changes_no_more_than_the_rest() {
+        let settled = |entry, pure| {
+            let mut small = Small::new(0);
+            let called = call(&mut small, pure);
+            let changes = changes(&mut small, called, entry);
+            (changes, small.tree[CallId::new(0)].pure)
+        };
+        assert_eq!(settled(16, false), (false, true));
+        assert_eq!(settled(32, false), (true, false));
+        assert_eq!(settled(32, true), (false, true));
+    }
+
+    #[test]
+    fn a_caller_sees_what_is_set_outside() {
+        let mut small = Small::new(2);
+        let own = small.set(0, 1);
+        assert!(!changes(&mut small, own, 16));
+        let value = small.read(1);
+        let global = small.tree.expr(ExprKind::Global(0x100), Ty::INT);
+        let set = small.tree.assign(global, value);
+        assert!(changes(&mut small, set, 16));
     }
 
     #[test]
