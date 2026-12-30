@@ -31,11 +31,7 @@ impl Tree {
     /// that nobody can tell whether it is done.
     #[must_use]
     pub fn is_idle(&self, expr: ExprId) -> bool {
-        !self.any_under(expr, &|part| match self[part].kind {
-            ExprKind::Assign(..) | ExprKind::Step { .. } => true,
-            ExprKind::Call(call) => !self[call].pure,
-            _ => false,
-        })
+        !self.any_under(expr, &|part| self.acts(part))
     }
 
     /// What is cast, where an expression is a cast.

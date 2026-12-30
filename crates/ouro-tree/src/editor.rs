@@ -3,6 +3,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
+use crate::ty::Type;
 use crate::uses::{Above, Uses};
 
 /// A tree and where everything in it stands: what a pass works with.
@@ -49,13 +50,39 @@ impl<'t> Editor<'t> {
         let Above::Expr(assign) = self.uses.above(place) else {
             return None;
         };
-        let Above::Stmt(stmt) = self.uses.above(assign) else {
-            return None;
-        };
-        let stands_alone = matches!(self.tree[stmt].kind, StmtKind::Expr(_));
         let kind = self.tree[assign].kind;
         let is_set = matches!(kind, ExprKind::Assign(None, set, _) if set == place);
-        (is_set && stands_alone).then_some(assign)
+        (is_set && self.stands_alone(assign)).then_some(assign)
+    }
+
+    /// Whether an expression is a statement by itself, so that nothing reads
+    /// what it gives.
+    #[must_use]
+    pub(crate) fn stands_alone(&self, expr: ExprId) -> bool {
+        let Above::Stmt(stmt) = self.uses.above(expr) else {
+            return false;
+        };
+        matches!(self.tree[stmt].kind, StmtKind::Expr(_))
+    }
+
+    /// The variable that a place is, where nothing but the function's own
+    /// statements reads and sets it: nobody has its address.
+    #[must_use]
+    pub(crate) fn own(&self, place: ExprId) -> Option<VarId> {
+        let ExprKind::Var(var) = self.tree[place].kind else {
+            return None;
+        };
+        let is_array = matches!(self.tree.types.get(self.tree[var].ty), Type::Array(..));
+        (!is_array && !self.uses.has_address(var)).then_some(var)
+    }
+
+    /// Have what is `other` stand where `expr` stands, as [`Tree::put`] does.
+    pub(crate) fn put(&mut self, expr: ExprId, other: ExprId) {
+        self.tree.put(expr, other);
+        let uses = &mut self.uses;
+        let above = Above::Expr(expr);
+        self.tree
+            .each_part(expr, |part| uses.set_above(part, above));
     }
 
     /// Have one variable stand wherever another does.

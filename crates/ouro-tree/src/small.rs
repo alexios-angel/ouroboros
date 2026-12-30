@@ -1,6 +1,6 @@
 //! Small functions for the tests.
 
-use crate::tree::{BlockId, ExprId, ExprKind, StmtKind, Tree, VarId, VarName};
+use crate::tree::{BlockId, ExprId, ExprKind, Operator, StmtKind, Tree, VarId, VarName};
 use crate::ty::Ty;
 
 /// A function whose variables are whole numbers, declared at its start.
@@ -35,6 +35,45 @@ impl Small {
     pub fn set(&mut self, to: usize, from: usize) -> ExprId {
         let (place, value) = (self.tree.var(self.vars[to]), self.read(from));
         self.tree.assign(place, value)
+    }
+
+    /// Two values with an operator between them.
+    pub fn binary(&mut self, op: Operator, left: ExprId, right: ExprId) -> ExprId {
+        let ty = self.tree[left].ty;
+        self.tree.binary(op, left, right, ty)
+    }
+
+    /// An expression as text, with brackets around each value that is worked
+    /// out. The variables are `a`, `b` and so on.
+    pub fn text(&self, expr: ExprId) -> String {
+        let text = |expr| self.text(expr);
+        match self.tree[expr].kind {
+            ExprKind::Var(var) => char::from(b'a' + var.index() as u8).to_string(),
+            ExprKind::Const(number) => number.to_string(),
+            ExprKind::Read(place) => text(place),
+            ExprKind::Binary(op, left, right) => {
+                format!("({} {} {})", text(left), op.symbol(), text(right))
+            }
+            ExprKind::Assign(op, left, right) => {
+                let op = op.map_or("", Operator::symbol);
+                format!("{} {op}= {}", text(left), text(right))
+            }
+            ExprKind::Step {
+                place,
+                down: false,
+                after: true,
+            } => text(place) + "++",
+            ExprKind::Step {
+                place,
+                down: true,
+                after: true,
+            } => text(place) + "--",
+            ExprKind::Step {
+                place, down: false, ..
+            } => format!("++{}", text(place)),
+            ExprKind::Step { place, .. } => format!("--{}", text(place)),
+            _ => "?".to_owned(),
+        }
     }
 
     /// A block with some statements.

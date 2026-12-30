@@ -1,0 +1,201 @@
+//! What an expression does when it is worked out, and by that what may change
+//! places with it.
+
+use crate::editor::Editor;
+use crate::tree::{ExprId, ExprKind, Operator, Tree, VarId};
+use crate::ty::Type;
+
+impl Tree {
+    /// Whether an expression itself does something besides what it gives: it
+    /// sets a place, or calls what may.
+    pub(crate) fn acts(&self, expr: ExprId) -> bool {
+        match self[expr].kind {
+            ExprKind::Call(call) => !self[call].pure,
+            _ => self.set_by(expr).is_some(),
+        }
+    }
+
+    /// The place that an expression itself sets.
+    pub(crate) fn set_by(&self, expr: ExprId) -> Option<ExprId> {
+        match self[expr].kind {
+            ExprKind::Assign(_, place, _) | ExprKind::Step { place, .. } => Some(place),
+            _ => None,
+        }
+    }
+
+    /// The place that an expression itself reads.
+    fn read_by(&self, expr: ExprId) -> Option<ExprId> {
+        match self[expr].kind {
+            ExprKind::Read(place) => Some(place),
+            _ => None,
+        }
+    }
+
+    /// Whether an expression uses a variable.
+    pub(crate) fn uses_var(&self, expr: ExprId, var: VarId) -> bool {
+        self.any_under(expr, &|part| self[part].kind == ExprKind::Var(var))
+    }
+
+    /// What an address is made of by casts that keep all of it.
+    fn uncast(&self, mut address: ExprId) -> ExprId {
+        while let Some(inner) = self.before_cast(address)
+            && matches!(self.whole_bits(inner), 0 | 64)
+        {
+            address = inner;
+        }
+        address
+    }
+
+    /// Where a place is: how many bytes past what a variable holds or an array
+    /// starts at, or, with no variable, its address.
+    fn spot(&self, place: ExprId) -> Option<(Option<VarId>, i64)> {
+        let address = match self[place].kind {
+            ExprKind::Global(address) => return Some((None, address as i64)),
+            ExprKind::Deref(address) => self.uncast(address),
+            _ => return None,
+        };
+        let (base, past) = match self[address].kind {
+            ExprKind::Binary(Operator::Add, base, past) if self.whole_bits(address) == 64 => {
+                (self.uncast(base), self.number_of(past)?)
+            }
+            _ => (address, 0),
+        };
+        let base = self.var_of(self.read_by(base)?)?;
+        Some((Some(base), past as i64))
+    }
+
+    /// Whether two places are whole numbers at addresses the program names, or
+    /// at so many bytes from the same one, of which neither reaches into the
+    /// other.
+    fn are_apart(&self, one: ExprId, two: ExprId) -> bool {
+        let (Some((base, one_at)), Some((other, two_at))) = (self.spot(one), self.spot(two)) else {
+            return false;
+        };
+        let ends_before = |at: i64, place, next: i64| {
+            let bits = i128::from(self.whole_bits(place));
+            bits != 0 && i128::from(at) * 8 + bits <= i128::from(next) * 8
+        };
+        let is_known = self.whole_bits(one) != 0 && self.whole_bits(two) != 0;
+        let is_clear = ends_before(one_at, one, two_at) || ends_before(two_at, two, one_at);
+        base == other && is_known && is_clear
+    }
+}
+
+impl Editor<'_> {
+    /// Whether an expression itself reads what a call could change. An array
+    /// gives where it is, which none changes.
+    fn reads_memory(&self, expr: ExprId) -> bool {
+        if let ExprKind::Call(call) = self.tree[expr].kind {
+            return self.tree[call].pure;
+        }
+        self.tree.read_by(expr).is_some_and(|place| {
+            let held = self.tree.types.get(self.tree[place].ty);
+            self.own(place).is_none() && !matches!(held, Type::Array(..))
+        })
+    }
+
+    /// Whether an expression itself may read what `work` changes: any memory
+    /// where that calls something, and else not what is certainly elsewhere
+    /// than the places it sets.
+    fn is_told(&self, expr: ExprId, work: ExprId) -> bool {
+        let read = self.tree.read_by(expr);
+        self.reads_memory(expr)
+            && self.tree.any_under(work, &|part| {
+                let pair = read.zip(self.tree.set_by(part));
+                let is_apart = || pair.is_some_and(|(one, two)| self.tree.are_apart(one, two));
+                self.tree.acts(part) && !is_apart()
+            })
+    }
+
+    /// Whether an expression sets a variable that another one uses.
+    fn sets_for(&self, expr: ExprId, other: ExprId) -> bool {
+        self.tree.any_under(expr, &|part| {
+            let set = self.tree.set_by(part).and_then(|place| self.own(place));
+            set.is_some_and(|var| self.tree.uses_var(other, var))
+        })
+    }
+
+    /// Whether nobody can tell which of the two is worked out first: `work`,
+    /// or what stands `beside` it.
+    pub(crate) fn may_trade(&self, work: ExprId, beside: ExprId) -> bool {
+        let tree = &*self.tree;
+        let is_told = if tree.is_idle(work) {
+            !tree.is_idle(beside) && tree.any_under(work, &|part| self.reads_memory(part))
+        } else {
+            !tree.is_idle(beside) || tree.any_under(beside, &|part| self.is_told(part, work))
+        };
+        !is_told && !self.sets_for(work, beside) && !self.sets_for(beside, work)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::small::Small;
+    use crate::tree::{Callee, StmtKind};
+    use crate::ty::Ty;
+
+    fn may_trade(small: &mut Small, work: ExprId, beside: ExprId) -> bool {
+        small.run([work, beside].map(StmtKind::Expr));
+        Editor::new(&mut small.tree).may_trade(work, beside)
+    }
+
+    fn call(small: &mut Small, pure: bool) -> ExprId {
+        let callee = Callee::Function(16);
+        small.tree.call(callee, &[], pure, Ty::INT)
+    }
+
+    #[test]
+    fn what_a_variable_is_set_to_is_told_where_it_is_read() {
+        let mut small = Small::new(3);
+        let (set, other, same) = (small.set(0, 1), small.read(2), small.read(0));
+        assert!(may_trade(&mut small, set, other));
+        assert!(!may_trade(&mut small, set, same));
+        assert!(!may_trade(&mut small, same, set));
+    }
+
+    #[test]
+    fn a_call_changes_what_others_can_reach() {
+        let mut small = Small::new(2);
+        let (called, pure) = (call(&mut small, false), call(&mut small, true));
+        let read = [0, 1].map(|var| small.read(var));
+        let place = small.tree.var(small.vars[1]);
+        let handed_on = small.tree.address(place);
+        small.run([StmtKind::Expr(handed_on)]);
+        assert!(may_trade(&mut small, called, read[0]));
+        assert!(!may_trade(&mut small, called, read[1]));
+        assert!(!may_trade(&mut small, called, pure));
+        assert!(!may_trade(&mut small, pure, called));
+        assert!(may_trade(&mut small, pure, read[1]));
+        let again = call(&mut small, false);
+        assert!(!may_trade(&mut small, called, again));
+    }
+
+    /// Whether a place can be read before or after another is set, for places
+    /// that two addresses are made into.
+    fn are_apart(places: impl Fn(&mut Small, u64) -> ExprId, one: u64, two: u64) -> bool {
+        let mut small = Small::new(2);
+        let (set, read) = (places(&mut small, one), places(&mut small, two));
+        let value = small.read(1);
+        let (set, read) = (small.tree.assign(set, value), small.tree.read(read));
+        may_trade(&mut small, set, read)
+    }
+
+    #[test]
+    fn a_place_is_apart_from_one_that_it_does_not_reach() {
+        let global = |small: &mut Small, at| small.tree.expr(ExprKind::Global(at), Ty::INT);
+        let held = |small: &mut Small, at| {
+            let word = Ty::unsigned(64);
+            small.tree[small.vars[0]].ty = word;
+            let (base, past) = (small.read(0), small.tree.number(at, word));
+            let sum = small.binary(Operator::Add, base, past);
+            let pointer = small.tree.types.pointer(Ty::INT);
+            let address = small.tree.cast(pointer, sum);
+            small.tree.deref(address)
+        };
+        for places in [&global as &dyn Fn(&mut Small, u64) -> ExprId, &held] {
+            assert!(are_apart(places, 0x100, 0x104) && are_apart(places, 0x104, 0x100));
+            assert!(!are_apart(places, 0x100, 0x103) && !are_apart(places, 0x103, 0x100));
+        }
+    }
+}

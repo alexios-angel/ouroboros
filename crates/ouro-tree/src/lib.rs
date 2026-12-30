@@ -12,7 +12,10 @@
 //! | `walk`      | going through them                                      |
 //! | `uses`      | where each part stands, and where each variable is used |
 //! | `exprs`     | what several passes ask of an expression                |
+//! | `alike`     | expressions that are written alike                      |
+//! | `effects`   | which expressions may change places                     |
 //! | `editor`    | a tree while a pass changes it                          |
+//! | `compound`  | `x = x + y` as `x += y`, and `x += 1` as `x++`          |
 //! | `liveness`  | which variables are read later than one is set          |
 //! | `language`  | what C reads in the text of a number and an operator    |
 //! | `prototype` | what a function takes and gives, apart from its tree    |
@@ -23,8 +26,11 @@
 
 #![forbid(unsafe_code)]
 
+mod alike;
+mod compound;
 mod declared;
 mod editor;
+mod effects;
 mod exprs;
 mod language;
 mod liveness;

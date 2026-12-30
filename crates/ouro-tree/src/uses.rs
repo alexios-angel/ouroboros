@@ -29,6 +29,7 @@ pub struct Uses {
     holder_of: Vec<Option<StmtId>>,
     declared: Vec<VarId>,
     declared_by: Vec<Option<StmtId>>,
+    has_address: Vec<bool>,
 }
 
 impl Uses {
@@ -43,6 +44,7 @@ impl Uses {
             holder_of: vec![None; tree.block_count()],
             declared: tree.params.clone(),
             declared_by: vec![None; tree.var_count()],
+            has_address: vec![false; tree.var_count()],
         };
         if let Some(body) = tree.body {
             found.add_block(tree, body);
@@ -74,9 +76,17 @@ impl Uses {
 
     fn add_expr(&mut self, tree: &Tree, expr: ExprId, above: Above) {
         self.above[expr.index()] = above;
-        if let ExprKind::Var(var) = tree[expr].kind {
-            self.places.push(expr);
-            self.of_var[var.index()].push(expr);
+        match tree[expr].kind {
+            ExprKind::Var(var) => {
+                self.places.push(expr);
+                self.of_var[var.index()].push(expr);
+            }
+            ExprKind::Address(place) => {
+                if let Some(var) = tree.var_of(place) {
+                    self.has_address[var.index()] = true;
+                }
+            }
+            _ => {}
         }
         tree.each_part(expr, |part| self.add_expr(tree, part, Above::Expr(expr)));
     }
@@ -149,6 +159,12 @@ impl Uses {
     pub fn rename(&mut self, var: VarId, to: VarId) {
         let moved = std::mem::take(&mut self.of_var[var.index()]);
         self.of_var[to.index()].extend(moved);
+    }
+
+    /// Whether the function takes the address of a variable somewhere.
+    #[must_use]
+    pub(crate) fn has_address(&self, var: VarId) -> bool {
+        self.has_address[var.index()]
     }
 
     /// The variables of the function: its parameters, and the others in the
