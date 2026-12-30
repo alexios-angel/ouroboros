@@ -168,32 +168,22 @@ impl<'a> Web<'a> {
 
     /// Whether something reads a value of the web for itself, or a constant
     /// of it, or is handed one by a branch.
-    fn is_used(&self) -> Result<bool, Stop> {
+    fn is_used(&self) -> bool {
         let function = self.function;
         let mut constants = self.readers_of_constants();
         if !self.readers_outside_the_frame().is_empty()
             || constants.any(|(op, _)| !hands_on(&function[op].kind))
         {
-            return Ok(true);
+            return true;
         }
-        for value in &self.members {
-            if self.is_handed_out(*value)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        self.members.iter().any(|value| self.is_handed_out(*value))
     }
 
     /// Whether a branch hands a value of the web to a variable that is not in it.
-    fn is_handed_out(&self, value: ValueId) -> Result<bool, Stop> {
-        let function = self.function;
-        for reader in function.readers(value) {
-            let taken = taken_from(function, reader.op, value)?;
-            if taken.iter().any(|value| !self.members.contains(value)) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    fn is_handed_out(&self, value: ValueId) -> bool {
+        let readers = self.function.readers(value);
+        let mut taken = readers.filter_map(|reader| self.function.handed_on_as(reader));
+        taken.any(|value| !self.members.contains(&value))
     }
 
     /// Whether the function makes every value of the web and reads it for
@@ -331,7 +321,7 @@ fn outweighs(real: &Web<'_>, whole: &Web<'_>, mut made: Vec<ValueId>) -> Result<
     let is_real = |leaf: &ValueId| opcode_of(function, *leaf).is_some_and(makes_real);
     if made.is_empty()
         || made.iter().any(is_real)
-        || (whole.is_used()? && real.is_only_handed_on()?)
+        || (whole.is_used() && real.is_only_handed_on()?)
     {
         return Ok(true);
     }
@@ -398,31 +388,6 @@ pub(crate) fn return_reals(function: &mut Function, width: u32) -> Result<(), St
     Ok(())
 }
 
-/// The arguments of blocks that `branch` hands `value` to. Any other operation
-/// hands it to none.
-pub(crate) fn taken_from(
-    function: &Function,
-    branch: OpId,
-    value: ValueId,
-) -> Result<Vec<ValueId>, Stop> {
-    if !matches!(function[branch].kind, Kind::Cf(_)) {
-        return Ok(Vec::new());
-    }
-    let block = function[branch].block;
-    let block = block.ok_or(Stop::Malformed("a branch in no block"))?;
-    let mut taken = Vec::new();
-    for edge in function.successor_edges(block) {
-        let arguments = &function[function.successor(edge)?].args;
-        let given = function.edge_operands(edge)?;
-        let both = arguments.iter().zip(given);
-        taken.extend(
-            both.filter(|(_, given)| *given == value)
-                .map(|(argument, _)| *argument),
-        );
-    }
-    Ok(taken)
-}
-
 /// What `reader` reads of a value as a number by itself: all of it, or the
 /// low bytes it cuts from it. None for one that hands it on or reads others.
 fn read_by(function: &Function, value: ValueId, reader: Use) -> Option<ValueId> {
@@ -448,7 +413,7 @@ fn read_width(function: &Function, value: ValueId) -> Result<Option<u32>, Stop> 
             continue;
         }
         for reader in function.readers(value) {
-            pending.extend(taken_from(function, reader.op, value)?);
+            pending.extend(function.handed_on_as(reader));
             let read = read_by(function, value, reader);
             let width = read.map(|read| function.size_of(read)).transpose()?;
             widest = widest.max(width.filter(|width| is_width(*width)));

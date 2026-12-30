@@ -45,18 +45,10 @@ impl Naming<'_, '_> {
     }
 
     /// The arguments of blocks that branches hand a value on as.
-    fn carried(&self, value: ValueId) -> Vec<ValueId> {
+    fn carried(&self, value: ValueId) -> impl Iterator<Item = ValueId> {
         let function = &*self.function;
-        let mut found = Vec::new();
-        for reader in function.readers(value) {
-            let spans = function.spans(reader.op).unwrap_or_default();
-            let handed = function[reader.op].successors.iter().zip(spans);
-            found.extend(handed.filter_map(|(block, (first, count))| {
-                let at = (reader.index as usize).checked_sub(first);
-                function[*block].args.get(at.filter(|at| *at < count)?)
-            }));
-        }
-        found
+        let readers = function.readers(value);
+        readers.filter_map(|reader| function.handed_on_as(reader))
     }
 
     /// Whether a loop that begins at a number reads or writes through what it
@@ -417,6 +409,23 @@ mod tests {
         let mut counts = given;
         counts[2] = store("rsi", "p", 64);
         assert_named(&program(&[TABLE]), &counts, &counts);
+    }
+
+    #[test]
+    fn a_loop_that_is_handed_an_address_twice_walks_with_one_of_the_two() {
+        let ends = [
+            number("start", TABLE + 8, 64),
+            part("start", TABLE + 8, ("table", 64)),
+        ];
+        for taken in ["%p: i64, %k: i64", "%k: i64, %p: i64"] {
+            let [given, wanted] = ends.each_ref().map(|start| {
+                let mut lines = walk([start.clone(), load("stop", "rsi", 64)], 4);
+                lines[1] = format!("cf.br ^again(%start, %start : i64, i64)\n^again({taken}):\n");
+                lines[6] = lines[6].replace("%next : i64", "%next, %next : i64, i64");
+                lines
+            });
+            assert_named(&program(&[TABLE]), &given, &wanted);
+        }
     }
 
     #[test]

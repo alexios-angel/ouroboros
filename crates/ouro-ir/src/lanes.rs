@@ -9,13 +9,12 @@ use ouro_core::Opcode::{
     self, Copy, IntAdd, IntAnd, IntLeft, IntMult, IntNegative, IntNot, IntOr, IntSExt, IntSub,
     IntXor, IntZExt, Piece, SubPiece,
 };
-use rustc_hash::FxHashMap;
 
 use crate::Stop;
 use crate::function::{BlockId, Def, Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
-use crate::reals::{cut, makes_real, taken_from};
+use crate::reals::{cut, makes_real};
 use crate::ssa::Conventions;
 use ouro_core::number::{Number, below};
 
@@ -43,23 +42,16 @@ const fn carries_up(opcode: Opcode) -> bool {
 
 /// How many low bytes a reader reads of a value, given how many are read of
 /// what it makes: `need`.
-fn demand(
-    function: &Function,
-    (value, reader): (ValueId, Use),
-    need: &FxHashMap<ValueId, u32>,
-) -> Result<u32, Stop> {
+fn demand(function: &Function, (value, reader): (ValueId, Use), need: &[u32]) -> Result<u32, Stop> {
     let whole = function.size_of(value)?;
-    let read_of = |value: ValueId| need.get(&value).copied().unwrap_or(0);
+    let read_of = |value: ValueId| need[value.index()];
     let op = &function[reader.op];
     let is_first = reader.index == 0;
     let opcode = match op.kind {
         // What a branch goes by is read as it is, and what is handed on as it
         // is read there.
         Kind::Cf(Cf::CondBranch { .. } | Cf::Switch { .. }) if is_first => return Ok(whole),
-        Kind::Cf(_) => {
-            let taken = taken_from(function, reader.op, value)?;
-            return Ok(taken.into_iter().map(read_of).max().unwrap_or(0));
-        }
+        Kind::Cf(_) => return Ok(function.handed_on_as(reader).map_or(0, read_of)),
         Kind::Compute(opcode) => opcode,
         _ => return Ok(whole),
     };
@@ -89,27 +81,42 @@ fn demand(
     Ok(read.min(whole))
 }
 
-/// How many of each value's low bytes something reads, other than to carry
-/// them on.
-pub(crate) fn demands(function: &Function) -> Result<FxHashMap<ValueId, u32>, Stop> {
-    let mut need = FxHashMap::default();
-    let blocks = function.blocks_in_order();
-    let mut pending: Vec<ValueId> = blocks
-        .flat_map(|block| function[block].args.clone())
-        .collect();
-    for op in function.ops_in_order() {
-        pending.extend(function.results(op));
+/// How many of a value's low bytes its readers read, as far as is known.
+fn demanded(function: &Function, value: ValueId, need: &[u32]) -> Result<u32, Stop> {
+    let mut read = 0;
+    for reader in function.readers(value) {
+        read = read.max(demand(function, (value, reader), need)?);
     }
+    Ok(read)
+}
+
+/// How many of each value's low bytes something reads, other than to carry
+/// them on, by the number of the value.
+pub(crate) fn demands(function: &Function) -> Result<Vec<u32>, Stop> {
+    let mut need = vec![0; function.values.len()];
+    let mut pending = Vec::new();
+    for block in function.blocks_in_order() {
+        pending.extend(&function[block].args);
+        pending.extend(function.ops_of(block).flat_map(|op| function.results(op)));
+    }
+    // Which values are still to be looked at. The last comes first, as what
+    // reads a value mostly comes after it.
+    let mut waits = vec![true; function.values.len()];
     while let Some(value) = pending.pop() {
-        let mut read = 0;
-        for reader in function.readers(value) {
-            read = read.max(demand(function, (value, reader), &need)?);
+        waits[value.index()] = false;
+        let read = demanded(function, value, &need)?;
+        if read <= need[value.index()] {
+            continue;
         }
+        need[value.index()] = read;
         // More is read now of what the value is made of.
-        if read > need.insert(value, read).unwrap_or(0) {
-            match function[value].def {
-                Def::Argument { block, index } => pending.extend(function.arriving(block, index)?),
-                Def::Result { op, .. } => pending.extend(&function[op].operands),
+        let again = |from: &ValueId| !std::mem::replace(&mut waits[from.index()], true);
+        match function[value].def {
+            Def::Argument { block, index } => {
+                pending.extend(function.arriving(block, index)?.into_iter().filter(again));
+            }
+            Def::Result { op, .. } => {
+                pending.extend(function[op].operands.iter().copied().filter(again));
             }
         }
     }
@@ -244,7 +251,7 @@ pub(crate) fn take_from_lanes(
     }
     let need = demands(function)?;
     for argument in wide {
-        let read = need.get(&argument).copied().unwrap_or(0);
+        let read = need[argument.index()];
         if (1..=HALF).contains(&read) {
             narrow_argument(function, argument, if read <= 4 { 4 } else { HALF })?;
             changed = true;
@@ -415,7 +422,7 @@ mod tests {
         let function = x86_function(&[body, &stores, &back(&["rax"])].concat());
         let need = demands(&function).unwrap();
         let ops = function.ops_in_order();
-        places.map(|place| need[&function.result(ops[place])])
+        places.map(|place| need[function.result(ops[place]).index()])
     }
 
     /// Where [`x86_function`] puts these.
@@ -470,6 +477,23 @@ mod tests {
     }
 
     #[test]
+    fn what_a_loop_hands_on_is_read_as_far_as_it_is_in_the_next_turn() {
+        // It turns on two ways. Four bytes are read of the one value, and of
+        // the other, which is the same from the second turn on, all eight.
+        let body = "%s = \"pcode.int_not\"(%rdi) : (i64) -> i64\n\
+                    cf.br ^loop(%rdi, %s : i64, i64)\n^loop(%a: i64, %b: i64):\n\
+                    %x = \"pcode.subpiece\"(%b, %zero) : (i64, i32) -> i32\n\
+                    \"pcode.store\"(%rsi, %x) : (i64, i32) -> ()\n\
+                    \"pcode.store\"(%rsi, %a) : (i64, i64) -> ()\n\
+                    %n = \"pcode.int_add\"(%rsi, %b) : (i64, i64) -> i64\n\
+                    %t = \"pcode.bool\"(%rsi) : (i64) -> i1\n\
+                    cf.cond_br %t, ^loop(%n, %n : i64, i64), ^more\n^more:\n\
+                    %m = \"pcode.int_add\"(%rdi, %b) : (i64, i64) -> i64\n\
+                    cf.cond_br %t, ^loop(%m, %m : i64, i64), ^end\n^end:\n";
+        assert_eq!(read(body, &[], [FIRST, FIRST + 5, FIRST + 8]), [8, 8, 8]);
+    }
+
+    #[test]
     fn a_computation_reads_as_much_of_a_value_as_is_read_of_what_it_makes() {
         // The low four bytes are read of what is made of two wide values.
         let read = |operation: &str| {
@@ -480,7 +504,7 @@ mod tests {
                 back(&["rax"])
             );
             let need = demands(&x86_function(&body)).unwrap();
-            [need[&ValueId::new(5)], need[&ValueId::new(6)]]
+            [need[5], need[6]]
         };
         for operation in [
             "int_add", "int_sub", "int_mult", "int_and", "int_or", "int_xor",

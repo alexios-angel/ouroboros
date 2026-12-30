@@ -1349,17 +1349,18 @@ impl Function {
             .collect()
     }
 
-    /// The argument that a branch hands what it reads there. None where it reads
-    /// it for itself.
-    pub(crate) fn argument_handed(&self, reader: Use) -> Option<ValueId> {
-        let index = reader.index as usize;
-        let spans = self.handed(reader.op)?;
-        let way = spans
-            .iter()
-            .position(|(first, count)| index < first + count)?;
-        let place = index.checked_sub(spans[way].0)?;
-        let block = self[reader.op].successors[way];
-        self[block].args.get(place).copied()
+    /// The argument of a block that a branch hands one of its operands on as.
+    /// None for what a branch goes by, and for what others read.
+    pub(crate) fn handed_on_as(&self, reader: Use) -> Option<ValueId> {
+        let spans = self.spans(reader.op)?;
+        let mut ways = spans.iter().zip(&self[reader.op].successors);
+        // A block takes as many as it is handed: what comes after those goes
+        // another way.
+        let taken = ways.find_map(|((first, _), block)| {
+            let at = (reader.index as usize).checked_sub(*first)?;
+            self[*block].args.get(at)
+        });
+        taken.copied()
     }
 
     /// Whether an operation hands values to its successors' arguments:
@@ -1836,7 +1837,35 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::readers;
     use super::*;
+    use crate::testing::{back, x86_function};
     use ouro_core::Opcode;
+
+    /// What the operand at `index` of a block's last operation is handed on as.
+    fn handed(function: &Function, block: BlockId, index: u32) -> Option<ValueId> {
+        let op = function[block].last_op.unwrap();
+        let mut readers = function.readers(function[op].operands[index as usize]);
+        let reader = readers.find(|one| (one.op, one.index) == (op, index));
+        function.handed_on_as(reader.unwrap())
+    }
+
+    #[test]
+    fn a_branch_hands_a_value_on_as_the_argument_in_its_place() {
+        let body = "%t = \"pcode.bool\"(%rdi) : (i64) -> i1\n\
+                    cf.cond_br %t, ^one(%rdi, %rsi : i64, i64), ^two(%rdi : i64)\n\
+                    ^one(%a: i64, %b: i64):\ncf.br ^two(%b : i64)\n^two(%c: i64):\n";
+        let function = x86_function(&[body, &back(&["c"])].concat());
+        let blocks: Vec<_> = function.blocks_in_order().collect();
+        let [a, b] = function[blocks[1]].args[..] else {
+            panic!("two arguments")
+        };
+        let c = Some(function[blocks[2]].args[0]);
+        // The first operand is what the branch goes by.
+        let ways = [0, 1, 2, 3].map(|index| handed(&function, blocks[0], index));
+        assert_eq!(ways, [None, Some(a), Some(b), c]);
+        assert_eq!(handed(&function, blocks[1], 0), c);
+        // A return hands nothing to a block.
+        assert_eq!(handed(&function, blocks[2], 0), None);
+    }
 
     /// A function of one block, with one argument 32 bits wide.
     fn one_block() -> (Function, BlockId, ValueId) {

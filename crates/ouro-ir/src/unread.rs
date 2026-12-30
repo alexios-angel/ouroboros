@@ -45,7 +45,7 @@ fn forget_upper(function: &mut Function) -> Result<bool, Stop> {
     let mut changed = false;
     for op in joined {
         let whole = function.result(op);
-        if let Some(low) = read_part(function, whole, need[&whole])? {
+        if let Some(low) = read_part(function, whole, need[whole.index()])? {
             let size = function.size_of(whole)?;
             let wide = compute(function, IntZExt, &[low], size.into())?;
             function.replace_op(op, wide)?;

@@ -82,7 +82,10 @@ impl Search<'_> {
     /// Whether what does more than compute has a use for what it reads. A branch
     /// has none for what it hands to an argument that nothing wants.
     fn has_a_use_for_it(&self, reader: Use) -> bool {
-        let taken = self.function.argument_handed(reader);
+        let function = self.function;
+        // A switch reads all of it, as `Function::handed` says.
+        let is_branch = function.is_branch(Some(reader.op));
+        let taken = is_branch.then(|| function.handed_on_as(reader)).flatten();
         taken.is_none_or(|argument| self.wanted[argument.index()])
     }
 }

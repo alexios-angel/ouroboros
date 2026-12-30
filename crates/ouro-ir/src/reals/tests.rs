@@ -194,31 +194,6 @@ const RSI_AT: usize = 2;
 const XMM0_AT: usize = 5;
 
 #[test]
-fn a_branch_hands_a_value_to_the_arguments_in_its_place() {
-    let body = [
-        "%t = \"pcode.bool\"(%rdi) : (i64) -> i1\n\
-         cf.cond_br %t, ^one(%rdi, %rsi, %rdi : i64, i64, i64), ^two(%rdi : i64)\n\
-         ^one(%a: i64, %b: i64, %c: i64):\n\
-         cf.br ^two(%b : i64)\n\
-         ^two(%d: i64):\n",
-        &back(&["d"]),
-    ];
-    let function = x86_function(&body.concat());
-    let blocks: Vec<_> = function.blocks_in_order().collect();
-    let [_, one, two] = blocks[..] else {
-        panic!("three blocks");
-    };
-    let (one, two) = (&function[one].args, &function[two].args);
-    let branch = function[blocks[0]].last_op.unwrap();
-    let taken = |op, place| taken_from(&function, op, value(&function, place)).unwrap();
-    assert_eq!(taken(branch, RDI_AT), [one[0], one[2], two[0]]);
-    assert_eq!(taken(branch, RSI_AT), [one[1]]);
-    // A return hands nothing to a block.
-    let back = function[blocks[2]].last_op.unwrap();
-    assert_eq!(taken_from(&function, back, two[0]), Ok(vec![]));
-}
-
-#[test]
 fn a_value_is_read_as_a_number_where_something_works_with_it() {
     let next = "cf.br ^next(%rdi, %rsi : i64, i64)\n^next(%x: i64, %s: i64):\n";
     let read = |body: &str, handed| {
