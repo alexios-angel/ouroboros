@@ -1,7 +1,7 @@
 //! An assignment that reads the place it sets, as `x += y` or `x++`.
 
 use crate::editor::Editor;
-use crate::tree::{ExprId, ExprKind, Operator};
+use crate::tree::{ExprId, ExprKind, Operator, Tree};
 use crate::uses::Above;
 
 impl Editor<'_> {
@@ -34,6 +34,7 @@ impl Editor<'_> {
             // (x + a) - b is x + (a - b): the place comes out from the start
             // of the chain.
             self.uses.set_above(read, Above::Nothing);
+            self.tree.count_as(value, rest);
             self.put(sum, rest);
             self.tree[assign].kind = ExprKind::Assign(Some(Operator::Add), place, value);
         }
@@ -67,6 +68,18 @@ impl Editor<'_> {
                 down: op == Operator::Sub,
                 after: self.stands_alone(assign),
             };
+        }
+    }
+}
+
+impl Tree {
+    /// Have a chain of sums give a number, as one of its parts does. It may
+    /// have given an address, which is no part of it any more.
+    fn count_as(&mut self, mut chain: ExprId, part: ExprId) {
+        let ty = self[part].ty;
+        while let ExprKind::Binary(_, left, _) = self[chain].kind {
+            self[chain].ty = ty;
+            chain = left;
         }
     }
 }
@@ -126,6 +139,23 @@ mod tests {
         assert_eq!(chain(Ty::INT, Mul, Add), "a = ((a * b) + c)");
         // Each sum of these is rounded.
         assert_eq!(chain(Ty::real(64), Add, Sub), "a = ((a + b) - c)");
+    }
+
+    #[test]
+    fn what_is_added_to_an_address_is_a_number() {
+        let mut small = Small::new(1);
+        let bytes = small.tree.types.pointer(Ty::BYTE);
+        small.tree[small.vars[0]].ty = bytes;
+        let (read, one, two) = (small.read(0), small.number(1), small.number(2));
+        let sum = small.tree.binary(Add, read, one, bytes);
+        let chain = small.tree.binary(Add, sum, two, bytes);
+        let place = small.tree.var(small.vars[0]);
+        let assign = small.tree.assign(place, chain);
+        small.run([StmtKind::Expr(assign)]);
+        Editor::new(&mut small.tree).compound(assign);
+        assert_eq!(small.text(assign), "a += (1 + 2)");
+        let types = [chain, sum].map(|part| small.tree[part].ty);
+        assert_eq!(types, [small.tree[two].ty; 2]);
     }
 
     #[test]
