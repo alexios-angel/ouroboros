@@ -358,11 +358,7 @@ pub fn lift(
     calls: &mut dyn Calls,
 ) -> Result<Done, Stop> {
     let function = lift::lift(program, machine, layout.entry, layout.spans)?;
-    // ponytail: the function is written out and read back, so the steps after
-    // see exactly what they see of a function they are given written. Hand it
-    // over as it is when a profile shows the round trip.
-    let written = wire::write_whole(&function)?;
-    heritage(&written, conventions, layout.entry, upto, calls)
+    heritage::apply(function, conventions, layout.entry, upto, calls)
 }
 
 #[cfg(test)]
