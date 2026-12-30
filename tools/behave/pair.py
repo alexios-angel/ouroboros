@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import struct
 import tempfile
+import time
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -43,6 +44,8 @@ from .run import (
 from .start import Start, packed
 
 TRIES = 20
+# How many seconds are spent at most on making a start smaller, which is only for who reads it.
+PATIENCE = 10
 # The new code may take a longer way, but no endless one.
 MORE_STEPS = 10 * STEPS
 # How far below its place the stack is put to see whether that place matters. Compilers count
@@ -267,8 +270,10 @@ class Pair:
 
     def _smallest(self, start: Start, why: str) -> tuple[Start, str]:
         """Make each number that is given as small as it can be while the two still differ."""
+        end = time.process_time() + PATIENCE
         for at in range(len(start.given)):
-            start, why = self._smaller(start, at) or (start, why)
+            if time.process_time() < end:
+                start, why = self._smaller(start, at) or (start, why)
         return start, why
 
     def _smaller(self, start: Start, at: int) -> tuple[Start, str] | None:
