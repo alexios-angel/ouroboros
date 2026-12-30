@@ -87,6 +87,9 @@ pub(super) struct Node {
     /// expression may only look at those already there.
     children: u32,
     pub handle: Handle,
+    /// Whether the value of the handle is another one in other instructions of the same
+    /// form. Only [`super::forms`] asks, and marks the nodes for that.
+    pub moves: bool,
 }
 
 /// The nodes of one instruction. The root is the instruction's own constructor.
@@ -133,6 +136,17 @@ impl Tree {
         child
     }
 
+    /// Every node, each after those below it.
+    pub fn bottom_up(&self) -> impl Iterator<Item = NodeId> + use<> {
+        (0..self.nodes.len() as NodeId).rev()
+    }
+
+    /// The parent of a node, and which of its children the node is.
+    pub fn place_of(&self, node: NodeId) -> Option<(NodeId, usize)> {
+        let parent = self[node].parent?;
+        Some((parent, (node - self[parent].first_child) as usize))
+    }
+
     /// Child `index` of `parent`, or `None` when it is not made.
     pub fn child(&self, parent: NodeId, index: usize) -> Option<NodeId> {
         let parent = &self[parent];
@@ -166,6 +180,7 @@ impl Node {
             first_child: 0,
             children: 0,
             handle: Handle::constant(0),
+            moves: false,
         }
     }
 }
@@ -205,6 +220,9 @@ mod tests {
         let second = tree.make_child(Tree::ROOT, 5);
         assert_eq!((first, second, grandchild), (1, 2, 3));
         assert_eq!(tree[grandchild].parent, Some(first));
+        assert_eq!(tree.place_of(second), Some((Tree::ROOT, 1)));
+        assert_eq!(tree.place_of(Tree::ROOT), None);
+        assert!(tree.bottom_up().eq([3, 2, 1, 0]));
     }
 
     #[test]

@@ -69,7 +69,7 @@ impl View<'_> {
         })
     }
 
-    fn offset_of(&self, point: Point) -> u32 {
+    pub(super) fn offset_of(&self, point: Point) -> u32 {
         match point {
             Point::Node(node) => self.tree[node].offset,
             Point::Scratch { offset, .. } => offset,
@@ -79,7 +79,7 @@ impl View<'_> {
     /// The expression that gives the value of operand `index` of `constructor`,
     /// which must be at or above `point`, and where it is evaluated. `None` when
     /// it has none; its value is then zero.
-    fn operand_at(
+    pub(super) fn operand_at(
         &self,
         constructor: ConstructorId,
         index: usize,
@@ -135,7 +135,11 @@ pub(super) fn add_offset(offset: u32, more: i64) -> Result<u32, Stop> {
 }
 
 /// What an operator gives.
-fn binary(operator: BinaryOperator, left: Number, right: Number) -> Result<Number, Stop> {
+pub(super) fn binary(
+    operator: BinaryOperator,
+    left: Number,
+    right: Number,
+) -> Result<Number, Stop> {
     // A shift moves by the low six bits of its right side.
     let amount = (right & 63) as u32;
     Ok(match operator {

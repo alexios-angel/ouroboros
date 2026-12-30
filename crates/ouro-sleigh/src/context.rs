@@ -38,6 +38,11 @@ impl Context {
         Self((self.0 & !mask.0) | (value.0 & mask.0))
     }
 
+    /// The bits under `mask` of the 64 bits from bit `shift` up.
+    pub(crate) fn field(shift: i64, mask: i64) -> Self {
+        Self(u128::from(mask as u64) << shift)
+    }
+
     /// The 64 bits from bit `shift` up, counted from the lowest.
     pub(crate) fn bits_from(self, shift: i64) -> u64 {
         (self.0 >> shift) as u64

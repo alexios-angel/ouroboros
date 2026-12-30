@@ -8,17 +8,22 @@
 mod emit;
 mod eval;
 mod flows;
+mod forms;
 mod handles;
+mod learn;
 mod node;
 mod operands;
 mod print;
 mod resolve;
+mod steps;
+mod table;
 
 use crate::Number;
 use crate::context::{Commit, Context};
 use crate::image::{Image, Symbol};
 use crate::pcode::PcodeOp;
 pub use flows::{Flow, Flows};
+pub use forms::Forms;
 pub use node::{Handle, Pointer};
 use node::{NodeId, Tree};
 pub use operands::{Operand, Printed, Shown};
@@ -253,6 +258,17 @@ mod tests {
         let constructor = put(&[1, -1, -1, 1, operand, 4, changes, 0, 0, 0]);
         words[12] = put(&[2, 1, constructor, 0, 0, 0, 0, 0]);
         image(words, "")
+    }
+
+    #[test]
+    fn an_instruction_that_changes_code_elsewhere_has_no_form() {
+        let forms = Forms::new(two_changes(), Context(0xAB));
+        for data in [[0xF0], [0xF1]] {
+            let mut ops = Vec::new();
+            assert_eq!(forms.pcode(&data, 8, &mut ops), Ok(1));
+            assert_eq!(ops.len(), 1);
+            assert!(!forms.has_form(&data));
+        }
     }
 
     #[test]

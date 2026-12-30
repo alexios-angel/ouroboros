@@ -56,6 +56,12 @@ impl Resolver<'_> {
 }
 
 impl<'a> View<'a> {
+    /// The operand that `node` stands for. The root is none.
+    pub(super) fn operand_of(&self, node: NodeId) -> Option<Operand<'a>> {
+        let (parent, index) = self.tree.place_of(node)?;
+        self.constructor(parent).operand(index)
+    }
+
     /// The handle of an operand that is a symbol or an expression.
     fn operand_handle(&self, operand: Operand<'_>, child: NodeId) -> Result<Handle, Stop> {
         let point = Point::Node(child);
@@ -205,6 +211,16 @@ impl<'a> View<'a> {
         let tree: &'a Tree = self.tree;
         Ok(&tree[self.child(node, index)?].handle)
     }
+}
+
+/// The symbol that defines an operand, when it has a table that an expression picks from.
+pub(super) fn table_of(operand: Operand<'_>) -> Option<Symbol<'_>> {
+    operand.symbol().filter(|symbol| {
+        matches!(
+            symbol.kind(),
+            SymbolKind::VarnodeList | SymbolKind::ValueMap | SymbolKind::NameList
+        )
+    })
 }
 
 /// The handle of a varnode symbol.

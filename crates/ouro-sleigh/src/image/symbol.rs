@@ -16,7 +16,8 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use super::{ExpressionId, Image, reference};
+use super::{ExpressionId, Image, SymbolId, reference};
+use crate::Number;
 
 /// The value a specification's compiler stores where a value map has no entry.
 pub const MISSING_VALUE: i64 = 0xBAD_BEEF;
@@ -62,6 +63,7 @@ pub enum SymbolKind {
 #[derive(Clone, Copy)]
 pub struct Symbol<'a> {
     image: &'a Image,
+    at: usize,
     record: &'a SymbolRecord,
 }
 
@@ -69,8 +71,15 @@ impl<'a> Symbol<'a> {
     pub(super) fn new(image: &'a Image, at: usize) -> Self {
         Self {
             image,
+            at,
             record: image.record(at),
         }
+    }
+
+    /// What tells this symbol from every other.
+    #[must_use]
+    pub fn id(self) -> SymbolId {
+        SymbolId(self.at as u32)
     }
 
     /// What kind of symbol this is.
@@ -151,10 +160,88 @@ impl<'a> Symbol<'a> {
         self.table()[index]
     }
 
+    /// The number that entry `index` of a table stands for: where a register is, or the
+    /// number itself. `None` when there is no such entry.
+    pub(crate) fn number_at(self, index: Number) -> Option<i64> {
+        let index = usize::try_from(index).ok()?;
+        let is_there = index < self.table_len() && self.has_entry(index);
+        match self.kind() {
+            _ if !is_there => None,
+            SymbolKind::VarnodeList => self.varnode_at(index).map(|varnode| varnode.varnode().1),
+            SymbolKind::ValueMap => Some(self.value_at(index)),
+            _ => i64::try_from(index).ok(),
+        }
+    }
+
+    /// Whether the entries of a table differ only in their numbers: no register in it has
+    /// another size than the others, or is in another space.
+    pub(crate) fn is_even(self) -> bool {
+        let places = (0..self.table_len()).filter(|index| self.has_entry(*index));
+        let mut kinds = places.map(|index| {
+            let varnode = (self.kind() == SymbolKind::VarnodeList).then(|| self.varnode_at(index));
+            varnode.flatten().map(|varnode| {
+                let (space, _, size) = varnode.varnode();
+                (space, size)
+            })
+        });
+        let first = kinds.next();
+        kinds.all(|kind| Some(kind) == first)
+    }
+
     /// Entry `index` of a [`SymbolKind::NameList`]; `None` when the list leaves it out.
     #[must_use]
     pub fn name_at(self, index: usize) -> Option<&'a str> {
         let name = self.table()[index];
         (name != -1).then(|| self.image.text(name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::testing::{header, image};
+
+    /// A symbol with a table, whose first entry is the size of a register that it names.
+    fn table(kind: i64, sizes: [i64; 2]) -> (Image, SymbolId) {
+        let mut words = header();
+        words.extend([2, 0]); // the first subtable
+        for (place, size) in (0..).zip(sizes) {
+            words.extend([0, 1, 0, 0, 2, 0x20 + 8 * place, size]);
+        }
+        let entries = if kind == 1 {
+            [19, 26, 0]
+        } else {
+            [700, 70, MISSING_VALUE]
+        };
+        words.extend(entries);
+        words.extend([kind, 0, 0, 0, 3, 33, 0]);
+        (image(words, ""), SymbolId(36))
+    }
+
+    #[test]
+    fn an_entry_of_a_table_stands_for_a_number() {
+        let (registers, id) = table(1, [4, 4]);
+        let number = |index| registers.symbol(id).number_at(index);
+        assert_eq!(
+            [0, 1, 2, 3, -1].map(number),
+            [Some(0x20), Some(0x28), None, None, None]
+        );
+        let (values, id) = table(2, [4, 4]);
+        let number = |index| values.symbol(id).number_at(index);
+        assert_eq!([0, 1, 2, 3].map(number), [Some(700), Some(70), None, None]);
+        let (names, id) = table(8, [4, 4]);
+        assert_eq!(names.symbol(id).number_at(1), Some(1));
+        assert_eq!(names.symbol(id).id(), id);
+    }
+
+    #[test]
+    fn registers_of_two_sizes_are_not_even() {
+        let is_even = |kind, sizes| {
+            let (image, id) = table(kind, sizes);
+            image.symbol(id).is_even()
+        };
+        assert!(is_even(1, [4, 4]));
+        assert!(!is_even(1, [4, 8]));
+        assert!(is_even(2, [4, 8]));
     }
 }

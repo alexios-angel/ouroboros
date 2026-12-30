@@ -1,9 +1,11 @@
 //! Step three: fill in the p-code templates of an instruction's tree.
 
+use std::collections::BTreeMap;
+
 use ouro_core::Opcode;
 use smallvec::smallvec;
 
-use super::node::NodeId;
+use super::node::{NodeId, Tree};
 use super::{Stop, View, small};
 use crate::Number;
 use crate::image::{
@@ -36,6 +38,19 @@ struct LabelReference {
     label: Number,
 }
 
+/// The varnodes in the p-code of a form of instructions that are other ones in each of
+/// them. Each is found by the place of its operation, and by which input of that it is;
+/// `None` means the output.
+pub(super) type Blanks = BTreeMap<(usize, Option<usize>), Source>;
+
+/// What a varnode is made from.
+pub(super) enum Source {
+    /// A template of the constructor at a node.
+    Template(VarnodeTemplate, NodeId),
+    /// The handle of a node that is memory: the varnode holds its address.
+    Address(NodeId),
+}
+
 /// Fills in the templates of one instruction.
 struct Emitter<'a, 'ops> {
     view: View<'a>,
@@ -50,12 +65,26 @@ struct Emitter<'a, 'ops> {
     /// What is mixed into the offset of every temporary, so that two
     /// instructions never share one.
     unique: u64,
+    /// The blanks met so far, when the p-code is for a form of instructions.
+    blanks: Option<Blanks>,
 }
 
 /// Write the p-code of the instruction whose root is `root` into `ops`.
 pub(super) fn emit(view: View<'_>, root: NodeId, ops: &mut Vec<PcodeOp>) -> Result<(), Stop> {
     ops.clear();
     Emitter::new(view, ops).emit(root)
+}
+
+/// The p-code of a form of instructions, made from one of them, and the blanks in
+/// it. Its temporaries have nothing mixed in.
+pub(super) fn emit_form(view: View<'_>) -> Result<(Vec<PcodeOp>, Blanks), Stop> {
+    let mut ops = Vec::new();
+    let mut emitter = Emitter::new(view, &mut ops);
+    emitter.unique = 0;
+    emitter.blanks = Some(Blanks::new());
+    emitter.emit(Tree::ROOT)?;
+    let blanks = emitter.blanks.unwrap_or_default();
+    Ok((ops, blanks))
 }
 
 impl<'a, 'ops> Emitter<'a, 'ops> {
@@ -68,6 +97,7 @@ impl<'a, 'ops> Emitter<'a, 'ops> {
             label_base: 0,
             label_count: 0,
             unique: own_bits(view.image, view.address),
+            blanks: None,
         }
     }
 
@@ -82,6 +112,7 @@ impl<'a, 'ops> Emitter<'a, 'ops> {
                     output: None,
                     inputs: Inputs::new(),
                 });
+                self.blanks.iter_mut().for_each(Blanks::clear);
                 Ok(())
             }
             Err(Halt::Stop(stop)) => Err(stop),
@@ -157,6 +188,7 @@ impl<'a, 'ops> Emitter<'a, 'ops> {
                 label,
             });
         }
+        self.note_blanks(op, node);
         let Some(output_template) = op.output else {
             self.ops.push(PcodeOp {
                 opcode: op.opcode,
@@ -179,6 +211,32 @@ impl<'a, 'ops> Emitter<'a, 'ops> {
             });
         }
         Ok(())
+    }
+
+    /// For a form of instructions, note the blanks that the operation which comes next has
+    /// from its template.
+    fn note_blanks(&mut self, op: &OpTemplate<'_>, node: NodeId) {
+        let Some(blanks) = &mut self.blanks else {
+            return;
+        };
+        let inputs = op.inputs.iter().enumerate();
+        let inputs = inputs.map(|(index, template)| (Some(index), template));
+        let varnodes = op.output.map(|template| (None, template));
+        let varnodes = varnodes.into_iter().chain(inputs);
+        let moving = varnodes.filter(|(_, template)| self.view.is_blank(template, node));
+        let op = self.ops.len();
+        blanks.extend(
+            moving.map(|(input, template)| ((op, input), Source::Template(*template, node))),
+        );
+    }
+
+    /// The same for an input that holds the address of memory.
+    fn note_address(&mut self, node: NodeId, input: usize) {
+        if let Some(blanks) = &mut self.blanks
+            && self.view.tree[node].moves
+        {
+            blanks.insert((self.ops.len(), Some(input)), Source::Address(node));
+        }
     }
 
     /// The varnode a template stands for at `node`.
@@ -252,6 +310,7 @@ impl<'a, 'ops> Emitter<'a, 'ops> {
         };
         let plus = (template.offset.value() & 0xFFFF) as u64;
         let is_sum = template.offset.field() == HandleField::OffsetPlus && plus != 0;
+        self.note_address(child, usize::from(!is_sum));
         if is_sum {
             address = self.sum(address, plus);
         }
@@ -296,8 +355,20 @@ fn own_bits(image: &Image, address: u64) -> u64 {
     (address & image.unique_mask()) << 8
 }
 
+/// Give the temporaries of a form the bits of the instruction at `address`. Those of the
+/// specification lie below the base.
+pub(super) fn own(varnodes: &mut [Varnode], image: &Image, address: u64) {
+    let bits = own_bits(image, address);
+    for varnode in varnodes {
+        let is_temporary = i64::from(varnode.space) == image.unique_space();
+        if is_temporary && varnode.offset < image.unique_base() {
+            varnode.offset |= bits;
+        }
+    }
+}
+
 /// The mask of a value `size` bytes wide, for sizes up to eight.
-fn size_mask(size: u32) -> u64 {
+pub(super) fn size_mask(size: u32) -> u64 {
     if size >= 8 {
         u64::MAX
     } else {

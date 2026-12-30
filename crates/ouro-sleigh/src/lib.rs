@@ -19,6 +19,7 @@
 mod bytes;
 pub mod context;
 pub mod decoder;
+mod evidence;
 pub mod image;
 pub mod pcode;
 

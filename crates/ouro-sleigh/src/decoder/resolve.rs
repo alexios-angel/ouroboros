@@ -6,8 +6,10 @@ use super::node::{NodeId, Tree};
 use super::{Instruction, MAX_DEPTH, Stop, View};
 use crate::Number;
 use crate::context::Context;
+use crate::evidence::{Evidence, Reads};
 use crate::image::{
-    Constructor, ConstructorId, ContextChange, Image, Operand, Place, Subtable, Symbol,
+    Constructor, ConstructorId, ContextChange, ExpressionId, Image, Operand, Place, Subtable,
+    Symbol,
 };
 
 /// An instruction while its tree is being made.
@@ -19,6 +21,8 @@ pub(super) struct Resolver<'a> {
     pub context: Context,
     pub tree: Tree,
     pub pending: Vec<Pending<'a>>,
+    /// Where to note what the picks look at, for one who asks.
+    pub seen: Option<&'a mut Evidence>,
 }
 
 /// A change for code elsewhere. Where that code is shows when the handles are made.
@@ -41,6 +45,7 @@ impl<'a> Resolver<'a> {
             context,
             tree: Tree::new(),
             pending: Vec::new(),
+            seen: None,
         }
     }
 
@@ -93,9 +98,10 @@ impl<'a> Resolver<'a> {
     }
 
     /// The constructor a table picks for the bytes from `offset` on.
-    fn pick(&self, table: Subtable<'_>, offset: u32) -> Result<ConstructorId, Stop> {
+    fn pick(&mut self, table: Subtable<'_>, offset: u32) -> Result<ConstructorId, Stop> {
+        let seen = self.seen.as_deref_mut();
         table
-            .pick(self.data, offset as usize, self.context)
+            .pick((self.data, offset as usize), self.context, seen)
             .ok_or_else(|| self.no_match())
     }
 
@@ -108,6 +114,7 @@ impl<'a> Resolver<'a> {
             return Err(Stop::invalid("constructors nest too deeply"));
         }
         let constructor = self.constructor(node);
+        self.note_changes(constructor, node);
         for change in constructor.context_changes() {
             self.change_context(change, node)?;
         }
@@ -135,6 +142,25 @@ impl<'a> Resolver<'a> {
             .checked_sub(start)
             .ok_or(Stop::Damaged("a constructor that ends before it starts"))?;
         Ok(())
+    }
+
+    /// Note what a constructor sets the context from, for one who asks.
+    fn note_changes(&mut self, constructor: Constructor<'_>, node: NodeId) {
+        if self.seen.is_none() {
+            return;
+        }
+        let changes = constructor
+            .context_changes()
+            .filter_map(|change| match change {
+                ContextChange::Set {
+                    mask, expression, ..
+                } => Some((mask, self.reads(expression, node))),
+                ContextChange::Commit { .. } => None,
+            });
+        let changes: Vec<_> = changes.collect();
+        if let Some(seen) = &mut self.seen {
+            seen.change(&changes);
+        }
     }
 
     fn change_context(&mut self, change: ContextChange<'a>, node: NodeId) -> Result<(), Stop> {
@@ -180,11 +206,21 @@ impl<'a> Resolver<'a> {
         Ok(())
     }
 
+    /// What an expression at `node` looks at.
+    fn reads(&self, expression: ExpressionId, node: NodeId) -> Reads {
+        let steps = self.view().steps_to(expression, Point::Node(node));
+        steps.map_or(Reads::anything(), |steps| steps.reads)
+    }
+
     /// Refuse the bytes when they pick an entry that the symbol's table leaves out.
-    fn check_entry(&self, symbol: Symbol<'a>, child: NodeId) -> Result<(), Stop> {
+    fn check_entry(&mut self, symbol: Symbol<'a>, child: NodeId) -> Result<(), Stop> {
         let expression = symbol
             .expression()
             .ok_or(Stop::Damaged("a table symbol with no expression"))?;
+        if self.seen.is_some() {
+            let reads = self.reads(expression, child);
+            self.seen.iter_mut().for_each(|seen| seen.read(reads));
+        }
         let value = self.view().eval(expression, Point::Node(child))?;
         if symbol.has_entry(table_index(symbol, value)?) {
             return Ok(());

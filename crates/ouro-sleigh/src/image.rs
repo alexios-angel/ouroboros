@@ -111,6 +111,10 @@ struct Header {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ConstructorId(u32);
 
+/// Where a symbol lies in the image.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct SymbolId(u32);
+
 /// Where a pattern expression lies in the image.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ExpressionId(u32);
@@ -252,6 +256,12 @@ impl Image {
     #[must_use]
     pub fn constructor(&self, id: ConstructorId) -> Constructor<'_> {
         Constructor::new(self, id)
+    }
+
+    /// The symbol with this id.
+    #[must_use]
+    pub fn symbol(&self, id: SymbolId) -> Symbol<'_> {
+        Symbol::new(self, id.0 as usize)
     }
 
     /// The record of type `T` that starts at word `at`.

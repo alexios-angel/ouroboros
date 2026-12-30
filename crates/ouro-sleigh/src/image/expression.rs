@@ -19,6 +19,7 @@ use bytemuck::{Pod, Zeroable};
 
 use super::{ConstructorId, ExpressionId, Image};
 use crate::context::Context;
+use crate::evidence::Bits;
 use crate::{Number, bytes};
 
 const FIRST_BINARY: i64 = 10;
@@ -117,6 +118,22 @@ pub enum Expression<'a> {
 }
 
 impl Image {
+    /// The token field with this id, if it is one.
+    pub(crate) fn token(&self, id: ExpressionId) -> Option<&TokenField> {
+        match self.expression(id) {
+            Expression::Token(field) => Some(field),
+            _ => None,
+        }
+    }
+
+    /// The constant with this id, if it is one.
+    pub(crate) fn constant(&self, id: ExpressionId) -> Option<i64> {
+        match self.expression(id) {
+            Expression::Constant(value) => Some(value),
+            _ => None,
+        }
+    }
+
     /// The expression node with this id.
     ///
     /// # Panics
@@ -154,6 +171,24 @@ impl Image {
 }
 
 impl TokenField {
+    /// The bits of an instruction that [`Self::read`] looks at. `None` when some lie too
+    /// far behind for a [`Bits`].
+    pub(crate) fn bits(&self, base: usize) -> Option<Bits> {
+        let field = (self.mask as u64) << self.shift;
+        let count = self.byte_count as usize;
+        let field = if self.big_endian != 0 {
+            field
+        } else {
+            field.swap_bytes() >> (64 - 8 * count)
+        };
+        Bits::before(base + self.byte_start as usize + count, field, 0)
+    }
+
+    /// Whether the field is always one of the first `count` numbers.
+    pub(crate) fn is_below(&self, count: usize) -> bool {
+        self.signed == 0 && (self.mask as u64) < count as u64
+    }
+
     /// The field's value in the instruction bytes that start at `base`.
     ///
     /// Bytes past the end of `data` read as zero.
@@ -175,6 +210,11 @@ impl TokenField {
 }
 
 impl ContextField {
+    /// The bits of the context that [`Self::read`] looks at.
+    pub(crate) fn bits(&self) -> Context {
+        Context::field(self.shift, self.mask)
+    }
+
     /// The field's value in this context.
     #[must_use]
     pub fn read(&self, context: Context) -> Number {
