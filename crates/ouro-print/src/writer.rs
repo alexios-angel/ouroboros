@@ -94,6 +94,12 @@ pub fn write_heading(
     writer.heading(name);
 }
 
+/// Write a type.
+pub fn write_type(tree: &Tree, ty: Ty, out: &mut String) {
+    let (types, texts) = (&tree.types, &tree.texts);
+    Kinds { types, texts }.spell(out, ty);
+}
+
 struct Writer<'a> {
     tree: &'a Tree,
     names: &'a dyn Names,
@@ -789,6 +795,20 @@ mod tests {
     impl Names for Nameless {
         fn function(&self, _: u64, _: &mut String) {}
         fn global(&self, _: u64, _: &mut String) {}
+    }
+
+    #[test]
+    fn a_type_can_stand_alone() {
+        let mut tree = Tree::default();
+        let time = tree.texts.add("tm");
+        let time = tree.types.add(Type::Struct(time));
+        let time = tree.types.pointer(time);
+        let mut out = String::new();
+        for ty in [time, Ty::unsigned(16)] {
+            write_type(&tree, ty, &mut out);
+            out.push(';');
+        }
+        assert_eq!(out, "struct tm *;uint16_t;");
     }
 
     #[test]

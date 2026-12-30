@@ -21,4 +21,4 @@ mod writer;
 
 pub use ouro_tree::Language;
 pub use text::{fits, fitting};
-pub use writer::{Names, write_function, write_heading};
+pub use writer::{Names, write_function, write_heading, write_type};
