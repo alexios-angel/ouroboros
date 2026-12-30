@@ -90,8 +90,8 @@ fn forget_the_guard(function: &mut Function, check: OpId) -> Result<(), Stop> {
 /// other when they are not.
 fn compared_by(function: &Function, branch: OpId) -> Option<Operands> {
     let maker_of = |op: OpId| function.maker(*function[op].operands.first()?);
-    let flag = maker_of(branch)?;
-    let test = maker_of(flag).filter(|_| function[flag].kind == Pcode::Bool)?;
+    // The branch goes by a truth value, which is made of the test's result.
+    let test = maker_of(maker_of(branch)?)?;
     let is_equality = matches!(function[test].kind.opcode(), Some(IntEqual | IntNotEqual));
     is_equality.then(|| function[test].operands.clone())
 }
@@ -219,7 +219,12 @@ mod tests {
     /// What makes the value `left` of [`CHECK`], once that is taken out, and
     /// what makes the one the function stores.
     fn makers(left: &str) -> [Kind; 2] {
-        let mut function = x86_function(&(CHECK.to_owned() + &back(&[left])));
+        makers_in(CHECK, left)
+    }
+
+    /// The same for another check.
+    fn makers_in(check: &str, left: &str) -> [Kind; 2] {
+        let mut function = x86_function(&(check.to_owned() + &back(&[left])));
         assert_eq!(drop_stack_checks(&mut function, &x86()), Ok(true));
         let store = |op: &OpId| function[*op].kind == Pcode::Store;
         let stores = function.ops_in_order().into_iter().find(store).unwrap();
@@ -237,6 +242,13 @@ mod tests {
         }
         assert_eq!(makers("next")[0], IntSub);
         assert_eq!(makers("rdi")[0], Pcode::Input { varnode: RDI });
+    }
+
+    #[test]
+    fn what_another_test_compares_is_known_as_before() {
+        let check = CHECK.replace("int_notequal", "int_less");
+        assert_eq!(makers_in(&check, "kept")[0], Pcode::Load);
+        assert_eq!(makers_in(&check, "apart")[0], IntSub);
     }
 
     #[test]

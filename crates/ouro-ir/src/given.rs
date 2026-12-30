@@ -130,9 +130,8 @@ fn number_in(real: &Web<'_>, conventions: &Conventions) -> Result<Option<u32>, S
             return Ok(None);
         }
     }
-    let width = real.width()?;
-    let is_constant = width.is_none() && is_a_small_constant(real)?;
-    Ok(width.or(is_constant.then_some(8)))
+    let constant = is_a_small_constant(real)?.then_some(8);
+    Ok(real.width()?.or(constant))
 }
 
 /// Whether a value is what a register for floating-point numbers held as the
@@ -205,15 +204,14 @@ fn is_plain_constant(function: &Function, value: ValueId) -> bool {
         && !readers.any(|read| read.index == 0 && is_address(&function[read.op].kind))
 }
 
-/// Whether a web shows a constant, and none that is of another width than
-/// numbers have.
+/// Whether a web shows a constant, and nothing that is of another width than
+/// numbers have, but for a zero.
 fn is_a_small_constant(web: &Web<'_>) -> Result<bool, Stop> {
     let mut found = false;
     for leaf in &web.leaves {
         let known = web.function.constant(*leaf);
         found |= known.is_some();
-        let is_zero = known.unwrap_or(ZERO) == ZERO;
-        if !is_zero && !is_width(web.function.size_of(*leaf)?) {
+        if known != Some(ZERO) && !is_width(web.function.size_of(*leaf)?) {
             return Ok(false);
         }
     }

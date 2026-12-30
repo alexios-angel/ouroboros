@@ -1,5 +1,5 @@
 use super::*;
-use crate::given::result_width;
+use crate::given::{hands_back, result_width};
 use crate::heritage::simplify_once;
 use crate::pairs::Second;
 use crate::prototype::{Signature, recover_signature};
@@ -13,6 +13,10 @@ const LOAD: &str = "%r = \"pcode.load\"(%rdi) : (i64) -> i64\n";
 const SUM: &str = "%n = \"pcode.int_add\"(%rdi, %rsi) : (i64, i64) -> i64\n";
 /// A load from an address the program states, which stays in a register.
 const STATED: &str = "%r = \"pcode.load\"(%address) : (i64) -> i64\n";
+/// A number whose sign is masked away, by a constant wider than it is.
+const UNSIGNED: &str = "%m = \"pcode.load\"(%address) : (i64) -> i128\n\
+                        %c = \"pcode.subpiece\"(%m, %zero) : (i128, i32) -> i64\n\
+                        %s = \"pcode.int_and\"(%x, %c) : (i64, i64) -> i64\n";
 const NEXT: &str = "%n = \"pcode.int_add\"(%p, %eight) : (i64, i64) -> i64\n";
 const TURN: &str = "cf.br ^turn(%address, %half : i64, i64)\n^turn(%p: i64, %s: i64):\n";
 const TEST: &str = "%t = \"pcode.bool\"(%rdi) : (i64) -> i1\n";
@@ -100,6 +104,15 @@ shapes! {
     a_number_on_its_way_through_the_other_register_that_is_stored_too: [
         LOW, TWICE, store("rdi", "r")
     ], ["r", "r"] => (1, 2, Some(8));
+    a_number_on_its_way_through_the_other_register_on_one_way: [
+        LOW, TWICE, store("rdi", "r"), TEST,
+        "cf.cond_br %t, ^one, ^both(%rax : i64)\n^one:\n\
+         cf.br ^both(%r : i64)\n^both(%v: i64):\n"
+    ], ["v", "r"] => (1, 2, Some(8));
+    a_number_loaded_with_its_low_half_in_the_other_register: [
+        LOAD, "%l = \"pcode.subpiece\"(%r, %zero) : (i64, i32) -> i32\n\
+               %n = \"pcode.int_zext\"(%l) : (i32) -> i64\n"
+    ], ["n", "r"] => (0, 1, Some(8));
     a_number_carried_in_a_wide_register: [
         LOW, TWICE, "%w = \"pcode.int_zext\"(%r) : (i64) -> i128\n"
     ], ["address", "w: i128"] => (0, 0, None);
@@ -110,6 +123,14 @@ shapes! {
         "%a = \"high.call\"() <{callee = \"f\"}> : () -> i64\n", LOAD
     ], ["a", "r"] => (0, 1, Some(8));
     a_number_stored: [LOW, TWICE, store("rdi", "r")], ["rax", "r"] => (1, 2, None);
+    a_number_stored_as_wide_as_its_register: [
+        LOW, TWICE, "%w = \"pcode.int_zext\"(%r) : (i64) -> i128\n\
+                     \"pcode.store\"(%rdi, %w) : (i64, i128) -> ()\n"
+    ], ["rax", "r"] => (1, 2, None);
+    a_number_stored_on_one_way_and_loaded_on_the_other: [
+        LOW, TWICE, store("rdi", "r"),
+        EITHER.concat().replace("%r ", "%q ").replace("%half", "%r")
+    ], ["rax", "v"] => (1, 2, Some(8));
     a_number_kept_in_the_frame: [
         LOW, TWICE, "%p = \"pcode.int_add\"(%rsp, %eight) : (i64, i64) -> i64\n",
         store("p", "r")
@@ -122,6 +143,8 @@ shapes! {
     // The other register is where an address was worked out, and nothing
     // reads the number.
     a_number_and_an_address_used_on_the_way: [STATED], ["address", "r"] => (0, 0, Some(8));
+    a_number_and_an_address_stored_to_on_the_way: [LOW, TWICE, store("address", "eight")],
+        ["address", "r"] => (1, 1, Some(8));
     a_number_stored_and_an_address_used_on_the_way: [STATED, store("rdi", "r")],
         ["address", "r"] => (0, 1, None);
     a_number_a_call_gave_and_an_address_used_on_the_way: [
@@ -147,6 +170,16 @@ shapes! {
     a_whole_constant_beside_a_number_worked_out: [LOW, TWICE], ["eight", "r"] => (0, 0, None);
     a_constant_beside_a_whole_number: [SUM], ["n", "half"] => (0, 2, None);
     a_constant_stored: [store("rdi", "half")], ["rax", "half"] => (0, 1, None);
+    a_constant_stored_and_what_a_call_left_on_the_other_way: [
+        store("rdi", "half"), EITHER[0],
+        "%r = \"high.call\"() <{callee = \"f\"}> : () -> i64\n", EITHER[2]
+    ], ["rax", "v"] => (0, 1, None);
+    a_constant_beside_another_that_is_stored: [store("rdi", "eight")], ["rax", "half"]
+        => (0, 1, Some(8));
+    a_zero_beside_a_narrower_one_that_is_stored: [
+        "\"pcode.store\"(%rdi, %zero) : (i64, i32) -> ()\n",
+        "%n = \"pcode.const\"() <{value = 0 : i64}> : () -> i64\n"
+    ], ["rax", "n"] => (0, 1, Some(8));
     a_constant_stored_but_a_number_loaded_on_the_other_way: [
         store("rdi", "half"), EITHER.concat()
     ], ["rax", "v"] => (0, 1, Some(8));
@@ -167,6 +200,9 @@ shapes! {
         "%y = \"pcode.subpiece\"(%xmm0, %zero) : (i128, i32) -> i64\n",
         EITHER.concat().replace("%half", "%y")
     ], ["rax", "v"] => (0, 1, None);
+    a_number_on_one_way_and_the_bits_of_a_parameter_on_the_other: [
+        EITHER.concat().replace("%half", "%rsi")
+    ], ["rax", "v"] => (0, 2, Some(8));
     a_parameter_handed_back_on_one_way: [
         LOW, TWICE.replace("%r", "%d"), store("rdi", "d"), EITHER.concat().replace("%half", "%x")
     ], ["rax", "v"] => (1, 2, Some(8));
@@ -176,11 +212,12 @@ shapes! {
         LOW, STATED, "%s = \"pcode.int_xor\"(%x, %r) : (i64, i64) -> i64\n",
         store("rdi", "eight")
     ], ["eight", "s"] => (0, 1, None);
-    a_number_with_the_sign_taken_away: [
-        LOW, "%m = \"pcode.load\"(%address) : (i64) -> i128\n\
-              %c = \"pcode.subpiece\"(%m, %zero) : (i128, i32) -> i64\n\
-              %s = \"pcode.int_and\"(%x, %c) : (i64, i64) -> i64\n"
+    a_number_with_the_sign_changed: [
+        LOW, STATED, "%s = \"pcode.int_xor\"(%x, %r) : (i64, i64) -> i64\n"
     ], ["rax", "s"] => (1, 1, Some(8));
+    a_number_with_the_sign_taken_away: [LOW, UNSIGNED], ["rax", "s"] => (1, 1, Some(8));
+    a_number_whose_sign_is_taken_away_in_the_other_register: [LOW, UNSIGNED], ["s", "s"]
+        => (1, 1, Some(8));
     a_number_with_the_sign_of_another: [
         LOW, LOW.replace("%x ", "%y ").replace("xmm0", "xmm1"), STATED,
         "%a = \"pcode.int_and\"(%x, %rdi) : (i64, i64) -> i64\n\
@@ -189,6 +226,14 @@ shapes! {
     ], ["rax", "s"] => (2, 3, Some(8));
     bits_that_nothing_masks: [
         LOW, "%s = \"pcode.int_xor\"(%x, %rdi) : (i64, i64) -> i64\n"
+    ], ["rax", "s"] => (0, 1, None);
+    bits_masked_by_what_nobody_states: [
+        LOW, "%a = \"pcode.int_and\"(%x, %rdi) : (i64, i64) -> i64\n\
+              %s = \"pcode.int_or\"(%a, %rsi) : (i64, i64) -> i64\n"
+    ], ["rax", "s"] => (0, 2, None);
+    bits_changed_by_a_sum: [
+        LOW, "%m = \"pcode.int_add\"(%eight, %rdi) : (i64, i64) -> i64\n\
+              %s = \"pcode.int_xor\"(%x, %m) : (i64, i64) -> i64\n"
     ], ["rax", "s"] => (0, 1, None);
     a_whole_vector_kept: [
         LOW, "\"pcode.store\"(%rdi, %xmm0) : (i64, i128) -> ()\n"
@@ -218,6 +263,15 @@ fn where_a_place_decides_the_register_the_second_parameter_is_in_the_second() {
 fn a_function_that_leaves_one_register_hands_back_no_number() {
     let function = x86_function(&back(&["half"]));
     assert_eq!(result_width(&function, &x86()), Ok(None));
+}
+
+#[test]
+fn a_constant_is_as_wide_as_the_number_on_another_way() {
+    let ways = "cf.cond_br %t, ^one, ^both(%zero : i32)\n^one:\n\
+        %r = \"pcode.load\"(%rdi) : (i64) -> i32\n\
+        cf.br ^both(%r : i32)\n^both(%v: i32):\n";
+    let function = x86_function(&[TEST, ways, &back(&["rax", "v: i32"])].concat());
+    assert_eq!(result_width(&function, &x86()), Ok(Some(4)));
 }
 
 #[test]
@@ -310,6 +364,16 @@ fn a_number_in_two_registers_is_there_where_one_half_is() {
 }
 
 #[test]
+fn what_an_instruction_does_before_it_returns_is_no_call() {
+    let ways = "cf.cond_br %t, ^one, ^other\n^one:\n\
+        %u = \"pcode.undef\"() : () -> i64\n\
+        \"pcode.store\"(%rdi, %rsi) {at = 4096 : ui64} : (i64, i64) -> ()\n\
+        \"pcode.return\"(%u) {at = 4096 : ui64} : (i64) -> ()\n^other:\n";
+    let function = x86_function(&[TEST, ways, &back(&["rdi"])].concat());
+    assert_eq!(hands_back(&function, &x86(), (Some(RAX), false)), Ok(false));
+}
+
+#[test]
 fn what_a_function_that_is_jumped_to_gives_is_handed_back() {
     let returns = |values: &str| {
         let mut function = x86_function(&call_and_return(values, 4096));
@@ -365,6 +429,15 @@ fn a_function_holds_a_number_when_it_reads_one_from_a_register_for_them() {
     // Whole numbers come in other registers.
     assert!(!holds(SUM, "n"));
     assert!(!holds("", "rdi"));
+}
+
+#[test]
+fn a_number_is_as_wide_as_what_is_cut_for_it() {
+    let half = "%f = \"pcode.subpiece\"(%x, %zero) : (i64, i32) -> i32\n\
+                %s = \"pcode.float_add\"(%f, %f) : (i32, i32) -> i32\n";
+    let mut function = x86_function(&[LOW, half, &back(&["s: i32"])].concat());
+    let found = real_parameters(&mut function, &x86());
+    assert_eq!(found, Ok(BTreeMap::from([(0, 4)])));
 }
 
 #[test]

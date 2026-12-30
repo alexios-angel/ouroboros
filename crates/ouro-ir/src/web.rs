@@ -191,13 +191,12 @@ impl<'a> Web<'a> {
         Ok(widest)
     }
 
-    /// Whether a value of the web is stored outside the frame. When all it
-    /// comes from are constants, it is if anything stores the same number: one
+    /// Whether a value of the web is stored outside the frame. When nothing but
+    /// a constant shows a number, it is if anything stores the same one: one
     /// zero serves all who need it.
     pub(crate) fn is_stored(&self) -> Result<bool, Stop> {
         let function = self.function;
-        let is_constant = |leaf: &ValueId| function.constant(*leaf).is_some();
-        if self.leaves.iter().all(is_constant) && self.is_a_constant_stored()? {
+        if self.width()?.is_none() && self.is_a_constant_stored()? {
             return Ok(true);
         }
         let is_kept = |op: &OpId| function[*op].kind == Pcode::Store && !self.is_in_frame(*op);

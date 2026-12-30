@@ -74,7 +74,7 @@ pub(crate) fn return_reals(function: &mut Function, width: u32) -> Result<(), St
 
 /// The low bytes of a value that `reader` cuts from it, when it does that.
 fn cut_by(function: &Function, reader: Use) -> Option<ValueId> {
-    let is_cut = reader.index == 0 && function[reader.op].kind == SubPiece;
+    let is_cut = function[reader.op].kind == SubPiece;
     let cut = is_cut.then(|| function.result(reader.op))?;
     low_part(function, cut).map(|_| cut)
 }
