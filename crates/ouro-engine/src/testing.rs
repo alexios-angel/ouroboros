@@ -135,7 +135,8 @@ fn elf(constants: &[u8]) -> Vec<u8> {
 }
 
 /// A processor that knows no instruction. Its functions take what they need in
-/// the registers 38 and 30, give back what is in 0, and keep 18.
+/// the registers 38 and 30, give back what is in 0, or in 0 and 10, or a number
+/// with a fraction in 80, and keep 18.
 fn target() -> Target {
     let words = [
         0x4F55_524F_494D_4731_i64,
@@ -163,7 +164,7 @@ fn target() -> Target {
         "ram": 3, "pointer_size": 8, "context": null,
         "space_bigendian": [false, false, false, false, false],
         "bigendian": false, "register": 4, "unique": 2, "ranks": [0, 1, 2, 3, 4],
-        "arguments": [[4, 0x38, 8], [4, 0x30, 8]], "results": [[4, 0, 8]],
+        "arguments": [[4, 0x38, 8], [4, 0x30, 8]], "results": [[4, 0, 8], [4, 0x80, 8], [4, 0x10, 8]],
         "unaffected": [[4, 0x18, 8], [4, 0x20, 8]], "pointer": [4, 0x20, 8], "extra_pop": 8,
         "integers": [[4, 0x38, 8], [4, 0x30, 8]], "integer_result": [4, 0, 8],
         "reals": [], "by_place": false, "stack": null, "guards": [], "writes": [],

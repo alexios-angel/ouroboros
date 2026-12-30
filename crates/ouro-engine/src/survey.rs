@@ -117,7 +117,7 @@ impl Survey<'_> {
         }
         self.ground.functions.end_with(&new);
         let looks = self.looks.par_iter();
-        let misled = looks.filter(|(_, look)| look.calls.iter().any(|call| new.contains(call)));
+        let misled = looks.filter(|(_, look)| look.calls.iter().any(|call| new.contains(&call.0)));
         let misled: Vec<u64> = misled.map(|(entry, _)| *entry).collect();
         for entry in &misled {
             self.looks.remove(entry);
@@ -147,7 +147,7 @@ impl Survey<'_> {
 
     /// The functions that one calls and nobody looked at.
     fn new_in(&self, look: &Look) -> impl Iterator<Item = u64> {
-        let called = look.calls.iter().copied();
+        let called = look.calls.iter().map(|call| call.0);
         called.filter(|entry| !self.looks.contains_key(entry) && self.ground.is_code(*entry))
     }
 }
@@ -195,7 +195,10 @@ mod tests {
         ];
         let (starts, looks) = surveyed(&[0; 8], &[], &code);
         assert_eq!(starts, [CODE, SECOND, THIRD], "constants are no code");
-        let calls = |index: usize| looks[index].as_ref().map(|look| look.calls.clone());
+        let calls = |index: usize| {
+            let calls = looks[index].as_ref()?.calls.iter();
+            Some(calls.map(|call| call.0).collect())
+        };
         assert_eq!(calls(0), Some(vec![SECOND, CONSTANTS]));
         assert_eq!(calls(1), Some(vec![THIRD]));
         assert_eq!(calls(2), Some(vec![]));
@@ -213,7 +216,8 @@ mod tests {
         for (entry, callee) in [(CODE, SECOND), (SECOND, THIRD)] {
             let index = starts.binary_search(&entry).unwrap();
             let look = looks[index].as_ref().unwrap();
-            assert_eq!(look.calls, [callee]);
+            let calls: Vec<u64> = look.calls.iter().map(|call| call.0).collect();
+            assert_eq!(calls, [callee]);
             assert!(look.ends);
         }
     }

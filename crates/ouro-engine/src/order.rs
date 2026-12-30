@@ -6,6 +6,7 @@
 //! alone: the same program gives the same order, whatever the number of
 //! threads.
 
+use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Lists of numbers, one for each function, kept in one piece.
@@ -37,7 +38,12 @@ impl Lists {
     }
 
     pub fn of(&self, index: usize) -> &[u32] {
-        &self.held[self.starts[index] as usize..self.starts[index + 1] as usize]
+        &self.held[self.range_of(index)]
+    }
+
+    /// Where a list is among all of them.
+    pub fn range_of(&self, index: usize) -> Range<usize> {
+        self.starts[index] as usize..self.starts[index + 1] as usize
     }
 
     /// The lists the other way round: for each number, who has it.

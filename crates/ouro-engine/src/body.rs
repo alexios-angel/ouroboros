@@ -52,9 +52,6 @@ pub(crate) struct Body {
     pub computed: Vec<u64>,
     /// Those of them of which nobody knows where they go.
     pub open: Vec<u64>,
-    /// The places in memory that such jumps, and calls of the same kind, take
-    /// their address from.
-    pub slots: Vec<u64>,
     /// Whether an instruction of it goes back to who called it.
     returns: bool,
     /// The p-code of all instructions.
@@ -105,7 +102,6 @@ impl Body {
         self.calls.clear();
         self.computed.clear();
         self.open.clear();
-        self.slots.clear();
         self.ops.clear();
         self.at.clear();
         self.leaders.clear();
@@ -306,7 +302,7 @@ impl Walk<'_> {
             if !row.falls {
                 break;
             }
-            if self.is_other_function(address) {
+            if self.job.is_other_function(address) {
                 self.run_into(address, body);
                 break;
             }
@@ -346,10 +342,6 @@ impl Walk<'_> {
         last.to += 1;
         body.ops.push(there);
         self.jump(next, body);
-    }
-
-    fn is_other_function(&self, address: u64) -> bool {
-        address != self.job.entry && self.job.ground.functions.is_start(address)
     }
 
     /// Decode the instruction at an address: give how long it is, and its
@@ -405,7 +397,6 @@ impl Walk<'_> {
     fn note(&self, address: u64, flow: &Flow, body: &mut Body) {
         body.returns |= flow.returns;
         body.calls.extend(&flow.calls);
-        body.slots.extend(&flow.slots);
         for target in &flow.jumps {
             self.jump(*target, body);
         }
@@ -416,7 +407,7 @@ impl Walk<'_> {
 
     /// A jump. One to where another function starts is a call at the end.
     fn jump(&self, target: u64, body: &mut Body) {
-        if self.is_other_function(target) {
+        if self.job.is_other_function(target) {
             body.calls.push(target);
             body.returns |= self.job.ground.functions.comes_back(target);
         } else {

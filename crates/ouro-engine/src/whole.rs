@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 use ouro_program::Program;
 use rayon::prelude::*;
 
-use crate::ground::{Functions, Jumps};
+use crate::ground::Jumps;
 use crate::known::{Memory, Surveyed};
-use crate::maker::{Look, Maker, Refused};
-use crate::order::{Lists, Order};
+use crate::maker::{Maker, Refused};
+use crate::order::Order;
+use crate::results::Calls;
 use crate::survey::survey;
 use crate::target::Target;
 
@@ -90,11 +91,12 @@ impl Whole<'_> {
     fn run(&self, take: Taker<'_>) -> Report {
         let began = Instant::now();
         let (ground, looks) = survey(self.program, self.target, self.only);
-        let order = Order::of(&calls_of(&ground.functions, &looks));
+        let calls = Calls::of(&ground.functions, &looks);
+        let order = Order::of(&calls.lists);
         let memory = Memory::of(&ground);
         let looking = began.elapsed();
         let work = Work {
-            known: &Surveyed::of(&ground, &memory),
+            known: &Surveyed::of(&ground, &memory, &calls),
             jumps: looks.into_iter().map(|look| Some(look?.jumps)).collect(),
             order,
             take,
@@ -107,17 +109,6 @@ impl Whole<'_> {
             making: began.elapsed().saturating_sub(looking),
         }
     }
-}
-
-/// Whom each function calls, by their numbers.
-fn calls_of(functions: &Functions, looks: &[Option<Look>]) -> Lists {
-    let mut calls = Lists::new();
-    for look in looks {
-        let called = look.iter().flat_map(|look| &look.calls);
-        let called = called.filter_map(|to| functions.index_of(*to));
-        calls.push(called.map(|index| index as u32));
-    }
-    calls
 }
 
 /// The work on all functions.
@@ -230,6 +221,40 @@ uint64_t FUN_00001000(uint64_t param_1)
 }
 ";
         assert!(text.starts_with(wanted), "{text}");
+    }
+
+    #[test]
+    fn a_result_that_nobody_reads_is_none() {
+        let call = vec![op(Call, "", "@1800:8")];
+        let nought = vec![op(Copy, "r0:8", "#0:8")];
+        // It is five, or whatever it was before.
+        let sometimes = [
+            vec![
+                op(IntNotEqual, "u0:1", "r38:8 #0:8"),
+                op(CBranch, "", "@1808:8 u0:1"),
+            ],
+            vec![op(Copy, "r0:8", "#5:8")],
+            back(),
+        ];
+        let text = decompiled(b"", &[call.clone(), nought, back()], &sometimes);
+        assert!(text.contains("void FUN_00001800("), "{text}");
+        let text = decompiled(b"", &[call, back()], &sometimes);
+        assert!(text.contains("uint64_t FUN_00001800("), "{text}");
+    }
+
+    #[test]
+    fn a_result_can_take_two_registers() {
+        let first = [
+            vec![op(Call, "", "@1800:8")],
+            vec![op(IntAdd, "r0:8", "r0:8 r10:8")],
+            back(),
+        ];
+        let second = [
+            vec![op(Copy, "r0:8", "r38:8"), op(Copy, "r10:8", "r30:8")],
+            back(),
+        ];
+        let text = decompiled(b"", &first, &second);
+        assert!(text.contains("uint128_t FUN_00001800("), "{text}");
     }
 
     #[test]

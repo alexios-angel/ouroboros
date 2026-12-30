@@ -172,6 +172,13 @@ pub(crate) struct Job<'a> {
     pub ground: &'a Ground<'a>,
 }
 
+impl Job<'_> {
+    /// Whether another function starts at an address.
+    pub fn is_other_function(&self, address: u64) -> bool {
+        address != self.entry && self.ground.functions.is_start(address)
+    }
+}
+
 /// What is found of a function, for those that call it.
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Found {

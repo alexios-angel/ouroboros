@@ -8,6 +8,7 @@ use ouro_program::{Format, Program};
 
 use crate::body::Refers;
 use crate::ground::Ground;
+use crate::results::{Calls, FIRST, SECOND};
 
 /// A text that nothing but its letters tells of has at least this many.
 const SHORTEST_TEXT: usize = 4;
@@ -62,16 +63,20 @@ pub(crate) struct Surveyed<'a> {
     pointed: Vec<u64>,
     /// Those that the data may hold besides.
     held: Option<Pointers>,
+    /// For each function, whether somebody reads its result.
+    read: Vec<bool>,
+    /// For each, whether somebody reads the upper half of a wide one.
+    pairs: Vec<bool>,
 }
 
 impl<'a> Surveyed<'a> {
-    pub fn of(ground: &'a Ground<'a>, memory: &'a Memory<'a>) -> Self {
+    pub fn of(ground: &'a Ground<'a>, memory: &'a Memory<'a>, calls: &Calls) -> Self {
         let program = ground.program;
         let moves = moves(program);
         let mut pointed: Vec<u64> = program.pointers().iter().map(|one| one.1).collect();
         pointed.sort_unstable();
         pointed.dedup();
-        Self {
+        let mut known = Self {
             ground,
             objects: Objects::new(Facts {
                 segments: &memory.segments,
@@ -85,7 +90,37 @@ impl<'a> Surveyed<'a> {
             pointed,
             // The loader has to know each address in a program that moves.
             held: (!moves).then(|| pointers_in(program)),
-        }
+            read: Vec::new(),
+            pairs: calls.read(SECOND, |_| false),
+        };
+        let starts = ground.functions.starts();
+        known.read = calls.read(FIRST, |index| !known.is_only_called(starts[index]));
+        known
+    }
+
+    /// Whether some data holds an address.
+    fn is_held(&self, address: u64) -> bool {
+        let held = self.held.as_ref();
+        self.pointed.binary_search(&address).is_ok() || held.is_some_and(|held| held.hold(address))
+    }
+
+    /// Whether nothing but calls and jumps lead to a function.
+    fn is_only_called(&self, entry: u64) -> bool {
+        let reference = self.ground.reference_to(entry);
+        reference.is_none_or(|one| !one.is_taken && !one.is_reached) && !self.is_held(entry)
+    }
+
+    /// Whether somebody reads the result of a function.
+    fn is_result_read(&self, entry: u64) -> bool {
+        let index = self.ground.functions.index_of(entry);
+        index.is_none_or(|index| self.read[index])
+    }
+
+    /// Whether somebody reads the upper half of its result, in a register of
+    /// its own.
+    pub fn is_pair_read(&self, entry: u64) -> bool {
+        let index = self.ground.functions.index_of(entry);
+        index.is_some_and(|index| self.pairs[index])
     }
 }
 
@@ -134,14 +169,12 @@ impl Known for Nearby<'_> {
         ground.functions.found(entry)?.signature.as_ref()
     }
 
-    // ponytail: every result counts as read. Look at the callers.
-    fn is_result_read(&self, _entry: u64) -> bool {
-        true
+    fn is_result_read(&self, entry: u64) -> bool {
+        self.known.is_result_read(entry)
     }
 
     fn is_only_called(&self, entry: u64) -> bool {
-        let reference = self.known.ground.reference_to(entry);
-        reference.is_none_or(|one| !one.is_taken && !one.is_reached) && !self.is_held(entry)
+        self.known.is_only_called(entry)
     }
 
     fn objects(&self) -> &Objects<'_> {
@@ -162,9 +195,7 @@ impl Known for Nearby<'_> {
     }
 
     fn is_held(&self, address: u64) -> bool {
-        let held = self.known.held.as_ref();
-        self.known.pointed.binary_search(&address).is_ok()
-            || held.is_some_and(|held| held.hold(address))
+        self.known.is_held(address)
     }
 
     fn referred_by(&self, _entry: u64) -> Referred<'_> {
@@ -201,8 +232,9 @@ mod tests {
         }];
         ground.functions.tell(0, Found::default());
         let memory = Memory::of(&ground);
+        let calls = Calls::of(&ground.functions, &[None, None]);
         ask(&Nearby {
-            known: &Surveyed::of(&ground, &memory),
+            known: &Surveyed::of(&ground, &memory, &calls),
             refers: &Refers::default(),
         })
     }

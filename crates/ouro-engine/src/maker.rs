@@ -12,6 +12,7 @@ use crate::around::{Decoded, Others};
 use crate::body::{Body, Refers};
 use crate::ground::{Found, Ground, Job, Jumps};
 use crate::known::{Nearby, Surveyed};
+use crate::results::{self, Use};
 use crate::switches::{self, Followed};
 
 /// The rules that are asked until nothing changes any more.
@@ -39,8 +40,9 @@ pub enum Refused {
 /// What a first look at a function finds.
 #[derive(Default)]
 pub(crate) struct Look {
-    /// The addresses of the functions it calls, each once.
-    pub calls: Vec<u64>,
+    /// The functions it calls, each once by its address, and what it does with
+    /// what they give.
+    pub calls: Vec<(u64, Use)>,
     /// Where its jumps through tables go.
     pub jumps: Jumps,
     /// Where those of the tables are that no test guards, as far as they were
@@ -75,11 +77,8 @@ impl Maker {
 
     fn look_at(&mut self, entry: u64, ground: &Ground<'_>) -> Look {
         let Followed { jumps, unguarded } = switches::follow(entry, ground, &mut self.body);
-        let mut calls = self.body.calls.clone();
-        calls.sort_unstable();
-        calls.dedup();
         Look {
-            calls,
+            calls: results::called_by(&self.body, ground.job(entry, &jumps)),
             jumps,
             unguarded,
             names: self.body.names(ground),
@@ -106,7 +105,7 @@ impl Maker {
         found: &mut Found,
     ) -> Result<(), Refused> {
         self.body.follow(job);
-        let mut done = self.lift(job)?;
+        let mut done = self.lift(job, known)?;
         found.overwrites = done.overwrites;
         let signature = found.signature.insert(done.signature.unwrap_or_default());
         self.name(job, known, &mut done.function, signature)?;
@@ -138,6 +137,8 @@ impl Maker {
             conventions: &job.ground.target.conventions,
             entry: job.entry,
         };
+        // Whose result is read was seen before, by the code of all functions.
+        function.forget_leftover_result(&context, signature)?;
         function.name_addresses(&context, signature)
     }
 
@@ -153,7 +154,7 @@ impl Maker {
         passes::c_convert(tree, job.entry, ground, Language::C);
     }
 
-    fn lift(&self, job: Job<'_>) -> Result<Done, ouro_ir::Stop> {
+    fn lift(&self, job: Job<'_>, known: &Surveyed<'_>) -> Result<Done, ouro_ir::Stop> {
         let (body, ground) = (&self.body, job.ground);
         let layout = Layout {
             entry: job.entry,
@@ -166,7 +167,7 @@ impl Maker {
             layout,
             &ground.target.conventions,
             Upto::Framed,
-            &mut Others { ground, body },
+            &mut Others { job, body, known },
         )?;
         let mut memory = |address, size| ground.constant(address, size);
         done.function.settle(&GROUPS, &mut memory)?;

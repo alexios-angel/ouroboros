@@ -16,6 +16,7 @@ use ouro_tree::{Around, Prototype, Widths};
 use crate::body::Body;
 use crate::code::Code;
 use crate::ground::{Ground, Job};
+use crate::known::Surveyed;
 use crate::library::Header;
 
 /// The instructions of a function, as the lifter asks for them.
@@ -82,19 +83,21 @@ impl Decoded<'_> {
 
 /// What the steps after lifting ask about the other functions.
 pub(crate) struct Others<'a> {
-    pub ground: &'a Ground<'a>,
+    /// The function that asks.
+    pub job: Job<'a>,
     pub body: &'a Body,
+    pub known: &'a Surveyed<'a>,
 }
 
 impl Others<'_> {
     fn found(&self, address: u64) -> Option<&Signature> {
-        self.ground.functions.found(address)?.signature.as_ref()
+        self.job.ground.functions.found(address)?.signature.as_ref()
     }
 
     /// What is known of one of the program's own functions that nobody knows
     /// anything of yet. Its name may be that of a function of a library.
     fn by_its_name(&self, address: u64) -> Called {
-        let called = self.ground.program.name_at(address);
+        let called = self.job.ground.program.name_at(address);
         let called = called.map_or(UNKNOWN, |name| Header::of(name).called);
         Called {
             name: None,
@@ -114,13 +117,14 @@ const UNKNOWN: Called = Called {
 
 impl Calls for Others<'_> {
     fn at(&mut self, target: u64) -> Result<Called, Stop> {
-        if let Some(header) = self.ground.header(target) {
+        if let Some(header) = self.job.ground.header(target) {
             return Ok(header.called.clone());
         }
         let Some(signature) = self.found(target) else {
             return Ok(self.by_its_name(target));
         };
         let gives = match signature.second {
+            Second::Unsaid if !signature.returns => Gives::Nothing,
             Second::Unsaid => Gives::Unknown,
             Second::Pair => Gives::Pair,
             Second::Kept => Gives::Kept,
@@ -135,7 +139,7 @@ impl Calls for Others<'_> {
     }
 
     fn through(&mut self, slot: u64) -> Result<Called, Stop> {
-        let header = self.ground.imported(slot);
+        let header = self.job.ground.imported(slot);
         Ok(header.map_or(UNKNOWN, |header| header.called.clone()))
     }
 
@@ -144,15 +148,15 @@ impl Calls for Others<'_> {
     }
 
     fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {
-        let found = self.ground.functions.found(target);
+        let found = self.job.ground.functions.found(target);
         Ok(found.and_then(|found| found.overwrites.clone()))
     }
 
     fn conversions(&mut self, address: u64) -> Result<Option<u32>, Stop> {
-        let Some(text) = self.ground.format_at(address) else {
+        let Some(text) = self.job.ground.format_at(address) else {
             return Ok(None);
         };
-        let Widths { address, long } = self.ground.widths();
+        let Widths { address, long } = self.job.ground.widths();
         let widths = printf::Widths { address, long };
         let written = printf::arguments(text, widths).map(|asked| asked.len());
         let read = scanf::kept(text);
@@ -170,7 +174,7 @@ impl Calls for Others<'_> {
         word: u32,
         windows: bool,
     ) -> Result<Option<Vec<u32>>, Stop> {
-        let Some(text) = self.ground.format_at(address) else {
+        let Some(text) = self.job.ground.format_at(address) else {
             return Ok(None);
         };
         let address = 8 * word;
@@ -183,11 +187,12 @@ impl Calls for Others<'_> {
     }
 
     fn depth(&mut self) -> Result<i64, Stop> {
-        Ok(self.body.depth(self.ground.target.conventions.pointer))
+        let pointer = self.job.ground.target.conventions.pointer;
+        Ok(self.body.depth(pointer))
     }
 
     fn gives_pair(&mut self) -> Result<bool, Stop> {
-        Ok(false)
+        Ok(self.known.is_pair_read(self.job.entry))
     }
 }
 
