@@ -16,6 +16,16 @@ const fn is_scalar(size: i64) -> bool {
     matches!(size, 1 | 2 | 4 | 8)
 }
 
+/// The type of a number of so many bits: a floating-point one, or a whole one
+/// without a sign.
+pub(super) const fn number(bits: u32, is_real: bool) -> Ty {
+    if is_real {
+        Ty::real(bits)
+    } else {
+        Ty::unsigned(bits)
+    }
+}
+
 /// What the program keeps at an address: where the object starts, how far
 /// into it the address is, and how many bytes it has, where that is known.
 #[derive(Clone, Copy)]
@@ -46,20 +56,10 @@ impl Raiser<'_> {
         }
     }
 
-    /// The place of the thing of so many bits at an address.
-    pub(super) fn place(
-        &mut self,
-        address: ValueId,
-        bits: u32,
-        is_real: bool,
-    ) -> Result<ExprId, Unshaped> {
-        let ty = if is_real {
-            Ty::real(bits)
-        } else {
-            Ty::unsigned(bits)
-        };
+    /// The place of the number of type `ty` at an address.
+    pub(super) fn place(&mut self, address: ValueId, ty: Ty) -> Result<ExprId, Unshaped> {
         if let Some(op) = self.function.maker(address)
-            && let Some(place) = self.known_place(op, bits, ty)?
+            && let Some(place) = self.known_place(op, ty)?
         {
             return Ok(place);
         }
@@ -69,12 +69,12 @@ impl Raiser<'_> {
 
     /// The place whose address an operation gives, where that is one of its
     /// own: a variable of the frame, a field, a global, an element.
-    fn known_place(&mut self, op: OpId, bits: u32, ty: Ty) -> Result<Option<ExprId>, Unshaped> {
+    fn known_place(&mut self, op: OpId, ty: Ty) -> Result<Option<ExprId>, Unshaped> {
         let held = &self.function[op];
-        let is_whole = |size: i64| 8 * size == i64::from(bits);
+        let is_whole = |size: i64| ty.bits().map(i64::from) == Some(8 * size);
         let place = match held.kind() {
             Kind::High(High::Var { offset, size }) if !self.is_array(op, *size) => {
-                let place = self.local(*offset, *size, false);
+                let place = self.local(*offset, self.object_type(*offset, *size));
                 return Ok(is_whole(*size).then_some(place));
             }
             Kind::High(High::Member { size, alias, .. }) if is_whole(*size) => {
@@ -84,7 +84,7 @@ impl Raiser<'_> {
                 let name = self.tree.texts.add(alias);
                 self.tree.expr(ExprKind::Outside(name), ty)
             }
-            Kind::High(High::Symbol { text: None, .. }) => self.part(op, ty, bits),
+            Kind::High(High::Symbol { text: None, .. }) => self.part(op, ty),
             Kind::High(High::ArrayIndex { scale }) if is_whole(*scale) => {
                 self.element(held.operands(), ty)?
             }
@@ -160,17 +160,20 @@ impl Raiser<'_> {
         !is_scalar(size) || users.any(|user| *self.function[user.op].kind() == Opcode::IntAdd)
     }
 
+    /// The type of an object of the frame that is written as one number.
+    pub(super) fn object_type(&self, offset: i64, size: i64) -> Ty {
+        number(8 * size as u32, self.signs.is_real_object(offset))
+    }
+
+    /// The type of so many bytes kept together.
+    pub(super) fn bytes(&mut self, count: i64) -> Ty {
+        self.tree.types.add(Type::Array(Ty::BYTE, count as u64))
+    }
+
     /// The variable that is an object of the stack frame. What lies above the
     /// return address is the caller's, so it is named where it is used and
     /// not declared.
-    pub(super) fn local(&mut self, offset: i64, size: i64, is_array: bool) -> ExprId {
-        let ty = if is_array {
-            self.tree.types.add(Type::Array(Ty::BYTE, size as u64))
-        } else if self.signs.is_real_object(offset) {
-            Ty::real(8 * size as u32)
-        } else {
-            Ty::unsigned(8 * size as u32)
-        };
+    pub(super) fn local(&mut self, offset: i64, ty: Ty) -> ExprId {
         if offset >= 0 {
             let name = self.tree.texts.format(format_args!("stack_{offset:x}"));
             return self.tree.expr(ExprKind::Outside(name), ty);
@@ -216,15 +219,15 @@ impl Raiser<'_> {
             let place = self.tree.expr(ExprKind::Global(global.start), ty);
             return self.tree.address(place);
         }
-        let ty = self.tree.types.add(Type::Array(Ty::BYTE, size as u64));
+        let ty = self.bytes(size);
         let place = self.tree.expr(ExprKind::Global(global.start), ty);
         self.tree.read(place)
     }
 
     /// The thing of type `ty` at an address in a global.
-    fn part(&mut self, op: OpId, ty: Ty, bits: u32) -> ExprId {
+    fn part(&mut self, op: OpId, ty: Ty) -> ExprId {
         let global = self.global_of(op).expect("it has no text");
-        let width = i64::from(bits / 8);
+        let width = i64::from(ty.bits().unwrap_or(0) / 8);
         let size = global.size.unwrap_or(width);
         if size == width && is_scalar(size) && ty.whole().is_some() {
             return self.tree.expr(ExprKind::Global(global.start), ty);

@@ -24,6 +24,7 @@ use crate::shape::Unshaped;
 use crate::tree::{BlockId, ExprId, ExprKind, StmtKind, Tree, VarId, VarName};
 use crate::ty::Ty;
 use inline::InPlace;
+use memory::number;
 use signs::Signs;
 
 /// What is known of what a call calls.
@@ -303,7 +304,7 @@ impl<'a> Raiser<'a> {
                     return Err(Unshaped::of(held.kind()));
                 };
                 let is_real = self.signs.stores_real(&self.in_place, op);
-                let place = self.place(address, self.bits(value), is_real)?;
+                let place = self.place(address, number(self.bits(value), is_real))?;
                 let value = if is_real {
                     self.real(value)?
                 } else {

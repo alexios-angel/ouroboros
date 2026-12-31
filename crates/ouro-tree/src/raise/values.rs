@@ -6,6 +6,7 @@ use ouro_ir::kinds::{High, Kind, Pcode, Upstream};
 use ouro_ir::{OpId, Place, ValueId};
 
 use super::Raiser;
+use super::memory::number;
 use super::signs::reads_reals;
 use crate::language::UNNAMED;
 use crate::shape::Unshaped;
@@ -129,7 +130,7 @@ impl Raiser<'_> {
             }
             Kind::Pcode(Pcode::Load) => {
                 let is_real = self.signs.gives_real(&self.in_place, op);
-                let place = self.place(held.operands()[0], bits, is_real)?;
+                let place = self.place(held.operands()[0], number(bits, is_real))?;
                 Ok(self.tree.read(place))
             }
             Kind::High(High::Member { size, .. }) => {
@@ -174,14 +175,14 @@ impl Raiser<'_> {
             }
             Kind::Pcode(Pcode::Undef) | Kind::Upstream(Upstream::Poison) => self.undefined(bits),
             Kind::Pcode(Pcode::Input { varnode }) => self.input(op, *varnode),
+            Kind::High(High::Var { offset, size }) if self.is_array(op, *size) => {
+                let ty = self.bytes(*size);
+                let array = self.local(*offset, ty);
+                self.tree.read(array)
+            }
             Kind::High(High::Var { offset, size }) => {
-                let is_array = self.is_array(op, *size);
-                let place = self.local(*offset, *size, is_array);
-                if is_array {
-                    self.tree.read(place)
-                } else {
-                    self.tree.address(place)
-                }
+                let place = self.local(*offset, self.object_type(*offset, *size));
+                self.tree.address(place)
             }
             Kind::High(High::Symbol { .. }) => self.symbol(op),
             Kind::High(High::Named { text, .. }) => {
