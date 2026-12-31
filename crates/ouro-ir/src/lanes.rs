@@ -15,7 +15,6 @@ use crate::conventions::Conventions;
 use crate::function::{BlockId, Def, Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
-use crate::reals::cut;
 use crate::web::makes_real;
 use ouro_core::number::{Number, below};
 
@@ -140,7 +139,7 @@ fn hand_low_bytes(
             ));
         };
         given.remove(index as usize);
-        given.push(cut(function, value, width, last)?);
+        given.push(function.before(last).low(value, width)?);
         function.assign(edge, &given)?;
     }
     Ok(())

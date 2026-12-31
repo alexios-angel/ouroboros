@@ -1,6 +1,7 @@
 use super::*;
 use crate::given::{hands_back, result_width};
 use crate::heritage::simplify_once;
+use crate::make::constant_of;
 use crate::pairs::Second;
 use crate::prototype::{Signature, recover_signature};
 use crate::testing::{RAX, RDI, RSI, RSP, XMM0, XMM1, back, printed, untrimmed, x86, x86_function};
@@ -480,7 +481,12 @@ fn passed(parts: &[&str], held: &str) -> Option<u32> {
     let mut calls = function.ops_in_order().into_iter();
     let call = calls.rfind(|op| function[*op].kind.is_call()).unwrap();
     let value = function[call].operands[0];
-    passed_width(&function, value, call, &Stored::beside(RSP)).unwrap()
+    let passing = Passing {
+        function: &function,
+        call,
+        stored: &Stored::beside(RSP),
+    };
+    passing.width(value).unwrap()
 }
 
 #[test]
@@ -563,7 +569,10 @@ fn a_value_is_cut_where_it_was_widened() {
     let of = |value, width| {
         let mut function = x86_function(&(body.to_owned() + &back(&["rdi"])));
         let exit = function.exits()[0];
-        let found = cut(&mut function, ValueId::new(value), width, exit).unwrap();
+        let found = function
+            .before(exit)
+            .low(ValueId::new(value), width)
+            .unwrap();
         (found.index(), function.size_of(found).unwrap())
     };
     assert_eq!(of(WIDENED, 8), (RDI, 8));

@@ -20,7 +20,7 @@ use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
 use crate::pairs::{Gives, SECOND, arithmetic_of, empty_exit, is_leftover};
 use crate::place::{Place, Runs};
-use crate::reals::{cut, passed_width, with_real_result};
+use crate::reals::Passing;
 use crate::restored::Restored;
 use crate::ssa::Changes;
 use crate::stack_parameters::LONG;
@@ -561,10 +561,15 @@ impl Trimmer<'_> {
     /// Which of the registers of floating-point numbers the caller set for a
     /// call, by their places, with how many bytes wide each number is.
     fn widths_set(&self, op: OpId, real: &[ValueId]) -> Result<Widths, Stop> {
+        let passing = Passing {
+            function: self.function,
+            call: op,
+            stored: &self.stored,
+        };
         let mut widths = Widths::new();
         for (index, value) in real.iter().enumerate() {
             if is_set(self.function, *value)?
-                && let Some(width) = passed_width(self.function, *value, op, &self.stored)?
+                && let Some(width) = passing.width(*value)?
             {
                 widths.insert(index, width);
             }
@@ -740,7 +745,7 @@ impl Trimmer<'_> {
                 continue;
             };
             if let Some(width) = reals.get(&index) {
-                value = cut(self.function, value, *width, call.op)?;
+                value = self.function.before(call.op).low(value, *width)?;
                 passed.reals.push(passed.values.len() as u32);
             }
             passed.values.push(value);
@@ -931,7 +936,7 @@ impl Trimmer<'_> {
         let made = self.with_arguments(call, called.name, passed)?;
         match called.real_result {
             Some(width) if self.function.results(made).nth(1).is_some() => {
-                with_real_result(self.function, made, width)?;
+                self.function.before(made).with_real_result(width)?;
             }
             _ => self.function.before(made).settle(called.gives, before)?,
         }
