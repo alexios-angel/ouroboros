@@ -1,8 +1,11 @@
 //! The walk over the instructions of a function.
 
+use std::ops::Range;
+
 use ouro_core::Opcode;
 use ouro_sleigh::pcode::{Op, Pcode, Varnode};
 
+use super::marks::{LED_TO, TAKEN};
 use super::{Body, Row};
 use crate::flow::Flow;
 use crate::ground::Job;
@@ -13,13 +16,27 @@ const WINDOW: usize = 32;
 
 /// The walk over one function.
 pub(super) struct Walk<'a> {
-    pub job: Job<'a>,
+    job: Job<'a>,
+    /// The addresses from the start of the function up to the next one.
+    pub own: Range<u64>,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    pub fn new(job: Job<'a>) -> Self {
+        let next = job.ground.functions.next_start(job.entry);
+        let own = job.entry..next.unwrap_or(u64::MAX);
+        Self { job, own }
+    }
+
+    /// Whether another function starts at an address. None does at one of its
+    /// own, and to look among all functions takes far longer.
+    fn is_other_function(&self, address: u64) -> bool {
+        !self.own.contains(&address) && self.job.is_other_function(address)
+    }
+
     /// Follow a straight run of instructions as far as it goes.
     pub fn run_from(&self, mut address: u64, body: &mut Body) {
-        while !body.at.contains_key(&address) {
+        while *body.marks.on(address) & TAKEN == 0 {
             let Some(row) = self.take(address, body) else {
                 // There is no instruction. The function may do anything there.
                 body.returns = true;
@@ -29,12 +46,12 @@ impl Walk<'_> {
             if !row.falls {
                 break;
             }
-            if self.job.is_other_function(address) {
+            if self.is_other_function(address) {
                 self.run_into(address, body);
                 break;
             }
             if row.jumps {
-                body.leaders.push(address);
+                *body.marks.on(address) |= LED_TO;
             }
         }
     }
@@ -87,7 +104,7 @@ impl Walk<'_> {
             return false;
         }
         for row in body.rows.drain(before..) {
-            body.at.remove(&row.address);
+            *body.marks.on(row.address) &= !TAKEN;
         }
         body.rows[before - 1].falls = false;
         true
@@ -120,8 +137,9 @@ impl Walk<'_> {
             to: to as u32,
             falls: flow.falls && self.comes_back(&flow),
             jumps: !flow.jumps.is_empty(),
+            is_last: false,
         };
-        body.at.insert(address, body.rows.len() as u32);
+        *body.marks.on(address) |= TAKEN;
         body.rows.push(row);
         self.note(address, &flow, body);
         Some(row)
@@ -155,12 +173,11 @@ impl Walk<'_> {
 
     /// A jump. One to where another function starts is a call at the end.
     pub fn jump(&self, target: u64, body: &mut Body) {
-        if self.job.is_other_function(target) {
+        if self.is_other_function(target) {
             body.calls.push(target);
             body.returns |= self.job.ground.functions.comes_back(target);
         } else {
-            body.leaders.push(target);
-            body.work.push(target);
+            body.lead_to(target);
         }
     }
 

@@ -124,9 +124,7 @@ impl<'a> Ground<'a> {
         let told = self.program.functions();
         let at = told.binary_search_by_key(&entry, |start| start.address);
         let end = at.ok().and_then(|at| told[at].end);
-        let starts = self.functions.starts();
-        let next = starts.partition_point(|start| *start <= entry);
-        let end = end.or_else(|| starts.get(next).copied());
+        let end = end.or_else(|| self.functions.next_start(entry));
         entry..end.unwrap_or(u64::MAX)
     }
 
@@ -265,6 +263,12 @@ impl Functions {
 
     pub fn is_start(&self, address: u64) -> bool {
         self.index_of(address).is_some()
+    }
+
+    /// Where the first function starts that comes after an address.
+    pub fn next_start(&self, address: u64) -> Option<u64> {
+        let next = self.starts.partition_point(|start| *start <= address);
+        self.starts.get(next).copied()
     }
 
     /// What is found of the function that starts at an address.

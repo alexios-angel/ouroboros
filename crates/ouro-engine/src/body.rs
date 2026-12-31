@@ -3,6 +3,7 @@
 //! | Module   | What it does                                        |
 //! |----------|-----------------------------------------------------|
 //! | `walk`   | takes the instructions, one after the other         |
+//! | `marks`  | keeps which were taken, and where blocks start      |
 //! | here     | puts them in order and cuts them into blocks        |
 //! | `refers` | finds the addresses that they name                  |
 
@@ -13,14 +14,15 @@ use ouro_core::number::{Number, signed};
 use ouro_ir::Place;
 use ouro_program::Program;
 use ouro_sleigh::pcode::{CONST_SPACE, Op, Ops, Pcode, Varnode};
-use rustc_hash::FxHashMap;
 
 use crate::flow::Flow;
 use crate::ground::{Ground, Job};
 
+mod marks;
 mod refers;
 mod walk;
 
+use marks::{LED_TO, Marks};
 pub(crate) use refers::{Refers, join_same};
 use walk::Walk;
 
@@ -35,7 +37,9 @@ pub(crate) struct Row {
     /// Whether the instruction after it can run next.
     pub falls: bool,
     /// Whether it jumps, so that a block ends with it.
-    pub jumps: bool,
+    jumps: bool,
+    /// Whether a block ends with it, for this reason or another.
+    is_last: bool,
 }
 
 impl Row {
@@ -65,9 +69,8 @@ pub(crate) struct Body {
     returns: bool,
     /// The p-code of all instructions.
     ops: Pcode,
-    /// Where each instruction is among `rows`, by its address.
-    at: FxHashMap<u64, u32>,
-    leaders: Vec<u64>,
+    marks: Marks,
+    /// Where instructions start that have yet to be taken.
     work: Vec<u64>,
 }
 
@@ -75,26 +78,34 @@ impl Body {
     /// Follow a function from its first instruction. What was here before is
     /// forgotten.
     pub fn follow(&mut self, job: Job<'_>) {
+        let walk = Walk::new(job);
         self.clear();
-        self.leaders.push(job.entry);
-        self.work.push(job.entry);
-        self.walk(job);
+        self.marks.clear(&walk.own);
+        self.lead_to(job.entry);
+        self.walk(&walk);
     }
 
     /// Follow it on, now that `job` tells more of where its jumps go.
     pub fn go_on(&mut self, job: Job<'_>) {
+        let walk = Walk::new(job);
         self.open.retain(|jump| !job.jumps.contains_key(jump));
         for target in job.jumps.values().flatten() {
-            Walk { job }.jump(*target, self);
+            walk.jump(*target, self);
         }
-        self.walk(job);
+        self.walk(&walk);
     }
 
-    fn walk(&mut self, job: Job<'_>) {
+    fn walk(&mut self, walk: &Walk<'_>) {
         while let Some(address) = self.work.pop() {
-            Walk { job }.run_from(address, self);
+            walk.run_from(address, self);
         }
         self.settle();
+    }
+
+    /// Take the instruction at an address, with which a block starts.
+    fn lead_to(&mut self, address: u64) {
+        *self.marks.on(address) |= LED_TO;
+        self.work.push(address);
     }
 
     /// Whether it can come back to who called it. Nobody knows what is where a
@@ -111,52 +122,43 @@ impl Body {
         self.open.clear();
         self.slots.clear();
         self.ops.clear();
-        self.at.clear();
-        self.leaders.clear();
         self.returns = false;
     }
 
     /// Put the instructions in order and cut them into blocks.
     fn settle(&mut self) {
-        self.spans.clear();
         self.calls.sort_unstable();
         self.calls.dedup();
-        self.rows.sort_unstable_by_key(|row| row.address);
+        // They come in a few runs that are in order already.
+        self.rows.sort_by_key(|row| row.address);
         // Where a jump goes into the middle of an instruction, that one and the
         // next in order overlap. It goes on to an instruction further down.
         let pairs = self.rows.windows(2);
-        let over = pairs.filter(|pair| pair[0].falls && pair[0].end() > pair[1].address);
-        self.leaders.extend(over.map(|pair| pair[0].end()));
-        for (index, row) in self.rows.iter().enumerate() {
-            self.at.insert(row.address, index as u32);
+        for pair in pairs.filter(|pair| pair[0].falls && pair[0].end() > pair[1].address) {
+            *self.marks.on(pair[0].end()) |= LED_TO;
         }
-        self.leaders.sort_unstable();
-        self.leaders.dedup();
-        let mut start = 0;
-        for index in 1..=self.rows.len() {
-            if self.is_cut(index) {
-                let last = &self.rows[index - 1];
-                self.spans.push((self.rows[start].address, last.end()));
-                start = index;
-            }
+        for index in 0..self.rows.len() {
+            self.rows[index].is_last = self.is_last(index);
         }
+        let blocks = self.rows.chunk_by(|row, _| !row.is_last);
+        self.spans.clear();
+        self.spans.extend(blocks.map(|rows| {
+            let last = &rows[rows.len() - 1];
+            (rows[0].address, last.end())
+        }));
     }
 
-    /// Whether a block ends before the instruction of this index.
-    fn is_cut(&self, index: usize) -> bool {
-        let before = &self.rows[index - 1];
-        let Some(row) = self.rows.get(index) else {
-            return true;
-        };
-        let is_led_to = || self.leaders.binary_search(&row.address).is_ok();
-        before.jumps || !before.falls || before.end() != row.address || is_led_to()
+    /// Whether a block ends with the instruction of this index.
+    fn is_last(&mut self, index: usize) -> bool {
+        let row = &self.rows[index];
+        let next = self.rows.get(index + 1).map(|next| next.address);
+        let next = next.filter(|next| row.end() == *next && row.falls && !row.jumps);
+        next.is_none_or(|next| *self.marks.on(next) & LED_TO != 0)
     }
 
     /// The instructions of each block, in the order of `spans`.
     pub fn blocks(&self) -> impl Iterator<Item = &[Row]> {
-        let starts = self.spans.iter().filter_map(|span| self.index_of(span.0));
-        let ends = starts.clone().skip(1).chain([self.rows.len()]);
-        starts.zip(ends).map(|(start, end)| &self.rows[start..end])
+        self.rows.chunk_by(|row, _| !row.is_last)
     }
 
     /// From its first instruction to the end of its last. What is between
@@ -188,7 +190,9 @@ impl Body {
 
     /// Where the instruction at an address is among the rows.
     pub fn index_of(&self, address: u64) -> Option<usize> {
-        self.at.get(&address).map(|index| *index as usize)
+        self.rows
+            .binary_search_by_key(&address, |row| row.address)
+            .ok()
     }
 
     /// The places it takes an address from which a function of the program
