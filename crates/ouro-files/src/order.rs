@@ -23,6 +23,9 @@ pub(crate) struct Order {
     pub count: usize,
     /// Whether an object file surely begins at each place.
     pub begins: Vec<bool>,
+    /// The places of those that the system calls when the program starts or
+    /// ends, from low to high.
+    pub starters: Vec<u32>,
 }
 
 /// An entry of the table that tells how to leave each function.
@@ -37,7 +40,7 @@ const STUB: u32 = u32::MAX;
 
 impl Order {
     pub fn of(facts: &Facts<'_>, starts: &Starts<'_>) -> Self {
-        let stubs = stubs(facts.program, starts);
+        let stubs = said_by(Sources::STUB, facts.program, starts);
         let mut entries = entries(facts.program, starts);
         entries.retain(|entry| stubs.binary_search(&entry.function).is_err());
         let mut ranks = ranks(&entries, facts.starts.len());
@@ -46,6 +49,11 @@ impl Order {
         }
         let mut order = Self::by(&ranks);
         order.mark(&entries);
+        let starters = said_by(Sources::STARTER, facts.program, starts).into_iter();
+        order.starters = starters
+            .filter_map(|starter| order.place_of(starter))
+            .collect();
+        order.starters.sort_unstable();
         order
     }
 
@@ -68,6 +76,7 @@ impl Order {
             places,
             count: ranks.iter().filter(|rank| **rank != STUB).count(),
             begins: vec![false; ranks.len()],
+            starters: Vec::new(),
         }
     }
 
@@ -84,12 +93,11 @@ impl Order {
     }
 }
 
-/// The functions that only lead to other programs.
-fn stubs(program: &Program<'_>, starts: &Starts<'_>) -> Vec<u32> {
+/// The functions that a program has from this source.
+fn said_by(source: Sources, program: &Program<'_>, starts: &Starts<'_>) -> Vec<u32> {
     let functions = program.functions().iter();
-    let stubs = functions.filter(|start| start.said_by.has(Sources::STUB));
-    stubs
-        .filter_map(|stub| starts.number_at(stub.address))
+    let said = functions.filter(|start| start.said_by.has(source));
+    said.filter_map(|start| starts.number_at(start.address))
         .collect()
 }
 

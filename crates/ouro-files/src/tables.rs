@@ -2,7 +2,7 @@
 //! that are called by number.
 
 use crate::data::{Use, by_address};
-use crate::links::{DOWN_TABLE, Found, OWN_TABLE, TABLE, UP_TABLE};
+use crate::links::{DOWN_TABLE, Found, OTHER_NAME, OWN_TABLE, TABLE, UP_TABLE};
 use crate::order::Order;
 use crate::pointers::Pointers;
 use crate::starts::Starts;
@@ -16,6 +16,8 @@ pub(crate) struct Tables {
     /// How many bytes an address has.
     word: u64,
     pub slots: Vec<Use>,
+    /// The places of those that the system calls, from low to high.
+    starters: Vec<u32>,
 }
 
 impl Tables {
@@ -27,6 +29,7 @@ impl Tables {
         Self {
             word: pointers.word as u64,
             slots: slots.collect(),
+            starters: order.starters.clone(),
         }
     }
 
@@ -36,6 +39,7 @@ impl Tables {
         for slots in self.slots.windows(2) {
             let ((slot, one), (next, other)) = (slots[0], slots[1]);
             let row = match next - slot {
+                _ if self.start_two_files(one, other) => OTHER_NAME,
                 apart if apart <= self.word => TABLE,
                 apart if apart >= 50 * self.word => continue,
                 _ if one < other => UP_TABLE,
@@ -44,6 +48,14 @@ impl Tables {
             found.join(row, one, other);
         }
         self.join_users(uses, found);
+    }
+
+    /// Whether these functions run before `main`, each for a file of its own. A
+    /// compiler makes one such function for all that a file has to do then. Only
+    /// the file that is a part of every program has two, next to each other.
+    fn start_two_files(&self, one: u32, other: u32) -> bool {
+        let is_starter = |place| self.starters.binary_search(&place).is_ok();
+        one.abs_diff(other) > 1 && is_starter(one) && is_starter(other)
     }
 
     /// Link each function to the nearest user of all tables that it is in. The
@@ -158,6 +170,25 @@ mod tests {
     }
 
     #[test]
+    fn functions_that_run_before_main_are_of_two_files() {
+        let tables = Tables {
+            word: 8,
+            slots: vec![(0, 4), (8, 3), (16, 9), (24, 20), (32, 30)],
+            starters: vec![3, 4, 9, 20],
+        };
+        let mut found = Found::new(100);
+        tables.join(&[], &mut found);
+        let wanted = [
+            // Every program has these two.
+            (3, 4, TABLE),
+            (3, 9, OTHER_NAME),
+            (9, 20, OTHER_NAME),
+            (20, 30, TABLE),
+        ];
+        assert_eq!(found.told(), wanted);
+    }
+
+    #[test]
     fn the_loader_puts_functions_into_tables_too() {
         let bytes = std::fs::read(format!("{CORPUS}/elf-x86_64/data.O2")).unwrap();
         let program = Program::read(&bytes).unwrap();
@@ -173,5 +204,8 @@ mod tests {
             ["frame_dummy", "__do_global_dtors_aux"]
         );
         assert_eq!(tables.word, 8);
+        // The system calls both.
+        let is_starter = |(_, place): &Use| tables.starters.contains(place);
+        assert!(tables.slots.iter().all(is_starter));
     }
 }
