@@ -83,14 +83,18 @@ impl Exprs {
     #[must_use]
     pub fn search(&self, conditions: &[Expr], steps: u64) -> Answer {
         let mut solver = Solver::new();
-        let unknowns = self.unknowns(conditions);
         let mut asked = BTreeMap::new();
-        for (name, width) in unknowns {
+        for (name, width) in self.unknowns(conditions) {
             let terms = solver.terms_mut();
             let sort = terms.bit_vec_sort(width);
             asked.insert(name, terms.constant(name, sort));
         }
-        for formula in self.formulas(conditions, solver.terms_mut(), &asked) {
+        let mut writer = Writer {
+            exprs: self,
+            terms: solver.terms_mut(),
+            asked: &asked,
+        };
+        for formula in writer.formulas(conditions) {
             solver.assert(formula);
         }
         let limits = Limits {
@@ -103,62 +107,91 @@ impl Exprs {
             Found::Unknown(_) => Answer::Unknown,
         }
     }
+}
 
-    /// The conditions as formulas of Zorn's. `asked` has a constant of its
-    /// for every unknown.
-    fn formulas(
-        &self,
-        conditions: &[Expr],
-        terms: &mut Terms,
-        asked: &BTreeMap<&str, Term>,
-    ) -> Vec<Term> {
-        let made = self.each_from_its_operands(conditions, |expr, of: &[&Term]| {
+/// Writes expressions as terms of Zorn's.
+struct Writer<'a> {
+    exprs: &'a Exprs,
+    terms: &'a mut Terms,
+    /// A constant of Zorn's for every unknown.
+    asked: &'a BTreeMap<&'a str, Term>,
+}
+
+impl Writer<'_> {
+    /// The conditions as formulas.
+    fn formulas(&mut self, conditions: &[Expr]) -> Vec<Term> {
+        let exprs = self.exprs;
+        let made = exprs.each_from_its_operands(conditions, |expr, of: &[&Term]| {
             let operands: Vec<Term> = of.iter().map(|term| **term).collect();
-            self.term(self.node(expr), &operands, terms, asked)
+            self.term(exprs.node(expr), &operands)
         });
         let conditions = conditions.iter();
         conditions
-            .map(|condition| is_one(terms, made[condition]))
+            .map(|condition| self.is_one(made[condition]))
             .collect()
     }
 
-    /// One expression as a term of Zorn's, when its operands are terms.
-    fn term(
-        &self,
-        node: &Node,
-        operands: &[Term],
-        terms: &mut Terms,
-        asked: &BTreeMap<&str, Term>,
-    ) -> Term {
+    /// One expression, when its operands are terms.
+    fn term(&mut self, node: &Node, operands: &[Term]) -> Term {
+        let (exprs, terms) = (self.exprs, &mut *self.terms);
         match node {
             Node::Const(number) => terms.bits(number),
             Node::Unknown { name, width } => {
-                terms.make_indexed(Op::Extract, &[width - 1, 0], &[asked[&**name]])
+                terms.make_indexed(Op::Extract, &[width - 1, 0], &[self.asked[&**name]])
             }
-            Node::Binary(op, ..) => binary(terms, *op, operands),
+            Node::Binary(op, ..) => self.binary(*op, operands),
             Node::Not(_) => terms.make(Op::BvNot, operands),
             Node::Ite(..) => {
-                let test = is_one(terms, operands[0]);
-                terms.make(Op::Ite, &[test, operands[1], operands[2]])
+                let test = self.is_one(operands[0]);
+                let ways = [test, operands[1], operands[2]];
+                self.terms.make(Op::Ite, &ways)
             }
             Node::Extract { low, width, .. } => {
                 terms.make_indexed(Op::Extract, &[low + width - 1, *low], operands)
             }
             Node::Concat(..) => terms.make(Op::Concat, operands),
             Node::ZeroExtend(a, width) => {
-                terms.make_indexed(Op::ZeroExtend, &[width - self.width(*a)], operands)
+                terms.make_indexed(Op::ZeroExtend, &[width - exprs.width(*a)], operands)
             }
             Node::SignExtend(a, width) => {
-                terms.make_indexed(Op::SignExtend, &[width - self.width(*a)], operands)
+                terms.make_indexed(Op::SignExtend, &[width - exprs.width(*a)], operands)
             }
         }
     }
-}
 
-/// Whether a term of one bit is one.
-fn is_one(terms: &mut Terms, bit: Term) -> Term {
-    let one = terms.bits(&Bits::one(1));
-    terms.make(Op::Eq, &[bit, one])
+    /// Whether a term of one bit is one.
+    fn is_one(&mut self, bit: Term) -> Term {
+        let one = self.terms.bits(&Bits::one(1));
+        self.terms.make(Op::Eq, &[bit, one])
+    }
+
+    /// An operation on two terms. Zorn's comparisons are true or false, and ours
+    /// are one or zero.
+    fn binary(&mut self, op: Binary, operands: &[Term]) -> Term {
+        let op = match op {
+            Binary::Add => Op::BvAdd,
+            Binary::Sub => Op::BvSub,
+            Binary::Mul => Op::BvMul,
+            Binary::And => Op::BvAnd,
+            Binary::Or => Op::BvOr,
+            Binary::Xor => Op::BvXor,
+            Binary::Shl => Op::BvShl,
+            Binary::LShr => Op::BvLshr,
+            Binary::AShr => Op::BvAshr,
+            Binary::UDiv => Op::BvUdiv,
+            Binary::URem => Op::BvUrem,
+            Binary::Eq => Op::BvComp,
+            Binary::Ult => return self.truth(Op::BvUlt, operands),
+            Binary::Slt => return self.truth(Op::BvSlt, operands),
+        };
+        self.terms.make(op, operands)
+    }
+
+    fn truth(&mut self, op: Op, operands: &[Term]) -> Term {
+        let holds = self.terms.make(op, operands);
+        let [one, zero] = [1, 0].map(|number| self.terms.bits(&Bits::new(1, number)));
+        self.terms.make(Op::Ite, &[holds, one, zero])
+    }
 }
 
 /// The number of each unknown, once the solver has found some.
@@ -172,34 +205,6 @@ fn numbers(solver: &Solver, asked: BTreeMap<&str, Term>) -> Model {
     asked
         .map(|(name, term)| (name.into(), number(term)))
         .collect()
-}
-
-/// An operation on two terms. Zorn's comparisons are true or false, and ours
-/// are one or zero.
-fn binary(terms: &mut Terms, op: Binary, operands: &[Term]) -> Term {
-    let op = match op {
-        Binary::Add => Op::BvAdd,
-        Binary::Sub => Op::BvSub,
-        Binary::Mul => Op::BvMul,
-        Binary::And => Op::BvAnd,
-        Binary::Or => Op::BvOr,
-        Binary::Xor => Op::BvXor,
-        Binary::Shl => Op::BvShl,
-        Binary::LShr => Op::BvLshr,
-        Binary::AShr => Op::BvAshr,
-        Binary::UDiv => Op::BvUdiv,
-        Binary::URem => Op::BvUrem,
-        Binary::Eq => Op::BvComp,
-        Binary::Ult => return truth(terms, Op::BvUlt, operands),
-        Binary::Slt => return truth(terms, Op::BvSlt, operands),
-    };
-    terms.make(op, operands)
-}
-
-fn truth(terms: &mut Terms, op: Op, operands: &[Term]) -> Term {
-    let holds = terms.make(op, operands);
-    let [one, zero] = [1, 0].map(|number| terms.bits(&Bits::new(1, number)));
-    terms.make(Op::Ite, &[holds, one, zero])
 }
 
 #[cfg(test)]
