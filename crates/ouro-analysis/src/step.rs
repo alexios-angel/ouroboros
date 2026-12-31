@@ -6,7 +6,7 @@ use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
 use smallvec::SmallVec;
 
 use crate::Stop;
-use crate::arithmetic::compute;
+use crate::arithmetic::Computation;
 use crate::graph::Node;
 use crate::state::{Comparison, Key, Same, State, Test};
 use crate::value_set::{Plain, Single, Stack, ValueSet, bits_of};
@@ -69,9 +69,9 @@ impl<P: Program> ValueSets<'_, P> {
         };
         let target = Key::of(&out);
         let (found, read) = match op.opcode {
-            Load => self.loaded(state, &op.inputs[1], out.size)?,
+            Load => self.loaded(state, op)?,
             CallOther => (None, None),
-            _ => (self.computed(state, op, out.size)?, None),
+            _ => (self.computed(state, op)?, None),
         };
         state.set(target, found);
         if let Some(read) = read {
@@ -83,7 +83,7 @@ impl<P: Program> ValueSets<'_, P> {
             };
             state.same.insert(target, fact);
         } else if !matches!(op.opcode, Load | CallOther) {
-            remember(state, op, target);
+            state.remember(op, target);
         }
         Ok(())
     }
@@ -151,31 +151,27 @@ impl<P: Program> ValueSets<'_, P> {
         Ok(())
     }
 
-    /// What a load through `pointer` reads, and the one place it reads when
+    /// What a load reads, and the one place it reads when
     /// there is one.
     fn loaded(
         &mut self,
         state: &State,
-        pointer: &Varnode,
-        size: u32,
+        op: &PcodeOp,
     ) -> Result<(Option<Rc<ValueSet>>, Option<Key>), Stop> {
-        let Some(address) = self.value(state, pointer)? else {
+        let Some(address) = self.value(state, &op.inputs[1])? else {
             return Ok((None, None));
         };
+        let size = width(op);
         let found = self.load(state, &address, size)?;
         Ok((found, cell(&address, self.told.ram, size)))
     }
 
     /// What a computation makes of what its inputs hold.
-    fn computed(
-        &mut self,
-        state: &State,
-        op: &PcodeOp,
-        size: u32,
-    ) -> Result<Option<Rc<ValueSet>>, Stop> {
+    fn computed(&mut self, state: &State, op: &PcodeOp) -> Result<Option<Rc<ValueSet>>, Stop> {
         if op.inputs.len() > 2 {
             return Ok(None);
         }
+        let size = width(op);
         let mut got: SmallVec<[Option<Rc<ValueSet>>; 2]> = SmallVec::new();
         for varnode in &op.inputs {
             got.push(self.value(state, varnode)?);
@@ -183,13 +179,23 @@ impl<P: Program> ValueSets<'_, P> {
         if got.iter().all(Option::is_some) {
             let known: SmallVec<[Rc<ValueSet>; 2]> = got.into_iter().flatten().collect();
             let sizes: SmallVec<[u32; 2]> = op.inputs.iter().map(|input| input.size).collect();
-            return Ok(compute(op.opcode, &known, &sizes, size));
+            let computation = Computation {
+                opcode: op.opcode,
+                sizes: &sizes,
+                size,
+            };
+            return Ok(computation.of(&known));
         }
         let by = got.iter().flatten().find_map(|one| one.single());
         Ok(by
             .filter(|_| op.opcode == IntAnd)
             .and_then(|by| masked(by, size)))
     }
+}
+
+/// How many bytes the result of an operation has.
+fn width(op: &PcodeOp) -> u32 {
+    op.output.map_or(0, |out| out.size)
 }
 
 /// What a mask leaves of a number nothing is known of: it bounds its result
@@ -258,29 +264,30 @@ fn stepped(state: &State, op: &PcodeOp) -> Option<Same> {
     Some(Same { add, ..found })
 }
 
-/// Note what a result says about the places it came from.
-fn remember(state: &mut State, op: &PcodeOp, out: Key) {
-    let same = match op.opcode {
-        Copy | IntZExt => subject(state, &op.inputs[0]),
-        IntAdd | IntSub => stepped(state, op),
-        _ => None,
-    };
-    if let Some(same) = same {
-        state.same.insert(out, same);
+impl State {
+    /// Note what a result says about the places it came from.
+    fn remember(&mut self, op: &PcodeOp, out: Key) {
+        let same = match op.opcode {
+            Copy | IntZExt => subject(self, &op.inputs[0]),
+            IntAdd | IntSub => stepped(self, op),
+            _ => None,
+        };
+        self.same.extend(same.map(|same| (out, same)));
+        let test = self.tested(op);
+        self.tests.extend(test.map(|test| (out, test)));
     }
-    let noted = |at: usize| state.tests.get(&Key::of(&op.inputs[at]));
-    let test = match op.opcode {
-        IntEqual | IntNotEqual | IntLess | IntLessEqual | IntSLess | IntSLessEqual => {
-            compared(state, op)
+
+    /// What it means that a result is not zero.
+    fn tested(&self, op: &PcodeOp) -> Option<Rc<Test>> {
+        let noted = |at: usize| self.tests.get(&Key::of(&op.inputs[at]));
+        match op.opcode {
+            IntEqual | IntNotEqual | IntLess | IntLessEqual | IntSLess | IntSLessEqual => {
+                compared(self, op)
+            }
+            BoolNot => Test::not(noted(0)?),
+            BoolAnd | BoolOr => Test::pair(op.opcode == BoolOr, noted(0)?, noted(1)?),
+            _ => None,
         }
-        BoolNot => noted(0).and_then(Test::not),
-        BoolAnd | BoolOr => noted(0)
-            .zip(noted(1))
-            .and_then(|(first, second)| Test::pair(op.opcode == BoolOr, first, second)),
-        _ => None,
-    };
-    if let Some(test) = test {
-        state.tests.insert(out, test);
     }
 }
 
@@ -803,11 +810,11 @@ mod tests {
         state.same.insert(moved, far(i128::MAX));
         let out = register(C, 8);
         let up = op(IntAdd, Some(out), &[register(B, 8), constant(1, 8)]);
-        remember(&mut state, &up, Key::of(&out));
+        state.remember(&up, Key::of(&out));
         assert_eq!(state.same.get(&Key::of(&out)), None);
         state.same.insert(moved, far(i128::MIN));
         let equal = op(IntEqual, Some(out), &[register(B, 8), constant(1, 8)]);
-        remember(&mut state, &equal, Key::of(&out));
+        state.remember(&equal, Key::of(&out));
         assert!(state.tests.is_empty());
     }
 

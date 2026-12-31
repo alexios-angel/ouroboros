@@ -16,97 +16,153 @@ use ouro_core::Opcode::{
 };
 use ouro_core::evaluate;
 
-/// What the operation `opcode` makes of its one or two `inputs`, which are
-/// `sizes` bytes wide, as a result of `size` bytes. None when that is not
-/// known.
-pub(crate) fn compute(
-    opcode: Opcode,
-    inputs: &[Rc<ValueSet>],
-    sizes: &[u32],
-    size: u32,
-) -> Option<Rc<ValueSet>> {
-    let (first, second) = match inputs {
-        [first] => (first, None),
-        [first, second] => (first, Some(second)),
-        _ => return None,
-    };
-    let bits = bits_of(size)?;
-    let (a, b) = match (&**first, second.map(|second| &**second)) {
-        (ValueSet::Plain(a), None) => (a, None),
-        (ValueSet::Plain(a), Some(ValueSet::Plain(b))) => (a, Some(b)),
-        _ => return framed(opcode, first, second, bits, size),
-    };
-    let listed = match (&a.members, b.map(|b| &b.members)) {
-        (Some(xs), None) => Some((xs, None)),
-        (Some(xs), Some(Some(ys))) => Some((xs, Some(ys))),
-        _ => None,
-    };
-    let made = match listed {
-        Some((xs, ys)) if xs.len() * ys.map_or(1, |ys| ys.len()) <= EXACT => {
-            Plain::of(each(opcode, xs, ys.map(|ys| &**ys), sizes, size)?, bits)
-        }
-        // Too many to list: the operations an interval survives.
-        _ => ranged(opcode, a, b, bits),
-    };
-    made.map(|made| Rc::new(ValueSet::Plain(made)))
+/// An operation on one or two inputs.
+pub(crate) struct Computation<'a> {
+    pub opcode: Opcode,
+    /// How many bytes each input has.
+    pub sizes: &'a [u32],
+    /// How many bytes the result has.
+    pub size: u32,
 }
 
-/// A computation one of whose inputs is an address in the stack frame.
-fn framed(
-    opcode: Opcode,
-    a: &Rc<ValueSet>,
-    b: Option<&Rc<ValueSet>>,
-    bits: u32,
-    size: u32,
-) -> Option<Rc<ValueSet>> {
-    if matches!(opcode, IntAdd | IntSub)
-        && let Some(b) = b
-    {
-        // A stack address moved by plain numbers is a stack address.
-        match (&**a, &**b) {
+impl Computation<'_> {
+    /// What it makes of its `inputs`. None when that is not known.
+    pub(crate) fn of(&self, inputs: &[Rc<ValueSet>]) -> Option<Rc<ValueSet>> {
+        let bits = bits_of(self.size)?;
+        let (first, second) = match inputs {
+            [first] => (first, None),
+            [first, second] => (first, Some(second)),
+            _ => return None,
+        };
+        let (a, b) = match (&**first, second.map(|second| &**second)) {
+            (ValueSet::Plain(a), None) => (a, None),
+            (ValueSet::Plain(a), Some(ValueSet::Plain(b))) => (a, Some(b)),
+            _ => return self.framed(first, second),
+        };
+        let listed = match (&a.members, b.map(|b| &b.members)) {
+            (Some(xs), None) => Some((xs, None)),
+            (Some(xs), Some(Some(ys))) => Some((xs, Some(ys))),
+            _ => None,
+        };
+        let made = match listed {
+            Some((xs, ys)) if xs.len() * ys.map_or(1, |ys| ys.len()) <= EXACT => {
+                Plain::of(self.each(xs, ys.map(|ys| &**ys))?, bits)
+            }
+            // Too many to list: the operations an interval survives.
+            _ => self.ranged(a, b),
+        };
+        made.map(|made| Rc::new(ValueSet::Plain(made)))
+    }
+
+    /// When one of the inputs is an address in the stack frame.
+    fn framed(&self, a: &Rc<ValueSet>, b: Option<&Rc<ValueSet>>) -> Option<Rc<ValueSet>> {
+        match (self.opcode, b.map(|b| &**b)) {
+            (Copy, _) => Some(Rc::clone(a)),
+            (IntAdd | IntSub, Some(b)) => self.moved(a, b),
+            (IntAnd, Some(by)) => self.aligns(a, by).then(|| Rc::clone(a)),
+            _ => None,
+        }
+    }
+
+    /// The stack addresses of one input with each of the plain numbers of the other added to
+    /// them, or taken from them. None when either is not listed, or the sums are too many to
+    /// list or out of reach.
+    fn moved(&self, a: &ValueSet, b: &ValueSet) -> Option<Rc<ValueSet>> {
+        let (base, by) = match (a, b) {
+            (ValueSet::Stack(base), ValueSet::Plain(by)) => (base, by),
             // A plain number less a stack address is neither.
-            (ValueSet::Plain(_), ValueSet::Stack(_)) if opcode == IntSub => return None,
-            (ValueSet::Stack(base), ValueSet::Plain(by))
-            | (ValueSet::Plain(by), ValueSet::Stack(base)) => return moved(opcode, base, by, bits),
-            _ => {}
-        }
+            (ValueSet::Plain(by), ValueSet::Stack(base)) if self.opcode == IntAdd => (base, by),
+            _ => return None,
+        };
+        let steps = by.members.as_ref()?.iter();
+        let steps = steps
+            .map(|number| signed(*number, by.bits))
+            .collect::<Option<Vec<_>>>()?;
+        let step_by = if self.opcode == IntSub {
+            i128::checked_sub
+        } else {
+            i128::checked_add
+        };
+        let pairs = base
+            .members
+            .iter()
+            .flat_map(|offset| steps.iter().map(move |step| (offset, step)));
+        let made = pairs.map(|(offset, step)| step_by(*offset, *step));
+        let made = made.collect::<Option<Vec<_>>>()?;
+        let made = Stack::of(made, bits_of(self.size)?)?;
+        Some(Rc::new(ValueSet::Stack(made)))
     }
-    if opcode == Copy {
-        return Some(Rc::clone(a));
-    }
-    if opcode == IntAnd
-        && matches!(**a, ValueSet::Stack(_))
-        && let Some(by) = b.and_then(|b| b.single())
-    {
-        // Aligning the stack pointer: the frame is taken to be aligned already.
-        let full = mask(size)?;
-        // The mask keeps every bit but the low four.
-        let aligns =
-            matches!(by, Single::Number(by) if by.trailing_zeros() >= 4 && by >> 4 == full >> 4);
-        return aligns.then(|| Rc::clone(a));
-    }
-    None
-}
 
-/// The stack addresses `base` with each of the plain numbers `by` added to
-/// them, or taken from them. None when either is not listed, or the sums are
-/// too many to list or out of reach.
-fn moved(opcode: Opcode, base: &Stack, by: &Plain, bits: u32) -> Option<Rc<ValueSet>> {
-    let steps = by.members.as_ref()?.iter();
-    let steps = steps
-        .map(|number| signed(*number, by.bits))
-        .collect::<Option<Vec<_>>>()?;
-    let mut made = Vec::with_capacity(base.members.len() * steps.len());
-    for offset in base.members.iter() {
-        for step in &steps {
-            made.push(if opcode == IntSub {
-                offset.checked_sub(*step)?
-            } else {
-                offset.checked_add(*step)?
-            });
+    /// Whether a mask only aligns the stack pointer: the frame is taken to be aligned already.
+    /// It keeps every bit but the low four.
+    fn aligns(&self, a: &ValueSet, by: &ValueSet) -> bool {
+        let (ValueSet::Stack(_), Some(Single::Number(by))) = (a, by.single()) else {
+            return false;
+        };
+        mask(self.size).is_some_and(|full| by.trailing_zeros() >= 4 && by >> 4 == full >> 4)
+    }
+
+    /// Every result on listed inputs, cut to the result's width. None as soon as one is not
+    /// known.
+    fn each(&self, xs: &[u128], ys: Option<&[u128]>) -> Option<Vec<u128>> {
+        let mut sizes = self.sizes.iter().chain([&self.size]);
+        if sizes.any(|size| *size > WIDEST / 8) {
+            return None;
+        }
+        let known = &|numbers: &[Word]| {
+            let known = evaluate(self.opcode, numbers, self.sizes, self.size);
+            known.map(|known| known.to::<u128>())
+        };
+        match ys {
+            None => xs.iter().map(|x| known(&[Word::from(*x)])).collect(),
+            Some(ys) => xs
+                .iter()
+                .flat_map(|x| ys.iter().map(|y| [Word::from(*x), Word::from(*y)]))
+                .map(|pair| known(&pair))
+                .collect(),
         }
     }
-    Some(Rc::new(ValueSet::Stack(Stack::of(made, bits)?)))
+
+    /// What an interval becomes under the operations it survives.
+    fn ranged(&self, a: &Plain, b: Option<&Plain>) -> Option<Plain> {
+        let bits = bits_of(self.size)?;
+        match (self.opcode, b) {
+            // The sign bit is clear in all of them.
+            (IntSExt, _) if !fits(a.high, a.bits - 1) => None,
+            (Copy | IntZExt | IntSExt, _) => Plain::span(bits, a.stride, Some(a.low), Some(a.high)),
+            (IntAdd, Some(b)) => {
+                let (low, high) = (a.low.checked_add(b.low), a.high.checked_add(b.high));
+                Plain::span(bits, a.stride.gcd(&b.stride), low, high)
+            }
+            (_, Some(b)) => self.ranged_by(a, b.single()?),
+            _ => None,
+        }
+    }
+
+    /// The same for the operations with one number on the right.
+    fn ranged_by(&self, a: &Plain, by: u128) -> Option<Plain> {
+        let bits = bits_of(self.size)?;
+        // The interval with its bounds and its stride put through an operation, which gives
+        // none for a number that 128 bits do not hold.
+        let scaled = |grown: &dyn Fn(u128) -> Option<u128>| {
+            Plain::span(bits, grown(a.stride)?, grown(a.low), grown(a.high))
+        };
+        match self.opcode {
+            IntSub => {
+                let (low, high) = (a.low.checked_sub(by), a.high.checked_sub(by));
+                Plain::span(bits, a.stride, low, high)
+            }
+            IntMult => scaled(&|number| number.checked_mul(by)),
+            IntLeft if by < u128::from(bits) => scaled(&|number| shifted(number, by as u32)),
+            IntRight => {
+                let by = u32::try_from(by).unwrap_or(u128::BITS);
+                let right = |number: u128| Some(number.unbounded_shr(by));
+                Plain::span(bits, 1, right(a.low), right(a.high))
+            }
+            IntAnd => Plain::span(bits, 1, Some(0), Some(a.high.min(by))),
+            _ => None,
+        }
+    }
 }
 
 /// A number of `bits` bits read with a sign. What is past those bits, in a
@@ -125,68 +181,6 @@ fn signed(number: u128, bits: u32) -> Option<i128> {
 
 /// A number of a set, as [`evaluate`] takes it.
 type Word = Uint<128, 2>;
-
-/// Every result of the computation on listed inputs, cut to the result's
-/// width. None as soon as one is not known.
-fn each(
-    opcode: Opcode,
-    xs: &[u128],
-    ys: Option<&[u128]>,
-    sizes: &[u32],
-    size: u32,
-) -> Option<Vec<u128>> {
-    if sizes.iter().chain([&size]).any(|size| *size > WIDEST / 8) {
-        return None;
-    }
-    let known =
-        &|numbers: &[Word]| evaluate(opcode, numbers, sizes, size).map(|known| known.to::<u128>());
-    match ys {
-        None => xs.iter().map(|x| known(&[Word::from(*x)])).collect(),
-        Some(ys) => xs
-            .iter()
-            .flat_map(|x| ys.iter().map(|y| [Word::from(*x), Word::from(*y)]))
-            .map(|pair| known(&pair))
-            .collect(),
-    }
-}
-
-/// What an interval becomes under the operations it survives.
-fn ranged(opcode: Opcode, a: &Plain, b: Option<&Plain>, bits: u32) -> Option<Plain> {
-    let unchanged = || Plain::span(bits, a.stride, Some(a.low), Some(a.high));
-    match opcode {
-        Copy | IntZExt => return unchanged(),
-        // The sign bit is clear in all of them.
-        IntSExt if fits(a.high, a.bits - 1) => return unchanged(),
-        _ => {}
-    }
-    let b = b?;
-    match (opcode, b.single()) {
-        (IntAdd, _) => {
-            let (low, high) = (a.low.checked_add(b.low), a.high.checked_add(b.high));
-            Plain::span(bits, a.stride.gcd(&b.stride), low, high)
-        }
-        (IntSub, Some(by)) => {
-            let (low, high) = (a.low.checked_sub(by), a.high.checked_sub(by));
-            Plain::span(bits, a.stride, low, high)
-        }
-        (IntMult, Some(by)) => scaled(a, bits, |number| number.checked_mul(by)),
-        (IntLeft, Some(by)) if by < u128::from(bits) => {
-            scaled(a, bits, |number| shifted(number, by as u32))
-        }
-        (IntRight, Some(by)) => {
-            let right = |number: u128| u32::try_from(by).map_or(0, |by| number.unbounded_shr(by));
-            Plain::span(bits, 1, Some(right(a.low)), Some(right(a.high)))
-        }
-        (IntAnd, Some(by)) => Plain::span(bits, 1, Some(0), Some(a.high.min(by))),
-        _ => None,
-    }
-}
-
-/// The interval with its bounds and its stride put through `grown`, which
-/// gives none for a number that 128 bits do not hold.
-fn scaled(a: &Plain, bits: u32, grown: impl Fn(u128) -> Option<u128>) -> Option<Plain> {
-    Plain::span(bits, grown(a.stride)?, grown(a.low), grown(a.high))
-}
 
 /// `number << by`, when 128 bits hold it.
 fn shifted(number: u128, by: u32) -> Option<u128> {
@@ -217,6 +211,20 @@ mod tests {
     fn offsets(numbers: &[i128]) -> Rc<ValueSet> {
         let set = Stack::of(numbers.to_vec(), 64).expect("a set of these");
         Rc::new(ValueSet::Stack(set))
+    }
+
+    fn compute(
+        opcode: Opcode,
+        inputs: &[Rc<ValueSet>],
+        sizes: &[u32],
+        size: u32,
+    ) -> Option<Rc<ValueSet>> {
+        let computation = Computation {
+            opcode,
+            sizes,
+            size,
+        };
+        computation.of(inputs)
     }
 
     /// The computation on eight-byte inputs, with an eight-byte result.

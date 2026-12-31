@@ -20,54 +20,86 @@ pub(crate) fn solve<P: Program>(
     start: State,
     sets: &mut ValueSets<'_, P>,
 ) -> Result<Vec<Option<State>>, Stop> {
-    let ranks = graph.ranks();
-    let mut ranked = vec![graph.entry; graph.nodes.len()];
-    for (node, rank) in ranks.iter().enumerate() {
-        if let Some(rank) = rank {
-            ranked[*rank] = node;
-        }
-    }
-    let mut before: Vec<Option<State>> = graph.nodes.iter().map(|_| None).collect();
-    let mut visits = vec![0_u32; graph.nodes.len()];
-    // The ranks of the nodes whose state changed. The least is worked first.
-    let mut work = BTreeSet::new();
-    before[graph.entry] = Some(start);
-    work.extend(ranks[graph.entry]);
-    while let Some(rank) = work.pop_first() {
-        let node = &graph.nodes[ranked[rank]];
-        let Some(state) = &before[ranked[rank]] else {
+    let mut work = Work::new(graph, start);
+    while let Some(node) = work.next() {
+        let Some(state) = &work.before[node] else {
             continue;
         };
-        let after = sets.node(node, state)?;
-        for &other in &node.successors {
-            let Some(rank) = ranks[other] else {
-                continue;
-            };
-            let Some(carried) = along(graph, node, &after, other) else {
-                continue;
-            };
-            let old = before[other].as_ref();
-            let mut new = match old {
-                Some(old) => State::join(old, &carried),
-                None => carried.into_owned(),
-            };
-            if old.is_some_and(|old| new.same_values(old)) {
-                continue;
-            }
-            visits[other] += 1;
-            if let Some(old) = old
-                && visits[other] > VISITS
-            {
-                new = State::widen(old, new);
-                if new.same_values(old) {
-                    continue;
-                }
-            }
-            before[other] = Some(new);
-            work.insert(rank);
+        let after = sets.node(&graph.nodes[node], state)?;
+        for &other in &graph.nodes[node].successors {
+            work.carry((node, other), &after);
         }
     }
-    Ok(before)
+    Ok(work.before)
+}
+
+/// What a solve has found so far, and what it still has to visit.
+struct Work<'a> {
+    graph: &'a Graph,
+    /// The place of each node in the order they are visited in.
+    ranks: Vec<Option<usize>>,
+    /// The node at each of these places.
+    ranked: Vec<usize>,
+    before: Vec<Option<State>>,
+    visits: Vec<u32>,
+    /// The ranks of the nodes whose state changed. The least is worked first.
+    changed: BTreeSet<usize>,
+}
+
+impl<'a> Work<'a> {
+    fn new(graph: &'a Graph, start: State) -> Self {
+        let ranks = graph.ranks();
+        let mut ranked = vec![graph.entry; graph.nodes.len()];
+        for (node, rank) in ranks.iter().enumerate() {
+            if let Some(rank) = rank {
+                ranked[*rank] = node;
+            }
+        }
+        let mut before: Vec<Option<State>> = graph.nodes.iter().map(|_| None).collect();
+        before[graph.entry] = Some(start);
+        Self {
+            graph,
+            changed: ranks[graph.entry].into_iter().collect(),
+            visits: vec![0; ranks.len()],
+            ranks,
+            ranked,
+            before,
+        }
+    }
+
+    fn next(&mut self) -> Option<usize> {
+        Some(self.ranked[self.changed.pop_first()?])
+    }
+
+    /// Bring the state past one node to the next, along the edge between them.
+    fn carry(&mut self, (from, to): (usize, usize), after: &State) {
+        let nodes = &self.graph.nodes;
+        let Some(rank) = self.ranks[to] else {
+            return;
+        };
+        let Some(carried) = along((&nodes[from], &nodes[to]), after) else {
+            return;
+        };
+        let new = match &self.before[to] {
+            None => carried.into_owned(),
+            Some(old) => {
+                let new = State::join(old, &carried);
+                if new.same_values(old) {
+                    return;
+                }
+                let is_wide = self.visits[to] >= VISITS;
+                let new = if is_wide { State::widen(old, new) } else { new };
+                if is_wide && new.same_values(old) {
+                    self.visits[to] += 1;
+                    return;
+                }
+                new
+            }
+        };
+        self.visits[to] += 1;
+        self.before[to] = Some(new);
+        self.changed.insert(rank);
+    }
 }
 
 #[cfg(test)]
