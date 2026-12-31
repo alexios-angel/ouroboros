@@ -57,30 +57,6 @@ impl Tree {
         )
     }
 
-    /// Whether the function, with these statements and beginning at `entry`,
-    /// changes anything that its caller could see: it sets a place that is not
-    /// its own, or calls another one that may. Where it does not, no more do
-    /// its calls of itself, and this says so of them.
-    pub(crate) fn settle(&mut self, stmts: &[StmtId], entry: u64) -> bool {
-        let (tree, own) = (&*self, Callee::Function(entry));
-        let changes = |part: ExprId| match tree[part].kind {
-            ExprKind::Call(call) => !tree[call].pure && tree[call].callee != own,
-            _ => tree.set_by(part).is_some_and(|place| !tree.is_own(place)),
-        };
-        let any_changes = |stmt: &StmtId| {
-            let exprs = tree.exprs_of(*stmt);
-            let is_jump = matches!(tree[*stmt].kind, StmtKind::Jump(_));
-            is_jump || exprs.iter().any(|expr| tree.any_under(*expr, &changes))
-        };
-        if stmts.iter().any(any_changes) {
-            return true;
-        }
-        for at in 0..self.calls().len() {
-            self[CallId::new(at)].pure = true;
-        }
-        false
-    }
-
     /// Whether an expression works out its first part before the others, and
     /// by that whether it comes to them.
     pub(crate) fn decides(&self, expr: ExprId) -> bool {
@@ -170,6 +146,26 @@ impl Tree {
 }
 
 impl Editor<'_> {
+    /// Whether the function, which begins at `entry`, changes anything that its
+    /// caller could see: it sets a place that is not its own, or calls another
+    /// one that may. Where it does not, no more do its calls of itself, and this
+    /// says so of them.
+    pub(crate) fn settle(&mut self, entry: u64) -> bool {
+        let (tree, own) = (&*self.tree, Callee::Function(entry));
+        let changes = |part: &ExprId| match tree[*part].kind {
+            ExprKind::Call(call) => !tree[call].pure && tree[call].callee != own,
+            _ => tree.set_by(*part).is_some_and(|place| !tree.is_own(place)),
+        };
+        let is_jump = |stmt: &StmtId| matches!(tree[*stmt].kind, StmtKind::Jump(_));
+        if self.uses.stmts().iter().any(is_jump) || self.uses.exprs().iter().any(changes) {
+            return true;
+        }
+        for at in 0..self.tree.calls().len() {
+            self.tree[CallId::new(at)].pure = true;
+        }
+        false
+    }
+
     /// Whether an expression itself reads what a call could change. An array
     /// gives where it is, which none changes.
     fn reads_memory(&self, expr: ExprId) -> bool {
@@ -309,8 +305,7 @@ mod tests {
     /// changes anything its caller could see.
     fn changes(small: &mut Small, work: ExprId, entry: u64) -> bool {
         small.run([StmtKind::Expr(work)]);
-        let stmts = small.tree.all_stmts();
-        small.tree.settle(&stmts, entry)
+        Editor::new(&mut small.tree).settle(entry)
     }
 
     #[test]

@@ -27,7 +27,8 @@ pub fn c_library(tree: &mut Tree, around: &dyn Around) {
         return;
     }
     let mut pass = Library(Editor::new(tree));
-    for expr in pass.0.tree.all_exprs() {
+    for at in 0..pass.0.uses.exprs().len() {
+        let expr = pass.0.uses.exprs()[at];
         let ExprKind::Call(call) = pass.0.tree[expr].kind else {
             continue;
         };

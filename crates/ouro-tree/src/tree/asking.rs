@@ -82,7 +82,12 @@ impl Tree {
     /// Have what is `other` stand where `expr` stands. `other` may be a part
     /// of `expr`. It must not be read from where it was any more.
     pub fn put(&mut self, expr: ExprId, other: ExprId) {
-        self.exprs[expr.index()] = self.exprs[other.index()];
+        self[expr] = self[other];
+    }
+
+    /// How often a part of the tree may have been changed so far.
+    pub(crate) const fn changes(&self) -> u64 {
+        self.changes
     }
 }
 

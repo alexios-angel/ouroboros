@@ -22,7 +22,7 @@ pub fn loops(tree: &mut Tree) {
     let edit = Editor::new(tree);
     let mut pass = Loops { edit, after: None };
     let left = pass.begun();
-    let stmts = pass.edit.tree.all_stmts();
+    let stmts = pass.edit.all_stmts();
     let (loops, others): (Vec<_>, Vec<_>) = stmts
         .into_iter()
         .partition(|stmt| pass.edit.tree.is_loop(*stmt));

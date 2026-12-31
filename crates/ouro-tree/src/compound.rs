@@ -108,6 +108,7 @@ mod tests {
         edit.compound(assign);
         edit.step(assign);
         assert!(edit.uses.are_of(edit.tree));
+        drop(edit);
         small.text(assign)
     }
 
@@ -200,6 +201,7 @@ mod tests {
         let mut edit = Editor::new(&mut small.tree);
         edit.compound(inner);
         edit.step(inner);
+        drop(edit);
         assert_eq!(small.text(outer), "b = ++a");
     }
 }

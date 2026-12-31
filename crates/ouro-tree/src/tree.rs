@@ -30,6 +30,7 @@ use smallvec::SmallVec;
 use crate::declared::Declared;
 use crate::text::{Text, Texts};
 use crate::ty::{Ty, Types};
+use crate::uses::Uses;
 
 macro_rules! ids {
     ($($(#[$doc:meta])* $name:ident in $list:ident: $item:ty;)*) => {$(
@@ -59,6 +60,7 @@ macro_rules! ids {
 
         impl IndexMut<$name> for Tree {
             fn index_mut(&mut self, id: $name) -> &mut $item {
+                self.changes += 1;
                 &mut self.$list[id.index()]
             }
         }
@@ -490,6 +492,14 @@ pub struct Tree {
     /// them do, of each call.
     #[serde(skip)]
     pub(crate) called: FxHashMap<Callee, Option<Declared>>,
+    /// How often a part of it may have been changed. What is only made stands
+    /// nowhere yet, and does not count.
+    #[serde(skip)]
+    changes: u64,
+    /// Where everything in it stood when a pass asked for that last. An
+    /// [`Editor`](crate::Editor) works with it.
+    #[serde(skip)]
+    pub(crate) uses: Uses,
 }
 
 impl Default for Ty {

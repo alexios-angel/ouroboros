@@ -92,9 +92,9 @@ impl Coalesce<'_> {
         };
         let used = self.first_uses();
         let tree = &mut *self.0.tree;
-        let stmts = std::mem::take(&mut tree[body]);
+        let stmts = tree[body].iter().copied();
         let (mut numbered, mut stmts): (Vec<_>, Vec<_>) =
-            stmts.into_iter().partition(|stmt| has_number(tree, *stmt));
+            stmts.partition(|stmt| has_number(tree, *stmt));
         // Those that are not used stay in their order, after the others.
         numbered.sort_by_key(|stmt| declared(tree, *stmt).map(|var| used[var.index()]));
         for (at, stmt) in numbered.iter().enumerate() {
@@ -107,7 +107,9 @@ impl Coalesce<'_> {
             .position(|stmt| declared(tree, *stmt).is_none());
         let work = work.unwrap_or(stmts.len());
         stmts.splice(work..work, numbered);
-        tree[body] = stmts;
+        if tree[body] != stmts {
+            tree[body] = stmts;
+        }
     }
 
     /// Where among all places each variable is first used. The highest number

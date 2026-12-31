@@ -26,12 +26,19 @@ impl Tree {
         self.takes_more = false;
         self.body = None;
         self.called.clear();
+        self.changes += 1;
     }
 
     /// An expression.
     pub fn expr(&mut self, kind: ExprKind, ty: Ty) -> ExprId {
         self.exprs.push(Expr { kind, ty });
         ExprId::new(self.exprs.len() - 1)
+    }
+
+    /// Say the same of the parts of an expression in another way. They stand
+    /// where they did, so this does not count as a change.
+    pub(crate) fn reword(&mut self, expr: ExprId, said: Expr) {
+        self.exprs[expr.index()] = said;
     }
 
     /// Some expressions as a list.
@@ -46,11 +53,6 @@ impl Tree {
     #[must_use]
     pub fn listed(&self, list: Exprs) -> &[ExprId] {
         &self.lists[list.start as usize..][..list.len()]
-    }
-
-    /// The expressions of a list, to put others in their places.
-    pub fn listed_mut(&mut self, list: Exprs) -> &mut [ExprId] {
-        &mut self.lists[list.start as usize..][..list.len()]
     }
 
     /// A number of a type, by its bits.

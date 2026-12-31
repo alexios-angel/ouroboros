@@ -17,11 +17,31 @@ pub struct Editor<'t> {
     pub uses: Uses,
 }
 
+impl Drop for Editor<'_> {
+    /// Leave what is known with the tree: the next pass may find it as it is.
+    fn drop(&mut self) {
+        self.tree.uses = std::mem::take(&mut self.uses);
+    }
+}
+
 impl<'t> Editor<'t> {
-    /// Go through a tree once and find where everything stands.
+    /// Find where everything in a tree stands, by a walk through it only where
+    /// it was changed since the last one.
     pub fn new(tree: &'t mut Tree) -> Self {
-        let uses = Uses::of(tree);
+        let mut uses = std::mem::take(&mut tree.uses);
+        uses.find(tree);
         Self { tree, uses }
+    }
+
+    /// Every statement of the function as it is by now, each before what it
+    /// holds.
+    #[must_use]
+    pub(crate) fn all_stmts(&self) -> Vec<StmtId> {
+        if self.uses.are_new(self.tree) {
+            self.uses.stmts().to_vec()
+        } else {
+            self.tree.all_stmts()
+        }
     }
 
     /// The expression that reads a place, where that is what is done with it.
@@ -364,7 +384,21 @@ mod tests {
         let mut edit = Editor::new(&mut small.tree);
         edit.take_out(&[held]);
         assert!(edit.uses.are_of(edit.tree));
-        let branch = small.tree[small.tree[block][0]].kind;
+        let branch = edit.tree[edit.tree[block][0]].kind;
         assert!(matches!(branch, If(_, first, second) if (first, second) == (other, then)));
+    }
+
+    #[test]
+    fn a_change_is_seen_by_the_next_one_that_edits() {
+        let mut small = Small::new(1);
+        let read = small.read(0);
+        small.run([Expr(read)]);
+        let used = |small: &mut Small| {
+            let edit = Editor::new(&mut small.tree);
+            edit.uses.of_var(small.vars[0]).len()
+        };
+        assert_eq!(used(&mut small), 1);
+        small.tree[read].kind = ExprKind::Const(0);
+        assert_eq!(used(&mut small), 0);
     }
 }

@@ -14,7 +14,7 @@ use crate::uses::Above;
 /// `return` follows it.
 pub fn returns(tree: &mut Tree, around: &dyn Around) {
     let mut edit = Editor::new(tree);
-    let stmts = edit.tree.all_stmts();
+    let stmts = edit.all_stmts();
     edit.last_calls(&stmts, around);
     let mut pass = Returning {
         edit: &mut edit,

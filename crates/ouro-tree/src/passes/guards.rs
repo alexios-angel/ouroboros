@@ -24,7 +24,7 @@ const SHORT: usize = 4;
 pub fn guards(tree: &mut Tree, around: &dyn Around) {
     let edit = Editor::new(tree);
     let mut pass = Guards { edit, around };
-    let stmts = pass.edit.tree.all_stmts();
+    let stmts = pass.edit.all_stmts();
     pass.answered(&stmts);
     // Each before what it holds, which stands less deep by then.
     for each in &stmts {
@@ -232,7 +232,7 @@ impl Guards<'_> {
     /// test.
     fn truths(&mut self) {
         if self.edit.tree.gives == Ty::BOOL {
-            for each in self.edit.tree.all_stmts() {
+            for each in self.edit.all_stmts() {
                 self.tested(each);
             }
         }

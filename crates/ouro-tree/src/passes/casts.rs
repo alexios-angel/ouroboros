@@ -10,7 +10,8 @@
 use ouro_library::Function;
 
 use crate::around::Around;
-use crate::tree::{Call, CallId, Expr, ExprId, ExprKind, Operator, StmtKind, Tree};
+use crate::editor::Editor;
+use crate::tree::{Call, CallId, Expr, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree};
 use crate::ty::Ty;
 
 /// Leave out the casts of a function that C makes by itself.
@@ -18,25 +19,12 @@ use crate::ty::Ty;
 /// Where C would make something else of what is left, the last pass,
 /// [`c_convert`](super::c_convert), writes a cast again.
 pub fn c_casts(tree: &mut Tree, around: &dyn Around) {
-    for stmt in tree.all_stmts() {
-        if let StmtKind::Return(Some(value)) = tree[stmt].kind {
-            tree.imply(value, tree.gives);
-        }
+    let edit = Editor::new(tree);
+    for stmt in edit.uses.stmts() {
+        edit.tree.uncast_given(*stmt);
     }
-    for expr in tree.all_exprs() {
-        match tree[expr].kind {
-            ExprKind::Assign(None, place, value) => tree.imply(value, tree[place].ty),
-            ExprKind::Assign(Some(op), place, value) if is_converted(op) => {
-                tree.imply_beside(value, place);
-            }
-            ExprKind::Binary(op, left, right) if is_converted(op) => {
-                tree.imply_side(left, right);
-                tree.imply_side(right, left);
-            }
-            ExprKind::Element(_, index) => tree.uncast_index(index),
-            ExprKind::Call(call) => tree.uncast_formatted(call, around),
-            _ => {}
-        }
+    for expr in edit.uses.exprs() {
+        edit.tree.uncast_in(*expr, around);
     }
 }
 
@@ -47,6 +35,30 @@ const fn is_converted(op: Operator) -> bool {
 }
 
 impl Tree {
+    /// Leave out the cast of what a statement gives back.
+    fn uncast_given(&mut self, stmt: StmtId) {
+        if let StmtKind::Return(Some(value)) = self[stmt].kind {
+            self.imply(value, self.gives);
+        }
+    }
+
+    /// Leave out the casts of what stands right in an expression.
+    fn uncast_in(&mut self, expr: ExprId, around: &dyn Around) {
+        match self[expr].kind {
+            ExprKind::Assign(None, place, value) => self.imply(value, self[place].ty),
+            ExprKind::Assign(Some(op), place, value) if is_converted(op) => {
+                self.imply_beside(value, place);
+            }
+            ExprKind::Binary(op, left, right) if is_converted(op) => {
+                self.imply_side(left, right);
+                self.imply_side(right, left);
+            }
+            ExprKind::Element(_, index) => self.uncast_index(index),
+            ExprKind::Call(call) => self.uncast_formatted(call, around),
+            _ => {}
+        }
+    }
+
     /// Have a value be cast to a type without a word of it, where its own cast
     /// is to that type or one on the way to it that changes nothing.
     fn imply(&mut self, value: ExprId, ty: Ty) {
@@ -56,7 +68,7 @@ impl Tree {
         let from = self.types.bare(self[inner].ty);
         if from.goes_straight(self[value].ty, ty) {
             let kind = ExprKind::Implied(inner);
-            self[value] = Expr { kind, ty };
+            self.reword(value, Expr { kind, ty });
         }
     }
 

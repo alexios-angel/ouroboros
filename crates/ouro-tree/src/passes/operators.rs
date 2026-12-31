@@ -24,7 +24,8 @@ pub fn operators(tree: &mut Tree) {
     let mut edit = Editor::new(tree);
     // Each comes after its parts, so what was made of those counts for it. Only
     // assignments are asked where they stand, and by then none was moved.
-    for expr in edit.tree.all_exprs() {
+    for at in 0..edit.uses.exprs().len() {
+        let expr = edit.uses.exprs()[at];
         match edit.tree[expr].kind {
             ExprKind::Assign(..) => {
                 edit.compound(expr);

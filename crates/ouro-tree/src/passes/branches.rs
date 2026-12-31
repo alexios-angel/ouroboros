@@ -23,7 +23,7 @@ use crate::walk::Parts;
 /// what two ways have in common.
 pub fn branches(tree: &mut Tree, around: &dyn Around) {
     let edit = Editor::new(tree);
-    let stmts = edit.tree.all_stmts();
+    let stmts = edit.all_stmts();
     let mut pass = Branches { edit, around };
     // Each comes after what it holds and what follows it, as those are by then.
     // It ends, as each rule leaves a statement or a jump less, or one that no

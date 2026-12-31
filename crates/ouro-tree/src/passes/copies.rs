@@ -22,9 +22,9 @@ use crate::uses::Above;
 /// `entry` is where the function begins, which tells its calls of itself.
 /// Gives whether the function changes anything that its caller could see.
 pub fn copies(tree: &mut Tree, entry: u64) -> bool {
-    let stmts = tree.all_stmts();
-    let changes = tree.settle(&stmts, entry);
-    let edit = Editor::new(tree);
+    let mut edit = Editor::new(tree);
+    let stmts = edit.all_stmts();
+    let changes = edit.settle(entry);
     let mut pass = Copies { edit, gone: vec![] };
     // The innermost first, so that an arm made one assignment can be chosen in
     // turn.
@@ -58,16 +58,17 @@ impl Copies<'_> {
 
     /// Join the statements of a block that can be.
     fn carry(&mut self, block: BlockId) {
-        let mut stmts = std::mem::take(&mut self.edit.tree[block]);
-        let count = stmts.len();
-        let mut before = None;
-        stmts.retain(|stmt| {
-            let before = before.replace(*stmt);
-            before.is_none_or(|before| self.step_past(before, *stmt).is_none())
-        });
-        let is_new = stmts.len() < count || !self.is_arm(block);
-        self.edit.tree[block] = stmts;
-        if is_new {
+        let mut joined = Vec::new();
+        for at in 1..self.edit.tree[block].len() {
+            let [before, stmt] = [at - 1, at].map(|at| self.edit.tree[block][at]);
+            if self.step_past(before, stmt).is_some() {
+                joined.push(stmt);
+            }
+        }
+        if !joined.is_empty() {
+            self.edit.tree[block].retain(|stmt| !joined.contains(stmt));
+        }
+        if !joined.is_empty() || !self.is_arm(block) {
             self.fold(block);
         }
     }
@@ -82,16 +83,21 @@ impl Copies<'_> {
     /// Write what each statement of a block sets into the next one where that
     /// can be, from the first to the last.
     fn fold(&mut self, block: BlockId) {
+        let count = self.edit.tree[block].len();
         let mut kept = 0;
-        for at in 0..self.edit.tree[block].len() {
+        for at in 0..count {
             let stmt = self.edit.tree[block][at];
             while kept > 0 && self.write_into(self.edit.tree[block][kept - 1], stmt) {
                 kept -= 1;
             }
-            self.edit.tree[block][kept] = stmt;
+            if kept < at {
+                self.edit.tree[block][kept] = stmt;
+            }
             kept += 1;
         }
-        self.edit.tree[block].truncate(kept);
+        if kept < count {
+            self.edit.tree[block].truncate(kept);
+        }
     }
 
     /// Write the value that one statement sets where the next one reads it,

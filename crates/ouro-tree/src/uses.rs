@@ -6,13 +6,14 @@ use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
 use crate::walk::Below;
 
 /// What an expression stands right under.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Above {
     /// Another expression.
     Expr(ExprId),
     /// A statement.
     Stmt(StmtId),
     /// Nothing: it is no part of the function.
+    #[default]
     Nothing,
 }
 
@@ -20,8 +21,12 @@ pub enum Above {
 ///
 /// It goes out of date where something is moved, and [`Uses::set_above`] brings
 /// it up to date. What is made anew stands under nothing until then.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Uses {
+    /// How often the tree had been changed when this was found.
+    found_at: Option<u64>,
+    stmts: Vec<StmtId>,
+    exprs: Vec<ExprId>,
     above: Vec<Above>,
     places: Vec<ExprId>,
     of_var: Vec<SmallVec<[ExprId; 4]>>,
@@ -32,24 +37,54 @@ pub struct Uses {
     has_address: Vec<bool>,
 }
 
+/// Have a list be so long and say nothing yet, in the room it has.
+fn blank<T: Clone + Default>(list: &mut Vec<T>, count: usize) {
+    list.clear();
+    list.resize(count, T::default());
+}
+
 impl Uses {
     /// Go through a tree once and find them.
     #[must_use]
     pub fn of(tree: &Tree) -> Self {
-        let mut found = Self {
-            above: vec![Above::Nothing; tree.expr_count()],
-            places: Vec::with_capacity(tree.expr_count() / 4),
-            of_var: vec![SmallVec::new(); tree.var_count()],
-            block_of: vec![None; tree.stmt_count()],
-            holder_of: vec![None; tree.block_count()],
-            declared: tree.params.clone(),
-            declared_by: vec![None; tree.var_count()],
-            has_address: vec![false; tree.var_count()],
-        };
-        if let Some(body) = tree.body {
-            found.add_block(tree, body);
-        }
+        let mut found = Self::default();
+        found.find(tree);
         found
+    }
+
+    /// Go through a tree once and find them, unless nothing was changed there
+    /// since that was done last.
+    pub(crate) fn find(&mut self, tree: &Tree) {
+        if self.are_new(tree) {
+            debug_assert!(self.are_of(tree), "a change of the tree was not counted");
+            return;
+        }
+        self.forget(tree);
+        if let Some(body) = tree.body {
+            self.add_block(tree, body);
+        }
+        self.found_at = Some(tree.changes());
+    }
+
+    /// Whether nothing was changed in a tree since this was found for it.
+    pub(crate) fn are_new(&self, tree: &Tree) -> bool {
+        self.found_at == Some(tree.changes())
+    }
+
+    /// Know nothing any more, and have the room that a tree takes.
+    fn forget(&mut self, tree: &Tree) {
+        let vars = tree.var_count();
+        self.stmts.clear();
+        self.exprs.clear();
+        self.places.clear();
+        self.declared.clone_from(&tree.params);
+        self.of_var.iter_mut().for_each(SmallVec::clear);
+        self.of_var.resize_with(vars, SmallVec::new);
+        blank(&mut self.above, tree.expr_count());
+        blank(&mut self.block_of, tree.stmt_count());
+        blank(&mut self.holder_of, tree.block_count());
+        blank(&mut self.declared_by, vars);
+        blank(&mut self.has_address, vars);
     }
 
     fn add_block(&mut self, tree: &Tree, block: BlockId) {
@@ -60,6 +95,7 @@ impl Uses {
     }
 
     fn add_stmt(&mut self, tree: &Tree, stmt: StmtId) {
+        self.stmts.push(stmt);
         if let StmtKind::Local(var) = tree[stmt].kind {
             self.declared.push(var);
             self.declared_by[var.index()] = Some(stmt);
@@ -89,6 +125,19 @@ impl Uses {
             _ => {}
         }
         tree.each_part(expr, |part| self.add_expr(tree, part, Above::Expr(expr)));
+        self.exprs.push(expr);
+    }
+
+    /// Every statement there was when this was found, as [`Tree::all_stmts`]
+    /// gives them. Those that were made since come last.
+    pub(crate) fn stmts(&self) -> &[StmtId] {
+        &self.stmts
+    }
+
+    /// Every expression there was when this was found, as [`Tree::all_exprs`]
+    /// gives them. Those that were made since come last.
+    pub(crate) fn exprs(&self) -> &[ExprId] {
+        &self.exprs
     }
 
     /// What an expression stands right under.

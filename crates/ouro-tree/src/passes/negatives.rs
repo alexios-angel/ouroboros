@@ -10,6 +10,7 @@
 //! | `x = 0xffffffff`                   | `x = -1`         |
 //! | `return 0xfffffffe`                | `return -2`      |
 
+use crate::editor::Editor;
 use crate::tree::{ExprId, ExprKind, Operator, StmtId, StmtKind, Tree};
 use crate::ty::Ty;
 
@@ -22,11 +23,12 @@ const LEAST: i128 = -4095;
 /// This comes right before [`c_convert`](super::c_convert), which writes a cast
 /// where C would make something else of what is left.
 pub fn c_negatives(tree: &mut Tree) {
-    for stmt in tree.all_stmts() {
-        tree.sign_given(stmt);
+    let edit = Editor::new(tree);
+    for stmt in edit.uses.stmts() {
+        edit.tree.sign_given(*stmt);
     }
-    for expr in tree.all_exprs() {
-        tree.sign_beside(expr);
+    for expr in edit.uses.exprs() {
+        edit.tree.sign_beside(*expr);
     }
 }
 
