@@ -1,7 +1,7 @@
 //! Step two: work out what every node stands for in p-code.
 
 use super::eval::Point;
-use super::node::{Handle, NodeId, Pointer, Tree};
+use super::node::{NodeId, Tree};
 use super::resolve::Resolver;
 use super::{Stop, View};
 use crate::Number;
@@ -11,6 +11,67 @@ use crate::image::{
     Template,
 };
 use crate::pcode::CONST_SPACE;
+
+/// The varnode that holds the address of a memory operand, and where its value is loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pointer {
+    /// The space of the varnode that holds the address.
+    pub space: u32,
+    /// The size of that varnode.
+    pub size: Number,
+    /// The space of the temporary that the p-code loads the memory into.
+    pub temp_space: u32,
+    /// Where that temporary starts.
+    pub temp_offset: Number,
+}
+
+/// What a node stands for in p-code.
+///
+/// With no `pointer` it is a varnode: `space`, `value` and `size`. With one it
+/// is memory in `space`, at the address the pointer's varnode holds, and
+/// `value` is that varnode's offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handle {
+    /// Index of the space of the varnode, or of the memory.
+    pub space: u32,
+    /// How many bytes it is; zero for a number that has no size of its own.
+    pub size: Number,
+    /// The varnode's offset, a number, or the offset of the varnode that holds the address.
+    pub value: Number,
+    /// What holds the address, for memory at a computed one.
+    pub pointer: Option<Pointer>,
+}
+
+impl Handle {
+    /// What p-code sees of the operand: the space and offset of the varnode
+    /// itself, or of the temporary that its memory was loaded into.
+    pub(super) fn seen(&self) -> (u32, Number) {
+        match &self.pointer {
+            None => (self.space, self.value),
+            Some(pointer) => (pointer.temp_space, pointer.temp_offset),
+        }
+    }
+
+    /// The constant `value`, of no size yet.
+    pub(super) fn constant(value: Number) -> Self {
+        Self {
+            space: CONST_SPACE,
+            size: 0,
+            value,
+            pointer: None,
+        }
+    }
+
+    /// The varnode at `value` in `space`.
+    pub(super) fn varnode(space: u32, value: Number, size: Number) -> Self {
+        Self {
+            space,
+            size,
+            value,
+            pointer: None,
+        }
+    }
+}
 
 impl Resolver<'_> {
     /// The changes for code elsewhere, once every node has its handle.

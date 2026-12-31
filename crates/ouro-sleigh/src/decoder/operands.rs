@@ -5,7 +5,8 @@
 use ouro_core::Opcode;
 
 use super::eval::Point;
-use super::node::{Handle, NodeId};
+use super::handles::Handle;
+use super::node::NodeId;
 use super::{Stop, View};
 use crate::Number;
 use crate::image::{

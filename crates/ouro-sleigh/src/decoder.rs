@@ -24,7 +24,7 @@ use crate::image::{Image, Symbol};
 use crate::pcode::PcodeOp;
 pub use flows::{Flow, Flows};
 pub use forms::Forms;
-pub use node::{Handle, Pointer};
+pub use handles::{Handle, Pointer};
 use node::{NodeId, Tree};
 pub use operands::{Operand, Printed, Shown};
 use resolve::Resolver;
