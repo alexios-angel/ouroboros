@@ -9,8 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use clap::Parser;
+use mimalloc::MiMalloc;
 use ouro_engine::{Limits, Made, Refused, Report, Target, Whole, end_above, size};
 use ouro_program::Program;
+
+/// Gives out the memory of the whole program.
+#[global_allocator]
+static MEMORY: MiMalloc = MiMalloc;
 
 /// How many functions go into one file.
 const TOGETHER: usize = 128;
