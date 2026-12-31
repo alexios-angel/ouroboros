@@ -151,19 +151,21 @@ class Follower(Run):
         it though who is called makes something of it. None if there is no such."""
         takes = ANOTHER.get(site.name or "", Another("")).own(site.takes)
         said = [place for place, kind in zip(places(takes), takes, strict=True) if kind]
-        top, shown = both.one.top + 8, self._shown(both.one)
+        top, shown = both.one.top + 8, self._shown(both.one, said)
         left = [
             (where, at)
             for where, at in PLACES
-            if (where, at) not in said and (where != "above" or top + 8 * at < shown)
+            if (where, at) not in said and (where != "above" or top + 8 * at + 8 <= shown)
         ]
         return partial(both.first_missed, takes, left) if both.misses(left) else None
 
-    def _shown(self, one: Call) -> int:
+    def _shown(self, one: Call, said: Sequence[tuple[str, int]]) -> int:
         """From where on others may have been told of what is on the stack at a call of the
-        original. Who reads there may not have been passed it."""
+        original, for which C says what is passed. Who reads there may not have been passed
+        it."""
         calls = [*takewhile(lambda call: call is not one, self.old.calls), one]
         words = [word for call in calls for word in call.passed.whole]
+        words += [one.passed.value(place, WORD) for place in said if place[0] == "above"]
         return min((word for word in words if one.top < word < STACK_END), default=STACK_END)
 
 

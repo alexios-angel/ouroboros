@@ -41,6 +41,8 @@ CALLED uint32_t square(uint32_t a) { return a * a; }
 CALLED uint32_t note(uint32_t a) { last = a; return count++; }
 CALLED uint32_t many(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f,
                      uint32_t g, uint8_t h) { return last = a + b + c + d + e + f + g + h; }
+CALLED uint32_t sum(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e,
+                    const uint32_t *f, const uint32_t *g) { return last = *f + *g; }
 CALLED double half(double a) { count++; return a / 2; }
 CALLED void say(const char *what, ...) { last = *what; }
 CALLED __attribute__((noreturn)) void stop(uint32_t a) { last = a; for (;;); }
@@ -146,7 +148,18 @@ uint32_t never_asks(char *a) { TAKES_MORE TAKES_MORE TAKES_MORE TAKES_MORE retur
    64 bits of a result, which has only 32 in the first. */
 uint32_t front(uint32_t), back(uint32_t), runs_on(uint32_t), behind(uint32_t), keeps(uint32_t);
 uint64_t doubles(uint64_t), doubles_large(uint64_t);
+/* These pass a seventh argument on the stack, and right behind it have a number of their own
+   that they give the address of: one in a register, one in that argument. */
+uint32_t in_a_register(uint32_t), in_an_argument(uint32_t);
 __asm__(
+    ".globl in_a_register, in_an_argument\\n"
+    ".type in_a_register, @function\\n .type in_an_argument, @function\\n"
+    "in_a_register: sub $40, %rsp\\n mov %edi, 12(%rsp)\\n lea 12(%rsp), %r9\\n"
+    "movq $last, (%rsp)\\n call sum\\n add $40, %rsp\\n ret\\n"
+    ".size in_a_register, . - in_a_register\\n"
+    "in_an_argument: sub $40, %rsp\\n mov %edi, 8(%rsp)\\n lea 8(%rsp), %rax\\n"
+    "mov $last, %r9d\\n mov %rax, (%rsp)\\n call sum\\n add $40, %rsp\\n ret\\n"
+    ".size in_an_argument, . - in_an_argument\\n"
     ".globl doubles, doubles_large\\n"
     ".type doubles, @function\\n .type doubles_large, @function\\n"
     "doubles: call hardly_ever\\n add %rax, %rax\\n ret\\n .size doubles, . - doubles\\n"
@@ -164,6 +177,7 @@ __asm__(
 void _start(void)
 {
     front(1); back(1); runs_on(1); behind(1); keeps(1); doubles(1); doubles_large(1);
+    in_a_register(1); in_an_argument(1);
 }
 """
 
@@ -539,6 +553,16 @@ BARE_RIGHT |= {
         "{\n    uint32_t frame_28[4];\n\n    frame_28[0] = param_1;\n"
         "    frame_28[1] = param_1;\n    frame_28[2] = param_1;\n    frame_28[3] = param_1;\n"
         "    return FUN_{adds}(frame_28);\n}"
+    ),
+    "a number right behind an argument, shown by a register": (
+        "uint32_t FUN_{in_a_register}(uint32_t param_1)\n"
+        "{\n    uint32_t frame_24;\n\n    frame_24 = param_1;\n"
+        "    return FUN_{sum}(param_1, 0, 0, 0, 0, &frame_24, 0x{last});\n}"
+    ),
+    "a number right behind an argument, shown by that": (
+        "uint32_t FUN_{in_an_argument}(uint32_t param_1)\n"
+        "{\n    uint32_t frame_28;\n\n    frame_28 = param_1;\n"
+        "    return FUN_{sum}(param_1, 0, 0, 0, 0, 0x{last}, &frame_28);\n}"
     ),
     "half of a result that was there before": (
         "uint128_t FUN_{squares}(uint32_t param_1)\n"
