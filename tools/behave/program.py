@@ -12,6 +12,7 @@ from typing import Any
 
 from ouroboros.abi.libraries import interfaces
 from ouroboros.abi.syscalls import ARITY, LINUX_X86_64, sysv
+from ouroboros.analysis import flow
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.languages import LANGUAGES
 from ouroboros.db.program import ProgramDB, Segment
@@ -228,8 +229,9 @@ class Program:
         return function.name if function else f"what is at {who:#x}"
 
     def never_returns(self, who: str | int) -> bool:
-        place = self.places.get(who) if isinstance(who, str) else who
-        function = None if place is None else self.db.function_at(place)
+        if isinstance(who, str):
+            return who in NEVER or flow.never_returns(who)
+        function = self.db.function_at(who)
         return self.name_of(who) in NEVER or (function is not None and function.noreturn)
 
     def _pieces(self, entry: int) -> dict[int, int]:

@@ -919,6 +919,35 @@ def test_the_c_of_a_real_program_is_the_same(tmp_path: Path) -> None:
     assert verdict.share > 0.9
 
 
+# It calls a function of a library that never comes back. What is behind the call is no code of
+# its own: a compiler may have put a piece of another function there.
+RESUMES = """
+#include <stdint.h>
+void resumes(void *a, uint32_t b);
+__asm__(
+    ".globl resumes\\n .type resumes, @function\\n resumes: test %esi, %esi\\n je 1f\\n"
+    " push %rax\\n call _Unwind_Resume@plt\\n mov $1, %esi\\n call _start\\n 1: ret\\n"
+);
+void _start(void) { resumes(0, 0); }
+"""
+
+
+def test_nothing_comes_after_a_library_function_that_never_comes_back(tmp_path: Path) -> None:
+    source, built = tmp_path / "resumes.c", tmp_path / "resumes"
+    source.write_text(RESUMES, encoding="utf-8")
+    subprocess.run(["gcc", "-w", "-nostdlib", "-o", built, source, "-lgcc_s"], check=True)
+    with analysed(tmp_path, built):
+        pass
+    program = Program(tmp_path / "resumes.ouro")
+
+    def said(passed: str) -> str:
+        text = f"void resumes(void *a, uint32_t b)\n{{\n    if (b) _Unwind_Resume({passed});\n}}"
+        before = "#include <stdint.h>\n\nvoid _Unwind_Resume(void *a);\n\n"
+        return pair.verdict_on(program, Listing.read(f"{before}{text}\n"), "resumes").said
+
+    assert [said("a"), said("0")] == [pair.SAME, pair.DIFFERENT]
+
+
 # What is `gcd` in the program with names.
 UNKNOWN = """\
 uint32_t FUN_001012b0(uint32_t param_1, uint32_t param_2)
