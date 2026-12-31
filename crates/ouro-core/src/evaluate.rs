@@ -47,15 +47,6 @@ impl<const BITS: usize, const LIMBS: usize> Input<BITS, LIMBS> {
         }
     }
 
-    /// The number as wide as another, as both sides of a comparison and of a
-    /// division are taken to be.
-    fn beside(self, first: Self) -> Self {
-        Self {
-            value: self.value,
-            bits: first.bits,
-        }
-    }
-
     /// A number that is larger than another's when this one, read with a
     /// sign, is.
     fn in_order(self) -> Uint<BITS, LIMBS> {
@@ -92,73 +83,85 @@ fn of_one<const BITS: usize, const LIMBS: usize>(
     })
 }
 
-/// Whether what a computation asks of two numbers is so. None for one that
-/// makes a number.
-fn is_so<const BITS: usize, const LIMBS: usize>(
-    opcode: Opcode,
+/// Both numbers that a computation of two reads.
+#[derive(Clone, Copy)]
+struct Inputs<const BITS: usize, const LIMBS: usize> {
     left: Input<BITS, LIMBS>,
     right: Input<BITS, LIMBS>,
-) -> Option<bool> {
-    let (a, b) = (left.value, right.value);
-    let other = right.beside(left);
-    let top = left.bits as usize - 1;
-    Some(match opcode {
-        BoolXor => a.bit(0) != b.bit(0),
-        BoolAnd => a.bit(0) && b.bit(0),
-        BoolOr => a.bit(0) || b.bit(0),
-        IntEqual => a == b,
-        IntNotEqual => a != b,
-        IntLess => a < b,
-        IntLessEqual => a <= b,
-        IntSLess => left.in_order() < other.in_order(),
-        IntSLessEqual => left.in_order() <= other.in_order(),
-        IntCarry => {
-            let (sum, past_the_widest) = a.overflowing_add(b);
-            past_the_widest || sum.bit(top + 1)
-        }
-        // A sum has the wrong sign when both sides have the other one.
-        IntSCarry => {
-            let sum = a.wrapping_add(b);
-            ((a ^ sum) & (b ^ sum)).bit(top)
-        }
-        IntSBorrow => ((a ^ b) & (a ^ a.wrapping_sub(b))).bit(top),
-        _ => return None,
-    })
 }
 
-/// The number a computation makes of two, before it is cut to a width.
-fn of_two<const BITS: usize, const LIMBS: usize>(
-    opcode: Opcode,
-    left: Input<BITS, LIMBS>,
-    right: Input<BITS, LIMBS>,
-) -> Option<Uint<BITS, LIMBS>> {
-    let (a, b) = (left.value, right.value);
-    let other = right.beside(left);
-    let shift = || below(b, left.bits).map(|by| by as usize);
-    Some(match opcode {
-        IntAdd => a.wrapping_add(b),
-        IntSub => a.wrapping_sub(b),
-        IntMult => a.wrapping_mul(b),
-        IntXor => a ^ b,
-        IntAnd => a & b,
-        IntOr => a | b,
-        IntLeft => shift().map_or(Uint::ZERO, |by| a << by),
-        IntRight => shift().map_or(Uint::ZERO, |by| a >> by),
-        IntSRight => left.signed().arithmetic_shr(shift().unwrap_or(BITS - 1)),
-        IntDiv | IntRem | IntSDiv | IntSRem if b.is_zero() => return None,
-        IntDiv => a / b,
-        IntRem => a % b,
-        // A quotient is rounded towards zero, and what is left has the sign
-        // of what was divided.
-        IntSDiv => negated_if(
-            left.distance() / other.distance(),
-            left.is_negative() != other.is_negative(),
-        ),
-        IntSRem => negated_if(left.distance() % other.distance(), left.is_negative()),
-        Piece => (a << right.bits as usize) | b,
-        SubPiece => below(b, left.bits / 8).map_or(Uint::ZERO, |bytes| a >> (8 * bytes as usize)),
-        _ => return None,
-    })
+impl<const BITS: usize, const LIMBS: usize> Inputs<BITS, LIMBS> {
+    /// The right one as wide as the left, as both sides of a comparison and of
+    /// a division are taken to be.
+    fn other(self) -> Input<BITS, LIMBS> {
+        Input {
+            value: self.right.value,
+            bits: self.left.bits,
+        }
+    }
+
+    /// Whether what a computation asks of the two is so. None for one that
+    /// makes a number.
+    fn is_so(self, opcode: Opcode) -> Option<bool> {
+        let Self { left, right } = self;
+        let (a, b) = (left.value, right.value);
+        let top = left.bits as usize - 1;
+        Some(match opcode {
+            BoolXor => a.bit(0) != b.bit(0),
+            BoolAnd => a.bit(0) && b.bit(0),
+            BoolOr => a.bit(0) || b.bit(0),
+            IntEqual => a == b,
+            IntNotEqual => a != b,
+            IntLess => a < b,
+            IntLessEqual => a <= b,
+            IntSLess => left.in_order() < self.other().in_order(),
+            IntSLessEqual => left.in_order() <= self.other().in_order(),
+            IntCarry => {
+                let (sum, past_the_widest) = a.overflowing_add(b);
+                past_the_widest || sum.bit(top + 1)
+            }
+            // A sum has the wrong sign when both sides have the other one.
+            IntSCarry => {
+                let sum = a.wrapping_add(b);
+                ((a ^ sum) & (b ^ sum)).bit(top)
+            }
+            IntSBorrow => ((a ^ b) & (a ^ a.wrapping_sub(b))).bit(top),
+            _ => return None,
+        })
+    }
+
+    /// The number a computation makes of the two, before it is cut to a width.
+    fn number(self, opcode: Opcode) -> Option<Uint<BITS, LIMBS>> {
+        let Self { left, right } = self;
+        let (a, b, other) = (left.value, right.value, self.other());
+        let shift = || below(b, left.bits).map(|by| by as usize);
+        Some(match opcode {
+            IntAdd => a.wrapping_add(b),
+            IntSub => a.wrapping_sub(b),
+            IntMult => a.wrapping_mul(b),
+            IntXor => a ^ b,
+            IntAnd => a & b,
+            IntOr => a | b,
+            IntLeft => shift().map_or(Uint::ZERO, |by| a << by),
+            IntRight => shift().map_or(Uint::ZERO, |by| a >> by),
+            IntSRight => left.signed().arithmetic_shr(shift().unwrap_or(BITS - 1)),
+            IntDiv | IntRem | IntSDiv | IntSRem if b.is_zero() => return None,
+            IntDiv => a / b,
+            IntRem => a % b,
+            // A quotient is rounded towards zero, and what is left has the sign
+            // of what was divided.
+            IntSDiv => negated_if(
+                left.distance() / other.distance(),
+                left.is_negative() != other.is_negative(),
+            ),
+            IntSRem => negated_if(left.distance() % other.distance(), left.is_negative()),
+            Piece => (a << right.bits as usize) | b,
+            SubPiece => {
+                below(b, left.bits / 8).map_or(Uint::ZERO, |bytes| a >> (8 * bytes as usize))
+            }
+            _ => return None,
+        })
+    }
 }
 
 /// What `opcode` makes of known numbers.
@@ -179,8 +182,9 @@ pub fn evaluate<const BITS: usize, const LIMBS: usize>(
         ([value], [bytes]) => of_one(opcode, Input::new(*value, *bytes)?),
         ([left, right], [first, second]) => {
             let (left, right) = (Input::new(*left, *first)?, Input::new(*right, *second)?);
-            let truth = is_so(opcode, left, right).map(Uint::from);
-            truth.or_else(|| of_two(opcode, left, right))
+            let both = Inputs { left, right };
+            let truth = both.is_so(opcode).map(Uint::from);
+            truth.or_else(|| both.number(opcode))
         }
         _ => None,
     }?;
