@@ -5,10 +5,10 @@
 //! flag, and hands back a value from every arm even where one arm has none
 //! to give. Most of that is never read, and goes here.
 
-use smallvec::SmallVec;
+use smallvec::{SmallVec, smallvec};
 
 use crate::Stop;
-use crate::function::{BlockId, Function, NewOp, OpId, Operands, RegionId, TypeId, Use, ValueId};
+use crate::function::{BlockId, Def, Function, NewOp, OpId, Operands, RegionId, TypeId, ValueId};
 use crate::kinds::{Kind, Pcode, Scf, Upstream};
 use crate::liveness::{Liveness, delete_dead};
 use crate::nested::{Flag, arith_flag, walk};
@@ -23,16 +23,9 @@ pub(crate) fn tidy(function: &mut Function) -> Result<(), Stop> {
         // Innermost first, so that an outer operation sees its inner ones
         // tidied. An operation that went meanwhile is in no block.
         for op in walk(function, RegionId::TOP, false).into_iter().rev() {
-            if !function.is_in_a_block(op) {
-                continue;
+            if function.is_in_a_block(op) {
+                changed |= tidy_one(function, op)?;
             }
-            changed |= match function[op].kind {
-                Kind::Scf(Scf::If | Scf::IndexSwitch { .. }) => tidy_branch(function, op)?,
-                Kind::Scf(Scf::While) => {
-                    tidy_while(function, op)? || forward_loop_values(function, op)?
-                }
-                _ => false,
-            };
         }
         let live = Liveness::of(function)?;
         changed |= delete_dead(function, &live)?.erased;
@@ -41,6 +34,18 @@ pub(crate) fn tidy(function: &mut Function) -> Result<(), Stop> {
         }
     }
     Ok(())
+}
+
+/// Tidy an operation that is a branch or a loop. True if something changed.
+fn tidy_one(function: &mut Function, op: OpId) -> Result<bool, Stop> {
+    match function[op].kind {
+        Kind::Scf(Scf::If | Scf::IndexSwitch { .. }) => tidy_branch(function, op),
+        Kind::Scf(Scf::While) => {
+            let held = Loop::of(function, op)?;
+            Ok(held.drop_unread(function)? || held.read_directly(function)?)
+        }
+        _ => Ok(false),
+    }
 }
 
 /// The `scf.yield` a region ends in.
@@ -57,18 +62,6 @@ fn decides(function: &Function, op: OpId) -> Result<ValueId, Stop> {
     function.operand_of(op, 0)
 }
 
-/// The two blocks of a loop.
-fn loop_blocks(function: &Function, op: OpId) -> Result<(BlockId, BlockId), Stop> {
-    let missing = Stop::NotRepeated("a loop without its two blocks");
-    let [before, after] = function[op].regions[..] else {
-        return Err(missing);
-    };
-    match (function[before].first_block, function[after].first_block) {
-        (Some(before), Some(after)) => Ok((before, after)),
-        _ => Err(missing),
-    }
-}
-
 /// Whether a value stands in for one that is not there.
 fn is_poison(function: &Function, value: ValueId) -> bool {
     function
@@ -83,279 +76,369 @@ fn only_yields(function: &Function, region: RegionId) -> bool {
     })
 }
 
-/// Put `new` where `old` is. Result `keep[position]` of `old` is result
-/// `position` of `new` from now on, and nothing reads the others.
-fn replace(function: &mut Function, old: OpId, new: OpId, keep: &[usize]) -> Result<(), Stop> {
-    function.insert_before(new, old)?;
-    let old_results: Vec<ValueId> = function.results(old).collect();
-    let new_results: Vec<ValueId> = function.results(new).collect();
-    for (index, by) in keep.iter().zip(new_results) {
-        function.replace_all_uses_with(old_results[*index], by);
-    }
-    function.erase_op(old, true)
+/// An operation, and those of its results that stay when it is made anew.
+struct Kept {
+    op: OpId,
+    results: Vec<ValueId>,
 }
 
-/// Rebuild a branch so that it hands back only the results numbered in
-/// `keep`.
-fn keep_results(function: &mut Function, op: OpId, keep: &[usize]) -> Result<OpId, Stop> {
-    let results: Vec<ValueId> = function.results(op).collect();
-    let kinds: Vec<TypeId> = keep
-        .iter()
-        .map(|index| function[results[*index]].ty)
-        .collect();
-    let regions = function.detach_regions(op);
-    for region in &regions {
-        let old = yield_of(function, *region)?;
-        let mut kept = Operands::new();
-        for index in keep {
-            kept.push(function.operand_of(old, *index)?);
+impl Kept {
+    /// Put an operation that gives only these results in the place of the old
+    /// one. `new` says all else of it.
+    fn rebuild(self, function: &mut Function, new: NewOp<'_>) -> Result<OpId, Stop> {
+        let kinds = self.results.iter().map(|old| function[*old].ty);
+        let kinds: Vec<TypeId> = kinds.collect();
+        let made = function.create(new.making(&kinds));
+        function.insert_before(made, self.op)?;
+        for (old, new) in self.results.into_iter().zip(function.results(made)) {
+            function.replace_all_uses_with(old, new);
         }
-        let forward = function.create(NewOp::reading(Scf::Yield, &kept));
-        function.insert_before(forward, old)?;
-        function.erase_op(old, true)?;
+        function.erase_op(self.op, true)?;
+        Ok(made)
     }
-    let kind = function[op].kind.clone();
-    if kind == Scf::If && regions.len() != 2 {
-        return Err(Stop::NotRepeated("an `scf.if` without its two regions"));
+}
+
+/// An `scf.if` or an `scf.index_switch`.
+struct Branch {
+    op: OpId,
+    /// The `scf.yield` that each of its arms ends in.
+    yields: SmallVec<[OpId; 4]>,
+}
+
+impl Branch {
+    fn of(function: &Function, op: OpId) -> Result<Self, Stop> {
+        let regions = function[op].regions.iter();
+        let yields = regions.map(|region| yield_of(function, *region));
+        let yields: SmallVec<[OpId; 4]> = yields.collect::<Result<_, _>>()?;
+        if function[op].kind == Scf::If && yields.len() != 2 {
+            return Err(Stop::NotRepeated("an `scf.if` without its two regions"));
+        }
+        Ok(Self { op, yields })
     }
-    let reads = [decides(function, op)?];
-    let made = function.create(
-        NewOp::reading(kind, &reads)
-            .making(&kinds)
-            .holding(&regions),
-    );
-    replace(function, op, made, keep)?;
-    Ok(made)
+
+    /// The one value every arm gives for a result, where it can be read from
+    /// here. An arm that has none to give is not asked.
+    fn one_value(&self, function: &Function, index: usize) -> Result<Option<ValueId>, Stop> {
+        let given = self.yields.iter();
+        let given = given.map(|end| function.operand_of(*end, index));
+        let given: SmallVec<[ValueId; 4]> = given.collect::<Result<_, _>>()?;
+        let mut real = given.iter().filter(|value| !is_poison(function, **value));
+        let Some(first) = real.next() else {
+            // None of them has one, so it does not matter which is read.
+            let any = given.first().copied();
+            return any
+                .map(Some)
+                .ok_or(Stop::NotRepeated("a branch without an arm"));
+        };
+        let is_only = real.all(|other| other == first);
+        Ok((is_only && !function.is_made_within(*first, self.op)).then_some(*first))
+    }
+
+    /// Have what reads a result read the one value every arm gives for it.
+    /// True if something changed.
+    fn read_directly(&self, function: &mut Function) -> Result<bool, Stop> {
+        let mut changed = false;
+        for (index, result) in function.results(self.op).enumerate() {
+            if !function.is_read(result) {
+                continue;
+            }
+            if let Some(value) = self.one_value(function, index)? {
+                function.replace_all_uses_with(result, value);
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Whether a result of an `scf.if` is a flag for the opposite of its
+    /// condition, or for the condition itself. None for what is no flag: one that
+    /// is one in one arm and zero in the other.
+    fn is_opposite(&self, function: &Function, index: usize) -> Result<Option<bool>, Stop> {
+        let mut flags: SmallVec<[Option<Flag>; 2]> = SmallVec::new();
+        for end in &self.yields {
+            flags.push(arith_flag(function, function.operand_of(*end, index)?));
+        }
+        Ok(match flags[..] {
+            [Some(Flag::One), Some(Flag::Zero)] => Some(false),
+            [Some(Flag::Zero), Some(Flag::One)] => Some(true),
+            _ => None,
+        })
+    }
+
+    /// Have what reads a flag cut down to one bit read the condition of the
+    /// `scf.if` instead, or its opposite. True if something changed.
+    fn read_condition(&self, function: &mut Function) -> Result<bool, Stop> {
+        let mut changed = false;
+        for (index, result) in function.results(self.op).enumerate() {
+            let Some(is_opposite) = self.is_opposite(function, index)? else {
+                continue;
+            };
+            for cut in cuts_of(function, result) {
+                let condition = self.condition(function, is_opposite)?;
+                function.replace_all_uses_with(cut, condition);
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// What the `scf.if` goes by, or the opposite of it, made before it.
+    fn condition(&self, function: &mut Function, opposite: bool) -> Result<ValueId, Stop> {
+        let condition = decides(function, self.op)?;
+        if !opposite {
+            return Ok(condition);
+        }
+        let truth = function.make_true();
+        let reads = [condition, function.result(truth)];
+        let inverse = function.make(Upstream::XOrI, &reads, function[condition].ty);
+        function.insert_all_before(&[truth, inverse], self.op)?;
+        Ok(function.result(inverse))
+    }
+
+    /// Hand back no more what nothing reads. Gives the branch as it then is:
+    /// this one, or the one made in its place.
+    fn drop_unread(&self, function: &mut Function) -> Result<OpId, Stop> {
+        let results: Vec<ValueId> = function.results(self.op).collect();
+        let is_read = |index: &usize| function.is_read(results[*index]);
+        let keep: Vec<usize> = (0..results.len()).filter(is_read).collect();
+        if keep.len() == results.len() {
+            return Ok(self.op);
+        }
+        let regions = function.detach_regions(self.op);
+        for end in &self.yields {
+            let kept = keep.iter().map(|index| function.operand_of(*end, *index));
+            let kept: Operands = kept.collect::<Result<_, _>>()?;
+            let forward = function.create(NewOp::reading(Scf::Yield, &kept));
+            function.replace_op(*end, forward)?;
+        }
+        let kept = Kept {
+            op: self.op,
+            results: keep.iter().map(|index| results[*index]).collect(),
+        };
+        let reads = [decides(function, self.op)?];
+        let new = NewOp::reading(function[self.op].kind.clone(), &reads);
+        kept.rebuild(function, new.holding(&regions))
+    }
+}
+
+/// The values that are a flag cut down to one bit.
+fn cuts_of(function: &Function, flag: ValueId) -> SmallVec<[ValueId; 8]> {
+    let readers = function.readers(flag).map(|reader| reader.op);
+    let cuts = readers.filter(|user| function[*user].kind == Upstream::TruncI);
+    cuts.map(|cut| function.result(cut))
+        .filter(|cut| function.is_one_bit(*cut))
+        .collect()
 }
 
 /// Have what reads a result read the one value every arm gives for it, drop
 /// the results nothing reads, and drop a branch that is left with nothing in
 /// it. True if something changed.
 fn tidy_branch(function: &mut Function, op: OpId) -> Result<bool, Stop> {
-    let mut changed = false;
-    let regions = function[op].regions.clone();
-    let mut yields: SmallVec<[OpId; 4]> = SmallVec::new();
-    for region in &regions {
-        yields.push(yield_of(function, *region)?);
-    }
-    let results: Vec<ValueId> = function.results(op).collect();
-    for (index, result) in results.iter().enumerate() {
-        if !function.is_read(*result) {
-            continue;
-        }
-        let mut given: SmallVec<[ValueId; 4]> = SmallVec::new();
-        for forward in &yields {
-            given.push(function.operand_of(*forward, index)?);
-        }
-        // The values the arms give that are no poison, each once.
-        let mut real: SmallVec<[ValueId; 4]> = SmallVec::new();
-        for value in &given {
-            if !is_poison(function, *value) && !real.contains(value) {
-                real.push(*value);
-            }
-        }
-        match real[..] {
-            // One value from every arm that has one, and it can be read from
-            // here.
-            [only] if !function.is_made_within(only, op) => {
-                function.replace_all_uses_with(*result, only);
-                changed = true;
-            }
-            [] => {
-                let first = *given
-                    .first()
-                    .ok_or(Stop::NotRepeated("a branch without an arm"))?;
-                function.replace_all_uses_with(*result, first);
-                changed = true;
-            }
-            _ => {}
-        }
-    }
+    let branch = Branch::of(function, op)?;
+    let mut changed = branch.read_directly(function)?;
     if function[op].kind == Scf::If {
-        changed |= flags(function, op, &yields)?;
+        changed |= branch.read_condition(function)?;
     }
-    let keep: Vec<usize> = (0..results.len())
-        .filter(|index| function.is_read(results[*index]))
-        .collect();
-    let mut left = op;
-    if keep.len() < results.len() {
-        left = keep_results(function, op, &keep)?;
-        changed = true;
-    }
-    let held = &function[left];
-    if held.results == 0
-        && held
-            .regions
-            .iter()
-            .all(|inner| only_yields(function, *inner))
-    {
+    let left = branch.drop_unread(function)?;
+    let mut regions = function[left].regions.iter();
+    let does_nothing = regions.all(|region| only_yields(function, *region));
+    if function[left].results == 0 && does_nothing {
         function.erase_op(left, true)?;
-        changed = true;
+        return Ok(true);
     }
-    Ok(changed)
+    Ok(changed || left != op)
 }
 
-/// A flag that is one in one arm and zero in the other is the condition
-/// itself, or its opposite. What reads the flag cut down to one bit reads
-/// that instead.
-fn flags(function: &mut Function, op: OpId, yields: &[OpId]) -> Result<bool, Stop> {
-    let [then_yield, else_yield] = yields[..] else {
-        return Err(Stop::NotRepeated("an `scf.if` without its two regions"));
-    };
-    let mut changed = false;
-    let results: Vec<ValueId> = function.results(op).collect();
-    for (index, result) in results.iter().enumerate() {
-        let then = arith_flag(function, function.operand_of(then_yield, index)?);
-        let otherwise = arith_flag(function, function.operand_of(else_yield, index)?);
-        let inverted = match (then, otherwise) {
-            (Some(Flag::One), Some(Flag::Zero)) => false,
-            (Some(Flag::Zero), Some(Flag::One)) => true,
-            _ => continue,
+/// A loop, its two blocks and what they end in.
+struct Loop {
+    op: OpId,
+    /// The block of its test, which ends in the `scf.condition`.
+    before: BlockId,
+    condition: OpId,
+    /// The block of its body, which ends in the `scf.yield`.
+    after: BlockId,
+    forward: OpId,
+}
+
+/// What a loop carries round at one place.
+struct Carried {
+    /// The number of the place.
+    index: usize,
+    /// What the test takes, and what it hands on.
+    taken: ValueId,
+    passed: ValueId,
+    /// What the body takes.
+    returned: ValueId,
+    /// What the loop gives.
+    result: ValueId,
+}
+
+impl Loop {
+    fn of(function: &Function, op: OpId) -> Result<Self, Stop> {
+        let blocks = function[op].regions.iter();
+        let blocks: SmallVec<[Option<BlockId>; 2]> =
+            blocks.map(|region| function[*region].first_block).collect();
+        let [Some(before), Some(after)] = blocks[..] else {
+            return Err(Stop::NotRepeated("a loop without its two blocks"));
         };
-        let readers: SmallVec<[Use; 8]> = function.readers(*result).collect();
-        for reader in readers {
-            let user = reader.op;
-            let cut = function.result(user);
-            if function[user].kind != Upstream::TruncI
-                || function.widths[function[cut].ty.index()] != 1
-            {
+        let condition = function[before]
+            .last_op
+            .filter(|last| function[*last].kind == Scf::Condition)
+            .ok_or(Stop::NotRepeated("a loop whose test does not end in one"))?;
+        let forward = function[after]
+            .last_op
+            .filter(|last| function[*last].kind == Scf::Yield)
+            .ok_or(Stop::NotRepeated(
+                "a loop whose body does not end in a yield",
+            ))?;
+        decides(function, condition)?;
+        Ok(Self {
+            op,
+            before,
+            condition,
+            after,
+            forward,
+        })
+    }
+
+    /// What the test hands on, to the body and to what follows the loop.
+    fn handed_on(&self, function: &Function) -> Operands {
+        function[self.condition].operands[1..].into()
+    }
+
+    /// What goes round at each place. None for a loop that hands on more or less
+    /// than it is given: dropping a result must not move what the remaining
+    /// results are tied to, so only the carried values and results at the same
+    /// position go together.
+    fn carried(&self, function: &Function) -> Result<Option<Vec<Carried>>, Stop> {
+        let count = function[self.op].operands.len();
+        let passed = self.handed_on(function);
+        let back = function[self.forward].operands.len();
+        let results: Vec<ValueId> = function.results(self.op).collect();
+        if [results.len(), passed.len(), back] != [count; 3] {
+            return Ok(None);
+        }
+        let (taken, returned) = (&function[self.before].args, &function[self.after].args);
+        if [taken.len(), returned.len()] != [count; 2] {
+            return Err(Stop::NotRepeated(
+                "a loop whose blocks take other than it carries",
+            ));
+        }
+        let at = |index| Carried {
+            index,
+            taken: taken[index],
+            passed: passed[index],
+            returned: returned[index],
+            result: results[index],
+        };
+        Ok(Some((0..count).map(at).collect()))
+    }
+
+    /// Whether a value goes round only to be handed round again, in its own
+    /// place: handed on in another place, it is what that place reads.
+    fn is_dead(&self, function: &Function, carried: &Carried) -> bool {
+        let is_only_at = |value: ValueId, op: OpId, index: usize| {
+            let mut readers = function.readers(value);
+            readers.all(|reader| reader.op == op && reader.index as usize == index)
+        };
+        !function.is_read(carried.result)
+            && is_only_at(carried.returned, self.forward, carried.index)
+            && is_only_at(carried.taken, self.condition, carried.index + 1)
+    }
+
+    /// Drop the values the loop carries round that nothing reads. True if one
+    /// went.
+    fn drop_unread(&self, function: &mut Function) -> Result<bool, Stop> {
+        let Some(carried) = self.carried(function)? else {
+            return Ok(false);
+        };
+        share_results(function, &carried);
+        let is_dead = |each: &Carried| self.is_dead(function, each);
+        let (dropped, kept): (Vec<_>, Vec<_>) = carried.into_iter().partition(is_dead);
+        if dropped.is_empty() {
+            return Ok(false);
+        }
+        self.hand_round(function, &kept)?;
+        for each in dropped.iter().rev() {
+            function.erase_arg(each.taken, true)?;
+            function.erase_arg(each.returned, true)?;
+        }
+        let regions = function.detach_regions(self.op);
+        let given = kept.iter().map(|each| each.index);
+        let given = given.map(|index| function[self.op].operands[index]);
+        let given: Operands = given.collect();
+        let kept = Kept {
+            op: self.op,
+            results: kept.iter().map(|each| each.result).collect(),
+        };
+        let new = NewOp::reading(Scf::While, &given).holding(&regions);
+        kept.rebuild(function, new)?;
+        Ok(true)
+    }
+
+    /// Have the test hand on only these, and the body hand back only these.
+    fn hand_round(&self, function: &mut Function, kept: &[Carried]) -> Result<(), Stop> {
+        let mut closes: Operands = smallvec![decides(function, self.condition)?];
+        closes.extend(kept.iter().map(|each| each.passed));
+        let closing = function.create(NewOp::reading(Scf::Condition, &closes));
+        function.replace_op(self.condition, closing)?;
+        let back = &function[self.forward].operands;
+        let back: Operands = kept.iter().map(|each| back[each.index]).collect();
+        let yielding = function.create(NewOp::reading(Scf::Yield, &back));
+        function.replace_op(self.forward, yielding)
+    }
+
+    /// Let the work of the loop, and what follows it, read directly what the
+    /// test only hands on: a value from outside the loop, or a constant. True if
+    /// something changed.
+    fn read_directly(&self, function: &mut Function) -> Result<bool, Stop> {
+        let mut changed = false;
+        for (index, handed) in self.handed_on(function).into_iter().enumerate() {
+            let targets = self.read_at(function, index)?;
+            if targets.is_empty() || !self.is_known_outside(function, handed) {
                 continue;
             }
-            let condition = decides(function, op)?;
-            let mut flag = condition;
-            if inverted {
-                let truth = function.make_true();
-                let reads = [condition, function.result(truth)];
-                let inverse = function.make(Upstream::XOrI, &reads, function[condition].ty);
-                function.insert_all_before(&[truth, inverse], op)?;
-                flag = function.result(inverse);
+            for target in targets {
+                let value = function.at_hand(handed, target)?;
+                function.replace_all_uses_with(target, value);
             }
-            function.replace_all_uses_with(cut, flag);
             changed = true;
         }
+        Ok(changed)
     }
-    Ok(changed)
+
+    /// What the body and what follows the loop know as the value that the test
+    /// hands on at a place, where something reads it.
+    fn read_at(&self, function: &Function, index: usize) -> Result<SmallVec<[ValueId; 2]>, Stop> {
+        let argument = function[self.after].args.get(index).copied();
+        let result = function.results(self.op).nth(index);
+        let (Some(argument), Some(result)) = (argument, result) else {
+            return Err(Stop::NotRepeated("a loop hands on more than it gives back"));
+        };
+        let known = [argument, result].into_iter();
+        Ok(known.filter(|value| function.is_read(*value)).collect())
+    }
+
+    /// Whether a value can be read outside the loop too: it is a constant, or
+    /// made before the loop.
+    fn is_known_outside(&self, function: &Function, value: ValueId) -> bool {
+        constant_that_makes(function, value).is_some() || !function.is_made_within(value, self.op)
+    }
 }
 
-/// Drop the values a loop carries round that nothing reads. True if one went.
-fn tidy_while(function: &mut Function, op: OpId) -> Result<bool, Stop> {
-    let (before, after) = loop_blocks(function, op)?;
-    let condition = function[before]
-        .last_op
-        .filter(|last| function[*last].kind == Scf::Condition)
-        .ok_or(Stop::NotRepeated("a loop whose test does not end in one"))?;
-    let forward = function[after]
-        .last_op
-        .filter(|last| function[*last].kind == Scf::Yield)
-        .ok_or(Stop::NotRepeated(
-            "a loop whose body does not end in a yield",
-        ))?;
-    let count = function[op].operands.len();
-    decides(function, condition)?;
-    let passed: Operands = function[condition].operands[1..].into();
-    let carried = function[before].args.clone();
-    let returned = function[after].args.clone();
-    let results: Vec<ValueId> = function.results(op).collect();
-
-    // Dropping a result must not move what the remaining results are tied
-    // to, so only the carried values and results at the same position go
-    // together.
-    if results.len() != count || passed.len() != count {
-        return Ok(false);
-    }
-    if function[forward].operands.len() != count {
-        return Ok(false);
-    }
-    if carried.len() != count || returned.len() != count {
-        return Err(Stop::NotRepeated(
-            "a loop whose blocks take other than it carries",
-        ));
-    }
-    // Two places handed the same value each turn, one of them never read
-    // inside the loop: its result is the other's.
-    for index in 0..count {
-        for other in 0..index {
-            if passed[index] == passed[other]
-                && !function.is_read(carried[index])
-                && !function.is_read(returned[index])
-                && function.is_read(results[index])
-            {
-                function.replace_all_uses_with(results[index], results[other]);
-            }
+/// Two places are handed the same value each turn, one of them never read
+/// inside the loop: its result is the other's.
+fn share_results(function: &mut Function, carried: &[Carried]) {
+    for each in carried {
+        let mut before = carried[..each.index].iter();
+        let same = before.find(|other| other.passed == each.passed);
+        let is_read_inside = function.is_read(each.taken) || function.is_read(each.returned);
+        if let Some(same) = same
+            && !is_read_inside
+        {
+            function.replace_all_uses_with(each.result, same.result);
         }
     }
-    let dead = |index: usize| {
-        if function.is_read(results[index]) {
-            return false;
-        }
-        if !function.is_read(returned[index]) && !function.is_read(carried[index]) {
-            return true;
-        }
-        // The value goes round only to be handed round again, in its own
-        // place: handed on in another place, it is what that place reads.
-        let in_place =
-            |reader: Use, by: OpId, at: usize| reader.op == by && reader.index as usize == at;
-        function
-            .readers(returned[index])
-            .all(|reader| in_place(reader, forward, index))
-            && function
-                .readers(carried[index])
-                .all(|reader| in_place(reader, condition, index + 1))
-    };
-    // A value handed round from one carried place to another keeps both
-    // alive.
-    let goes_alone = |index: usize| {
-        !function.is_read(returned[index]) || function[forward].operands[index] == returned[index]
-    };
-    let drop: Vec<usize> = (0..count)
-        .filter(|index| dead(*index) && goes_alone(*index))
-        .collect();
-    if drop.is_empty() {
-        return Ok(false);
-    }
-    let keep: Vec<usize> = (0..count).filter(|index| !drop.contains(index)).collect();
-
-    let mut closes: Operands = SmallVec::from_slice(&[decides(function, condition)?]);
-    closes.extend(keep.iter().map(|index| passed[*index]));
-    let closing = function.create(NewOp::reading(Scf::Condition, &closes));
-    function.insert_before(closing, condition)?;
-    function.erase_op(condition, true)?;
-    let handed: Operands = keep
-        .iter()
-        .map(|index| function[forward].operands[*index])
-        .collect();
-    let yielding = function.create(NewOp::reading(Scf::Yield, &handed));
-    function.insert_before(yielding, forward)?;
-    function.erase_op(forward, true)?;
-    for index in drop.iter().rev() {
-        function.erase_arg(function[before].args[*index], true)?;
-        function.erase_arg(function[after].args[*index], true)?;
-    }
-    let regions = function.detach_regions(op);
-    let arguments: Operands = keep
-        .iter()
-        .map(|index| function[op].operands[*index])
-        .collect();
-    let kinds: Vec<TypeId> = keep
-        .iter()
-        .map(|index| function[results[*index]].ty)
-        .collect();
-    let made = function.create(
-        NewOp::reading(Scf::While, &arguments)
-            .making(&kinds)
-            .holding(&regions),
-    );
-    replace(function, op, made, &keep)?;
-    Ok(true)
-}
-
-/// A constant like this one, with all it carries, in no block yet.
-fn copy_of_constant(function: &mut Function, constant: OpId) -> OpId {
-    let held = &function[constant];
-    let ty = function[held.first_result].ty;
-    let copy = NewOp::reading(held.kind.clone(), &[]);
-    let copy = copy.from(held.at).carrying(held.more);
-    function.create(copy.making(&[ty]))
 }
 
 /// The `pcode.const` that makes a value, when one does.
@@ -364,52 +447,33 @@ fn constant_that_makes(function: &Function, value: ValueId) -> Option<OpId> {
     matches!(function[maker].kind, Kind::Pcode(Pcode::Const { .. })).then_some(maker)
 }
 
-/// Let the work of a loop, and what follows it, read directly what the test
-/// only hands on: a value from outside the loop, or a constant. True if
-/// something changed.
-fn forward_loop_values(function: &mut Function, op: OpId) -> Result<bool, Stop> {
-    let (before, after) = loop_blocks(function, op)?;
-    let closing = function[before]
-        .last_op
-        .filter(|last| function[*last].kind == Scf::Condition);
-    let Some(closing) = closing else {
-        return Ok(false);
-    };
-    let mut changed = false;
-    let handed_on: Operands = function[closing].operands.iter().skip(1).copied().collect();
-    let missing = Stop::NotRepeated("a loop hands on more than it gives back");
-    for (index, handed) in handed_on.into_iter().enumerate() {
-        let argument = *function[after].args.get(index).ok_or(missing.clone())?;
-        let result = function.results(op).nth(index).ok_or(missing.clone())?;
-        let targets: SmallVec<[ValueId; 2]> = [argument, result]
-            .into_iter()
-            .filter(|target| function.is_read(*target))
-            .collect();
-        if targets.is_empty() {
-            continue;
-        }
-        if let Some(constant) = constant_that_makes(function, handed) {
-            for target in targets {
-                let copy = copy_of_constant(function, constant);
-                if target == result {
-                    function.insert_after(copy, op)?;
-                } else {
-                    let first = function[after]
-                        .first_op
-                        .ok_or(Stop::NotRepeated("a loop whose body is empty"))?;
-                    function.insert_before(copy, first)?;
-                }
-                function.replace_all_uses_with(target, function.result(copy));
+impl Function {
+    /// What is read instead of `target`, where that is always `value`: a constant
+    /// is made anew where `target` is made, and any other value is read as it is.
+    fn at_hand(&mut self, value: ValueId, target: ValueId) -> Result<ValueId, Stop> {
+        let Some(constant) = constant_that_makes(self, value) else {
+            return Ok(value);
+        };
+        let copy = self.copy_of_constant(constant);
+        match self[target].def {
+            Def::Result { op, .. } => self.insert_after(copy, op)?,
+            Def::Argument { block, .. } => {
+                let first = self[block].first_op;
+                let first = first.ok_or(Stop::NotRepeated("a loop whose body is empty"))?;
+                self.insert_before(copy, first)?;
             }
-            changed = true;
-        } else if !function.is_made_within(handed, op) {
-            for target in targets {
-                function.replace_all_uses_with(target, handed);
-            }
-            changed = true;
         }
+        Ok(self.result(copy))
     }
-    Ok(changed)
+
+    /// A constant like this one, with all it carries, in no block yet.
+    fn copy_of_constant(&mut self, constant: OpId) -> OpId {
+        let held = &self[constant];
+        let ty = self[held.first_result].ty;
+        let copy = NewOp::reading(held.kind.clone(), &[]);
+        let copy = copy.from(held.at).carrying(held.more);
+        self.create(copy.making(&[ty]))
+    }
 }
 
 #[cfg(test)]
