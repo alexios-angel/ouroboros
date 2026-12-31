@@ -40,38 +40,40 @@ impl Function {
     }
 }
 
-/// The halves of the two numbers a high half is computed from: the high ones,
-/// which `halves` computes with `kind`, and the low ones, whose `overflow`
-/// the value `carried` is. None unless the low halves are as wide as the
-/// high.
-fn halves_of(
-    b: &Builder<'_>,
-    halves: ValueId,
-    carried: ValueId,
-    opcode: Opcode,
-    overflow: Opcode,
-) -> Result<Option<(Operands, Operands)>, Stop> {
-    let function = &*b.function;
-    let low = function.flag(carried, overflow)?;
-    let high = inputs_of(function, halves, opcode);
-    let (Some(low), Some(high)) = (low, high) else {
-        return Ok(None);
-    };
-    if function.size_of(at(&low, 0)?)? != b.size {
-        return Ok(None);
-    }
-    Ok(Some((high, low)))
+/// Two numbers by halves: the high ones and the low ones.
+struct Halves {
+    high: Operands,
+    low: Operands,
 }
 
-/// The top half of what `opcode` makes of the two numbers whose halves are
-/// given.
-fn wide(b: &mut Builder<'_>, opcode: Opcode, high: &[ValueId], low: &[ValueId]) -> Answer {
-    let half = b.size;
-    let left = b.op_of(Piece, &[at(high, 0)?, at(low, 0)?], 2 * half);
-    let right = b.op_of(Piece, &[at(high, 1)?, at(low, 1)?], 2 * half);
-    let whole = b.op_of(opcode, &[left, right], 2 * half);
-    let skipped = b.constant_of(Number::from(half), 4);
-    Ok(Some(b.op(SubPiece, &[whole, skipped])))
+impl Halves {
+    /// Those that a high half is computed from: `halves` is what the opcode
+    /// makes of the high ones, and `carried` what the low ones carry or borrow.
+    /// None unless the low halves are as wide as the high.
+    fn of(b: &Builder<'_>, (halves, carried): (ValueId, ValueId)) -> Result<Option<Self>, Stop> {
+        let overflow = if b.opcode == IntAdd {
+            IntCarry
+        } else {
+            IntLess
+        };
+        let low = b.function.flag(carried, overflow)?;
+        let high = inputs_of(b.function, halves, b.opcode);
+        let (Some(low), Some(high)) = (low, high) else {
+            return Ok(None);
+        };
+        let as_wide = b.function.size_of(at(&low, 0)?)? == b.size;
+        Ok(as_wide.then_some(Self { high, low }))
+    }
+
+    /// The top half of what the opcode makes of the two whole numbers.
+    fn top(&self, b: &mut Builder<'_>) -> Answer {
+        let half = b.size;
+        let left = b.op_of(Piece, &[at(&self.high, 0)?, at(&self.low, 0)?], 2 * half);
+        let right = b.op_of(Piece, &[at(&self.high, 1)?, at(&self.low, 1)?], 2 * half);
+        let whole = b.op_of(b.opcode, &[left, right], 2 * half);
+        let skipped = b.constant_of(Number::from(half), 4);
+        Ok(Some(b.op(SubPiece, &[whole, skipped])))
+    }
 }
 
 /// `(c + d) + carry(a, b)` is the top of `(c:a) + (d:b)`.
@@ -80,9 +82,9 @@ fn high_half_of_a_sum(b: &mut Builder<'_>, op: OpId) -> Answer {
         return Ok(None);
     }
     let (first, second) = two(&b.function[op].operands)?;
-    for (halves, carry) in [(first, second), (second, first)] {
-        if let Some((high, low)) = halves_of(b, halves, carry, IntAdd, IntCarry)? {
-            return wide(b, IntAdd, &high, &low);
+    for turned in [(first, second), (second, first)] {
+        if let Some(halves) = Halves::of(b, turned)? {
+            return halves.top(b);
         }
     }
     Ok(None)
@@ -93,12 +95,8 @@ fn high_half_of_a_difference(b: &mut Builder<'_>, op: OpId) -> Answer {
     if 2 * b.size > WIDEST {
         return Ok(None);
     }
-    let operands = &b.function[op].operands;
-    let (borrow, halves) = (at(operands, 1)?, at(operands, 0)?);
-    match halves_of(b, halves, borrow, IntSub, IntLess)? {
-        Some((high, low)) => wide(b, IntSub, &high, &low),
-        None => Ok(None),
-    }
+    let halves = Halves::of(b, two(&b.function[op].operands)?)?;
+    halves.map_or(Ok(None), |halves| halves.top(b))
 }
 
 impl Function {
@@ -113,6 +111,26 @@ impl Function {
             .into_iter()
             .find_map(|opcode| inputs_of(self, wide, opcode));
         Ok(parts.is_some_and(|parts| parts.last() == Some(&half)))
+    }
+
+    /// Whether each side of a wide computation has for its low half the side of
+    /// the low one that stands at its place.
+    pub(crate) fn each_side_has_its_low_half(
+        &self,
+        whole: &[ValueId],
+        low: &[ValueId],
+    ) -> Result<bool, Stop> {
+        for (side, half) in whole.iter().zip(low) {
+            if !self.has_low_half(*side, *half)? {
+                return Ok(false);
+            }
+        }
+        if whole.len() != low.len() {
+            return Err(Stop::NotRepeated(
+                "two computations of one opcode that have not as many inputs",
+            ));
+        }
+        Ok(true)
     }
 }
 
@@ -136,32 +154,12 @@ fn halves_of_one_value(b: &mut Builder<'_>, op: OpId) -> Answer {
         let whole = inputs_of(function, wide, opcode);
         let low = inputs_of(function, bottom, opcode);
         if let (Some(whole), Some(low)) = (whole, low)
-            && each_side_has_its_low_half(function, &whole, &low)?
+            && function.each_side_has_its_low_half(&whole, &low)?
         {
             return Ok(Some(wide));
         }
     }
     Ok(None)
-}
-
-/// Whether each side of a wide computation has for its low half the side of
-/// the low one that stands at its place.
-pub(crate) fn each_side_has_its_low_half(
-    function: &Function,
-    whole: &[ValueId],
-    low: &[ValueId],
-) -> Result<bool, Stop> {
-    for (side, half) in whole.iter().zip(low) {
-        if !function.has_low_half(*side, *half)? {
-            return Ok(false);
-        }
-    }
-    if whole.len() != low.len() {
-        return Err(Stop::NotRepeated(
-            "two computations of one opcode that have not as many inputs",
-        ));
-    }
-    Ok(true)
 }
 
 #[cfg(test)]
@@ -584,7 +582,7 @@ mod tests {
         build.other(entry, &[first, second], &[]);
         let function = build.done();
         let pairs =
-            |whole: &[ValueId], low: &[ValueId]| each_side_has_its_low_half(&function, whole, low);
+            |whole: &[ValueId], low: &[ValueId]| function.each_side_has_its_low_half(whole, low);
 
         assert_eq!(pairs(&[first, second], &[a, b]), Ok(true));
         // A pair that does not agree says no before anybody counts.

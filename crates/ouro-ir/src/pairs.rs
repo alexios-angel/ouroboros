@@ -23,7 +23,6 @@ use rustc_hash::FxHashMap;
 
 use crate::Stop;
 use crate::conventions::Conventions;
-use crate::double_prec::each_side_has_its_low_half;
 use crate::function::{Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::{Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
@@ -258,7 +257,7 @@ fn is_upper_half(function: &Function, high: ValueId, low: ValueId) -> Result<boo
         let whole = inputs_of(function, at(&top, 0)?, IntMult);
         let part = inputs_of(function, low, IntMult);
         return match (whole, part) {
-            (Some(whole), Some(part)) => each_side_has_its_low_half(function, &whole, &part),
+            (Some(whole), Some(part)) => function.each_side_has_its_low_half(&whole, &part),
             _ => Ok(false),
         };
     }
