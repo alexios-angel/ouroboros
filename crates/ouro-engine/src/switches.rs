@@ -162,9 +162,9 @@ impl<'a> Switch<'a> {
     fn at(jump: u64, around: &'a Around<'a>, code: &Code<'a>) -> Option<Self> {
         let body = around.body;
         let row = body.index_of(jump)?;
-        let ops = body.ops_of(&body.rows[row]);
-        let index = ops.iter().position(|op| op.opcode == Opcode::BranchInd)?;
-        let slice = code.slice((row, index), *ops[index].inputs.first()?);
+        let mut ops = body.ops_of(&body.rows[row]).iter().enumerate();
+        let (index, op) = ops.find(|(_, op)| op.opcode == Opcode::BranchInd)?;
+        let slice = code.slice((row, index), *op.inputs.first()?);
         Some(Self { around, slice })
     }
 

@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use ouro_core::number::{Number, ONE, ZERO, mask};
 use ouro_core::{Opcode, evaluate};
-use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{CONST_SPACE, Op, Ops, Varnode};
 use smallvec::{SmallVec, smallvec};
 
 use crate::ground::Ground;
@@ -53,7 +53,7 @@ type Held = Vec<(Varnode, Option<Value>)>;
 
 /// An instruction that a slice is made from.
 pub(crate) struct Piece<'a> {
-    pub ops: &'a [PcodeOp],
+    pub ops: Ops<'a>,
     /// The address after it.
     pub end: u64,
     /// Whether the way goes on from there by its jump.
@@ -62,14 +62,13 @@ pub(crate) struct Piece<'a> {
 
 impl Piece<'_> {
     /// What the jump on a condition means that is the operation `index`.
-    fn turn(&self, index: usize) -> Option<Turn> {
-        let op = &self.ops[index];
+    fn turn(&self, (index, op): (usize, Op<'_>)) -> Option<Turn> {
         if op.opcode != Opcode::CBranch {
             return None;
         }
         let to = ops_away(op).and_then(|away| index.checked_add_signed(away as isize));
         let is_over_rest = address_of(op) == Some(self.end);
-        let to = to.or_else(|| is_over_rest.then_some(self.ops.len()));
+        let to = to.or_else(|| is_over_rest.then_some(self.ops.count()));
         Some(to.map_or(Turn::Leads(self.jumps), Turn::Skips))
     }
 }
@@ -96,7 +95,7 @@ impl Wanted {
 
     /// Going back over an operation, want what it reads in place of what it
     /// surely makes.
-    fn trade(&mut self, op: &PcodeOp, made: Option<Varnode>) {
+    fn trade(&mut self, op: Op<'_>, made: Option<Varnode>) {
         if let Some(made) = made {
             self.0.retain(|held| !made.covers(held));
         }
@@ -113,7 +112,7 @@ impl Wanted {
 
 /// One step of a slice.
 struct Step<'a> {
-    op: &'a PcodeOp,
+    op: Op<'a>,
     /// How many instructions it is from the end of the way.
     away: usize,
     /// Its place among the operations of its instruction.
@@ -203,11 +202,11 @@ impl<'a> Slice<'a> {
     /// Put what is needed of an instruction before what there is.
     fn put(&mut self, piece: &Piece<'a>) {
         if self.count == 0 {
-            self.last = piece.ops.len();
+            self.last = piece.ops.count();
         }
         // Where some of it can be skipped, what it writes may stay as it was.
-        let turns = (0..piece.ops.len()).filter_map(|index| piece.turn(index));
-        let is_whole = !turns.into_iter().any(|turn| matches!(turn, Turn::Skips(_)));
+        let mut turns = piece.ops.iter().enumerate().map(|at| piece.turn(at));
+        let is_whole = !turns.any(|turn| matches!(turn, Some(Turn::Skips(_))));
         for (index, op) in piece.ops.iter().enumerate().rev() {
             let leads = self.makes(op, true);
             if !leads && op.opcode != Opcode::CBranch && !self.makes(op, false) {
@@ -222,7 +221,7 @@ impl<'a> Slice<'a> {
                 op,
                 away: self.count,
                 index,
-                turn: piece.turn(index),
+                turn: piece.turn((index, op)),
                 leads,
             });
         }
@@ -231,7 +230,7 @@ impl<'a> Slice<'a> {
 
     /// Whether an operation makes something that is wanted, for the register or
     /// for anything at all. A store does if memory is read later.
-    fn makes(&self, op: &PcodeOp, leads: bool) -> bool {
+    fn makes(&self, op: Op<'_>, leads: bool) -> bool {
         let target = self.ground.target;
         if op.opcode == Opcode::Store {
             let mut later = self.steps.iter().filter(|step| step.leads || !leads);
@@ -285,7 +284,7 @@ impl<'a> Slice<'a> {
 
     /// The constants below `most` in it, the least first.
     pub fn constants(&self, most: u64) -> Vec<u64> {
-        let read = self.steps.iter().flat_map(|step| &step.op.inputs);
+        let read = self.steps.iter().flat_map(|step| step.op.inputs);
         let constants = read.filter(|held| held.space == CONST_SPACE && held.offset < most);
         let mut constants: Vec<u64> = constants.map(|held| held.offset).collect();
         constants.sort_unstable();
@@ -487,7 +486,7 @@ impl<'a> Run<'a> {
 
     /// The place that an operation writes. A store to nobody knows where can
     /// change all of memory.
-    fn written(&mut self, op: &PcodeOp) -> Option<Varnode> {
+    fn written(&mut self, op: Op<'_>) -> Option<Varnode> {
         let target = self.slice.ground.target;
         if op.opcode != Opcode::Store {
             return target.made_by(op);
@@ -502,9 +501,9 @@ impl<'a> Run<'a> {
     }
 
     /// What an operation makes or stores, if that is known.
-    fn computed(&mut self, op: &PcodeOp, size: u32) -> Option<Value> {
+    fn computed(&mut self, op: Op<'_>, size: u32) -> Option<Value> {
         use Opcode::{CallOther, IntSub, IntXor, Load, Store};
-        match (op.opcode, &op.inputs[..]) {
+        match (op.opcode, op.inputs) {
             (CallOther, _) => None,
             (Store, [_, _, stored]) => self.read(stored),
             (Load, [_, address]) => self.loaded(address, size),

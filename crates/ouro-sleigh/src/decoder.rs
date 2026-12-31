@@ -230,6 +230,7 @@ impl<'a> View<'a> {
 mod tests {
     use super::*;
     use crate::image::testing::{header, image};
+    use crate::pcode::Pcode;
 
     /// An instruction of one byte, which sets the four highest bits of the context
     /// twice. After the first time they go to the address its byte says, and after the
@@ -264,9 +265,9 @@ mod tests {
     fn an_instruction_that_changes_code_elsewhere_has_no_form() {
         let forms = Forms::new(two_changes(), Context(0xAB));
         for data in [[0xF0], [0xF1]] {
-            let mut ops = Vec::new();
+            let mut ops = Pcode::default();
             assert_eq!(forms.pcode(&data, 8, &mut ops), Ok(1));
-            assert_eq!(ops.len(), 1);
+            assert_eq!(ops.count(), 1);
             assert!(!forms.has_form(&data));
         }
     }

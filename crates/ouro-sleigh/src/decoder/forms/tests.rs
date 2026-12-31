@@ -15,8 +15,11 @@
 use std::sync::Barrier;
 use std::thread;
 
+use ouro_core::Opcode;
+
 use super::*;
 use crate::image::testing::{header, image};
+use crate::pcode::PcodeOp;
 
 const RAM: i64 = 1;
 const REGISTER: i64 = 2;
@@ -258,15 +261,15 @@ fn processor() -> Image {
 type Decoded = Result<(u32, Vec<PcodeOp>), Stop>;
 
 fn with_forms(forms: &Forms, data: &[u8], address: u64) -> Decoded {
-    let mut ops = Vec::new();
+    let mut ops = Pcode::default();
     let length = forms.pcode(data, address, &mut ops)?;
-    Ok((length, ops))
+    Ok((length, ops.all().iter().map(PcodeOp::from).collect()))
 }
 
 fn without(forms: &Forms, data: &[u8], address: u64) -> Decoded {
-    let mut ops = Vec::new();
+    let mut ops = Pcode::default();
     let length = forms.decode((data, address), &mut ops)?;
-    Ok((length, ops))
+    Ok((length, ops.all().iter().map(PcodeOp::from).collect()))
 }
 
 #[test]

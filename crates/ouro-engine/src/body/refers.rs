@@ -2,7 +2,7 @@
 
 use ouro_core::Opcode;
 use ouro_ir::objects::Reference;
-use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp};
+use ouro_sleigh::pcode::{CONST_SPACE, Op};
 
 use super::{Body, Row};
 use crate::ground::Ground;
@@ -91,7 +91,7 @@ const fn only_counts(opcode: Opcode) -> bool {
 }
 
 /// The addresses in the program that an operation names.
-fn named_by(op: &PcodeOp, ground: &Ground<'_>) -> impl Iterator<Item = Reference> {
+fn named_by(op: Op<'_>, ground: &Ground<'_>) -> impl Iterator<Item = Reference> {
     let (ram, word) = (
         ground.target.machine.ram,
         ground.target.machine.pointer_size,
@@ -99,7 +99,7 @@ fn named_by(op: &PcodeOp, ground: &Ground<'_>) -> impl Iterator<Item = Reference
     let goes = matches!(op.opcode, Opcode::Branch | Opcode::CBranch | Opcode::Call);
     // A number of one or two bytes is no address.
     let may_be_one = !only_counts(op.opcode);
-    let held = op.inputs.iter().chain(&op.output);
+    let held = op.inputs.iter().chain(op.output);
     let held = held.filter(move |held| {
         held.space == ram || may_be_one && held.space == CONST_SPACE && held.size > 2
     });

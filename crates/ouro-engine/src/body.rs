@@ -12,7 +12,7 @@ use ouro_core::Opcode;
 use ouro_core::number::{Number, signed};
 use ouro_ir::Place;
 use ouro_program::Program;
-use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{CONST_SPACE, Op, Ops, Pcode, Varnode};
 use rustc_hash::FxHashMap;
 
 use crate::flow::Flow;
@@ -64,7 +64,7 @@ pub(crate) struct Body {
     /// Whether an instruction of it goes back to who called it.
     returns: bool,
     /// The p-code of all instructions.
-    ops: Vec<PcodeOp>,
+    ops: Pcode,
     /// Where each instruction is among `rows`, by its address.
     at: FxHashMap<u64, u32>,
     leaders: Vec<u64>,
@@ -167,8 +167,8 @@ impl Body {
     }
 
     /// The p-code of an instruction.
-    pub fn ops_of(&self, row: &Row) -> &[PcodeOp] {
-        &self.ops[row.from as usize..row.to as usize]
+    pub fn ops_of(&self, row: &Row) -> Ops<'_> {
+        self.ops.ops(row.from as usize..row.to as usize)
     }
 
     /// Whether the instruction at an address is a jump, and what it jumps to
@@ -205,21 +205,20 @@ impl Body {
             return 0;
         };
         let first = self.rows.iter().take_while(|row| row.address < *stop);
-        let ops = first.flat_map(|row| self.ops_of(row));
+        let ops = first.flat_map(|row| self.ops_of(row).iter());
         ops.filter_map(|op| moved(op, pointer)).sum()
     }
 }
 
 /// How far an operation moves the stack pointer, if it moves it by a constant.
-fn moved(op: &PcodeOp, pointer: Place) -> Option<i64> {
+fn moved(op: Op<'_>, pointer: Place) -> Option<i64> {
     let is_pointer = |held: &Varnode| {
         (held.space, held.offset, held.size) == (pointer.space, pointer.offset, pointer.size)
     };
     let [from, by] = op.inputs[..] else {
         return None;
     };
-    if by.space != CONST_SPACE || !is_pointer(&from) || !op.output.as_ref().is_some_and(is_pointer)
-    {
+    if by.space != CONST_SPACE || !is_pointer(&from) || !op.output.is_some_and(is_pointer) {
         return None;
     }
     let by = signed(Number::from(by.offset), by.size)?;
@@ -233,6 +232,7 @@ fn moved(op: &PcodeOp, pointer: Place) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use ouro_core::Opcode::{Branch, CBranch, Call, Copy, Return};
+    use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
     use crate::ground::Jumps;
@@ -257,7 +257,8 @@ mod tests {
         assert_eq!(body.rows.len(), 1);
         let row = body.rows[0];
         assert!(!row.falls && row.jumps);
-        assert_eq!(body.ops_of(&row)[1], op(Branch, "", "@1800:8"));
+        let last = body.ops_of(&row).iter().last().map(PcodeOp::from);
+        assert_eq!(last, Some(op(Branch, "", "@1800:8")));
         assert_eq!(body.calls, [NEXT]);
         assert!(body.comes_back(), "as the other one does");
     }

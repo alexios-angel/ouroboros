@@ -11,7 +11,7 @@ use ouro_core::Opcode::{
     self, Branch, BranchInd, CBranch, Call, CallInd, IntEqual, IntLess, IntNotEqual, IntSBorrow,
     IntSLess, IntSub, IntXor, Return, Store,
 };
-use ouro_sleigh::pcode::PcodeOp;
+use ouro_sleigh::pcode::Op;
 use smallvec::{SmallVec, smallvec};
 
 use crate::body::{Body, Row};
@@ -213,7 +213,7 @@ impl<'a> Flow<'a> {
     /// Note what an instruction does.
     fn step_through(&mut self, row: &Row) {
         let ops = self.body.ops_of(row);
-        let read_as = if self.is_push(ops) {
+        let read_as = if self.is_push(row) {
             Step::Push
         } else {
             Step::Read
@@ -239,7 +239,7 @@ impl<'a> Flow<'a> {
             }
             if matches!(op.opcode, Branch | CBranch | BranchInd) {
                 let to = ops_away(op).and_then(|away| at.checked_add_signed(away as isize));
-                jumped_over = jumped_over.max(to.unwrap_or(ops.len()));
+                jumped_over = jumped_over.max(to.unwrap_or(ops.count()));
             }
         }
     }
@@ -251,18 +251,19 @@ impl<'a> Flow<'a> {
     }
 
     /// Whether an instruction puts something on the stack and does no more.
-    fn is_push(&self, ops: &[PcodeOp]) -> bool {
+    fn is_push(&self, row: &Row) -> bool {
+        let ops = self.body.ops_of(row);
         let pointer = self.job.ground.target.conventions.pointer;
-        let moves = |op: &PcodeOp| {
-            let made = op.output.as_ref();
+        let moves = |op: Op<'_>| {
+            let made = op.output;
             made.is_some_and(|made| (made.space, made.offset) == (pointer.space, pointer.offset))
         };
-        let does = |opcode: Opcode| ops.iter().any(|op| op.opcode == opcode);
+        let does = |opcode: Opcode| ops.opcodes().any(|other| other == opcode);
         does(Store) && !does(Call) && !does(CallInd) && ops.iter().any(moves)
     }
 
     /// The registers that an operation reads.
-    fn read_by(&self, op: &PcodeOp) -> Registers {
+    fn read_by(&self, op: Op<'_>) -> Registers {
         // What is taken from itself or compared with itself says nothing of it.
         let is_with_itself = matches!(
             op.opcode,
@@ -281,7 +282,7 @@ impl<'a> Flow<'a> {
             self.go_to(row.end());
         }
         let (body, job) = (self.body, self.job);
-        for op in body.ops_of(row) {
+        for op in body.ops_of(row).iter() {
             if let Some(target) = address_of(op) {
                 self.go_to(target);
             } else if op.opcode == BranchInd {
@@ -490,6 +491,7 @@ impl Told<'_> {
 #[cfg(test)]
 mod tests {
     use ouro_core::Opcode::{CallOther, Copy, IntAdd, IntZExt};
+    use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
     use crate::ground::{Ground, Jumps};

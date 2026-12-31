@@ -10,7 +10,7 @@ use ouro_library::printf::{self, Reads};
 use ouro_library::scanf;
 use ouro_print::Names;
 use ouro_program::Format;
-use ouro_sleigh::pcode::{PcodeOp, Varnode};
+use ouro_sleigh::pcode::{Op, PcodeOp, Varnode};
 use ouro_tree::{Around, Prototype, Widths};
 
 use crate::body::Body;
@@ -37,7 +37,7 @@ impl Program for Decoded<'_> {
         let row = &rows[self.next];
         self.next += 1;
         ops.clear();
-        ops.extend_from_slice(self.body.ops_of(row));
+        ops.extend(self.body.ops_of(row).iter().map(PcodeOp::from));
         Ok(row.length)
     }
 
@@ -72,7 +72,7 @@ impl Decoded<'_> {
     fn number_at(&self, address: u64, operation: u64, register: Varnode) -> Option<Number> {
         let row = self.body.index_of(address)?;
         let mut ops = self.body.ops_of(&self.body.rows[row]).iter();
-        let is_it = |op: &PcodeOp| {
+        let is_it = |op: Op<'_>| {
             op.opcode == Opcode::CallOther
                 && op.inputs.first().is_some_and(|by| by.offset == operation)
         };

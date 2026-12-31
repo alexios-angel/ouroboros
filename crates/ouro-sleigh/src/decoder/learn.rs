@@ -2,9 +2,9 @@
 
 use smallvec::SmallVec;
 
-use super::emit::{Source, emit_form};
+use super::emit::{Blanks, emit_form, has_own_bits};
 use super::eval::Point;
-use super::forms::{Form, Op};
+use super::forms::{Blank, FIRST_NUMBER, Form, MOST_NUMBERS, NOTHING, OWN_BITS};
 use super::handles::table_of;
 use super::node::NodeId;
 use super::steps::{Step, Steps};
@@ -13,37 +13,61 @@ use crate::evidence::{Evidence, Reads};
 use crate::image::{
     Constant, ConstantKind, HandleField, HandleTemplate, Image, Operand, Template, VarnodeTemplate,
 };
-use crate::pcode::{PcodeOp, Varnode};
+use crate::pcode::{Pcode, PcodeOp, Varnode};
 
-/// A varnode of a form, and the steps to its offset when that is not always the same.
-#[derive(PartialEq, Eq)]
-struct Slot {
-    varnode: Varnode,
-    steps: Vec<Step>,
+/// A varnode in some operations: the place of its operation, and which input of that it
+/// is. `None` means the output.
+type At = (usize, Option<usize>);
+
+/// All varnodes of some operations, the output of each before its inputs.
+fn varnodes_in(ops: &[PcodeOp]) -> impl Iterator<Item = (At, &Varnode)> {
+    ops.iter().enumerate().flat_map(|(place, op)| {
+        let output = op.output.iter().map(|output| (None, output));
+        let varnodes = output.chain((0..).map(Some).zip(&op.inputs));
+        varnodes.map(move |(input, varnode)| ((place, input), varnode))
+    })
 }
 
-/// The varnodes of a form while it is made, each once.
-#[derive(Default)]
-struct Slots(Vec<Slot>);
+/// The numbers that a form has put into its varnodes, while it is made.
+struct Numbered<'a> {
+    view: View<'a>,
+    /// What the varnodes are made from that are other ones in each instruction.
+    sources: Blanks,
+    /// The steps to each number that has to be worked out.
+    steps: Vec<Vec<Step>>,
+}
 
-impl Slots {
-    /// The place of a varnode among them. A new one goes last.
-    fn place(&mut self, slot: Slot) -> Option<u8> {
-        let known = self.0.iter().position(|other| *other == slot);
-        let place = known.unwrap_or(self.0.len());
-        if known.is_none() {
-            self.0.push(slot);
-        }
-        u8::try_from(place).ok()
+impl Numbered<'_> {
+    /// The varnode of a form that stands for the one at a place.
+    fn blank(&mut self, at: At, varnode: &Varnode) -> Option<Blank> {
+        let number = match self.sources.get(&at) {
+            Some(source) => {
+                let mut steps = Steps::new(self.view);
+                steps.offset(source, *varnode)?;
+                self.place(steps.list)?
+            }
+            None if has_own_bits(self.view.image, varnode) => OWN_BITS,
+            None => NOTHING,
+        };
+        Blank::of(varnode, number)
     }
 
-    /// The steps to all of them.
-    fn steps(&self) -> SmallVec<[Step; 8]> {
-        let moving = self.0.iter().enumerate();
-        let moving = moving.filter(|(_, slot)| !slot.steps.is_empty());
-        let steps = moving.flat_map(|(place, slot)| {
-            let put = Step::Put(place as u8);
-            slot.steps.iter().copied().chain([put])
+    /// The place of the number that these steps lead to. A new one goes last.
+    fn place(&mut self, steps: Vec<Step>) -> Option<u8> {
+        let known = self.steps.iter().position(|other| *other == steps);
+        let place = usize::from(FIRST_NUMBER) + known.unwrap_or(self.steps.len());
+        if known.is_none() {
+            self.steps.push(steps);
+        }
+        (place < MOST_NUMBERS).then_some(place as u8)
+    }
+
+    /// The steps to all of them, one after the other.
+    fn all_steps(&self) -> SmallVec<[Step; 8]> {
+        let numbered = (FIRST_NUMBER..).zip(&self.steps);
+        let steps = numbered.flat_map(|(place, steps)| {
+            let put = Step::Put(place);
+            steps.iter().copied().chain([put])
         });
         steps.collect()
     }
@@ -122,66 +146,24 @@ impl View<'_> {
 
     /// The form of the instruction, of which the nodes that move are marked.
     fn form(&self, length: u32) -> Option<Form> {
-        let (made, blanks) = emit_form(*self).ok()?;
-        let mut slots = Slots::default();
-        let mut ops = SmallVec::new();
-        for (place, op) in made.iter().enumerate() {
-            let source = |input| blanks.get(&(place, input));
-            ops.push(self.form_op(op, source, &mut slots)?);
-        }
-        let (mut steps, varnodes) = (slots.steps(), slots.0.iter().map(|slot| slot.varnode));
-        let mut varnodes: SmallVec<_> = varnodes.collect();
-        ops.shrink_to_fit();
+        let (made, sources) = emit_form(*self).ok()?;
+        let pcode: Pcode = made.iter().collect();
+        let mut numbered = Numbered {
+            view: *self,
+            sources,
+            steps: Vec::new(),
+        };
+        let varnodes = varnodes_in(&made);
+        let varnodes = varnodes.map(|(place, varnode)| numbered.blank(place, varnode));
+        let mut varnodes: SmallVec<_> = varnodes.collect::<Option<_>>()?;
+        let mut steps = numbered.all_steps();
         steps.shrink_to_fit();
         varnodes.shrink_to_fit();
         Some(Form {
             length,
+            heads: pcode.heads().into(),
             varnodes,
             steps,
-            ops,
-        })
-    }
-
-    /// An operation of a form. `source` tells for its output, which is `None`, and for each
-    /// input what it is made from when it is a blank.
-    fn form_op<'a>(
-        &self,
-        op: &PcodeOp,
-        source: impl Fn(Option<usize>) -> Option<&'a Source>,
-        slots: &mut Slots,
-    ) -> Option<Op> {
-        let mut place = |varnode: &Varnode, input| {
-            let slot = self.slot(*varnode, source(input))?;
-            slots.place(slot)
-        };
-        let mut inputs = [0; _];
-        if op.inputs.len() > inputs.len() {
-            return None;
-        }
-        for (input, varnode) in op.inputs.iter().enumerate() {
-            inputs[input] = place(varnode, Some(input))?;
-        }
-        Some(Op {
-            opcode: op.opcode,
-            output: match &op.output {
-                Some(varnode) => Some(place(varnode, None)?),
-                None => None,
-            },
-            count: op.inputs.len() as u8,
-            inputs,
-        })
-    }
-
-    fn slot(&self, varnode: Varnode, source: Option<&Source>) -> Option<Slot> {
-        let mut steps = Steps::new(*self);
-        let mut offset = varnode.offset;
-        if let Some(source) = source {
-            steps.offset(source, varnode)?;
-            offset = 0;
-        }
-        Some(Slot {
-            varnode: Varnode { offset, ..varnode },
-            steps: steps.list,
         })
     }
 

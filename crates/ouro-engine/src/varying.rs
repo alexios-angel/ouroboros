@@ -13,7 +13,7 @@
 
 use ouro_core::Opcode::{Call, CallInd, Copy, IntAdd, Load, Store};
 use ouro_ir::Place;
-use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{CONST_SPACE, Op, Ops, Varnode};
 
 use crate::body::Body;
 use crate::ground::Job;
@@ -50,8 +50,8 @@ pub(crate) fn named_arguments(body: &Body, job: Job<'_>) -> Option<u32> {
 /// come from where the first of all registers would be, which leads to the
 /// first that it did put there. And 16 bytes behind that it keeps where the
 /// first of all would be.
-fn named_by_the_list(body: &Body, start: &[&[PcodeOp]], integers: &[Place]) -> Option<u32> {
-    let mut kept = start.iter().filter_map(|ops| kept_by(ops, integers));
+fn named_by_the_list(body: &Body, start: &[Ops<'_>], integers: &[Place]) -> Option<u32> {
+    let mut kept = start.iter().filter_map(|ops| kept_by(*ops, integers));
     let named = kept.find(|(index, first)| {
         let behind = *index as u64 * u64::from(integers[*index].size);
         let mut lists = lists(body, behind).filter(|list| list != first);
@@ -63,8 +63,8 @@ fn named_by_the_list(body: &Body, start: &[&[PcodeOp]], integers: &[Place]) -> O
 /// The registers that a function puts the address into which is so far from
 /// what a register holds, for more than to load or store there at once.
 fn put_into(body: &Body, (register, away): (u64, u64)) -> Vec<&Varnode> {
-    let is_it = |op: &PcodeOp| {
-        let [from, to] = &op.inputs[..] else {
+    let is_it = |op: Op<'_>| {
+        let [from, to] = op.inputs else {
             return false;
         };
         op.opcode == IntAdd
@@ -73,9 +73,10 @@ fn put_into(body: &Body, (register, away): (u64, u64)) -> Vec<&Varnode> {
     };
     let rows = body.rows.iter().map(|row| body.ops_of(row));
     let rows = rows.filter(|ops| {
-        ops.iter().any(is_it) && !ops.iter().any(|op| matches!(op.opcode, Load | Store))
+        ops.iter().any(is_it) && !ops.opcodes().any(|opcode| matches!(opcode, Load | Store))
     });
-    rows.flatten().filter_map(|op| op.output.as_ref()).collect()
+    let ops = rows.flat_map(Ops::iter);
+    ops.filter_map(|op| op.output).collect()
 }
 
 /// Whether a function puts an address 16 bytes behind the start of a list. It
@@ -83,7 +84,7 @@ fn put_into(body: &Body, (register, away): (u64, u64)) -> Vec<&Varnode> {
 /// which address it is.
 fn leads_to(body: &Body, (register, start): (u64, u64), address: (u64, u64)) -> bool {
     let holds = put_into(body, address);
-    let is_it = |(ops, op): (&[PcodeOp], &PcodeOp)| {
+    let is_it = |(ops, op): (Ops<'_>, Op<'_>)| {
         let (from, away) = sum_of(ops, &op.inputs[1]);
         let value = source_of(ops, &op.inputs[2]);
         from.offset == register
@@ -101,8 +102,8 @@ fn leads_to(body: &Body, (register, start): (u64, u64), address: (u64, u64)) -> 
 /// behind them may be set together with them, and say the same of the numbers
 /// with a fraction.
 fn lists(body: &Body, named: u64) -> impl Iterator<Item = (u64, u64)> {
-    let begins = move |(ops, op): &(&[PcodeOp], &PcodeOp)| {
-        let value = source_of(ops, &op.inputs[2]);
+    let begins = move |(ops, op): &(Ops<'_>, Op<'_>)| {
+        let value = source_of(*ops, &op.inputs[2]);
         let is_alone = value.size == 4 && value.offset == named;
         let is_both = value.size == 8 && value.offset == REGISTERS << 32 | named;
         value.space == CONST_SPACE && (is_alone || is_both)
@@ -114,7 +115,7 @@ fn lists(body: &Body, named: u64) -> impl Iterator<Item = (u64, u64)> {
 }
 
 /// What a function puts into memory, each with all that its instruction does.
-fn stores(body: &Body) -> impl Iterator<Item = (&[PcodeOp], &PcodeOp)> {
+fn stores(body: &Body) -> impl Iterator<Item = (Ops<'_>, Op<'_>)> {
     body.rows.iter().flat_map(|row| {
         let ops = body.ops_of(row);
         let stores = ops.iter().filter(|op| op.opcode == Store);
@@ -124,7 +125,7 @@ fn stores(body: &Body) -> impl Iterator<Item = (&[PcodeOp], &PcodeOp)> {
 
 /// Whether a function that starts so is told how many numbers with a fraction
 /// it is handed.
-fn is_told_how_many(start: &[&[PcodeOp]], job: Job<'_>) -> bool {
+fn is_told_how_many(start: &[Ops<'_>], job: Job<'_>) -> bool {
     let target = job.ground.target;
     let Some(told) = target.conventions.results.first() else {
         return false;
@@ -133,7 +134,7 @@ fn is_told_how_many(start: &[&[PcodeOp]], job: Job<'_>) -> bool {
         let away = place.offset.wrapping_sub(told.offset);
         place.space == told.space && away < u64::from(told.size)
     };
-    for op in start.iter().copied().flatten() {
+    for op in start.iter().flat_map(|ops| ops.iter()) {
         let mut read = op.inputs.iter();
         if read.any(|read| is_in_it(read) && (read.offset, read.size) == (told.offset, 1)) {
             return true;
@@ -149,7 +150,7 @@ fn is_told_how_many(start: &[&[PcodeOp]], job: Job<'_>) -> bool {
 /// Which of the registers for arguments an instruction puts into memory, and
 /// where the first of them all is or would be: how far from what a register
 /// holds.
-fn kept_by(ops: &[PcodeOp], integers: &[Place]) -> Option<(usize, (u64, u64))> {
+fn kept_by(ops: Ops<'_>, integers: &[Place]) -> Option<(usize, (u64, u64))> {
     let write = ops.iter().find(|op| op.opcode == Store)?;
     let value = source_of(ops, &write.inputs[2]);
     let index = integers.iter().position(|place| {
@@ -162,9 +163,9 @@ fn kept_by(ops: &[PcodeOp], integers: &[Place]) -> Option<(usize, (u64, u64))> {
 
 /// How many of the registers for arguments, up to the last one, are put side by
 /// side into memory.
-fn unnamed(start: &[&[PcodeOp]], integers: &[Place]) -> usize {
+fn unnamed(start: &[Ops<'_>], integers: &[Place]) -> usize {
     let mut kept = vec![None; integers.len()];
-    for (index, place) in start.iter().filter_map(|ops| kept_by(ops, integers)) {
+    for (index, place) in start.iter().filter_map(|ops| kept_by(*ops, integers)) {
         kept[index].get_or_insert(place);
     }
     let last = kept.last().copied().flatten();
@@ -174,14 +175,14 @@ fn unnamed(start: &[&[PcodeOp]], integers: &[Place]) -> usize {
 }
 
 /// What an instruction took a value from that it uses, if it is a copy.
-fn source_of<'a>(ops: &'a [PcodeOp], value: &'a Varnode) -> &'a Varnode {
-    let is_it = |op: &&PcodeOp| op.opcode == Copy && op.output.as_ref() == Some(value);
+fn source_of<'a>(ops: Ops<'a>, value: &'a Varnode) -> &'a Varnode {
+    let is_it = |op: &Op<'_>| op.opcode == Copy && op.output == Some(value);
     ops.iter().find(is_it).map_or(value, |copy| &copy.inputs[0])
 }
 
 /// The register and the number that an instruction adds up to an address.
-fn sum_of<'a>(ops: &'a [PcodeOp], address: &'a Varnode) -> (&'a Varnode, u64) {
-    let is_it = |op: &&PcodeOp| op.opcode == IntAdd && op.output.as_ref() == Some(address);
+fn sum_of<'a>(ops: Ops<'a>, address: &'a Varnode) -> (&'a Varnode, u64) {
+    let is_it = |op: &Op<'_>| op.opcode == IntAdd && op.output == Some(address);
     let sum = ops.iter().find(is_it);
     let sum = sum.filter(|sum| sum.inputs[1].space == CONST_SPACE);
     sum.map_or((address, 0), |sum| (&sum.inputs[0], sum.inputs[1].offset))
@@ -190,6 +191,7 @@ fn sum_of<'a>(ops: &'a [PcodeOp], address: &'a Varnode) -> (&'a Varnode, u64) {
 #[cfg(test)]
 mod tests {
     use ouro_core::Opcode::{Branch, CBranch, IntAnd, Return};
+    use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
     use crate::ground::Ground;

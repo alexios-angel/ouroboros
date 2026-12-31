@@ -6,7 +6,7 @@ use ouro_ir::{Conventions, Machine, Name, Place, StackArguments};
 use ouro_sleigh::context::Context;
 use ouro_sleigh::decoder::Forms;
 use ouro_sleigh::image::{Image, ImageError};
-use ouro_sleigh::pcode::{PcodeOp, Varnode};
+use ouro_sleigh::pcode::{Op, Varnode};
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
@@ -32,7 +32,7 @@ pub struct Target {
     /// The instructions of a test, which stand for what would be decoded: how
     /// many bytes each has, and its p-code.
     #[cfg(test)]
-    pub(crate) code: std::sync::OnceLock<FxHashMap<u64, (u32, Vec<PcodeOp>)>>,
+    pub(crate) code: std::sync::OnceLock<FxHashMap<u64, (u32, Vec<ouro_sleigh::pcode::PcodeOp>)>>,
 }
 
 /// Why a processor cannot be worked with.
@@ -141,9 +141,9 @@ impl Target {
 
     /// The place that an operation writes. An operation that enters the kernel
     /// does not say itself that the answer comes back in a register.
-    pub(crate) fn made_by(&self, op: &PcodeOp) -> Option<Varnode> {
+    pub(crate) fn made_by(&self, op: Op<'_>) -> Option<Varnode> {
         if op.opcode != Opcode::CallOther || op.output.is_some() {
-            return op.output;
+            return op.output.copied();
         }
         let kernel = self.kernel.as_ref()?;
         let is_entry = kernel.is_entered_by(op.inputs.first()?.offset);

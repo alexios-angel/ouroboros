@@ -1,9 +1,17 @@
 //! The values p-code is made of.
 //!
-//! These are `Varnode` and `RawPcodeOp` of `src/ouroboros/sleigh/types.py`.
+//! [`Varnode`] and [`PcodeOp`] are `Varnode` and `RawPcodeOp` of
+//! `src/ouroboros/sleigh/types.py`. [`Pcode`] holds many operations in less room.
+
+mod list;
+mod ops;
 
 use ouro_core::Opcode;
 use smallvec::SmallVec;
+
+pub(crate) use list::Head;
+pub use list::Pcode;
+pub use ops::Ops;
 
 /// The index of the constant space in every language.
 pub const CONST_SPACE: u32 = 0;
@@ -60,6 +68,17 @@ pub struct PcodeOp {
     pub output: Option<Varnode>,
     /// What it reads.
     pub inputs: Inputs,
+}
+
+/// The same, of which the varnodes stand somewhere else.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Op<'a> {
+    /// What the operation does.
+    pub opcode: Opcode,
+    /// Where the result goes, when there is one.
+    pub output: Option<&'a Varnode>,
+    /// What it reads.
+    pub inputs: &'a [Varnode],
 }
 
 #[cfg(test)]

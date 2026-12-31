@@ -351,20 +351,14 @@ impl<'a, 'ops> Emitter<'a, 'ops> {
 }
 
 /// What is mixed into the offsets of an instruction's temporaries.
-fn own_bits(image: &Image, address: u64) -> u64 {
+pub(super) fn own_bits(image: &Image, address: u64) -> u64 {
     (address & image.unique_mask()) << 8
 }
 
-/// Give the temporaries of a form the bits of the instruction at `address`. Those of the
-/// specification lie below the base.
-pub(super) fn own(varnodes: &mut [Varnode], image: &Image, address: u64) {
-    let bits = own_bits(image, address);
-    for varnode in varnodes {
-        let is_temporary = i64::from(varnode.space) == image.unique_space();
-        if is_temporary && varnode.offset < image.unique_base() {
-            varnode.offset |= bits;
-        }
-    }
+/// Whether these bits go into a varnode. Those temporaries that get them, which are of
+/// the specification, lie below the base.
+pub(super) fn has_own_bits(image: &Image, varnode: &Varnode) -> bool {
+    i64::from(varnode.space) == image.unique_space() && varnode.offset < image.unique_base()
 }
 
 /// The mask of a value `size` bytes wide, for sizes up to eight.

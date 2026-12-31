@@ -45,7 +45,7 @@ pub(super) enum Step {
     /// Drop so many of its lowest bits.
     Drop(u8),
     Add(u16),
-    /// It is the offset of the varnode at this place.
+    /// It is done, and is the one with this place among the numbers of the instruction.
     Put(u8),
 }
 
@@ -86,15 +86,15 @@ pub(super) struct Place<'a> {
     pub next_address: Number,
 }
 
-/// Do the steps, and put the numbers into the varnodes. `None` when that fails.
-pub(super) fn run(steps: &[Step], place: Place<'_>, varnodes: &mut [Varnode]) -> Option<()> {
+/// Do the steps, and put each number where it is told. `None` when that fails.
+pub(super) fn run(steps: &[Step], place: Place<'_>, numbers: &mut [u64]) -> Option<()> {
     let mut number: Number = 0;
     let mut aside: SmallVec<[Number; 4]> = SmallVec::new();
     for step in steps {
         match *step {
             Step::Save => aside.push(number),
             Step::Binary(operator) => number = binary(operator, aside.pop()?, number).ok()?,
-            Step::Put(varnode) => varnodes.get_mut(usize::from(varnode))?.offset = number as u64,
+            Step::Put(place) => *numbers.get_mut(usize::from(place))? = number as u64,
             step => number = step.next(number, place)?,
         }
     }
@@ -283,9 +283,9 @@ mod tests {
     use super::*;
     use crate::image::testing::{image, with_empty_subtable};
 
-    /// What steps that need no language put into a varnode.
+    /// The number that steps make which need no language.
     fn result(steps: &[Step]) -> Option<u64> {
-        let mut varnodes = [Varnode::constant(0, 8)];
+        let mut numbers = [0];
         let image = image(with_empty_subtable(), "");
         let place = Place {
             image: &image,
@@ -293,8 +293,8 @@ mod tests {
             address: 0x1000,
             next_address: 0x1004,
         };
-        run(&[steps, &[Step::Put(0)]].concat(), place, &mut varnodes)?;
-        Some(varnodes[0].offset)
+        run(&[steps, &[Step::Put(0)]].concat(), place, &mut numbers)?;
+        Some(numbers[0])
     }
 
     #[test]

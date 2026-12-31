@@ -7,7 +7,7 @@
 //! finding where the jump goes.
 
 use ouro_core::Opcode;
-use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{CONST_SPACE, Ops, Varnode};
 use smallvec::SmallVec;
 
 use crate::body::Body;
@@ -33,13 +33,13 @@ struct Wanted {
 type Slot = (Varnode, u64);
 
 /// The place that an operation reads or writes, if its address is such a one.
-fn slot_of(ops: &[PcodeOp], index: usize) -> Option<Slot> {
-    let address = ops[index].inputs.get(1)?;
-    let mut before = ops[..index].iter().rev();
-    let Some(maker) = before.find(|op| op.output.as_ref() == Some(address)) else {
+fn slot_of(ops: Ops<'_>, index: usize) -> Option<Slot> {
+    let address = ops.get(index)?.inputs.get(1)?;
+    let mut before = ops.before(index).iter().rev();
+    let Some(maker) = before.find(|op| op.output == Some(address)) else {
         return Some((*address, 0));
     };
-    match maker.inputs[..] {
+    match *maker.inputs {
         [from, more] | [more, from]
             if maker.opcode == Opcode::IntAdd && more.space == CONST_SPACE =>
         {
@@ -58,7 +58,7 @@ impl Wanted {
     }
 
     /// The same of what the store of this index writes.
-    fn takes_slot(&mut self, ops: &[PcodeOp], index: usize) -> bool {
+    fn takes_slot(&mut self, ops: Ops<'_>, index: usize) -> bool {
         let before = self.slots.len();
         if before > 0 {
             let written = slot_of(ops, index);
@@ -104,7 +104,7 @@ impl Search<'_> {
             }
             next = row.address;
             let ops = self.body.ops_of(row);
-            let mut indices = (0..ops.len()).rev();
+            let mut indices = (0..ops.count()).rev();
             if indices.any(|index| self.goes_into(ops, index, wanted)) {
                 return true;
             }
@@ -114,10 +114,12 @@ impl Search<'_> {
 
     /// Take an operation that makes something wanted: from here on, what it
     /// reads is wanted in its place. True where one of that is an address.
-    fn goes_into(&self, ops: &[PcodeOp], index: usize, wanted: &mut Wanted) -> bool {
-        let op = &ops[index];
-        let read = match &op.output {
-            Some(made) if wanted.takes(made) => &op.inputs[..],
+    fn goes_into(&self, ops: Ops<'_>, index: usize, wanted: &mut Wanted) -> bool {
+        let Some(op) = ops.get(index) else {
+            return false;
+        };
+        let read = match op.output {
+            Some(made) if wanted.takes(made) => op.inputs,
             None if op.opcode == Opcode::Store && wanted.takes_slot(ops, index) => &op.inputs[2..],
             _ => return false,
         };
@@ -132,11 +134,12 @@ impl Search<'_> {
     /// Whether any instruction puts an address into a register that is still
     /// wanted, as one before a loop does for the jump in it.
     fn found_anywhere(&self, wanted: &[Varnode]) -> bool {
-        let ops = self.body.rows.iter().flat_map(|row| self.body.ops_of(row));
-        let mut named = ops.filter(|op| op.inputs.iter().any(|held| self.is_address(held)));
-        named.any(|op| {
-            let made = op.output.as_ref();
-            made.is_some_and(|made| wanted.iter().any(|held| held.overlaps(made)))
+        let rows = self.body.rows.iter();
+        let mut ops = rows.flat_map(|row| self.body.ops_of(row).iter());
+        // Few operations make something wanted, but many name an address.
+        ops.any(|op| {
+            let is_it = |made: &Varnode| wanted.iter().any(|held| held.overlaps(made));
+            op.output.is_some_and(is_it) && op.inputs.iter().any(|held| self.is_address(held))
         })
     }
 
@@ -153,6 +156,7 @@ impl Search<'_> {
 #[cfg(test)]
 mod tests {
     use ouro_core::Opcode::{Branch, BranchInd, CBranch, Copy, IntAdd, IntMult, Load, Store};
+    use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
     use crate::ground::Jumps;

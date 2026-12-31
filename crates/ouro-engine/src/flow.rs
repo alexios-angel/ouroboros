@@ -2,7 +2,7 @@
 
 use ouro_core::Opcode;
 use ouro_core::number::{Number, signed};
-use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{CONST_SPACE, Op, Ops, Varnode};
 use smallvec::{SmallVec, smallvec};
 
 /// Where control can go from one instruction, as its p-code says.
@@ -46,13 +46,13 @@ impl Flow {
     ///
     /// A branch may stay within the instruction, so the operations are walked
     /// as a small graph.
-    pub fn of(ops: &[PcodeOp], ram: u32) -> Self {
+    pub fn of(ops: Ops<'_>, ram: u32) -> Self {
         let mut flow = Self::default();
-        if !ops.iter().any(|op| is_jump(op.opcode)) {
+        if !ops.opcodes().any(is_jump) {
             flow.falls = true;
             return flow;
         }
-        let mut seen: SmallVec<[bool; 32]> = smallvec![false; ops.len()];
+        let mut seen: SmallVec<[bool; 32]> = smallvec![false; ops.count()];
         let mut work: SmallVec<[usize; 8]> = smallvec![0];
         while let Some(at) = work.pop() {
             let Some(op) = ops.get(at) else {
@@ -73,7 +73,7 @@ impl Flow {
     }
 
     /// Note what one operation does.
-    fn note(&mut self, op: &PcodeOp, ram: u32) -> Next {
+    fn note(&mut self, op: Op<'_>, ram: u32) -> Next {
         let following = !matches!(
             op.opcode,
             Opcode::Branch | Opcode::BranchInd | Opcode::Return
@@ -107,9 +107,15 @@ impl Flow {
 
 #[cfg(test)]
 mod tests {
+    use ouro_sleigh::pcode::{Pcode, PcodeOp};
+
     use super::*;
 
     const RAM: u32 = 3;
+
+    fn flow_of(ops: &[PcodeOp]) -> Flow {
+        Flow::of(ops.iter().collect::<Pcode>().all(), RAM)
+    }
 
     fn op(opcode: Opcode, space: u32, offset: u64) -> PcodeOp {
         let target = Varnode {
@@ -126,7 +132,7 @@ mod tests {
 
     #[test]
     fn an_instruction_that_only_computes_falls_through() {
-        let flow = Flow::of(&[op(Opcode::Copy, RAM, 1)], RAM);
+        let flow = flow_of(&[op(Opcode::Copy, RAM, 1)]);
         assert_eq!(
             flow,
             Flow {
@@ -138,10 +144,10 @@ mod tests {
 
     #[test]
     fn a_jump_on_a_condition_goes_both_ways() {
-        let flow = Flow::of(&[op(Opcode::CBranch, RAM, 64)], RAM);
+        let flow = flow_of(&[op(Opcode::CBranch, RAM, 64)]);
         assert!(flow.falls);
         assert_eq!(flow.jumps[..], [64]);
-        let flow = Flow::of(&[op(Opcode::Branch, RAM, 64)], RAM);
+        let flow = flow_of(&[op(Opcode::Branch, RAM, 64)]);
         assert!(!flow.falls);
     }
 
@@ -153,21 +159,21 @@ mod tests {
             op(Opcode::CBranch, CONST_SPACE, 2),
             op(Opcode::Return, 4, 0),
         ];
-        let flow = Flow::of(&ops, RAM);
+        let flow = flow_of(&ops);
         assert!(flow.falls && flow.returns && flow.jumps.is_empty());
         let ops = [
             op(Opcode::Copy, 4, 0),
             op(Opcode::Branch, CONST_SPACE, back),
         ];
-        assert!(!Flow::of(&ops, RAM).falls, "it never gets out");
+        assert!(!flow_of(&ops).falls, "it never gets out");
     }
 
     #[test]
     fn a_slot_is_noted_for_memory_only() {
-        let flow = Flow::of(&[op(Opcode::BranchInd, RAM, 16)], RAM);
+        let flow = flow_of(&[op(Opcode::BranchInd, RAM, 16)]);
         assert!(flow.computes_jump && !flow.falls);
         assert_eq!(flow.slots[..], [16]);
-        let flow = Flow::of(&[op(Opcode::CallInd, 4, 16)], RAM);
+        let flow = flow_of(&[op(Opcode::CallInd, 4, 16)]);
         assert!(flow.falls && flow.slots.is_empty());
     }
 }

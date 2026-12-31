@@ -2,7 +2,7 @@
 
 use ouro_core::Opcode;
 use ouro_core::number::{Number, signed};
-use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{CONST_SPACE, Op, Varnode};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
@@ -108,31 +108,28 @@ impl<'a> Ways<'a> {
         before
     }
 
-    fn ops(&self, row: usize) -> &'a [PcodeOp] {
-        self.body.ops_of(&self.body.rows[row])
+    fn ops(&self, row: usize) -> impl Iterator<Item = Op<'a>> {
+        self.body.ops_of(&self.body.rows[row]).iter()
     }
 
     fn writes(&self, row: usize, register: &Varnode) -> bool {
-        let made = self
-            .ops(row)
-            .iter()
-            .filter_map(|op| self.target.made_by(op));
-        made.into_iter().any(|made| made.overlaps(register))
+        let mut made = self.ops(row).filter_map(|op| self.target.made_by(op));
+        made.any(|made| made.overlaps(register))
     }
 
     /// Whether an instruction calls a function that may change a register.
     fn may_change(&self, row: usize, register: &Varnode) -> bool {
-        let mut ops = self.ops(row).iter();
+        let mut ops = self.ops(row);
         ops.any(|op| matches!(op.opcode, Opcode::Call | Opcode::CallInd))
             && !self.target.is_kept(register)
     }
 }
 
-/// Whether an instruction calls nothing, goes to no address that is worked
-/// out, and does nothing twice.
-pub(crate) fn is_simple(ops: &[PcodeOp]) -> bool {
+/// Whether an instruction with these operations calls nothing, goes to no
+/// address that is worked out, and does nothing twice.
+pub(crate) fn is_simple<'a>(mut ops: impl Iterator<Item = Op<'a>>) -> bool {
     use Opcode::{Branch, BranchInd, CBranch, Call, CallInd, Return};
-    ops.iter().all(|op| match op.opcode {
+    ops.all(|op| match op.opcode {
         BranchInd | Call | CallInd | Return => false,
         Branch => op.inputs[0].space != CONST_SPACE,
         CBranch => ops_away(op).is_none_or(|away| away > 0),
@@ -141,14 +138,14 @@ pub(crate) fn is_simple(ops: &[PcodeOp]) -> bool {
 }
 
 /// The address that an operation jumps to, on a condition or in any case.
-pub(crate) fn address_of(op: &PcodeOp) -> Option<u64> {
+pub(crate) fn address_of(op: Op<'_>) -> Option<u64> {
     let is_jump = matches!(op.opcode, Opcode::Branch | Opcode::CBranch);
     let target = op.inputs.first().filter(|_| is_jump)?;
     (target.space != CONST_SPACE).then_some(target.offset)
 }
 
 /// How many operations away a jump goes that stays within its instruction.
-pub(crate) fn ops_away(op: &PcodeOp) -> Option<i64> {
+pub(crate) fn ops_away(op: Op<'_>) -> Option<i64> {
     let target = op.inputs.first()?;
     let is_within = target.space == CONST_SPACE;
     let away = is_within.then(|| signed(Number::from(target.offset), target.size));
@@ -158,6 +155,7 @@ pub(crate) fn ops_away(op: &PcodeOp) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use ouro_core::Opcode::{Branch, CBranch, Call, Copy, Return};
+    use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
     use crate::ground::Jumps;
@@ -212,12 +210,13 @@ mod tests {
 
     #[test]
     fn a_jump_within_an_instruction_is_simple_if_it_goes_on() {
-        let jump = |away: &str| [op(CBranch, "", &format!("#{away}:4 r38:1"))];
-        assert!(is_simple(&jump("2")));
-        assert!(!is_simple(&jump("fffffffe")), "it does something twice");
-        assert!(!is_simple(&jump("0")), "it never ends");
-        assert!(!is_simple(&[op(Branch, "", "#2:4")]));
-        assert!(is_simple(&[op(Branch, "", "@1000:8")]));
-        assert!(!is_simple(&[op(Call, "", "@1800:8")]));
+        let is_simple = |op: PcodeOp| is_simple(std::iter::once(Op::from(&op)));
+        let jump = |away: &str| op(CBranch, "", &format!("#{away}:4 r38:1"));
+        assert!(is_simple(jump("2")));
+        assert!(!is_simple(jump("fffffffe")), "it does something twice");
+        assert!(!is_simple(jump("0")), "it never ends");
+        assert!(!is_simple(op(Branch, "", "#2:4")));
+        assert!(is_simple(op(Branch, "", "@1000:8")));
+        assert!(!is_simple(op(Call, "", "@1800:8")));
     }
 }

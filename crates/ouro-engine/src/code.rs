@@ -61,11 +61,11 @@ impl<'a> Code<'a> {
     /// it.
     fn written(&self, row: usize, register: Varnode) -> Option<Few> {
         let ops = self.body.ops_of(&self.body.rows[row]);
-        if !is_simple(ops) {
+        if !is_simple(ops.iter()) {
             return None;
         }
         let way = self.ways.to(row);
-        self.along(&way, (row, ops.len()), register).numbers()
+        self.along(&way, (row, ops.count()), register).numbers()
     }
 
     fn along(&self, way: &[Passed], (row, next): At, asked: Varnode) -> Slice<'a> {
@@ -75,7 +75,7 @@ impl<'a> Code<'a> {
             let row = &self.body.rows[passed.row];
             let ops = self.body.ops_of(row);
             Piece {
-                ops: if away == 0 { &ops[..next] } else { ops },
+                ops: if away == 0 { ops.before(next) } else { ops },
                 end: row.end(),
                 jumps: passed.jumps,
             }

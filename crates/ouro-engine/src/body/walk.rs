@@ -1,7 +1,7 @@
 //! The walk over the instructions of a function.
 
 use ouro_core::Opcode;
-use ouro_sleigh::pcode::{Inputs, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{Op, Pcode, Varnode};
 
 use super::{Body, Row};
 use crate::flow::Flow;
@@ -50,20 +50,19 @@ impl Walk<'_> {
             return;
         };
         last.falls = false;
+        last.jumps = true;
+        last.to += 1;
         let machine = &self.job.ground.target.machine;
-        let mut there = PcodeOp {
-            opcode: Opcode::Branch,
-            output: None,
-            inputs: Inputs::new(),
-        };
-        there.inputs.push(Varnode {
+        let there = Varnode {
             space: machine.ram,
             size: machine.pointer_size,
             offset: next,
+        };
+        body.ops.push(Op {
+            opcode: Opcode::Branch,
+            output: None,
+            inputs: &[there],
         });
-        last.jumps = true;
-        last.to += 1;
-        body.ops.push(there);
         self.jump(next, body);
     }
 
@@ -83,8 +82,8 @@ impl Walk<'_> {
         let Some(call) = body.rows[..before].last() else {
             return false;
         };
-        let calls = |op: &PcodeOp| matches!(op.opcode, Opcode::Call | Opcode::CallInd);
-        if call.end() != start || !body.ops_of(call).iter().any(calls) {
+        let calls = |opcode| matches!(opcode, Opcode::Call | Opcode::CallInd);
+        if call.end() != start || !body.ops_of(call).opcodes().any(calls) {
             return false;
         }
         for row in body.rows.drain(before..) {
@@ -96,11 +95,11 @@ impl Walk<'_> {
 
     /// Decode the instruction at an address: give how long it is, and add its
     /// p-code to `ops`.
-    fn decode(&self, address: u64, ops: &mut Vec<PcodeOp>) -> Option<u32> {
+    fn decode(&self, address: u64, ops: &mut Pcode) -> Option<u32> {
         let target = self.job.ground.target;
         #[cfg(test)]
         if let Some((length, told)) = target.code.get().and_then(|code| code.get(&address)) {
-            ops.extend_from_slice(told);
+            ops.extend(told);
             return Some(*length);
         }
         let bytes = self.job.ground.program.bytes_at(address);
@@ -110,14 +109,15 @@ impl Walk<'_> {
 
     /// Take the instruction at an address, and note where it goes.
     fn take(&self, address: u64, body: &mut Body) -> Option<Row> {
-        let from = body.ops.len();
+        let from = body.ops.count();
         let length = self.decode(address, &mut body.ops)?;
-        let flow = Flow::of(&body.ops[from..], self.job.ground.target.machine.ram);
+        let to = body.ops.count();
+        let flow = Flow::of(body.ops.ops(from..to), self.job.ground.target.machine.ram);
         let row = Row {
             address,
             length,
             from: from as u32,
-            to: body.ops.len() as u32,
+            to: to as u32,
             falls: flow.falls && self.comes_back(&flow),
             jumps: !flow.jumps.is_empty(),
         };
@@ -178,7 +178,7 @@ impl Walk<'_> {
 
 /// Whether an operation only makes a temporary, which is in the space
 /// `unique`. No other instruction sees that.
-fn is_forgotten(op: &PcodeOp, unique: Option<u32>) -> bool {
+fn is_forgotten(op: Op<'_>, unique: Option<u32>) -> bool {
     let made = op.output.map(|made| made.space);
     made.is_some() && made == unique && op.opcode != Opcode::CallOther
 }
