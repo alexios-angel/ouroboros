@@ -856,7 +856,7 @@ uint32_t stores_first(uint32_t a)
 }
 """,
     "more/two.h": "#pragma once\n\nextern uint32_t count;\nuint32_t note(uint32_t a);\n",
-    "more/two.c": """\
+    "more/two.cc": """\
 #include "ouro.h"
 #include "two.h"
 

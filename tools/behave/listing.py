@@ -186,7 +186,8 @@ class Listing:
         listing = cls()
         helpers = cls.read((place / OURS).read_text(encoding="utf-8")).helpers
         at_once = "\n".join(f"#define {name} __builtin_{name}" for name in AT_ONCE)
-        for path in sorted(place.rglob("*.c")):
+        files = (path for path in place.rglob("*") if path.is_file() and path.suffix != ".h")
+        for path in sorted(files):
             # All files know what is in this one, so that each function can call another.
             text = "\n" + path.read_text(encoding="utf-8")
             file = cls.read(text.replace("\nstatic ", "\n"))
