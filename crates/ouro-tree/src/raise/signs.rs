@@ -76,17 +76,21 @@ fn read_as(function: &Function, op: OpId) -> (SmallVec<[ValueId; 2]>, Option<boo
     (SmallVec::from_slice(read), Some(signed))
 }
 
+/// What a `switch` goes by, before a cast made an index of it.
+fn flag_of(function: &Function, switch: OpId) -> ValueId {
+    let flag = function[switch].operands()[0];
+    match function.maker(flag).map(|maker| &function[maker]) {
+        Some(cast) if *cast.kind() == Upstream::IndexCast => cast.operands()[0],
+        _ => flag,
+    }
+}
+
 /// What a `switch` goes by, whether it is a signed number, and the number of
 /// each way on but the first, read the same way. What was meant is the
 /// reading that has the numbers closer together, or nearer to zero; `None`
 /// says that both are the same.
 pub(super) fn numbered(function: &Function, op: OpId) -> (ValueId, Option<bool>, Vec<i128>) {
-    let mut flag = function[op].operands()[0];
-    if let Some(maker) = function.maker(flag)
-        && *function[maker].kind() == Upstream::IndexCast
-    {
-        flag = function[maker].operands()[0];
-    }
+    let flag = flag_of(function, op);
     let Kind::Cf(Cf::Switch { cases, .. }) = function[op].kind() else {
         return (flag, None, Vec::new());
     };
@@ -163,8 +167,9 @@ struct Said {
     whole: Vec<(u32, u32)>,
 }
 
-/// What was found.
-pub(super) struct Signs {
+/// What was found of the variables of a function.
+pub(super) struct Signs<'a> {
+    function: &'a Function,
     things: FxHashMap<Thing, u32>,
     /// How many numbers were given out.
     count: u32,
@@ -172,9 +177,10 @@ pub(super) struct Signs {
     real: Vec<bool>,
 }
 
-impl Signs {
-    pub(super) fn of(function: &Function, ops: &[OpId], signature: &Signature) -> Self {
+impl<'a> Signs<'a> {
+    pub(super) fn of(function: &'a Function, ops: &[OpId], signature: &Signature) -> Self {
         let mut found = Self {
+            function,
             things: FxHashMap::default(),
             count: function.value_count() as u32,
             signed: Vec::new(),
@@ -182,31 +188,34 @@ impl Signs {
         };
         let mut said = Said::default();
         for op in ops {
-            found.hear(function, *op, signature, &mut said);
+            found.hear(*op, &mut said);
+        }
+        for (index, _) in &signature.reals {
+            let register = signature.registers.get(*index as usize);
+            let thing = register.map(|place| Thing::Input(place.space, place.offset));
+            said.reals.extend(thing.map(|thing| found.thing(thing)));
         }
         for (target, source) in handed_on(function, ops) {
-            let pair = (found.key(function, target), found.key(function, source));
-            said.handed.push(pair);
+            said.handed.push((found.key(target), found.key(source)));
         }
         found.settle(&said);
         found
     }
 
     /// Note what an operation says of the values it reads and makes.
-    fn hear(&mut self, function: &Function, op: OpId, signature: &Signature, said: &mut Said) {
-        let (read, keeps) = read_as(function, op);
+    fn hear(&mut self, op: OpId, said: &mut Said) {
+        let (read, keeps) = read_as(self.function, op);
         if let Some(keeps) = keeps {
             let into = if keeps {
                 &mut said.signed
             } else {
                 &mut said.unsigned
             };
-            into.extend(read.iter().map(|value| self.key(function, *value)));
+            into.extend(read.iter().map(|value| self.key(*value)));
         }
-        let reals = reals_of(function, op, signature).into_iter();
-        said.reals
-            .extend(reals.map(|value| self.key(function, value)));
-        said.whole.extend(self.kept_whole(function, op));
+        let reals = reals_of(self.function, op).into_iter();
+        said.reals.extend(reals.map(|value| self.key(value)));
+        said.whole.extend(self.kept_whole(op));
     }
 
     /// Give every variable what the ones it is copied to and from have.
@@ -234,33 +243,33 @@ impl Signs {
     }
 
     /// The number of the variable a value lives in.
-    fn key(&mut self, function: &Function, value: ValueId) -> u32 {
-        match input_of(function, value) {
+    fn key(&mut self, value: ValueId) -> u32 {
+        match input_of(self.function, value) {
             Some(place) => self.thing(Thing::Input(place.space, place.offset)),
             None => value.index() as u32,
         }
     }
 
-    fn known_key(&self, function: &Function, value: ValueId) -> usize {
-        input_of(function, value)
+    fn known_key(&self, value: ValueId) -> usize {
+        input_of(self.function, value)
             .and_then(|place| self.things.get(&Thing::Input(place.space, place.offset)))
             .map_or(value.index(), |key| *key as usize)
     }
 
     /// What an operation reads or writes whole, with the value that it reads
     /// from there or writes to it.
-    fn kept_whole(&mut self, function: &Function, op: OpId) -> Option<(u32, u32)> {
-        let (address, value) = memory_of(function, op)?;
-        if function.constant(value).is_some() {
+    fn kept_whole(&mut self, op: OpId) -> Option<(u32, u32)> {
+        let access = Access::of(self.function, op)?;
+        if self.function.constant(access.value).is_some() {
             return None;
         }
-        let thing = place_of(function, address, value)?;
-        Some((self.thing(thing), self.key(function, value)))
+        let thing = access.thing()?;
+        Some((self.thing(thing), self.key(access.value)))
     }
 
     /// Whether a value lives in a variable that is signed.
-    pub(super) fn is_signed(&self, function: &Function, value: ValueId) -> bool {
-        self.signed[self.known_key(function, value)]
+    pub(super) fn is_signed(&self, value: ValueId) -> bool {
+        self.signed[self.known_key(value)]
     }
 
     /// Whether what comes in at a place is read as a signed number.
@@ -270,56 +279,56 @@ impl Signs {
     }
 
     /// Whether a value lives in a variable that holds floating-point numbers.
-    pub(super) fn is_real_place(&self, function: &Function, value: ValueId) -> bool {
-        self.real[self.known_key(function, value)]
+    pub(super) fn is_real_place(&self, value: ValueId) -> bool {
+        self.real[self.known_key(value)]
     }
 
     /// Whether an object of the frame holds floating-point numbers.
     pub(super) fn is_real_object(&self, offset: i64) -> bool {
-        let key = self.things.get(&Thing::Frame(offset));
+        self.is_real_thing(Thing::Frame(offset))
+    }
+
+    fn is_real_thing(&self, thing: Thing) -> bool {
+        let key = self.things.get(&thing);
         key.is_some_and(|key| self.real[*key as usize])
     }
 
     /// Whether what is written for a value is a floating-point number: the
     /// variable it lives in, or what works it out where that is written in
     /// place.
-    pub(super) fn is_real(&self, function: &Function, chosen: &InPlace, value: ValueId) -> bool {
-        match function.maker(value) {
-            Some(op) if chosen.has(value) => self.gives_real(function, chosen, op),
-            _ => self.is_real_place(function, value),
+    pub(super) fn is_real(&self, chosen: &InPlace, value: ValueId) -> bool {
+        match self.function.maker(value) {
+            Some(op) if chosen.has(value) => self.gives_real(chosen, op),
+            _ => self.is_real_place(value),
         }
     }
 
     /// Whether what an operation is written as is a floating-point number.
-    pub(super) fn gives_real(&self, function: &Function, chosen: &InPlace, op: OpId) -> bool {
-        let held = &function[op];
+    pub(super) fn gives_real(&self, chosen: &InPlace, op: OpId) -> bool {
+        let held = &self.function[op];
         match held.kind() {
-            Kind::Compute(Opcode::Copy) => self.is_real(function, chosen, held.operands()[0]),
+            Kind::Compute(Opcode::Copy) => self.is_real(chosen, held.operands()[0]),
             Kind::Compute(opcode) => makes_real(*opcode),
-            Kind::Pcode(Pcode::Input { .. }) => self.is_real_place(function, function.result(op)),
+            Kind::Pcode(Pcode::Input { .. }) => self.is_real_place(self.function.result(op)),
             Kind::Pcode(Pcode::Load) => {
-                let value = function.result(op);
-                real_field(function, held.operands()[0], value)
-                    .unwrap_or_else(|| self.is_real_place(function, value))
+                let field = Access::of(self.function, op).and_then(|load| load.is_real_field());
+                field.unwrap_or_else(|| self.is_real_place(self.function.result(op)))
             }
             kind => calls::reals_of(kind).1,
         }
     }
 
     /// Whether what a store writes is a floating-point number.
-    pub(super) fn stores_real(&self, function: &Function, chosen: &InPlace, store: OpId) -> bool {
-        let Some((address, value)) = memory_of(function, store) else {
+    pub(super) fn stores_real(&self, chosen: &InPlace, store: OpId) -> bool {
+        let Some(store) = Access::of(self.function, store) else {
             return false;
         };
-        if let Some(real) = real_field(function, address, value) {
+        if let Some(real) = store.is_real_field() {
             return real;
         }
-        match place_of(function, address, value) {
-            Some(thing) => {
-                let key = self.things.get(&thing);
-                key.is_some_and(|key| self.real[*key as usize])
-            }
-            None => self.is_real(function, chosen, value),
+        match store.thing() {
+            Some(thing) => self.is_real_thing(thing),
+            None => self.is_real(chosen, store.value),
         }
     }
 }
@@ -332,70 +341,77 @@ fn input_of(function: &Function, value: ValueId) -> Option<Place> {
     }
 }
 
-/// The address and the value of a load or a store.
-fn memory_of(function: &Function, op: OpId) -> Option<(ValueId, ValueId)> {
-    let held = &function[op];
-    match held.kind() {
-        Kind::Pcode(Pcode::Load) => Some((held.operands()[0], function.result(op))),
-        Kind::Pcode(Pcode::Store) => Some((held.operands()[0], held.operands()[1])),
-        _ => None,
-    }
+/// A load or a store: an address, and the value that is read from there or
+/// written to it.
+struct Access<'a> {
+    function: &'a Function,
+    address: ValueId,
+    value: ValueId,
 }
 
-/// The variable of the frame or the global that is read or written whole at
-/// an address, as wide as `value` is.
-fn place_of(function: &Function, address: ValueId, value: ValueId) -> Option<Thing> {
-    let bits = function.bits_of(value)?;
-    match function[function.maker(address)?].kind() {
-        Kind::High(High::Var { offset, size }) if 8 * *size == i64::from(bits) => {
-            Some(Thing::Frame(*offset))
-        }
-        Kind::High(High::Symbol {
+impl<'a> Access<'a> {
+    fn of(function: &'a Function, op: OpId) -> Option<Self> {
+        let held = &function[op];
+        let (address, value) = match held.kind() {
+            Kind::Pcode(Pcode::Load) => (held.operands()[0], function.result(op)),
+            Kind::Pcode(Pcode::Store) => (held.operands()[0], held.operands()[1]),
+            _ => return None,
+        };
+        Some(Self {
+            function,
             address,
-            text: None,
-            ..
-        }) => Some(Thing::Global(*address, bits)),
-        _ => None,
+            value,
+        })
     }
-}
 
-/// Whether the field at an address, read or written whole, is declared a
-/// floating-point number. None for what is no such field.
-fn real_field(function: &Function, address: ValueId, value: ValueId) -> Option<bool> {
-    match function[function.maker(address)?].kind() {
-        Kind::High(High::Member { size, real, .. })
-            if function.bits_of(value).map(i64::from) == Some(8 * *size) =>
-        {
-            Some(*real)
+    /// The variable of the frame or the global that is read or written whole.
+    fn thing(&self) -> Option<Thing> {
+        let bits = self.function.bits_of(self.value)?;
+        match self.function[self.function.maker(self.address)?].kind() {
+            Kind::High(High::Var { offset, size }) if 8 * *size == i64::from(bits) => {
+                Some(Thing::Frame(*offset))
+            }
+            Kind::High(High::Symbol {
+                address,
+                text: None,
+                ..
+            }) => Some(Thing::Global(*address, bits)),
+            _ => None,
         }
-        _ => None,
+    }
+
+    /// Whether the field that is read or written whole is declared a
+    /// floating-point number. None for what is no such field.
+    fn is_real_field(&self) -> Option<bool> {
+        match self.function[self.function.maker(self.address)?].kind() {
+            Kind::High(High::Member { size, real, .. })
+                if self.function.bits_of(self.value).map(i64::from) == Some(8 * *size) =>
+            {
+                Some(*real)
+            }
+            _ => None,
+        }
     }
 }
 
 /// The values an operation shows to be floating-point numbers. A constant is
 /// whatever reads it, so it is never among them.
-fn reals_of(function: &Function, op: OpId, signature: &Signature) -> SmallVec<[ValueId; 4]> {
+fn reals_of(function: &Function, op: OpId) -> SmallVec<[ValueId; 4]> {
     let held = &function[op];
     let mut found: SmallVec<[ValueId; 4]> = SmallVec::new();
     match held.kind() {
         Kind::Compute(opcode) => {
-            if reads_reals(*opcode) {
-                found.extend_from_slice(held.operands());
-            }
-            if makes_real(*opcode) {
-                found.push(function.result(op));
-            }
-        }
-        Kind::Pcode(Pcode::Input { varnode }) if is_real_parameter(signature, *varnode) => {
-            found.push(function.result(op));
+            let read = held.operands().iter().copied();
+            found.extend(read.filter(|_| reads_reals(*opcode)));
+            found.extend(function.results(op).filter(|_| makes_real(*opcode)));
         }
         Kind::Pcode(Pcode::Return { returns_real: true }) => {
             found.extend_from_slice(held.operands());
         }
         Kind::Pcode(Pcode::Load | Pcode::Store) => {
-            let real = memory_of(function, op)
-                .filter(|(address, value)| real_field(function, *address, *value) == Some(true));
-            found.extend(real.map(|(_, value)| value));
+            let access = Access::of(function, op);
+            let real = access.filter(|access| access.is_real_field() == Some(true));
+            found.extend(real.map(|access| access.value));
         }
         kind => {
             let (reals, gives_real) = calls::reals_of(kind);
@@ -407,16 +423,6 @@ fn reals_of(function: &Function, op: OpId, signature: &Signature) -> SmallVec<[V
     }
     found.retain(|value| function.constant(*value).is_none());
     found
-}
-
-/// Whether what comes in at a place is a parameter that is a floating-point
-/// number.
-fn is_real_parameter(signature: &Signature, place: Place) -> bool {
-    let mut reals = signature.reals.iter();
-    reals.any(|(index, _)| {
-        let register = signature.registers.get(*index as usize);
-        register.is_some_and(|known| (known.space, known.offset) == (place.space, place.offset))
-    })
 }
 
 /// What takes what from where control goes on: each argument of a block, and

@@ -77,7 +77,7 @@ impl Raiser<'_> {
         if matches!(callee, Callee::Named(name) if self.tree.texts.get(name) == EXCHANGES) {
             self.place_expected(op, &mut arguments);
         }
-        let is_real = self.signs.gives_real(self.function, &self.in_place, op);
+        let is_real = self.signs.gives_real(&self.in_place, op);
         let ty = match self.function.results(op).next() {
             None => Ty::VOID,
             Some(value) if is_real => Ty::real(self.bits(value)),

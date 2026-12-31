@@ -44,7 +44,7 @@ pub(crate) struct Raiser<'a> {
     around: &'a dyn Around,
     signature: &'a Signature,
     in_place: InPlace,
-    signs: Signs,
+    signs: Signs<'a>,
     /// The variable of each value that has one, by the value's number.
     pub places: Vec<Option<VarId>>,
     /// How many bits of each parameter are read at most. None for one that is
@@ -222,10 +222,10 @@ impl<'a> Raiser<'a> {
             return var;
         }
         let bits = self.bits(value);
-        let ty = if self.signs.is_real_place(self.function, value) {
+        let ty = if self.signs.is_real_place(value) {
             Ty::real(bits)
         } else {
-            Ty::int(bits, self.signs.is_signed(self.function, value))
+            Ty::int(bits, self.signs.is_signed(value))
         };
         let var = self.fresh(ty);
         self.places[value.index()] = Some(var);
@@ -302,7 +302,7 @@ impl<'a> Raiser<'a> {
                 let [address, value] = held.operands()[..] else {
                     return Err(Unshaped::of(held.kind()));
                 };
-                let is_real = self.signs.stores_real(self.function, &self.in_place, op);
+                let is_real = self.signs.stores_real(&self.in_place, op);
                 let place = self.place(address, self.bits(value), is_real)?;
                 let value = if is_real {
                     self.real(value)?

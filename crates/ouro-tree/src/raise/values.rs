@@ -62,7 +62,7 @@ impl Raiser<'_> {
                 .map(|op| self.function[op].kind());
             matches!(maker, Some(Kind::Pcode(Pcode::Input { .. })))
         };
-        (!self.in_place.has(value) || is_input()) && self.signs.is_signed(self.function, value)
+        (!self.in_place.has(value) || is_input()) && self.signs.is_signed(value)
     }
 
     /// The expression of a value read as a whole number, an address or a
@@ -128,7 +128,7 @@ impl Raiser<'_> {
                 self.value(held.operands()[0])
             }
             Kind::Pcode(Pcode::Load) => {
-                let is_real = self.signs.gives_real(self.function, &self.in_place, op);
+                let is_real = self.signs.gives_real(&self.in_place, op);
                 let place = self.place(held.operands()[0], bits, is_real)?;
                 Ok(self.tree.read(place))
             }
@@ -214,7 +214,7 @@ impl Raiser<'_> {
         }
         let whole = self.whole(read);
         let cut = self.tree.cast(ty, whole);
-        if self.signs.gives_real(self.function, &self.in_place, op) {
+        if self.signs.gives_real(&self.in_place, op) {
             self.fitted(cut, Ty::real(8 * held.size))
         } else {
             cut
