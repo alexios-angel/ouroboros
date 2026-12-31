@@ -610,6 +610,32 @@ impl Slots {
     }
 }
 
+/// Have what loads the address that the function returns to ask for that by
+/// name: it lies in the frame of nobody. Where the function writes there, it
+/// may be another one later.
+fn name_return_address(function: &mut Function, conventions: &Conventions) -> Result<(), Stop> {
+    let size = conventions.pointer.size;
+    if conventions.extra_pop != i64::from(size) {
+        return Ok(());
+    }
+    let addresses = stack_addresses(function, conventions)?;
+    let reads = addresses.reads(function).filter(|read| read.offset == 0);
+    let mut loads = Vec::new();
+    for Read { by, .. } in reads {
+        match direct_access(function, by)? {
+            Some(_) if function[by.op].kind == Pcode::Store => return Ok(()),
+            Some(width) if width == size => loads.push(by.op),
+            _ => {}
+        }
+    }
+    for load in loads {
+        let userop = "return_address".into();
+        function[load].kind = Pcode::CallOther { userop }.into();
+        function.set_operands(load, &[]);
+    }
+    Ok(())
+}
+
 /// The first of `offsets` after `offset`, or where the frame's own part of the
 /// stack ends.
 fn next_of(offsets: &BTreeSet<i64>, offset: i64) -> i64 {
@@ -901,6 +927,7 @@ pub(crate) fn recover_frame(
     simplify: &mut dyn FnMut(&mut Function) -> Result<bool, Stop>,
 ) -> Result<Vec<(i64, i64)>, Stop> {
     forget_empty_stores(function, conventions)?;
+    name_return_address(function, conventions)?;
     if gather_constants(function, conventions)? {
         simplify(function)?;
     }
@@ -1041,6 +1068,33 @@ mod tests {
             conventions,
         };
         entered.is_kept(value)
+    }
+
+    #[test]
+    fn the_address_a_function_returns_to_is_asked_for_by_name() {
+        let asks = |extra_pop: i64, (at, width): (i64, usize), is_stored: bool| {
+            let (mut build, block, pointer) = entered();
+            let address = slot(&mut build, block, pointer, at);
+            let loaded = build.op(block, Pcode::Load, &[address], width);
+            if is_stored {
+                store(&mut build, block, address, loaded);
+            }
+            ret(&mut build, block, &[loaded]);
+            let mut function = build.done();
+            let conventions = Conventions {
+                extra_pop,
+                ..conventions()
+            };
+            recovered(&mut function, &conventions).unwrap();
+            text(&function).concat().contains("return_address")
+        };
+        assert!(asks(8, (0, QUAD), false));
+        assert!(!asks(8, (8, QUAD), false));
+        // Only a part of it is loaded, or it is written over.
+        assert!(!asks(8, (0, HALF), false));
+        assert!(!asks(8, (0, QUAD), true));
+        // The processor keeps it in a register.
+        assert!(!asks(0, (0, QUAD), false));
     }
 
     #[test]

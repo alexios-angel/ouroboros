@@ -35,6 +35,9 @@ typedef uint64_t code(ANYTHING);
 #define LOCK()
 #define UNLOCK()
 
+/* Where the function goes on that called this one. */
+#define return_address() ((uintptr_t)__builtin_return_address(0))
+
 /* What math.h has for operations of the processor. A program may well have functions of its
    own by the other names in there. */
 int isnan(double);
