@@ -951,11 +951,11 @@ def test_a_verdict_is_the_same_each_time(told: Told) -> None:
     assert told(text) == told(text)
 
 
-def printed(scratch: Path, text: str) -> list[str]:
+def printed(scratch: Path, text: str, *more: str) -> list[str]:
     """What the command prints of the functions in a file of C, which has to be wrong."""
     listing = scratch / "some.c"
     listing.write_text(f"{BEFORE}{text}\n", encoding="utf-8")
-    given = ["--c", listing, "--project", scratch / "small.ouro", "--jobs", "2"]
+    given = ["--c", listing, "--project", scratch / "small.ouro", "--jobs", "2", *more]
     ran = subprocess.run(
         [sys.executable, "-m", "tools.behave", scratch / "small", *given],
         capture_output=True, text=True, check=False,
@@ -964,10 +964,24 @@ def printed(scratch: Path, text: str) -> list[str]:
     return ran.stdout.splitlines()
 
 
+# One that is the same, and two that are different.
+UNSET_ONE = "uint32_t calls(uint32_t a)\n{\n    uint32_t b;\n    return note(b);\n}"
+THREE = "\n\n".join([RIGHT["a number"], WRONG["a number of 128 bits"][0], UNSET_ONE])
+
+
+def test_the_command_draws_functions_by_a_seed(scratch: Path, program: Program) -> None:
+    assert program.places.keys() >= {"calls", "twice", "wide"}
+
+    def drawn(seed: str) -> set[str]:
+        lines = printed(scratch, THREE, "--sample", "2", "--seed", seed)
+        return {line.split()[0] for line in lines if " at 0x" in line}
+
+    assert drawn("one") == drawn("one") == {"twice", "wide"}
+    assert drawn("three") == {"calls", "wide"}
+
+
 def test_the_command_tells_of_each_function(scratch: Path, program: Program) -> None:
-    wrong, _reason = WRONG["a number of 128 bits"]
-    unset = "uint32_t calls(uint32_t a)\n{\n    uint32_t b;\n    return note(b);\n}"
-    said = printed(scratch, "\n\n".join([RIGHT["a number"], wrong, unset]))
+    said = printed(scratch, THREE)
     twice, wide, calls = (
         f"  {name} at {program.places[name]:#x}: " for name in ("twice", "wide", "calls")
     )

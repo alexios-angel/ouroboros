@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import random
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,8 @@ def asked() -> argparse.Namespace:
     parser.add_argument("--c", type=Path, help="the C, if it is there: a file, or a folder of them")
     parser.add_argument("--project", type=Path, help="the project file the C was made with")
     parser.add_argument("--function", action="append", help="look at this one only")
+    parser.add_argument("--sample", type=int, help="look at so many of them, drawn at random")
+    parser.add_argument("--seed", default="", help="what those are drawn by")
     parser.add_argument("--tries", type=int, default=TRIES)
     parser.add_argument("--jobs", type=int, default=6)
     return parser.parse_args()
@@ -59,6 +62,8 @@ def report(
     with tempfile.TemporaryDirectory() as scratch:
         job = job_of(program, options, Path(scratch))
         names = options.function or [*Listing.of(job.listing).functions]
+        if options.sample and options.sample < len(names):
+            names = random.Random(options.seed).sample(sorted(names), options.sample)
         for name, verdict in verdicts(job, names, workers):
             print(line(name, verdict), flush=True)
             yield verdict
