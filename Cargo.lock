@@ -636,6 +636,7 @@ dependencies = [
  "ouro-ir",
  "ouro-tree",
  "plimsoll-number",
+ "rayon",
  "serde",
  "serde_json",
 ]

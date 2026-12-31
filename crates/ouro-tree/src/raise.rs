@@ -244,6 +244,18 @@ impl<'a> Raiser<'a> {
         }
     }
 
+    /// Whether a value is written with a variable that a block sets or is
+    /// handed.
+    pub(super) fn is_of(&self, value: ValueId, block: ir::BlockId) -> bool {
+        let function = self.function;
+        let maker = function.maker(value);
+        let Some(op) = maker.filter(|op| function[*op].block() == Some(block)) else {
+            return function[block].args().contains(&value);
+        };
+        let mut read = function[op].operands().iter();
+        self.stands(op) || read.any(|value| self.is_of(*value, block))
+    }
+
     /// Whether a value is one that nothing gave.
     fn is_unset(&self, value: ValueId) -> bool {
         let maker = self.function.maker(value);

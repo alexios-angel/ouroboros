@@ -7,6 +7,8 @@
 //! Most of these functions are such as no compiler makes, with loops that are
 //! entered in several places.
 
+mod random;
+
 use std::fmt::Write as _;
 use std::ops::Range;
 
@@ -16,6 +18,7 @@ use ouro_tree::{
     Arm, Around, BlockId, CallId, Called, ExprId, ExprKind, Label, Operator, Prefix, StmtId,
     StmtKind, SwitchId, Tree, VarId, Widths,
 };
+use random::{Random, least_wrong};
 
 /// The number that the question before the first block is asked with.
 const BEFORE: u64 = 99;
@@ -23,21 +26,6 @@ const BEFORE: u64 = 99;
 /// How many questions a run asks before it is cut off: a loop may go round
 /// for good.
 const ENOUGH: usize = 60;
-
-/// Numbers that look random, and are the same each time.
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, limit: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(0x5851_f42d_4c95_7f2d);
-        self.0 = self.0.wrapping_add(0x1405_7b7e_f767_814f);
-        (self.0 >> 33) % limit
-    }
-
-    fn place(&mut self, count: usize) -> usize {
-        usize::try_from(self.below(count as u64)).unwrap()
-    }
-}
 
 /// The questions a run asked, each with the block and what that was handed.
 struct Asked {
@@ -508,32 +496,40 @@ fn is_right(blocks: &[Block], text: &str) -> bool {
     })
 }
 
+/// The random blocks with this number, where their statements do something
+/// else.
+fn wrong(seed: u64) -> Option<String> {
+    let blocks = random_blocks(&mut Random(seed));
+    let text = text(&blocks);
+    (!is_right(&blocks, &text)).then_some(text)
+}
+
 #[test]
 fn statements_do_what_the_blocks_do() {
-    let wrong = (0..3_000).filter_map(|seed| {
-        let mut random = Random(seed);
-        let blocks = random_blocks(&mut random);
-        let text = text(&blocks);
-        (!is_right(&blocks, &text)).then_some(text)
-    });
-    let least = wrong.min_by_key(String::len);
-    let Some(text) = least else { return };
-    let mut c = String::new();
-    let printer = Printer {
-        tree: &raised(&text),
-        names: &Nowhere,
-        language: Language::C,
+    let Some(text) = least_wrong(wrong) else {
+        return;
     };
-    printer.write("f", &mut c);
-    panic!("{text}\n{c}");
+    panic!("{text}\n{}", c_of(&text));
 }
 
 /// A block that leads to these, and hands them 0.
 fn block(ways: &[usize], before: Option<Before>, asks: bool) -> Block {
-    let hands = Hands::Zero;
+    let ways: Vec<_> = ways.iter().map(|to| (*to, Hands::Zero)).collect();
+    handing(&ways, before, asks)
+}
+
+/// A block that leads to these, by a `switch` if there are more than two, and
+/// what it hands to each.
+fn handing(ways: &[(usize, Hands)], before: Option<Before>, asks: bool) -> Block {
     Block {
-        ways: ways.iter().map(|to| Way { to: *to, hands }).collect(),
-        is_switch: false,
+        ways: ways
+            .iter()
+            .map(|(to, hands)| Way {
+                to: *to,
+                hands: *hands,
+            })
+            .collect(),
+        is_switch: ways.len() > 2,
         before,
         asks,
     }
@@ -543,9 +539,14 @@ fn block(ways: &[usize], before: Option<Before>, asks: bool) -> Block {
 fn right_c(blocks: &[Block]) -> String {
     let text = text(blocks);
     assert!(is_right(blocks, &text), "{text}");
+    c_of(&text)
+}
+
+/// The C of a function in its text form.
+fn c_of(text: &str) -> String {
     let mut c = String::new();
     let printer = Printer {
-        tree: &raised(&text),
+        tree: &raised(text),
         names: &Nowhere,
         language: Language::C,
     };
@@ -581,4 +582,37 @@ fn what_some_ways_go_past_is_written_on_the_others() {
     ]);
     assert!(!c.contains("goto"), "{c}");
     assert_eq!(c.matches("ask(3").count(), 2, "{c}");
+}
+
+/// Blocks with a loop that begins with 4. The ways out of it go through 1, which
+/// others go past: it is copied, and hands this on.
+fn left_through_a_copy(hands: Hands) -> [Block; 6] {
+    let (zero, handed) = (Hands::Zero, Hands::Handed);
+    [
+        handing(&[(4, zero), (1, zero), (2, zero)], None, true),
+        handing(&[(2, hands)], None, true),
+        handing(&[(0, zero)], None, true),
+        handing(&[(5, zero), (1, handed)], None, true),
+        handing(&[(4, Hands::Answer), (5, zero), (3, handed)], None, true),
+        handing(&[(3, zero)], None, true),
+    ]
+}
+
+#[test]
+fn what_a_copied_block_hands_on_is_set_before_the_loop_is_left() {
+    right_c(&left_through_a_copy(Hands::Handed));
+    right_c(&left_through_a_copy(Hands::Answer));
+}
+
+#[test]
+fn only_what_a_copied_block_alone_can_tell_is_set_before_the_loop_is_left() {
+    let text = text(&left_through_a_copy(Hands::Zero)).replace("(%k1, %x1)", "(%k1, %zero)");
+    let handing = |value: &str| format!(r#"  "cf.br"({value})[^bb2]"#);
+    for (value, is_told) in [("%rf", true), ("%r1", false), ("%x1", false)] {
+        let sum = format!(r#"  %s = "pcode.int_add"({value}, %k1) : (i32, i32) -> i32"#);
+        let sum = format!("{sum}\n{}", handing("%s"));
+        let c = c_of(&text.replace(&handing("%zero"), &sum));
+        let before = format!(" + 1;\n{}break;", " ".repeat(20));
+        assert_eq!(!c.contains(&before), is_told, "{value} {c}");
+    }
 }

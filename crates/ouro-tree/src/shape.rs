@@ -27,7 +27,7 @@ use ouro_ir::kinds::Kind;
 use crate::raise::Raiser;
 use crate::tree::{Arm, BlockId, ExprId, Label, StmtKind, SwitchId};
 use crate::ty::Ty;
-use graph::{Edge, Graph, Test};
+use graph::{Edge, Graph, Node, Test};
 use layout::Falls;
 
 /// Why a function is not written as statements.
@@ -96,7 +96,7 @@ struct Shaper<'g, 'a> {
     turns: Vec<Option<Label>>,
 }
 
-impl<'a> Shaper<'_, 'a> {
+impl<'g, 'a> Shaper<'g, 'a> {
     /// The block of the statements that `make` writes.
     fn collected(&mut self, make: impl FnOnce(&mut Self) -> Done) -> Result<BlockId, Unshaped> {
         let inner = self.raiser.tree.block();
@@ -280,7 +280,7 @@ impl<'a> Shaper<'_, 'a> {
             self.is_placed[*node] = true;
         }
         let stop = after.first().copied().or(place.next);
-        let left = way_out(graph, head, &after, stop);
+        let left = self.way_out(head, &after, stop);
         // Which way goes on with the loop, where its test leaves it.
         let mut side = None;
         if let Some(left) = left
@@ -309,6 +309,24 @@ impl<'a> Shaper<'_, 'a> {
             self.hand_on(left)?;
         }
         self.chain(&after, place)
+    }
+
+    /// The way out of a loop to `stop`, where all that lead there hand on the
+    /// same and that can be told after the loop. What a copied block works out
+    /// is in variables that only the copy has.
+    fn way_out(&self, head: usize, after: &[usize], stop: Option<usize>) -> Option<&'g Edge<'a>> {
+        let graph = self.graph;
+        let inside = graph.held_without(head, after);
+        let nodes = inside.iter().map(|node| &graph.nodes[*node]);
+        let edges = nodes.flat_map(|node| node.exits.iter().map(move |edge| (node, edge)));
+        let mut out = edges.filter(|(_, edge)| Some(edge.to) == stop);
+        let (_, first) = out.clone().next()?;
+        let is_told = |node: &Node<'a>, edge: &Edge<'a>| {
+            let mut values = edge.values.iter();
+            !node.is_copy || !values.any(|value| self.raiser.is_of(*value, node.block))
+        };
+        out.all(|(node, edge)| edge.is_like(first) && is_told(node, edge))
+            .then_some(first)
     }
 
     /// The statements of a loop.
@@ -401,19 +419,4 @@ fn tested(raiser: &mut Raiser<'_>, test: &Test, negate: bool) -> Result<ExprId, 
         made = raiser.tree.binary(op, made, part, Ty::BOOL);
     }
     Ok(made)
-}
-
-/// The way out of a loop to `stop`, where all that lead there hand on the
-/// same.
-fn way_out<'g, 'a>(
-    graph: &'g Graph<'a>,
-    head: usize,
-    after: &[usize],
-    stop: Option<usize>,
-) -> Option<&'g Edge<'a>> {
-    let inside = graph.held_without(head, after).into_iter();
-    let edges = inside.flat_map(|node| &graph.nodes[node].exits);
-    let mut out = edges.filter(|edge| Some(edge.to) == stop);
-    let first = out.next()?;
-    out.all(|edge| edge.is_like(first)).then_some(first)
 }
