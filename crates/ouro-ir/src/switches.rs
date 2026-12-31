@@ -29,6 +29,30 @@ const MOST_CASES: u32 = 4096;
 /// The widest number a switch may go by, in bytes.
 const WIDEST: u32 = 8;
 
+/// A computed jump at the end of a block.
+#[derive(Clone, Copy)]
+struct Jump {
+    op: OpId,
+    block: BlockId,
+}
+
+/// What a switch goes by, and where it leads.
+struct Ways {
+    number: ValueId,
+    cases: Vec<Case>,
+    /// Where the test before it leads for numbers that have no case.
+    others: Option<Edge>,
+}
+
+/// The number that a switch can go by.
+struct Goes {
+    number: ValueId,
+    /// What is added to it to get the index.
+    added: Number,
+    /// The largest that the index can be.
+    largest: u32,
+}
+
 /// What keeps the index of a jump small.
 struct Bound {
     index: ValueId,
@@ -59,19 +83,33 @@ fn recover_switch(
     block: BlockId,
     memory: &mut Memory<'_>,
 ) -> Result<bool, Stop> {
-    let Some(jump) = jump_of(function, block) else {
+    let Some(jump) = Jump::of(function, block) else {
         return Ok(false);
     };
-    let Some(bound) = bound_of(function, block, at(&function[jump].operands, 0)?)? else {
+    let Some(bound) = jump.bound(function)? else {
         return Ok(false);
     };
     // An index is most often how far a number is from the least that has a
     // case. Then the switch goes by that number.
     let (number, added) = apart(function, bound.index)?;
-    let Some(cases) = cases_of(function, jump, (number, added), bound.largest, memory)? else {
+    let goes = Goes {
+        number,
+        added,
+        largest: bound.largest,
+    };
+    let Some(table) = jump.table(function, number)? else {
         return Ok(false);
     };
-    put_switch(function, (block, jump), (number, cases), bound.others)?;
+    let Some(cases) = table.cases(&goes, memory)? else {
+        return Ok(false);
+    };
+    let others = bound.others;
+    let ways = Ways {
+        number,
+        cases,
+        others,
+    };
+    jump.put_switch(function, ways)?;
     Ok(true)
 }
 
@@ -90,85 +128,183 @@ pub(crate) fn go_by_address(function: &mut Function) -> Result<bool, Stop> {
     let blocks: Vec<BlockId> = function.blocks_in_order().collect();
     let mut changed = false;
     for block in blocks {
-        if let Some(jump) = jump_of(function, block) {
-            changed |= tell_addresses_apart(function, (block, jump))?;
+        if let Some(jump) = Jump::of(function, block) {
+            changed |= jump.tell_addresses_apart(function)?;
         }
     }
     Ok(changed)
 }
 
-/// The same for one jump.
-fn tell_addresses_apart(
-    function: &mut Function,
-    (block, jump): (BlockId, OpId),
-) -> Result<bool, Stop> {
-    let held = &function[jump];
-    let Kind::Pcode(Pcode::BranchInd { targets }) = &held.kind else {
-        return Ok(false);
-    };
-    let address = at(&held.operands, 0)?;
-    let ways = targets.iter().copied().zip(held.successors.iter().copied());
-    let ways: Vec<(u64, BlockId)> = ways.collect();
-    match ways[..] {
-        [] => return Ok(false),
-        [(_, only)] => {
-            let at = function[jump].at;
-            let onward = NewOp::reading(Cf::Branch, &[]).from(at);
-            let onward = function.create(onward.leading_to(&[only]));
-            function.replace_op(jump, onward)?;
-        }
-        [(first, _), _] => split_by_address(function, jump, first)?,
-        _ => {
-            let case = |(target, way): &(u64, BlockId)| (*target as i64, *way, Vec::new());
-            let cases = ways.iter().map(case).collect();
-            put_switch(function, (block, jump), (address, cases), None)?;
-        }
+impl Jump {
+    /// The one at the end of a block, if there is one.
+    fn of(function: &Function, block: BlockId) -> Option<Self> {
+        jump_of(function, block).map(|op| Self { op, block })
     }
-    Ok(true)
-}
 
-/// Make a branch two ways of a jump to one of two places, the first of which
-/// is at this address.
-fn split_by_address(function: &mut Function, jump: OpId, first: u64) -> Result<(), Stop> {
-    let address = at(&function[jump].operands, 0)?;
-    let size = function.size_of(address)?;
-    let mut before = Before { function, op: jump };
-    let first = before.constant(Number::from(first), size)?;
-    let is_first = compute(before.function, IntEqual, &[address, first], 1)?;
-    before.put(is_first)?;
-    function.set_operand(jump, 0, function.result(is_first));
-    let split = split_by_one_bit(function, jump)?;
-    function.replace_op(jump, split)?;
-    Ok(())
-}
-
-/// Put a switch in the place of the jump at the end of a block. `others` is
-/// where the test before it leads for numbers that have no case. The switch's
-/// default leads there then, so the test goes.
-fn put_switch(
-    function: &mut Function,
-    (block, jump): (BlockId, OpId),
-    (number, mut cases): (ValueId, Vec<Case>),
-    others: Option<Edge>,
-) -> Result<(), Stop> {
-    let default = if let Some(way) = others {
-        (function.successor(way)?, function.edge_operands(way)?)
-    } else {
-        // Every number has a case; the last one stands for the default.
-        let last = cases.pop();
-        let last = last.ok_or(Stop::NotRepeated("a jump that goes by no number"))?;
-        (last.1, Operands::new())
-    };
-    // A case that only goes where the default goes is the default.
-    cases.retain(|case| !only_goes_on_to(function, case.1, default.0));
-    let made = switch(function, number, &cases, (default.0, &default.1));
-    function[made].at = function[jump].at;
-    function.replace_op(jump, made)?;
-    if let Some(test) = others.and_then(|way| function[way.source].last_op) {
-        let onward = function.create(NewOp::reading(Cf::Branch, &[]).leading_to(&[block]));
-        function.replace_op(test, onward)?;
+    /// What keeps the index of the jump small: the test on the one way to its
+    /// block or, where that is no such test, a mask.
+    fn bound(self, function: &Function) -> Result<Option<Bound>, Stop> {
+        let Some((index, largest, others)) = test_before(function, self.block)? else {
+            return self.mask(function);
+        };
+        // The table may be read by the number itself where the test looks at it
+        // widened.
+        let index = match inputs_of(function, index, IntZExt) {
+            Some(narrow) => at(&narrow, 0)?,
+            None => index,
+        };
+        Ok(below(largest, MOST_CASES).map(|largest| Bound {
+            index,
+            largest,
+            others: Some(others),
+        }))
     }
-    Ok(())
+
+    /// A value made in the jump's block that its target is worked out from and that
+    /// a mask keeps below a power of two.
+    fn mask(self, function: &Function) -> Result<Option<Bound>, Stop> {
+        let mut seen = FxHashSet::default();
+        let mut work = vec![at(&function[self.op].operands, 0)?];
+        while let Some(value) = work.pop() {
+            let maker = function
+                .maker(value)
+                .filter(|maker| function[*maker].block == Some(self.block));
+            let Some(maker) = maker.filter(|_| seen.insert(value)) else {
+                continue;
+            };
+            if let Some(largest) = mask_of(function, value) {
+                return Ok(Some(Bound {
+                    index: value,
+                    largest,
+                    others: None,
+                }));
+            }
+            work.extend(&function[maker].operands);
+        }
+        Ok(None)
+    }
+
+    /// How the jump's target is worked out from a number. None where it hangs on
+    /// something else that is not known.
+    fn table(self, function: &Function, number: ValueId) -> Result<Option<Table<'_>>, Stop> {
+        let held = &function[self.op];
+        let Kind::Pcode(Pcode::BranchInd { targets }) = &held.kind else {
+            return Ok(None);
+        };
+        let target = at(&held.operands, 0)?;
+        let mut given = self.read_again(function, number)?;
+        given.push(number);
+        let successors = held.successors.iter().copied();
+        Ok(steps_to(function, target, &given).map(|steps| Table {
+            function,
+            given,
+            steps,
+            target,
+            blocks: targets.iter().copied().zip(successors).collect(),
+        }))
+    }
+
+    /// The loads in the jump's block of the memory `number` was loaded from, where
+    /// nothing could change it since.
+    ///
+    // ponytail: only a load in the block right before is followed on to this one.
+    fn read_again(self, function: &Function, number: ValueId) -> Result<Vec<ValueId>, Stop> {
+        let is_load = |op: &OpId| function[*op].kind == Pcode::Load;
+        let leaves_memory = |op: &OpId| is_load(op) || function[*op].kind.does() != Does::Acts;
+        let first = function.maker(number).filter(is_load);
+        let Some(first) = first else {
+            return Ok(Vec::new());
+        };
+        let ways = function.predecessors(self.block)?;
+        let before = function[first].block;
+        let is_the_way = !ways.is_empty() && ways.iter().all(|way| Some(way.source) == before);
+        let mut since = before
+            .into_iter()
+            .flat_map(|before| function.ops_of(before))
+            .skip_while(|op| *op != first);
+        if !is_the_way || !since.all(|op| leaves_memory(&op)) {
+            return Ok(Vec::new());
+        }
+        let loaded = |op: OpId| (&function[op].operands, function[function.result(op)].ty);
+        let again = function
+            .ops_of(self.block)
+            .take_while(leaves_memory)
+            .filter(|op| is_load(op) && loaded(*op) == loaded(first))
+            .map(|op| function.result(op));
+        Ok(again.collect())
+    }
+
+    /// Go by the address the jump goes to, where it is known which places it may
+    /// lead to. False where that is not known.
+    fn tell_addresses_apart(self, function: &mut Function) -> Result<bool, Stop> {
+        let held = &function[self.op];
+        let Kind::Pcode(Pcode::BranchInd { targets }) = &held.kind else {
+            return Ok(false);
+        };
+        let address = at(&held.operands, 0)?;
+        let ways = targets.iter().copied().zip(held.successors.iter().copied());
+        let ways: Vec<(u64, BlockId)> = ways.collect();
+        match ways[..] {
+            [] => return Ok(false),
+            [(_, only)] => {
+                let at = function[self.op].at;
+                let onward = NewOp::reading(Cf::Branch, &[]).from(at);
+                let onward = function.create(onward.leading_to(&[only]));
+                function.replace_op(self.op, onward)?;
+            }
+            [(first, _), _] => self.split_by_address(function, first)?,
+            _ => {
+                let case = |(target, way): &(u64, BlockId)| (*target as i64, *way, Vec::new());
+                let ways = Ways {
+                    number: address,
+                    cases: ways.iter().map(case).collect(),
+                    others: None,
+                };
+                self.put_switch(function, ways)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Make a branch two ways of a jump to one of two places, the first of which
+    /// is at this address.
+    fn split_by_address(self, function: &mut Function, first: u64) -> Result<(), Stop> {
+        let jump = self.op;
+        let address = at(&function[jump].operands, 0)?;
+        let size = function.size_of(address)?;
+        let mut before = Before { function, op: jump };
+        let first = before.constant(Number::from(first), size)?;
+        let is_first = compute(before.function, IntEqual, &[address, first], 1)?;
+        before.put(is_first)?;
+        function.set_operand(jump, 0, function.result(is_first));
+        let split = split_by_one_bit(function, jump)?;
+        function.replace_op(jump, split)?;
+        Ok(())
+    }
+
+    /// Put a switch in the place of the jump. Its default leads to where the test
+    /// before it led for numbers that have no case, so the test goes.
+    fn put_switch(self, function: &mut Function, ways: Ways) -> Result<(), Stop> {
+        let mut cases = ways.cases;
+        let default = if let Some(way) = ways.others {
+            (function.successor(way)?, function.edge_operands(way)?)
+        } else {
+            // Every number has a case; the last one stands for the default.
+            let last = cases.pop();
+            let last = last.ok_or(Stop::NotRepeated("a jump that goes by no number"))?;
+            (last.1, Operands::new())
+        };
+        // A case that only goes where the default goes is the default.
+        cases.retain(|case| !only_goes_on_to(function, case.1, default.0));
+        let made = switch(function, ways.number, &cases, (default.0, &default.1));
+        function[made].at = function[self.op].at;
+        function.replace_op(self.op, made)?;
+        if let Some(test) = ways.others.and_then(|way| function[way.source].last_op) {
+            let onward = function.create(NewOp::reading(Cf::Branch, &[]).leading_to(&[self.block]));
+            function.replace_op(test, onward)?;
+        }
+        Ok(())
+    }
 }
 
 /// Whether a block does nothing but go on to another, which it hands nothing.
@@ -177,25 +313,6 @@ fn only_goes_on_to(function: &Function, block: BlockId, to: BlockId) -> bool {
         let held = &function[first];
         held.kind == Cf::Branch && held.successors[..] == [to] && held.operands.is_empty()
     })
-}
-
-/// What keeps the index of the jump at the end of a block small: the test on
-/// the one way to the block or, where that is no such test, a mask.
-fn bound_of(function: &Function, block: BlockId, target: ValueId) -> Result<Option<Bound>, Stop> {
-    let Some((index, largest, others)) = test_before(function, block)? else {
-        return Ok(mask_in(function, block, target));
-    };
-    // The table may be read by the number itself where the test looks at it
-    // widened.
-    let index = match inputs_of(function, index, IntZExt) {
-        Some(narrow) => at(&narrow, 0)?,
-        None => index,
-    };
-    Ok(below(largest, MOST_CASES).map(|largest| Bound {
-        index,
-        largest,
-        others: Some(others),
-    }))
 }
 
 /// The test at the end of the only block that leads to this one: what it
@@ -228,68 +345,12 @@ fn test_before(
     )
 }
 
-/// A value made in this block that a jump's target is worked out from and that
-/// a mask keeps below a power of two.
-fn mask_in(function: &Function, block: BlockId, target: ValueId) -> Option<Bound> {
-    let mut seen = FxHashSet::default();
-    let mut work = vec![target];
-    while let Some(value) = work.pop() {
-        let maker = function
-            .maker(value)
-            .filter(|maker| function[*maker].block == Some(block));
-        let Some(maker) = maker.filter(|_| seen.insert(value)) else {
-            continue;
-        };
-        if let Some(largest) = mask_of(function, value) {
-            return Some(Bound {
-                index: value,
-                largest,
-                others: None,
-            });
-        }
-        work.extend(&function[maker].operands);
-    }
-    None
-}
-
 /// The mask that keeps a value below a power of two, if one does.
 fn mask_of(function: &Function, value: ValueId) -> Option<u32> {
     inputs_of(function, value, IntAnd)?.iter().find_map(|side| {
         let mask = below(function.constant(*side)?, MOST_CASES)?;
         (mask > 0 && mask & (mask + 1) == 0).then_some(mask)
     })
-}
-
-/// A case for each number a jump can go by, from the one with the least index
-/// on. None unless it is known for all of them where the jump leads.
-///
-/// `added` to the number gives the index. The table may well be read by the
-/// number itself: its address is then where an entry for zero would be.
-fn cases_of(
-    function: &Function,
-    jump: OpId,
-    (number, added): (ValueId, Number),
-    largest: u32,
-    memory: &mut Memory<'_>,
-) -> Result<Option<Vec<Case>>, Stop> {
-    let size = function.size_of(number)?;
-    let every_bit = low_ones(8 * size);
-    if size > WIDEST || Number::from(largest) > every_bit {
-        return Ok(None);
-    }
-    let Some(table) = Table::of(function, jump, number)? else {
-        return Ok(None);
-    };
-    let mut cases = Vec::new();
-    for index in 0..=largest {
-        let number = Number::from(index).wrapping_sub(added) & every_bit;
-        let block = table.block_for(number, memory)?;
-        let (Some(block), Some(number)) = (block, signed(number, size)) else {
-            return Ok(None);
-        };
-        cases.push((number, block, Vec::new()));
-    }
-    Ok(Some(cases))
 }
 
 /// How a jump's target is worked out from the number the jump goes by.
@@ -304,49 +365,63 @@ struct Table<'a> {
     blocks: FxHashMap<u64, BlockId>,
 }
 
-impl<'a> Table<'a> {
-    /// None where the target hangs on something else that is not known.
-    fn of(function: &'a Function, jump: OpId, number: ValueId) -> Result<Option<Self>, Stop> {
-        let held = &function[jump];
-        let Kind::Pcode(Pcode::BranchInd { targets }) = &held.kind else {
+impl Table<'_> {
+    /// A case for each number a jump can go by, from the one with the least index
+    /// on. None unless it is known for all of them where the jump leads.
+    ///
+    /// The table may well be read by the
+    /// number itself: its address is then where an entry for zero would be.
+    fn cases(&self, goes: &Goes, memory: &mut Memory<'_>) -> Result<Option<Vec<Case>>, Stop> {
+        let size = self.function.size_of(goes.number)?;
+        let every_bit = low_ones(8 * size);
+        if size > WIDEST || Number::from(goes.largest) > every_bit {
             return Ok(None);
-        };
-        let target = at(&held.operands, 0)?;
-        let mut given = read_again(function, number, held.block)?;
-        given.push(number);
-        let successors = held.successors.iter().copied();
-        Ok(steps_to(function, target, &given).map(|steps| Self {
-            function,
-            given,
-            steps,
-            target,
-            blocks: targets.iter().copied().zip(successors).collect(),
-        }))
+        }
+        let mut cases = Vec::new();
+        for index in 0..=goes.largest {
+            let number = Number::from(index).wrapping_sub(goes.added) & every_bit;
+            let block = self.block_for(number, memory)?;
+            let (Some(block), Some(number)) = (block, signed(number, size)) else {
+                return Ok(None);
+            };
+            cases.push((number, block, Vec::new()));
+        }
+        Ok(Some(cases))
     }
 
     /// The block the jump leads to for a number, when that is known.
     fn block_for(&self, number: Number, memory: &mut Memory<'_>) -> Result<Option<BlockId>, Stop> {
         let given = self.given.iter().map(|value| (*value, number));
-        let mut known: FxHashMap<ValueId, Number> = given.collect();
+        let mut trial = Trial {
+            function: self.function,
+            memory,
+            known: given.collect(),
+        };
         for step in &self.steps {
-            let Some(made) = self.work_out(*step, &known, memory)? else {
+            let Some(made) = trial.work_out(*step)? else {
                 return Ok(None);
             };
-            known.insert(self.function.result(*step), made);
+            trial.known.insert(self.function.result(*step), made);
         }
-        let address = known.get(&self.target).copied().map(u64::try_from);
+        let address = trial.known.get(&self.target).copied().map(u64::try_from);
         Ok(address.and_then(|address| self.blocks.get(&address.ok()?).copied()))
     }
+}
 
+/// The working out of a target for one number.
+struct Trial<'a, 'm> {
+    function: &'a Function,
+    memory: &'a mut Memory<'m>,
+    /// The numbers that are known so far.
+    known: FxHashMap<ValueId, Number>,
+}
+
+impl Trial<'_, '_> {
     /// What a step makes of the numbers that are known by then.
-    fn work_out(
-        &self,
-        step: OpId,
-        known: &FxHashMap<ValueId, Number>,
-        memory: &mut Memory<'_>,
-    ) -> Result<Option<Number>, Stop> {
+    fn work_out(&mut self, step: OpId) -> Result<Option<Number>, Stop> {
         let held = &self.function[step];
-        let numbers = held.operands.iter().map(|value| known.get(value).copied());
+        let numbers = held.operands.iter();
+        let numbers = numbers.map(|value| self.known.get(value).copied());
         let Some(numbers) = numbers.collect::<Option<SmallVec<[Number; 2]>>>() else {
             return Ok(None);
         };
@@ -355,42 +430,8 @@ impl<'a> Table<'a> {
         }
         let size = self.function.size_of(self.function.result(step))?;
         let address = numbers.first();
-        Ok(address.and_then(|address| stored(memory, *address, size)))
+        Ok(address.and_then(|address| stored(self.memory, *address, size)))
     }
-}
-
-/// The loads in a block of the memory `number` was loaded from, where nothing
-/// could change it since.
-///
-// ponytail: only a load in the block right before is followed on to this one.
-fn read_again(
-    function: &Function,
-    number: ValueId,
-    block: Option<BlockId>,
-) -> Result<Vec<ValueId>, Stop> {
-    let is_load = |op: &OpId| function[*op].kind == Pcode::Load;
-    let leaves_memory = |op: &OpId| is_load(op) || function[*op].kind.does() != Does::Acts;
-    let first = function.maker(number).filter(is_load);
-    let (Some(first), Some(block)) = (first, block) else {
-        return Ok(Vec::new());
-    };
-    let ways = function.predecessors(block)?;
-    let before = function[first].block;
-    let is_the_way = !ways.is_empty() && ways.iter().all(|way| Some(way.source) == before);
-    let mut since = before
-        .into_iter()
-        .flat_map(|before| function.ops_of(before))
-        .skip_while(|op| *op != first);
-    if !is_the_way || !since.all(|op| leaves_memory(&op)) {
-        return Ok(Vec::new());
-    }
-    let loaded = |op: OpId| (&function[op].operands, function[function.result(op)].ty);
-    let again = function
-        .ops_of(block)
-        .take_while(leaves_memory)
-        .filter(|op| is_load(op) && loaded(*op) == loaded(first))
-        .map(|op| function.result(op));
-    Ok(again.collect())
 }
 
 /// The operations that make `target`, each after those it reads from, back to
