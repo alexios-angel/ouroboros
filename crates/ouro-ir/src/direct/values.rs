@@ -8,7 +8,8 @@ use crate::Stop;
 use crate::function::{BlockId, Function, OpId, ValueId};
 use crate::lift::{At, Registers};
 use crate::make::constant_of;
-use crate::ssa::{read_part, write_part};
+use crate::rewrite::Apply;
+use crate::ssa::{Parts, read_part, write_part};
 
 /// The value each variable has where the walk has come to.
 pub(super) struct Values<'a> {
@@ -18,9 +19,8 @@ pub(super) struct Values<'a> {
     /// The variables that were given a value, in order, with the one each had
     /// before.
     before: Vec<(usize, Option<ValueId>)>,
-    /// The operations that take or put a part of a variable, while they are
-    /// made.
-    made: Vec<OpId>,
+    /// Asked of each computation as it is made.
+    pub rules: Apply,
     /// The constants made so far, by their number and size. Each is made
     /// once, so that a variable set to one on all ways holds one value.
     numbers: FxHashMap<(u64, u32), ValueId>,
@@ -29,12 +29,12 @@ pub(super) struct Values<'a> {
 }
 
 impl<'a> Values<'a> {
-    pub(super) fn of(variables: &'a Variables, head: BlockId) -> Self {
+    pub(super) fn of(variables: &'a Variables, head: BlockId, rules: Apply) -> Self {
         Self {
             variables,
             now: vec![None; variables.whole.len()],
             before: Vec::new(),
-            made: Vec::new(),
+            rules,
             numbers: FxHashMap::default(),
             head,
         }
@@ -63,45 +63,10 @@ impl<'a> Values<'a> {
         }
     }
 
-    /// Put what was just made last in a block.
-    fn put_last(&mut self, function: &mut Function, block: BlockId) {
-        for op in self.made.drain(..) {
-            function.add_last(block, op);
-        }
-    }
-}
-
-impl Registers for Values<'_> {
-    fn read(&mut self, function: &mut Function, at: At) -> Result<ValueId, Stop> {
-        let part = self.variables.parts[at.place as usize];
-        let whole = self.held(part.of)?;
-        if self.variables.is_whole(part) {
-            return Ok(whole);
-        }
-        let bytes = (part.below.into(), part.size.into());
-        let read = read_part(function, whole, bytes, &mut self.made)?;
-        self.put_last(function, at.block);
-        Ok(read)
-    }
-
-    fn write(&mut self, function: &mut Function, at: At, value: ValueId) -> Result<(), Stop> {
-        let part = self.variables.parts[at.place as usize];
-        let whole = self.variables.whole[part.of].size;
-        if part.size == whole {
-            self.set(part.of, value);
-        } else if let Some(old) = self.now[part.of] {
-            let bytes = (part.below.into(), part.size.into(), whole.into());
-            let value = write_part(function, (old, value), bytes, &mut self.made)?;
-            self.put_last(function, at.block);
-            self.set(part.of, value);
-        }
-        Ok(())
-    }
-
-    fn number(
+    /// A number, made the first time it is asked for.
+    pub(super) fn constant(
         &mut self,
         function: &mut Function,
-        _: BlockId,
         (number, size): (u64, u32),
     ) -> Result<ValueId, Stop> {
         if let Some(made) = self.numbers.get(&(number, size)) {
@@ -112,5 +77,77 @@ impl Registers for Values<'_> {
         let made = function.result(made);
         self.numbers.insert((number, size), made);
         Ok(made)
+    }
+}
+
+/// What takes or puts a part of a variable goes last in a block.
+struct Last<'v, 'a> {
+    values: &'v mut Values<'a>,
+    block: BlockId,
+}
+
+impl Parts for Last<'_, '_> {
+    fn number(&mut self, function: &mut Function, number: (u64, u32)) -> Result<ValueId, Stop> {
+        self.values.constant(function, number)
+    }
+
+    fn put(&mut self, function: &mut Function, made: OpId) -> Result<ValueId, Stop> {
+        self.values.rules.add_last(function, self.block, made)
+    }
+}
+
+impl Registers for Values<'_> {
+    fn put(
+        &mut self,
+        function: &mut Function,
+        (block, made): (BlockId, OpId),
+    ) -> Result<ValueId, Stop> {
+        self.rules.add_last(function, block, made)
+    }
+
+    fn read(&mut self, function: &mut Function, at: At) -> Result<ValueId, Stop> {
+        let part = self.variables.parts[at.place as usize];
+        let whole = self.held(part.of)?;
+        if self.variables.is_whole(part) {
+            return Ok(whole);
+        }
+        let bytes = (part.below.into(), part.size.into());
+        let block = at.block;
+        read_part(
+            function,
+            whole,
+            bytes,
+            &mut Last {
+                values: self,
+                block,
+            },
+        )
+    }
+
+    fn write(&mut self, function: &mut Function, at: At, value: ValueId) -> Result<(), Stop> {
+        let part = self.variables.parts[at.place as usize];
+        let whole = self.variables.whole[part.of].size;
+        if part.size == whole {
+            self.set(part.of, value);
+        } else if let Some(old) = self.now[part.of] {
+            let bytes = (part.below.into(), part.size.into(), whole.into());
+            let block = at.block;
+            let last = &mut Last {
+                values: self,
+                block,
+            };
+            let value = write_part(function, (old, value), bytes, last)?;
+            self.set(part.of, value);
+        }
+        Ok(())
+    }
+
+    fn number(
+        &mut self,
+        function: &mut Function,
+        _: BlockId,
+        number: (u64, u32),
+    ) -> Result<ValueId, Stop> {
+        self.constant(function, number)
     }
 }

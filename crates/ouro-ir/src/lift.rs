@@ -44,8 +44,18 @@ pub(crate) struct At {
 }
 
 /// How a function that is being made gets at registers, temporaries and
-/// numbers.
+/// numbers, and where its operations go.
 pub(crate) trait Registers {
+    /// Put an operation last in a block. Gives what it comes to.
+    fn put(
+        &mut self,
+        function: &mut Function,
+        (block, made): (BlockId, OpId),
+    ) -> Result<ValueId, Stop> {
+        function.add_last(block, made);
+        Ok(function.result(made))
+    }
+
     /// What a place holds.
     fn read(&mut self, function: &mut Function, at: At) -> Result<ValueId, Stop>;
 
@@ -103,9 +113,9 @@ impl<R: Registers> Making<'_, R> {
     pub(crate) fn step(&mut self, step: &Step, keep: bool) -> Result<(), Stop> {
         let inputs = self.inputs(step)?;
         let made = self.operation(step, &inputs)?;
-        self.function.add_last(step.block, made);
+        let value = self.registers.put(&mut self.function, (step.block, made))?;
         match step.output.filter(|_| keep) {
-            Some(output) => self.assign(step, output, self.function.result(made)),
+            Some(output) => self.assign(step, output, value),
             None => Ok(()),
         }
     }

@@ -66,7 +66,13 @@ impl Filling<'_> {
             reads = self.goes_by(&self.used.flow.steps[*last])?;
         }
         self.hand_on(end, reads)?;
-        self.making.function.add_last(block, end);
+        let Making {
+            function,
+            registers,
+            ..
+        } = &mut self.making;
+        function.add_last(block, end);
+        registers.rules.is_done_with(function, block);
         Ok(())
     }
 

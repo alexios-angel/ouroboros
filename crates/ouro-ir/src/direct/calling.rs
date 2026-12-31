@@ -7,7 +7,7 @@ use crate::Stop;
 use crate::flow::Step;
 use crate::function::{NewOp, OpId, TypeId, ValueId};
 use crate::kinds::{Kind, Pcode};
-use crate::lift::At;
+use crate::lift::{At, Registers};
 use crate::make::{compute, constant_of, int_type};
 use crate::ssa::known_or;
 use ouro_core::Opcode::IntAdd;
@@ -94,11 +94,10 @@ impl Filling<'_> {
         let size = conventions.pointer.size;
         let function = &mut self.making.function;
         let bytes = constant_of(function, as_bits(conventions.extra_pop), size)?;
+        function.add_last(at.block, bytes);
         let inputs = [old, function.result(bytes)];
         let moved = compute(function, IntAdd, &inputs, u64::from(size))?;
-        function.add_last(at.block, bytes);
-        function.add_last(at.block, moved);
-        let moved = function.result(moved);
+        let moved = self.making.registers.put(function, (at.block, moved))?;
         self.making.write(at, moved)
     }
 }

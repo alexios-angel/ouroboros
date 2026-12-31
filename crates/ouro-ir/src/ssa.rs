@@ -465,19 +465,43 @@ fn widen(
     function.erase_op(op, true)
 }
 
+/// Takes the operations that take or put a part of a place, as they are made.
+pub(crate) trait Parts {
+    /// A number of so many bytes.
+    fn number(&mut self, function: &mut Function, number: (u64, u32)) -> Result<ValueId, Stop>;
+
+    /// Take an operation that is in no block yet. Gives what it comes to.
+    fn put(&mut self, function: &mut Function, made: OpId) -> Result<ValueId, Stop>;
+}
+
+/// A list of them, for whoever puts them into a block later.
+impl Parts for Vec<OpId> {
+    fn number(
+        &mut self,
+        function: &mut Function,
+        (number, size): (u64, u32),
+    ) -> Result<ValueId, Stop> {
+        let made = constant_of(function, Number::from(number), size)?;
+        self.put(function, made)
+    }
+
+    fn put(&mut self, function: &mut Function, made: OpId) -> Result<ValueId, Stop> {
+        self.push(made);
+        Ok(function.result(made))
+    }
+}
+
 /// The `size` bytes of a whole place that lie above its lowest `below` bytes.
 /// `whole` is what it holds. The operations made are added to `new`.
 pub(crate) fn read_part(
     function: &mut Function,
     whole: ValueId,
     (below, size): (u64, u64),
-    new: &mut Vec<OpId>,
+    new: &mut impl Parts,
 ) -> Result<ValueId, Stop> {
-    let shift = constant_of(function, Number::from(below), 4)?;
-    let inputs = [whole, function.result(shift)];
-    let part = compute(function, SubPiece, &inputs, size)?;
-    new.extend([shift, part]);
-    Ok(function.result(part))
+    let shift = new.number(function, (below, 4))?;
+    let part = compute(function, SubPiece, &[whole, shift], size)?;
+    new.put(function, part)
 }
 
 /// The whole place as it is once `value` is written over `size` of its
@@ -487,27 +511,18 @@ pub(crate) fn write_part(
     function: &mut Function,
     (old, mut value): (ValueId, ValueId),
     (below, size, total): (u64, u64, u64),
-    new: &mut Vec<OpId>,
+    new: &mut impl Parts,
 ) -> Result<ValueId, Stop> {
     let above = total - below - size;
     if below != 0 {
-        let zero = constant_of(function, Number::ZERO, 4)?;
-        let low = compute(function, SubPiece, &[old, function.result(zero)], below)?;
-        let joined = compute(
-            function,
-            Piece,
-            &[value, function.result(low)],
-            below + size,
-        )?;
-        new.extend([zero, low, joined]);
-        value = function.result(joined);
+        let low = read_part(function, old, (0, below), new)?;
+        let joined = compute(function, Piece, &[value, low], below + size)?;
+        value = new.put(function, joined)?;
     }
     if above != 0 {
-        let shift = constant_of(function, Number::from(below + size), 4)?;
-        let high = compute(function, SubPiece, &[old, function.result(shift)], above)?;
-        let joined = compute(function, Piece, &[function.result(high), value], total)?;
-        new.extend([shift, high, joined]);
-        value = function.result(joined);
+        let high = read_part(function, old, (below + size, above), new)?;
+        let joined = compute(function, Piece, &[high, value], total)?;
+        value = new.put(function, joined)?;
     }
     Ok(value)
 }

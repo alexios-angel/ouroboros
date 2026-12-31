@@ -18,9 +18,9 @@
 //! | `calling`   | the calls among them                                        |
 //!
 //! What comes out is what [`crate::ssa::promote`] leaves, without what nothing
-//! depends on.
+//! depends on, and with the rules of `simplify` asked of each computation: half
+//! of all that instructions say comes to something simpler at once.
 
-use crate::Stop;
 use crate::calls::Calls;
 use crate::conventions::Conventions;
 use crate::dominance::DominatorTree;
@@ -30,7 +30,9 @@ use crate::heritage::{Begun, Upto};
 use crate::kinds::{Cf, NO_PCODE};
 use crate::lift::Making;
 use crate::regions::erase_unreachable_blocks;
+use crate::rewrite::Apply;
 use crate::ssa::{Changes, Overwriting, through_blocks_of_their_own};
+use crate::{Group, Stop};
 
 mod calling;
 mod effects;
@@ -56,12 +58,22 @@ pub(crate) fn of(
     (conventions, entry): (&Conventions, u64),
     calls: &mut dyn Calls,
 ) -> Result<Option<Begun>, Stop> {
+    asking(&[Group::Simplify], flow, ((conventions, entry), calls))
+}
+
+/// The same, with the rules of these groups asked of each computation as it is
+/// made. With none it is what [`crate::ssa::promote`] leaves.
+fn asking(
+    groups: &[Group],
+    flow: &Flow,
+    ((conventions, entry), calls): ((&Conventions, u64), &mut dyn Calls),
+) -> Result<Option<Begun>, Stop> {
     let changes = overwritten(flow, Overwriting::of(conventions, entry), calls)?;
     let Some(used) = Used::of(flow, conventions, &changes) else {
         return Ok(None);
     };
     Ok(Some(Begun {
-        function: filled(&used)?,
+        function: filled(&used, Apply::new(groups))?,
         after: Upto::Promote,
         changes,
     }))
@@ -91,8 +103,8 @@ fn overwritten(
     Ok(found.done())
 }
 
-/// The function that some steps come to.
-fn filled(used: &Used) -> Result<Function, Stop> {
+/// The function that some steps come to. `rules` are asked of each computation.
+fn filled(used: &Used, rules: Apply) -> Result<Function, Stop> {
     let first = used.flow.order[0];
     let function = outline(used)?;
     let tree = DominatorTree::of(&function, first)?;
@@ -104,7 +116,7 @@ fn filled(used: &Used) -> Result<Function, Stop> {
     let making = Making {
         flow: used.flow,
         function,
-        registers: Values::of(&used.variables, first),
+        registers: Values::of(&used.variables, first, rules),
     };
     let mut filling = Filling {
         making,

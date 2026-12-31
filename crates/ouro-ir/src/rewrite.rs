@@ -6,7 +6,7 @@
 
 use smallvec::SmallVec;
 
-use crate::function::{Function, OpId, RegionId, ValueId};
+use crate::function::{BlockId, Function, OpId, RegionId, ValueId};
 use crate::worklist::Worklist;
 use crate::{Group, Stop, known_bits, mba, nested};
 use ouro_core::Opcode::{self, IntSub, IntXor};
@@ -56,6 +56,9 @@ impl Kept {
 /// What a rule answers: a value to stand in for the computation, or nothing.
 pub(crate) type Answer = Result<Option<ValueId>, Stop>;
 
+/// The operations a rule made for its answer, in the order it made them.
+type Made = SmallVec<[OpId; 4]>;
+
 /// One rule.
 pub(crate) type Rule = fn(&mut Builder<'_>, OpId) -> Answer;
 
@@ -67,7 +70,7 @@ pub(crate) struct Builder<'a> {
     /// Its width in bytes.
     pub size: u32,
     /// What was made, in the order it was made.
-    pub made: SmallVec<[OpId; 4]>,
+    pub made: Made,
     /// What the rules keep for as long as the function stays as it is.
     pub kept: &'a mut Kept,
     /// The most variables an expression may have. Only the rule of the group
@@ -88,7 +91,7 @@ impl<'a> Builder<'a> {
             function,
             opcode,
             size,
-            made: SmallVec::new(),
+            made: Made::new(),
             kept,
             variables,
         })
@@ -216,8 +219,21 @@ impl Apply {
         let Some(opcode) = self.asks_of(function, op) else {
             return Ok(false);
         };
-        let result = function.result(op);
-        let quiet = function[op].quiet;
+        let Some((made, answer)) = self.answer_for(function, (op, opcode))? else {
+            function[op].quiet |= self.quiet();
+            return Ok(false);
+        };
+        replace(function, worklist, op, &made, answer)?;
+        Ok(true)
+    }
+
+    /// The first answer a rule has for an operation, and what was made for it.
+    fn answer_for(
+        &mut self,
+        function: &mut Function,
+        (op, opcode): (OpId, Opcode),
+    ) -> Result<Option<(Made, ValueId)>, Stop> {
+        let (result, quiet) = (function.result(op), function[op].quiet);
         let asked = (op, opcode);
         let mut builder = Builder::of(function, &mut self.kept, self.variables, asked)?;
         let groups = self.groups.iter().filter(|group| quiet & group.bit() == 0);
@@ -238,11 +254,49 @@ impl Apply {
                 ));
             }
             kept.forget(function, result);
-            replace(function, worklist, op, &made, answer)?;
-            return Ok(true);
+            return Ok(Some((made, answer)));
         }
-        function[op].quiet |= self.quiet();
-        Ok(false)
+        Ok(None)
+    }
+
+    /// Put an operation that was just made last in a block, or what the rules
+    /// make of it. Gives the value it comes to.
+    ///
+    /// Nobody reads it yet, so this takes much less than to put it there and
+    /// have [`run_rules`] find it.
+    pub(crate) fn add_last(
+        &mut self,
+        function: &mut Function,
+        block: BlockId,
+        op: OpId,
+    ) -> Result<ValueId, Stop> {
+        // From now on it matters what is given something else to read.
+        function.changed.get_or_insert_default();
+        let result = function.result(op);
+        let Some(opcode) = self.asks_of(function, op) else {
+            function.add_last(block, op);
+            return Ok(result);
+        };
+        let Some((made, mut answer)) = self.answer_for(function, (op, opcode))? else {
+            function.add_last(block, op);
+            function[op].quiet = self.quiet();
+            return Ok(result);
+        };
+        // Only others that were made for the same answer may read it.
+        function.replace_all_uses_with(result, answer);
+        function.erase_op(op, true)?;
+        for new in made {
+            let comes_to = self.add_last(function, block, new)?;
+            if function.result(new) == answer {
+                answer = comes_to;
+            }
+        }
+        Ok(answer)
+    }
+
+    /// Say that no rule has an answer for any operation of a block.
+    pub(crate) fn is_done_with(&self, function: &mut Function, block: BlockId) {
+        function[block].quiet = self.quiet();
     }
 }
 
@@ -373,7 +427,7 @@ fn replace(
 mod tests {
     use super::*;
     use crate::function::testing::Build;
-    use ouro_core::Opcode::IntNegative;
+    use ouro_core::Opcode::{IntAdd, IntNegative};
 
     /// Which of a row of computations, each of the one before, the rules are asked
     /// of again when the first reads something else. `kinds` are those of the
@@ -400,6 +454,24 @@ mod tests {
         function.set_operand(ops[0], 0, other);
         ask_again(&mut function);
         ops.iter().map(|op| function[*op].quiet == 0).collect()
+    }
+
+    #[test]
+    fn what_was_asked_when_it_was_made_is_asked_again_once_it_reads_something_else() {
+        let mut build = Build::new(&[32]);
+        let block = build.block(&[0, 0]);
+        let zero = build.constant(block, 0, 0);
+        let [x, y] = [0, 1].map(|index| build.argument(block, index));
+        let mut function = build.done();
+        let mut apply = Apply::new(&[Group::Simplify]);
+        let ty = function[x].ty;
+        let sum = function.make(IntAdd, &[x, y], ty);
+        let made = apply.add_last(&mut function, block, sum).unwrap();
+        assert_eq!(made, function.result(sum));
+        // Nothing but x comes of it now.
+        function.set_operand(sum, 1, zero);
+        assert_eq!(run_rules(&mut function, &mut apply), Ok(true));
+        assert!(!function.is_in_a_block(sum));
     }
 
     #[test]

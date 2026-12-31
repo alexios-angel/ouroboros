@@ -1,6 +1,7 @@
 use proptest::prelude::*;
 
 use super::*;
+use crate::Group;
 use crate::function::OpId;
 use crate::function::testing::text;
 use crate::heritage::apply;
@@ -173,6 +174,26 @@ fn program(chances: &[[u8; 6]]) -> (Scripted, Vec<(u64, u64)>) {
     (made, spans)
 }
 
+/// Have a made-up computation read as many bytes as one of its kind does.
+fn fit(op: &mut PcodeOp) {
+    let Some(size) = op.output.map(|output| output.size) else {
+        return;
+    };
+    match (op.opcode, &mut op.inputs[..]) {
+        (Opcode::Copy, [only]) => only.size = size,
+        (Opcode::IntAdd, [one, other]) => (one.size, other.size) = (size, size),
+        (Opcode::IntLess, [one, other]) => other.size = one.size,
+        (Opcode::Piece, [high, low]) => {
+            (high.size, low.size) = (1.max(size / 2), 1.max(size / 2));
+            op.output = op.output.map(|output| Varnode {
+                size: 1.max(size / 2) * 2,
+                ..output
+            });
+        }
+        _ => {}
+    }
+}
+
 /// Functions a made-up program calls: what one leaves changed is not known.
 fn callees() -> Callees {
     let mut calls = Callees::default();
@@ -195,7 +216,7 @@ fn function(instructions: Vec<Vec<PcodeOp>>) -> Function {
         ..Scripted::default()
     };
     let flow = flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap();
-    let made = of(&flow, (&conventions(), ENTRY), &mut callees());
+    let made = asking(&[], &flow, ((&conventions(), ENTRY), &mut callees()));
     made.unwrap().unwrap().function
 }
 
@@ -239,12 +260,32 @@ proptest! {
         let around = (&conventions, ENTRY);
         let long = Begun::decoded(decoded(&flow).unwrap());
         let long = apply(long, around, Upto::Promote, &mut callees()).unwrap();
-        let short = of(&flow, around, &mut callees()).unwrap().unwrap();
+        let short = asking(&[], &flow, (around, &mut callees())).unwrap().unwrap();
 
         prop_assert_eq!(short.changes.get(&ENTRY).cloned().flatten(), long.overwrites);
         let (mut long, mut short) = (long.function, short.function);
         prop_assert!(!tidied(&mut short));
         tidied(&mut long);
         prop_assert_eq!(told(&mut short), told(&mut long));
+    }
+
+    #[test]
+    fn asked_as_they_are_made_or_later_the_rules_leave_the_same(
+        chances in prop::collection::vec(any::<[u8; 6]>(), 1..40),
+    ) {
+        let (mut program, spans) = program(&chances);
+        program.instructions.values_mut().flatten().for_each(fit);
+        let flow = flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap();
+        let conventions = Conventions {
+            unique: Some(UNIQUE),
+            ..conventions()
+        };
+        let left = |groups: &[Group]| {
+            let around = (&conventions, ENTRY);
+            let made = asking(groups, &flow, (around, &mut callees())).unwrap().unwrap();
+            let mut done = apply(made, around, Upto::Simplify, &mut callees()).unwrap();
+            told(&mut done.function)
+        };
+        prop_assert_eq!(left(&[Group::Simplify]), left(&[]));
     }
 }
