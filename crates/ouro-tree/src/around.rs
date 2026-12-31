@@ -5,6 +5,7 @@ use ouro_library::printf::Widths;
 
 use crate::prototype::Prototype;
 use crate::raise::Called;
+use crate::structure::{Structure, There};
 
 /// What raising and the passes ask of the program around a function.
 pub trait Around {
@@ -28,6 +29,29 @@ pub trait Around {
     /// What the program's own function at an address takes and gives. None
     /// where that is not known.
     fn prototype(&self, _: u64) -> Option<&Prototype> {
+        None
+    }
+
+    /// The structure with a number.
+    fn structure(&self, _number: u32) -> Option<&Structure> {
+        None
+    }
+
+    /// What an argument of the function at `entry` is the address of, by its
+    /// place among them, which begins at 0. None where that is not sure.
+    fn takes(&self, _entry: u64, _index: u32) -> Option<There> {
+        None
+    }
+
+    /// What the function at `entry` gives the address of. None where that is
+    /// not sure.
+    fn gives(&self, _entry: u64) -> Option<There> {
+        None
+    }
+
+    /// The number of the structure that lies in the frame of the function at
+    /// `entry`, so many bytes from where the stack pointer is at its start.
+    fn stands(&self, _entry: u64, _offset: i64) -> Option<u32> {
         None
     }
 

@@ -23,6 +23,7 @@
 //! | `language`  | what C reads in the text of a number and an operator    |
 //! | `prototype` | what a function takes and gives, apart from its tree    |
 //! | `declared`  | what a function that is called takes and gives          |
+//! | `structure` | what a structure of a program is                        |
 //! | `around`    | what is asked of the program a function is part of      |
 //! | `raise`     | a function in SSA form made a tree                      |
 //! | `shape`     | its blocks and branches as loops, `if` and `switch`     |
@@ -48,6 +49,7 @@ mod shape;
 #[cfg(test)]
 mod small;
 mod stmts;
+mod structure;
 mod text;
 mod tree;
 mod ty;
@@ -62,6 +64,7 @@ pub use ouro_library::printf::Widths;
 pub use prototype::Prototype;
 pub use raise::{Called, raise};
 pub use shape::Unshaped;
+pub use structure::{Field, Kind, Structure, There};
 pub use text::{Text, Texts};
 pub use tree::{
     Arm, BlockId, Call, CallId, Callee, Expr, ExprId, ExprKind, Exprs, Intrinsic, Label, Operator,
