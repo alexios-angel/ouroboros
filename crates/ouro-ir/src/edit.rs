@@ -631,14 +631,13 @@ impl Function {
             return Ok(());
         };
         let reached = dominance::walk(self, entry).reached;
-        let mut dominance = Dominance::default();
         let ops = self.operations();
-        let turn = self.turns(&ops);
+        let mut order = Order::of(self, &ops);
         for op in ops {
             let runs = self
                 .block_in(RegionId::TOP, self[op].block)
                 .is_none_or(|block| reached[block.index()]);
-            let misread = || self.misread(op, &mut dominance, &turn);
+            let misread = || order.misread(op);
             let amiss = self.misplaced(op);
             if let Some(what) = amiss.or_else(|| runs.then(misread).flatten()) {
                 return Err(Fault {
@@ -648,15 +647,6 @@ impl Function {
             }
         }
         Ok(())
-    }
-
-    /// The place of each operation in the order of `ops`, by its number.
-    fn turns(&self, ops: &[OpId]) -> Vec<usize> {
-        let mut turns = vec![0; self.ops.len()];
-        for (turn, op) in ops.iter().enumerate() {
-            turns[op.index()] = turn;
-        }
-        turns
     }
 
     /// What is wrong with where an operation stands, or with what it hands on.
@@ -672,15 +662,37 @@ impl Function {
             "is the last of its block, and does not end it"
         })
     }
+}
 
-    /// What is wrong with the values an operation reads. `turn` has the place
-    /// of each operation in the order of all of them.
-    fn misread(&self, op: OpId, dominance: &mut Dominance, turn: &[usize]) -> Option<&'static str> {
-        for value in &self[op].operands {
-            if *value == ValueId::ERASED || !self.has_value(*value) {
+/// Which operation of a function comes before which.
+struct Order<'a> {
+    function: &'a Function,
+    dominance: Dominance,
+    /// The place of each operation among all of them, by its number.
+    turns: Vec<usize>,
+}
+
+impl<'a> Order<'a> {
+    /// For a function that has these operations, in this order.
+    fn of(function: &'a Function, ops: &[OpId]) -> Self {
+        let mut turns = vec![0; function.ops.len()];
+        for (turn, op) in ops.iter().enumerate() {
+            turns[op.index()] = turn;
+        }
+        Self {
+            function,
+            dominance: Dominance::default(),
+            turns,
+        }
+    }
+
+    /// What is wrong with the values an operation reads.
+    fn misread(&mut self, op: OpId) -> Option<&'static str> {
+        for value in &self.function[op].operands {
+            if *value == ValueId::ERASED || !self.function.has_value(*value) {
                 return Some("reads what was removed");
             }
-            if !self.comes_before(dominance, turn, *value, op) {
+            if !self.is_made_before(*value, op) {
                 return Some("reads what is not made on every way to it");
             }
         }
@@ -688,25 +700,22 @@ impl Function {
     }
 
     /// Whether a value is made on every way to an operation that reads it.
-    /// `turn` has the place of each operation in the order of all of them.
-    fn comes_before(
-        &self,
-        dominance: &mut Dominance,
-        turn: &[usize],
-        value: ValueId,
-        op: OpId,
-    ) -> bool {
-        let (Some(home), Some(block)) = (self.home(value), self[op].block) else {
+    fn is_made_before(&mut self, value: ValueId, op: OpId) -> bool {
+        let function = self.function;
+        let (Some(home), Some(block)) = (function.home(value), function[op].block) else {
             return false;
         };
-        let around = self[home].region;
+        let around = function[home].region;
         let is_in_home =
-            around.is_some_and(|region| self.block_in(region, Some(block)) == Some(home));
-        match self.maker(value) {
+            around.is_some_and(|region| function.block_in(region, Some(block)) == Some(home));
+        match function.maker(value) {
             Some(maker) if is_in_home => {
-                turn[maker.index()] < turn[op.index()] && !self.is_within(op, maker)
+                self.turns[maker.index()] < self.turns[op.index()] && !function.is_within(op, maker)
             }
-            _ => dominance.dominates(self, home, block).unwrap_or(false),
+            _ => self
+                .dominance
+                .dominates(function, home, block)
+                .unwrap_or(false),
         }
     }
 }
