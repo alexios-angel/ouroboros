@@ -86,6 +86,8 @@ pub struct Op {
     /// read something else see to it that they are asked again. A `kind` changed
     /// in place is not noticed, so that is for what no rule looks at.
     pub(crate) quiet: u8,
+    /// Where it is among those of its block: see [`Function::place_of`].
+    pub(super) place: u32,
 }
 
 /// A block of a [`Function`].
@@ -104,6 +106,8 @@ pub struct Block {
     /// The groups of rules that have an answer for none of its operations, as in
     /// [`Op::quiet`].
     pub(crate) quiet: u8,
+    /// Whether each of its operations says where it is among them.
+    pub(super) is_numbered: bool,
 }
 
 /// A list of blocks: xDSL's `Region`.

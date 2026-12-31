@@ -114,6 +114,7 @@ impl Function {
             changes: 0,
             changed: None,
             maybe_dead: None,
+            searched: None,
             due: Due {
                 narrow: true,
                 repeats: true,

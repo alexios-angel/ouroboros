@@ -53,6 +53,7 @@ pub(crate) fn walk(function: &Function, entry: BlockId) -> Walk {
 
 /// For each block that can be reached, the blocks it is the last gate to:
 /// `DominatorTree.children`, in the order the walk first came to them.
+#[derive(Clone)]
 pub(crate) struct DominatorTree {
     children: Vec<Vec<BlockId>>,
     /// When a walk of the tree comes to each block, and when it has been
@@ -154,6 +155,13 @@ impl DominatorTree {
     /// that could not be reached then, it does not hold.
     fn holds(&self, block: BlockId) -> bool {
         self.enter.get(block.index()).is_some_and(|at| *at != 0)
+    }
+
+    /// When a walk of the tree comes to a block, if it goes to the last of the
+    /// children first: the sooner, the higher. None for a block the tree does
+    /// not hold.
+    pub(crate) fn turn(&self, block: BlockId) -> Option<u32> {
+        self.leave.get(block.index()).copied().filter(|at| *at != 0)
     }
 
     /// `properly_dominates`: a block the tree does not hold is taken for one

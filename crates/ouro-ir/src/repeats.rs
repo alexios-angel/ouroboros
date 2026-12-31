@@ -1,14 +1,25 @@
 //! Where one computation is made twice, the second where the first is in
 //! reach, the first is kept.
+//!
+//! The first time, and when a block leads elsewhere, a walk over the tree of
+//! dominators looks at every computation. After that only one that is new or
+//! reads something else can repeat another, or be repeated. Those are looked
+//! at in the order that the walk would come to them, so the function comes out
+//! the same, down to the order of each value's readers.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::hash::Hasher;
+use std::mem::take;
 
 use hashbrown::HashTable;
+use hashbrown::hash_table::Entry;
 use rustc_hash::FxHasher;
+use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::dominance::DominatorTree;
-use crate::function::{BlockId, Function, OpId};
+use crate::function::{BlockId, Function, OpId, ValueId};
 use crate::kinds::{Kind, Pcode, is_commutative};
 
 /// A number that a computation and every repeat of it share, and few others do.
@@ -42,112 +53,262 @@ impl Function {
     /// the same, or the same two the other way round where that is as good.
     fn is_repeat(&self, one: OpId, other: OpId) -> bool {
         let (ours, theirs) = (&self[one], &self[other]);
-        let [our_type, their_type] = [one, other].map(|op| self[self.result(op)].ty);
+        let ty = |op: OpId| self[self.result(op)].ty;
         let turned = || {
             ours.kind.opcode().is_some_and(is_commutative)
                 && ours.operands.iter().eq(theirs.operands.iter().rev())
         };
         ours.kind == theirs.kind
-            && our_type == their_type
+            && ty(one) == ty(other)
             && (ours.operands == theirs.operands || turned())
     }
-}
 
-/// One step of the walk `merge_repeats` takes over the dominator tree.
-enum Visit {
-    /// Look at a block's operations.
-    Enter(BlockId),
-    /// Everything under a block has been looked at: forget what was made
-    /// from this point of the list on.
-    Leave(usize),
-}
-
-/// The computations made on the way to the block at hand. A block's own are
-/// taken out again when the walk leaves it.
-#[derive(Default)]
-struct Seen {
-    /// Each with its hash, so that nothing has to be worked out twice.
-    table: HashTable<(u64, OpId)>,
-    /// The same, in the order they were met.
-    made: Vec<(u64, OpId)>,
-}
-
-impl Seen {
-    /// The computation that `op` is a repeat of. With none, `op` is one to be
-    /// repeated from now on.
-    fn first_of(&mut self, function: &Function, hash: u64, op: OpId) -> Option<OpId> {
-        let same = |held: &(u64, OpId)| held.0 == hash && function.is_repeat(held.1, op);
-        let found = self.table.find(hash, same).map(|held| held.1);
-        if found.is_none() {
-            self.table.insert_unique(hash, (hash, op), |held| held.0);
-            self.made.push((hash, op));
-        }
-        found
+    /// Have what reads a computation read the one it repeats, and take it out.
+    fn merge_into(&mut self, op: OpId, first: OpId) -> Result<(), Stop> {
+        self.replace_all_uses_with(self.result(op), self.result(first));
+        self.erase_op(op, true)
     }
 
-    /// Forget what was met from this point of the list on.
-    fn forget(&mut self, from: usize) {
-        for met in self.made.drain(from..) {
-            if let Ok(found) = self.table.find_entry(met.0, |held| *held == met) {
-                found.remove();
+    /// Of these values, one that no other has fewer readers than.
+    fn least_read(&self, values: &[ValueId]) -> Option<ValueId> {
+        let lists = values.iter().map(|value| self.readers(*value));
+        let mut lists: SmallVec<[_; 2]> = lists.collect();
+        while !lists.is_empty() {
+            if let Some(shortest) = lists.iter_mut().position(|list| list.next().is_none()) {
+                return Some(values[shortest]);
             }
         }
+        None
+    }
+
+    /// Where each block leads.
+    fn all_ways(&self) -> impl Iterator<Item = (BlockId, BlockId)> {
+        let blocks = self.blocks_in_order();
+        blocks.flat_map(|block| self.successors(block).iter().map(move |to| (block, *to)))
+    }
+}
+
+/// Computations by their hash, which each has beside it, so that nothing has to
+/// be worked out twice.
+type ByHash = HashTable<(u64, OpId)>;
+
+/// What a search for repeats leaves for the next one.
+#[derive(Clone)]
+pub(crate) struct Searched {
+    entry: BlockId,
+    /// Where each block led, which is all that the tree goes by.
+    ways: Vec<(BlockId, BlockId)>,
+    tree: DominatorTree,
+    /// The computations that read nothing. Any other is found among the readers
+    /// of what it reads.
+    constants: ByHash,
+    /// The computations that are new or read something else since.
+    pub(crate) new: Vec<OpId>,
+}
+
+impl Searched {
+    fn nothing_yet(function: &Function, entry: BlockId) -> Result<Self, Stop> {
+        Ok(Self {
+            entry,
+            ways: function.all_ways().collect(),
+            tree: DominatorTree::of(function, entry)?,
+            constants: ByHash::new(),
+            new: Vec::new(),
+        })
+    }
+
+    /// Whether every block still leads where it did.
+    fn holds_for(&self, function: &Function) -> bool {
+        function.entry() == Some(self.entry) && function.all_ways().eq(self.ways.iter().copied())
+    }
+
+    /// Whether one operation comes before another on every way to that one.
+    fn is_before(&self, function: &mut Function, first: OpId, op: OpId) -> bool {
+        match (function[first].block, function[op].block) {
+            (Some(from), Some(to)) if from == to => {
+                function.place_of(first) < function.place_of(op)
+            }
+            (Some(from), Some(to)) => self.tree.properly_dominates(from, to),
+            _ => false,
+        }
+    }
+
+    /// An operation stays: the next search may have to find it.
+    fn keep(&mut self, function: &Function, op: OpId) {
+        if function[op].operands.is_empty()
+            && let Some(hash) = hash_of(function, op)
+        {
+            self.constants
+                .insert_unique(hash, (hash, op), |held| held.0);
+        }
+    }
+}
+
+/// A search through all of a function.
+struct Whole<'a> {
+    function: &'a mut Function,
+    searched: &'a mut Searched,
+    /// The last computation of each kind that the walk came to.
+    met: ByHash,
+}
+
+impl Whole<'_> {
+    /// Look at every computation, a block before the blocks it dominates.
+    fn run(mut self) -> Result<bool, Stop> {
+        let mut changed = false;
+        let mut pending = vec![self.searched.entry];
+        while let Some(block) = pending.pop() {
+            // The last child is looked at first, as it is the last put on.
+            pending.extend(self.searched.tree.children(block));
+            let mut at = self.function[block].first_op;
+            while let Some(op) = at {
+                at = self.function[op].next;
+                changed |= self.look_at(block, op)?;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Look at an operation of a block, after all that comes before it.
+    fn look_at(&mut self, block: BlockId, op: OpId) -> Result<bool, Stop> {
+        let function = &mut *self.function;
+        let Some(hash) = hash_of(function, op) else {
+            return Ok(false);
+        };
+        let same = |held: &(u64, OpId)| held.0 == hash && function.is_repeat(held.1, op);
+        match self.met.entry(hash, same, |held| held.0) {
+            Entry::Vacant(free) => {
+                free.insert((hash, op));
+            }
+            Entry::Occupied(mut held) => {
+                let first = held.get().1;
+                let tree = &self.searched.tree;
+                let reaches = |from| from == block || tree.properly_dominates(from, block);
+                if function[first].block.is_some_and(reaches) {
+                    function.merge_into(op, first)?;
+                    return Ok(true);
+                }
+                // The walk has left all that the one before is in reach of.
+                held.get_mut().1 = op;
+            }
+        }
+        self.searched.keep(function, op);
+        Ok(false)
+    }
+}
+
+/// A search among what is new since the last one.
+struct Again<'a> {
+    function: &'a mut Function,
+    searched: &'a mut Searched,
+    /// The computations to look at, the next one of the walk on top.
+    due: BinaryHeap<(u32, Reverse<u32>, OpId)>,
+}
+
+impl Again<'_> {
+    fn run(mut self) -> Result<bool, Stop> {
+        let mut changed = false;
+        let mut last = None;
+        let new = take(&mut self.searched.new);
+        self.add(new);
+        while let Some((.., op)) = self.due.pop() {
+            // The same one can be there more than once.
+            if last.replace(op) != Some(op) {
+                changed |= self.look_at(op)?;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Have these looked at when the walk comes to them.
+    fn add(&mut self, ops: Vec<OpId>) {
+        for op in ops {
+            let block = self.function[op].block;
+            let block = block.filter(|_| self.function[op].kind.may_repeat());
+            if let Some(turn) = block.and_then(|block| self.searched.tree.turn(block)) {
+                let place = self.function.place_of(op);
+                self.due.push((turn, Reverse(place), op));
+            }
+        }
+    }
+
+    /// The computations that do the same as one, wherever they are.
+    fn same_as(&self, op: OpId) -> Vec<OpId> {
+        let function = &*self.function;
+        let same = |other: &OpId| *other != op && function.is_repeat(*other, op);
+        if let Some(value) = function.least_read(&function[op].operands) {
+            let readers = function.readers(value).map(|reader| reader.op);
+            return readers.filter(same).collect();
+        }
+        let hash = hash_of(function, op).unwrap_or_default();
+        let held = self.searched.constants.iter_hash(hash);
+        held.map(|held| held.1).filter(same).collect()
+    }
+
+    /// Look at a computation, after all that comes before it.
+    fn look_at(&mut self, op: OpId) -> Result<bool, Stop> {
+        let mut same = self.same_as(op);
+        let (function, searched) = (&mut *self.function, &mut *self.searched);
+        let first = same
+            .iter()
+            .find(|first| searched.is_before(function, **first, op));
+        if let Some(first) = first.copied() {
+            // What reads it may be a repeat from now on.
+            let readers = function.readers(function.result(op));
+            let readers = readers.map(|reader| reader.op).collect();
+            function.merge_into(op, first)?;
+            self.add(readers);
+            return Ok(true);
+        }
+        // What it comes before gives way to it, each at its turn.
+        same.retain(|later| searched.is_before(function, op, *later));
+        searched.keep(function, op);
+        self.add(same);
+        Ok(false)
     }
 }
 
 /// Where one computation is made twice, the second where the first is in
 /// reach, keep the first. True if one went.
 pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
-    let Some(entry) = function.entry().filter(|_| function.due.repeats) else {
+    let Some(entry) = function.entry() else {
         return Ok(false);
     };
-    let tree = DominatorTree::of(function, entry)?;
-    let mut changed = false;
-    let mut seen = Seen::default();
-    let mut walk = vec![Visit::Enter(entry)];
-    while let Some(visit) = walk.pop() {
-        let block = match visit {
-            Visit::Enter(block) => block,
-            Visit::Leave(from) => {
-                seen.forget(from);
-                continue;
-            }
-        };
-        // The last child is looked at first, as it is the last put on.
-        walk.push(Visit::Leave(seen.made.len()));
-        let children = tree.children(block).iter();
-        walk.extend(children.map(|child| Visit::Enter(*child)));
-        changed |= function.keep_first_of_each(block, &mut seen)?;
-    }
-    // What reads the first now was looked at after it, so no repeat is left.
-    function.due.repeats = false;
-    Ok(changed)
-}
-
-impl Function {
-    /// The same in one block, for what was met on the way to it.
-    fn keep_first_of_each(&mut self, block: BlockId, seen: &mut Seen) -> Result<bool, Stop> {
-        let mut changed = false;
-        let mut at = self[block].first_op;
-        while let Some(op) = at {
-            at = self[op].next;
-            let Some(hash) = hash_of(self, op) else {
-                continue;
-            };
-            if let Some(first) = seen.first_of(self, hash, op) {
-                self.replace_all_uses_with(self.result(op), self.result(first));
-                self.erase_op(op, true)?;
-                changed = true;
-            }
+    let leads_anew = take(&mut function.due.repeats);
+    let before = function.searched.take();
+    let before = before.filter(|before| !leads_anew || before.holds_for(function));
+    let is_first = before.is_none();
+    let mut searched = match before {
+        Some(before) => before,
+        None => Searched::nothing_yet(function, entry)?,
+    };
+    let changed = if is_first {
+        let met = ByHash::new();
+        Whole {
+            function,
+            searched: &mut searched,
+            met,
         }
-        Ok(changed)
-    }
+        .run()?
+    } else {
+        let due = BinaryHeap::new();
+        Again {
+            function,
+            searched: &mut searched,
+            due,
+        }
+        .run()?
+    };
+    function.searched = Some(searched);
+    Ok(changed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::function::NewOp;
     use crate::function::testing::{Build, text};
+    use crate::wire::write_whole;
     use ouro_core::Opcode::{IntAdd, IntSub};
     use ouro_core::number::{Number, ONE};
 
@@ -260,5 +421,30 @@ mod tests {
         let edge = function.successor_edges(entry).nth(1).unwrap();
         function.redirect(edge, left).unwrap();
         assert_eq!(merge_repeats(&mut function), Ok(true));
+    }
+
+    #[test]
+    fn repeats_that_are_new_in_a_block_go_one_after_the_other() {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0]);
+        let x = build.argument(entry, 0);
+        let last = build.append(entry, NewOp::reading(Pcode::RETURN, &[x]));
+        let mut function = build.done();
+        assert_eq!(merge_repeats(&mut function), Ok(false));
+
+        for _ in 0..3 {
+            let sum = function.make(IntAdd, &[x, x], function[x].ty);
+            let read = [function.result(sum); 2];
+            let store = function.create(NewOp::reading(Pcode::Store, &read));
+            function.insert_all_before(&[sum, store], last).unwrap();
+        }
+        // The readers of the first stand as after a search through everything.
+        let mut forgetful = function.clone();
+        forgetful.searched = None;
+        let written = [function, forgetful].map(|mut function| {
+            assert_eq!(merge_repeats(&mut function), Ok(true));
+            write_whole(&function).unwrap()
+        });
+        assert_eq!(written[0], written[1]);
     }
 }

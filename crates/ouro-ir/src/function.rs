@@ -15,6 +15,8 @@
 
 use rustc_hash::FxHashMap;
 
+use crate::repeats::Searched;
+
 pub(crate) use due::{Due, Written};
 pub(crate) use edges::Edge;
 pub use ids::{BlockId, OpId, ValueId};
@@ -61,5 +63,8 @@ pub struct Function {
     /// The operations that are new or lost the last reader of a result, since
     /// dead ones were last taken out. None as long as they never were.
     pub(crate) maybe_dead: Option<Vec<OpId>>,
+    /// What the last search for repeats left for the next. None as long as there was
+    /// none.
+    pub(crate) searched: Option<Searched>,
     pub(crate) due: Due,
 }

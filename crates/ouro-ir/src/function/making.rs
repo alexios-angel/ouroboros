@@ -116,6 +116,7 @@ impl Function {
             prev: before,
             next: None,
             quiet: 0,
+            place: 0,
         });
         self[op].operand_uses = self.new_uses(op, written.operands.len());
         self[op].successor_uses = self.new_uses(op, written.successors.len());
@@ -169,6 +170,7 @@ impl Function {
             prev: None,
             next: None,
             quiet: 0,
+            place: 0,
         });
         op
     }
@@ -195,6 +197,7 @@ impl Function {
             region: None,
             first_use: None,
             quiet: 0,
+            is_numbered: false,
         });
         block
     }

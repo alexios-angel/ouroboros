@@ -17,11 +17,38 @@ impl Function {
     fn comes_in(&mut self, op: OpId, block: BlockId) {
         self[op].block = Some(block);
         self.is_quiet_no_more(op);
+        self[block].is_numbered = false;
         self.may_be_dead(op);
-        self.due.repeats |= self[op].kind.may_repeat();
+        self.may_repeat(op);
         if self[op].kind.does() == Does::Ends {
             self.leads_anew();
         }
+    }
+
+    /// An operation is new or reads something else, so that it may do now what
+    /// another does.
+    pub(super) fn may_repeat(&mut self, op: OpId) {
+        if let Some(searched) = &mut self.searched
+            && self.ops[op.index()].kind.may_repeat()
+        {
+            searched.new.push(op);
+        }
+    }
+
+    /// Where an operation is in its block: the later, the higher. That holds until
+    /// another is put into the block.
+    pub(crate) fn place_of(&mut self, op: OpId) -> u32 {
+        if let Some(block) = self[op].block
+            && !std::mem::replace(&mut self[block].is_numbered, true)
+        {
+            let mut at = self[block].first_op;
+            for place in 0.. {
+                let Some(next) = at else { break };
+                self[next].place = place;
+                at = self[next].next;
+            }
+        }
+        self[op].place
     }
 
     /// Nothing reads a result of an operation.

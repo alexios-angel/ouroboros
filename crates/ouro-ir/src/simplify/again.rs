@@ -26,6 +26,7 @@ fn forget(function: &mut Function) {
     }
     function.changed.clone_from(&new.changed);
     function.maybe_dead.clone_from(&new.maybe_dead);
+    function.searched.clone_from(&new.searched);
     function.due = new.due;
 }
 

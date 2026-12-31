@@ -24,7 +24,7 @@ impl Function {
     /// Remember an operation that reads something else than before, if it is one
     /// the rules look at.
     fn reads_anew(&mut self, op: OpId) {
-        self.due.repeats |= self[op].kind.may_repeat();
+        self.may_repeat(op);
         self.due.handed |= !self[op].successors.is_empty();
         let Some(opcode) = self[op].kind.opcode() else {
             return;

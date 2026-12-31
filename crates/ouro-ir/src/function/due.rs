@@ -18,8 +18,8 @@ pub(crate) struct Written {
 pub(crate) struct Due {
     /// `narrow_arguments`: an argument has other readers.
     pub narrow: bool,
-    /// `merge_repeats`: a computation is new or reads something else, or a
-    /// block leads elsewhere.
+    /// `merge_repeats`: a block leads elsewhere. Which computations it has not
+    /// seen as they are is told by [`searched`](super::Function::searched).
     pub repeats: bool,
     /// `drop_unused_loads`: a load has no readers.
     pub loads: bool,
