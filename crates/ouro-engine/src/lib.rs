@@ -25,6 +25,7 @@
 //! | `names`    | what the C calls the functions and the data               |
 //! | `whole`    | all functions, each after those it calls                  |
 //! | `project`  | a folder of source files with their headers               |
+//! | `limits`   | how much memory and storage a run may take                |
 
 mod arguments;
 mod around;
@@ -36,6 +37,7 @@ mod ground;
 mod kernel;
 mod known;
 mod library;
+mod limits;
 mod maker;
 mod names;
 mod order;
@@ -54,7 +56,8 @@ mod varying;
 mod way;
 mod whole;
 
+pub use limits::{Limits, watch};
 pub use maker::Refused;
-pub use project::Written;
+pub use project::{Written, discard};
 pub use target::{Target, Untold};
 pub use whole::{Made, Report, Taker, Whole};

@@ -3,12 +3,14 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{ExitCode, exit};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+use bytesize::ByteSize;
 use clap::Parser;
-use ouro_engine::{Made, Refused, Report, Target, Whole};
+use ouro_engine::{Limits, Made, Refused, Report, Target, Whole, discard, watch};
 use ouro_program::Program;
 
 /// How many functions go into one file.
@@ -37,12 +39,42 @@ struct Arguments {
     /// How many threads to use: with 0, as many as the processor has.
     #[arg(long, default_value_t = 0)]
     threads: usize,
+    /// How much memory to take at most, such as `8G`. What needs more is
+    /// stopped, and nothing is written.
+    #[arg(long)]
+    memory: Option<ByteSize>,
+    /// How much to write at most, such as `3G`. If the C is larger, nothing
+    /// is written.
+    #[arg(long, requires = "out", conflicts_with = "functions")]
+    storage: Option<ByteSize>,
 }
 
 type Failure = Box<dyn std::error::Error>;
 
-fn main() -> Result<(), Failure> {
+fn main() -> ExitCode {
     let arguments = Arguments::parse();
+    if let Some(most) = arguments.memory {
+        let folder = arguments.out.clone();
+        watch(most.as_u64(), move || stop(most, folder.as_deref()));
+    }
+    let Err(failure) = run(&arguments) else {
+        return ExitCode::SUCCESS;
+    };
+    eprintln!("error: {failure}");
+    ExitCode::FAILURE
+}
+
+/// End the program because it needs more memory than this.
+fn stop(most: ByteSize, folder: Option<&Path>) {
+    if let Some(folder) = folder {
+        discard(folder);
+    }
+    let most = most.display().si();
+    eprintln!("error: this program takes more than the {most} of memory that are allowed");
+    exit(1);
+}
+
+fn run(arguments: &Arguments) -> Result<(), Failure> {
     let began = Instant::now();
     let bytes = fs::read(&arguments.program)?;
     let program = Program::read(&bytes)?;
@@ -53,8 +85,12 @@ fn main() -> Result<(), Failure> {
         target: &target,
         only: &arguments.only,
         threads: arguments.threads,
+        limits: Limits {
+            memory: arguments.memory.map(|most| most.as_u64()),
+            storage: arguments.storage.map(|most| most.as_u64()),
+        },
     };
-    let report = write(&whole, &arguments)?;
+    let report = write(&whole, arguments)?;
     println!(
         "read in {reading:.2?}, {report}, all in {:.2?}",
         began.elapsed()

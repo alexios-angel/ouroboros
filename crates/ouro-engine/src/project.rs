@@ -7,15 +7,14 @@
 //! | Module     | What is in it                                      |
 //! |------------|----------------------------------------------------|
 //! | `data`     | what is in memory when the program starts          |
+//! | `draft`    | the files until all of them are written            |
 //! | `mentions` | what a function mentions that stands elsewhere     |
 //! | `plan`     | which file has what, and which of it others use    |
 //! | `needs`    | what has to stand before the functions of a file   |
 //! | `source`   | a source file and its header                       |
 
-use std::io;
-use std::path::Path;
 use std::sync::OnceLock;
-use std::{fmt, fs};
+use std::{fmt, io};
 
 use lz4_flex::block::{compress_prepend_size, decompress_size_prepended};
 use ouro_files::{Facts, Files};
@@ -27,12 +26,15 @@ use crate::maker::Look;
 use crate::whole::Made;
 
 mod data;
+mod draft;
 mod mentions;
 mod needs;
 mod plan;
 mod source;
 
 use data::Data;
+pub(crate) use draft::Draft;
+pub use draft::discard;
 use mentions::Mentions;
 use plan::Plan;
 use source::Writer;
@@ -57,7 +59,7 @@ impl fmt::Display for Written {
 
 /// A project that is being written.
 pub(crate) struct Project<'a> {
-    folder: &'a Path,
+    draft: Draft<'a>,
     ground: &'a Ground<'a>,
     /// Which function calls which other.
     calls: Vec<(u32, u32)>,
@@ -77,12 +79,7 @@ pub(crate) struct Kept {
 }
 
 impl<'a> Project<'a> {
-    pub fn new(
-        folder: &'a Path,
-        ground: &'a Ground<'a>,
-        looks: &[Option<Look>],
-    ) -> io::Result<Self> {
-        fs::create_dir_all(folder)?;
+    pub fn new(draft: Draft<'a>, ground: &'a Ground<'a>, looks: &[Option<Look>]) -> Self {
         let index_of = |address: &u64| Some(ground.functions.index_of(*address)? as u32);
         let looks = || (0..looks.len() as u32).into_par_iter().zip(looks);
         let calls = looks().flat_map_iter(|(from, look)| {
@@ -94,8 +91,8 @@ impl<'a> Project<'a> {
             let used = names.filter(|name| name.is_taken || name.is_reached);
             used.map(move |name| (from, name.address))
         });
-        Ok(Self {
-            folder,
+        Self {
+            draft,
             ground,
             calls: calls.collect(),
             refers: refers.collect(),
@@ -105,7 +102,7 @@ impl<'a> Project<'a> {
                 .iter()
                 .map(|_| OnceLock::new())
                 .collect(),
-        })
+        }
     }
 
     /// Find out which functions are of one source file.
@@ -151,17 +148,18 @@ impl<'a> Project<'a> {
             plan: &plan,
             kept: &kept,
         };
-        put(&self.folder.join("ouro.h"), OURO)?;
+        self.draft.put("ouro.h", OURO)?;
         let files = (0..plan.files.names.len()).into_par_iter();
         let written = files.map(|file| {
             let paths = [&plan.files.names[file], &plan.headers[file]];
             put_both(
-                self.folder,
+                &self.draft,
                 paths,
                 [&writer.source(file), writer.header(file).as_bytes()],
             )
         });
         let written = written.try_reduce(Written::default, |one, other| Ok(one.and(other)))?;
+        self.draft.finish()?;
         Ok(written.and(Written {
             sources: 0,
             headers: 1,
@@ -191,20 +189,13 @@ impl Written {
 }
 
 /// Write a source file and its header, each if there is anything in it.
-fn put_both(folder: &Path, paths: [&String; 2], texts: [&[u8]; 2]) -> io::Result<Written> {
+fn put_both(draft: &Draft<'_>, paths: [&String; 2], texts: [&[u8]; 2]) -> io::Result<Written> {
     let each = paths.into_iter().zip(texts);
     for (path, text) in each.filter(|(_, text)| !text.is_empty()) {
-        put(&folder.join(path), text)?;
+        draft.put(path, text)?;
     }
     let [sources, headers] = texts.map(|text| usize::from(!text.is_empty()));
     Ok(Written { sources, headers })
-}
-
-/// Write a file, and the folders it is in.
-fn put(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
-    let folder = path.parent().map_or(Ok(()), fs::create_dir_all);
-    let written = folder.and_then(|()| fs::write(path, text));
-    written.map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
 }
 
 #[cfg(test)]
@@ -216,10 +207,15 @@ mod tests {
     use ouro_tree::{Callee, ExprKind, StmtKind, Tree, Ty, Type};
 
     use super::*;
+    use crate::limits::Limits;
     use crate::reach::{Passed, Use};
     use crate::survey::survey;
     use crate::testing::{CODE, Folder, corpus, ground, op, put as put_code, relinked, unseen};
     use crate::whole::Looked;
+
+    fn draft(folder: &Folder) -> Draft<'_> {
+        Draft::new(folder.path(), None).unwrap()
+    }
 
     /// The files of a program with two functions, the second of which starts at
     /// 1800. Each function is of the source file that has its number.
@@ -237,10 +233,10 @@ mod tests {
     fn divided(name: &str, given: &Ground<'_>, files: Files) -> Vec<(String, String)> {
         let folder = Folder::new(name);
         let (ground, looks) = survey(given.program, given.target, given.functions.starts());
-        let project = Project::new(folder.path(), &ground, &looks).unwrap();
+        let project = Project::new(draft(&folder), &ground, &looks);
         let written = Looked::of(&ground, looks, |looked| {
             let known = looked.known;
-            looked.make(&|made| project.keep(&made));
+            looked.make(Limits::default(), &|made| project.keep(&made));
             project.write(files, known).unwrap()
         });
         let files = found(&folder);
@@ -536,7 +532,7 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
         let program = Program::read(bytes).unwrap();
         let ground = unseen(&program);
         let folder = Folder::new(name);
-        let project = Project::new(folder.path(), &ground, &[]).unwrap();
+        let project = Project::new(draft(&folder), &ground, &[]);
         let users = ["main", "fib", "gcd"];
         let [main, ..] = keep(&project, ExprKind::Global(0x10_3FC8), users);
         let alone = if is_shared { main } else { 0 };
@@ -617,7 +613,7 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
         let program = Program::read(&bytes).unwrap();
         let given = unseen(&program);
         let folder = Folder::new("stub");
-        let project = Project::new(folder.path(), &given, &[]).unwrap();
+        let project = Project::new(draft(&folder), &given, &[]);
         let taken = ExprKind::Function(address(&program, "strtol"));
         let [stub, _, other] = keep(&project, taken, ["strtol", "main", "fib"]);
         assert!(project.kept[stub].get().is_none());
@@ -663,7 +659,7 @@ static FILE *f(void)
     fn alone(program: &Program<'_>, given: ExprKind, function: &str) -> String {
         let ground = unseen(program);
         let folder = Folder::new(&format!("alone-{function}-{given:?}").replace(['(', ')'], "-"));
-        let project = Project::new(folder.path(), &ground, &[]).unwrap();
+        let project = Project::new(draft(&folder), &ground, &[]);
         let [_, _, other] = keep(&project, given, ["main", "gcd", function]);
         write(project, apart(ground.functions.starts().len(), other));
         found(&folder).pop().unwrap().1
@@ -712,7 +708,7 @@ static FILE *f(void)
             ..Look::default()
         };
         let folder = Folder::new("facts");
-        let project = Project::new(folder.path(), &given, &[None, Some(look)]).unwrap();
+        let project = Project::new(draft(&folder), &given, &[None, Some(look)]);
         assert_eq!(project.calls, [(1, 1)]);
         assert_eq!(project.refers, [(1, 0x2000), (1, 0x2008)]);
     }

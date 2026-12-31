@@ -15,9 +15,10 @@ use rayon::prelude::*;
 use crate::calls::Calls;
 use crate::ground::{Ground, Jumps};
 use crate::known::{Memory, Surveyed};
+use crate::limits::{Limits, Room};
 use crate::maker::{Maker, Refused};
 use crate::order::Order;
-use crate::project::{Project, Written};
+use crate::project::{Draft, Project, Written};
 use crate::survey::{Looks, survey};
 use crate::target::Target;
 
@@ -78,6 +79,8 @@ pub struct Whole<'a> {
     pub only: &'a [u64],
     /// How many threads to use: with 0, as many as the processor has.
     pub threads: usize,
+    /// How much memory and storage the run may take.
+    pub limits: Limits,
 }
 
 impl Whole<'_> {
@@ -90,7 +93,7 @@ impl Whole<'_> {
     pub fn decompile(&self, take: Taker<'_>) -> Result<Report, rayon::ThreadPoolBuildError> {
         Ok(self
             .pool()?
-            .install(|| self.look(|looked| looked.make(take))))
+            .install(|| self.look(|looked| looked.make(self.limits, take))))
     }
 
     /// Decompile the functions into a folder of source files with their
@@ -98,10 +101,15 @@ impl Whole<'_> {
     ///
     /// # Errors
     ///
-    /// When the system gives no threads, or when something cannot be written.
+    /// When the system gives no threads, or when something cannot be written
+    /// or would take more storage than is allowed. Then the folder is left as
+    /// it was.
     pub fn write_project(&self, folder: &Path, take: Taker<'_>) -> io::Result<(Report, Written)> {
         let pool = self.pool().map_err(io::Error::other)?;
-        pool.install(|| self.look(|looked| looked.write(folder, take)))
+        pool.install(|| {
+            let draft = Draft::new(folder, self.limits.storage)?;
+            self.look(|looked| looked.write(draft, self.limits, take))
+        })
     }
 
     /// The threads, each with room for the deepest function.
@@ -145,25 +153,31 @@ impl Looked<'_> {
     }
 
     /// Decompile the functions into a folder of source files.
-    fn write(self, folder: &Path, take: Taker<'_>) -> io::Result<(Report, Written)> {
+    fn write(
+        self,
+        draft: Draft<'_>,
+        limits: Limits,
+        take: Taker<'_>,
+    ) -> io::Result<(Report, Written)> {
         let known = self.known;
-        let project = Project::new(folder, known.ground, &self.looks)?;
+        let project = Project::new(draft, known.ground, &self.looks);
         let keep = |made: Made<'_>| {
             project.keep(&made);
             take(made);
         };
-        let (files, report) = rayon::join(|| project.files(), || self.make(&keep));
+        let (files, report) = rayon::join(|| project.files(), || self.make(limits, &keep));
         Ok((report, project.write(files, known)?))
     }
 
     /// Decompile the functions.
-    pub fn make(self, take: Taker<'_>) -> Report {
+    pub fn make(self, limits: Limits, take: Taker<'_>) -> Report {
         let looking = self.began.elapsed();
         let looks = self.looks.into_iter();
         let work = Work {
             known: self.known,
             jumps: looks.map(|look| Some(look?.jumps)).collect(),
             order: self.order,
+            room: Room::new(limits.memory),
             take,
         };
         work.make_all();
@@ -182,6 +196,7 @@ struct Work<'a> {
     /// Where the computed jumps go, for each function that is wanted.
     jumps: Vec<Option<Jumps>>,
     order: Order,
+    room: Room,
     take: Taker<'a>,
 }
 
@@ -200,14 +215,15 @@ impl Work<'_> {
             first.for_each(|index| self.make_from(index, scope));
         });
         let again = self.order.cut.par_iter();
-        again.for_each(|index| self.make(*index, true));
+        again.for_each(|index| self.room.with(|| self.make(*index, true)));
     }
 
     /// Make a function, and then those whose turn it is because of it. The
     /// first of them is made here, and the others by whoever has time.
     fn make_from<'s>(&'s self, mut index: u32, scope: &rayon::Scope<'s>) {
         loop {
-            self.make(index, self.order.cut.binary_search(&index).is_err());
+            let is_last = self.order.cut.binary_search(&index).is_err();
+            self.room.with(|| self.make(index, is_last));
             let mut ready = self.order.done(index);
             let Some(next) = ready.next() else {
                 return;
@@ -276,6 +292,7 @@ mod tests {
             target: ground.target,
             only: &[],
             threads: 1,
+            limits: Limits::default(),
         }
     }
 

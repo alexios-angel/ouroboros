@@ -34,6 +34,8 @@ ouro-program = { path = "crates/ouro-program" }
 ouro-sleigh = { path = "crates/ouro-sleigh" }
 ouro-solver = { path = "crates/ouro-solver" }
 ouro-tree = { path = "crates/ouro-tree" }
+# Reads how much memory or storage is allowed: `8G`.
+bytesize = "2.9"
 bytemuck = { version = "1.25", features = ["derive"] }
 # A grammar written as Rust: it reads the text form of a function. Its feature
 # `stacker` lets a text that is nested deeply take more stack than its thread
@@ -60,6 +62,8 @@ hashbrown = { version = "0.17", default-features = false }
 indexmap = "2.15"
 # The words and signs of a text, found by a machine made when this is built.
 logos = { version = "0.16", features = ["forbid_unsafe"] }
+# Asks the system how much memory the process holds, in the quick way.
+memory-stats = { version = "1.2", features = ["always_use_statm"] }
 # Packs the C of a function until the source file it belongs to is written: that of a large
 # program is gigabytes, and a third of it is left.
 lz4_flex = { version = "1.0", default-features = false, features = ["alloc"] }
