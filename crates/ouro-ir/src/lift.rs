@@ -199,7 +199,7 @@ impl<R: Registers> Making<'_, R> {
 #[cfg(test)]
 pub(crate) mod testing {
     use ouro_core::Opcode;
-    use ouro_sleigh::pcode::{PcodeOp, Varnode};
+    use ouro_sleigh::pcode::{self, PcodeOp, Varnode};
     use rustc_hash::FxHashMap;
 
     use super::*;
@@ -286,14 +286,14 @@ pub(crate) mod testing {
             &mut self,
             span: usize,
             address: u64,
-            ops: &mut Vec<PcodeOp>,
+            ops: &mut pcode::Pcode,
         ) -> Result<u32, Stop> {
             self.decoded.push((span, address));
             let found = self
                 .instructions
                 .get(&address)
                 .ok_or(Stop::NotRepeated("no instruction in this test"))?;
-            ops.clone_from(found);
+            *ops = found.iter().collect();
             Ok(self.lengths.get(&address).copied().unwrap_or(4))
         }
 

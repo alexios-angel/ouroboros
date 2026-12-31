@@ -1,6 +1,6 @@
 //! The program that a function is read from, as this crate sees it.
 
-use ouro_sleigh::pcode::{PcodeOp, Varnode};
+use ouro_sleigh::pcode::{Pcode, Varnode};
 
 use crate::Stop;
 use crate::attribute::Name;
@@ -51,7 +51,7 @@ pub trait Program {
     /// # Errors
     ///
     /// When there is no instruction at the address.
-    fn pcode(&mut self, span: usize, address: u64, ops: &mut Vec<PcodeOp>) -> Result<u32, Stop>;
+    fn pcode(&mut self, span: usize, address: u64, ops: &mut Pcode) -> Result<u32, Stop>;
 
     /// Where a call of `target` really goes.
     ///

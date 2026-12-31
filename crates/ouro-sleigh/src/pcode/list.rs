@@ -57,6 +57,22 @@ impl Pcode {
         self.ops(0..self.count())
     }
 
+    /// Hold these operations and no others. Their varnodes stand next to each
+    /// other as well.
+    pub fn set(&mut self, ops: Ops<'_>) {
+        self.clear();
+        let (Some(first), Some(last)) = (ops.heads.first(), ops.heads.last()) else {
+            return;
+        };
+        let (from, to) = (first.start, last.start + u32::from(last.count));
+        let varnodes = &ops.varnodes[from as usize..to as usize];
+        self.varnodes.extend_from_slice(varnodes);
+        self.heads.extend(ops.heads.iter().map(|head| Head {
+            start: head.start - from,
+            ..*head
+        }));
+    }
+
     /// Add one operation.
     pub fn push(&mut self, op: Op<'_>) {
         self.heads.push(Head {
@@ -130,5 +146,11 @@ mod tests {
         assert!(added.before(1).iter().eq([told[0]]));
         assert!(added.opcodes().eq(told.map(|op| op.opcode)));
         assert_eq!(Op::from(&PcodeOp::from(told[0])), told[0]);
+        let mut own = Pcode::default();
+        own.set(added);
+        assert!(own.all().iter().eq(told));
+        assert_eq!(own.varnodes, again.varnodes);
+        own.set(added.before(0));
+        assert_eq!((own.count(), own.varnodes.len()), (0, 0));
     }
 }

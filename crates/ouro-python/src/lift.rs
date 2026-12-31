@@ -8,7 +8,7 @@
 use ouro_ir::{Callee, Conventions, Layout, Machine, Program, Stop, Upto, Userop};
 use ouro_sleigh::decoder::decode;
 use ouro_sleigh::image;
-use ouro_sleigh::pcode::{PcodeOp, Varnode};
+use ouro_sleigh::pcode::{Pcode, Varnode};
 use pyo3::call::PyCallArgs;
 use pyo3::exceptions::{PyLookupError, PyValueError};
 use pyo3::intern;
@@ -91,7 +91,7 @@ impl<'py> Shown<'_, 'py> {
     }
 
     /// Decode the instruction that `bytes` start with, and give its length.
-    fn decoded(&self, bytes: &[u8], address: u64, ops: &mut Vec<PcodeOp>) -> PyResult<u32> {
+    fn decoded(&self, bytes: &[u8], address: u64, ops: &mut Pcode) -> PyResult<u32> {
         let context = self.contexts.borrow().inner.get(address);
         let instruction = run(|| decode(self.image, bytes, address, context))?;
         for change in instruction.commits() {
@@ -100,14 +100,16 @@ impl<'py> Shown<'_, 'py> {
                 .inner
                 .set(change.address, change.mask, change.value);
         }
+        let mut own = Vec::new();
+        run(|| instruction.pcode(self.image, bytes, address, &mut own))?;
         ops.clear();
-        run(|| instruction.pcode(self.image, bytes, address, ops))?;
+        ops.extend(&own);
         Ok(instruction.length())
     }
 }
 
 impl Program for Shown<'_, '_> {
-    fn pcode(&mut self, span: usize, address: u64, ops: &mut Vec<PcodeOp>) -> Result<u32, Stop> {
+    fn pcode(&mut self, span: usize, address: u64, ops: &mut Pcode) -> Result<u32, Stop> {
         let (start, _, block) = &self.blocks[span];
         let read;
         let bytes = if let Some(block) = block {

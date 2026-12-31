@@ -11,13 +11,12 @@
 //! passes after this one make follows that order.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::collections::hash_map::Entry;
 use std::ops::Range;
 use std::slice;
 
 use ouro_core::Opcode;
-use ouro_sleigh::pcode::{CONST_SPACE, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{self, CONST_SPACE, Op, Ops, Varnode};
 use rustc_hash::FxHashMap;
 
 use crate::Stop;
@@ -211,7 +210,7 @@ pub(crate) fn of(
             ..Flow::default()
         },
         numbers: FxHashMap::default(),
-        blocks: BTreeMap::new(),
+        blocks: FxHashMap::default(),
         filled: Vec::new(),
         current: None,
         address: 0,
@@ -219,7 +218,7 @@ pub(crate) fn of(
     for (start, _) in spans {
         reader.block((*start, 0));
     }
-    let mut ops = Vec::new();
+    let mut ops = pcode::Pcode::default();
     for (number, span) in spans.iter().enumerate() {
         reader.span((number, *span), &mut ops)?;
     }
@@ -264,7 +263,7 @@ impl Here {
 
 /// How many operations a branch inside an instruction moves by. The
 /// offset of its target is a number with a sign, as wide as the target says.
-fn moves(target: Varnode) -> Result<i128, Stop> {
+fn moves(target: &Varnode) -> Result<i128, Stop> {
     let offset = i128::from(target.offset);
     match target.size {
         0 => Err(Stop::NotRepeated("a branch by a number of no bytes")),
@@ -279,20 +278,20 @@ fn moves(target: Varnode) -> Result<i128, Stop> {
 }
 
 /// Input `index` of an operation.
-fn input(op: &PcodeOp, index: usize) -> Result<Varnode, Stop> {
-    op.inputs.get(index).copied().ok_or(Stop::NotRepeated(
+fn input(op: Op<'_>, index: usize) -> Result<&Varnode, Stop> {
+    op.inputs.get(index).ok_or(Stop::NotRepeated(
         "p-code with fewer inputs than its operation takes",
     ))
 }
 
 /// Whether a load or a store is in the space of constants. What that has at an
 /// address is the address itself, so nothing can be put there.
-fn is_among_constants(op: &PcodeOp) -> Result<bool, Stop> {
+fn is_among_constants(op: Op<'_>) -> Result<bool, Stop> {
     Ok(input(op, 0)?.offset == u64::from(CONST_SPACE))
 }
 
 /// The output of an operation that has to have one.
-fn output(op: &PcodeOp) -> Result<Varnode, Stop> {
+fn output(op: Op<'_>) -> Result<&Varnode, Stop> {
     op.output.ok_or(Stop::NotRepeated(
         "p-code with no output where its operation makes a value",
     ))
@@ -300,7 +299,7 @@ fn output(op: &PcodeOp) -> Result<Varnode, Stop> {
 
 /// The operations of an instruction that a branch inside it lands on, or that
 /// follow one: they start blocks.
-fn leaders(ops: &[PcodeOp]) -> Result<Vec<i128>, Stop> {
+fn leaders(ops: Ops<'_>) -> Result<Vec<i128>, Stop> {
     let mut found = Vec::new();
     for (index, op) in ops.iter().enumerate() {
         if !matches!(op.opcode, Opcode::Branch | Opcode::CBranch) {
@@ -324,9 +323,8 @@ struct Reader<'a> {
     flow: Flow,
     /// The number of each place met so far.
     numbers: FxHashMap<Varnode, u32>,
-    /// The blocks met so far. They stand in the order of their labels, which
-    /// is the order this keeps them in.
-    blocks: BTreeMap<Label, BlockId>,
+    /// The blocks met so far.
+    blocks: FxHashMap<Label, BlockId>,
     /// Whether a block has a step yet, by its number.
     filled: Vec<bool>,
     /// The block steps are added to. None where control does not get.
@@ -354,6 +352,9 @@ impl Reader<'_> {
 
     /// Add a step to the block control is in. It reads what was taken since
     /// the last one.
+    // Written where it goes at once, and not copied there: a function has more
+    // of these than of anything else.
+    #[inline]
     fn step(&mut self, does: Does) -> Result<&mut Step, Stop> {
         let block = self.current.ok_or(Stop::NotRepeated(
             "an operation is added where control does not get",
@@ -396,14 +397,14 @@ impl Reader<'_> {
     }
 
     /// The place a varnode names, in a space the language has.
-    fn place(&mut self, varnode: Varnode) -> Result<u32, Stop> {
+    fn place(&mut self, varnode: &Varnode) -> Result<u32, Stop> {
         if varnode.space >= self.machine.spaces {
             return Err(Stop::NotRepeated(
                 "a varnode in a space the language has not",
             ));
         }
         let places = &mut self.flow.places;
-        Ok(match self.numbers.entry(varnode) {
+        Ok(match self.numbers.entry(*varnode) {
             Entry::Occupied(found) => *found.get(),
             Entry::Vacant(new) => {
                 places.push(Place {
@@ -417,7 +418,7 @@ impl Reader<'_> {
     }
 
     /// Where a step puts what it makes.
-    fn put(&mut self, varnode: Varnode) -> Result<Spot, Stop> {
+    fn put(&mut self, varnode: &Varnode) -> Result<Spot, Stop> {
         if varnode.space == self.machine.ram {
             return Ok(Spot::Memory(varnode.offset, varnode.size));
         }
@@ -425,7 +426,7 @@ impl Reader<'_> {
     }
 
     /// Have the next step read a varnode.
-    fn take(&mut self, varnode: Varnode) -> Result<(), Stop> {
+    fn take(&mut self, varnode: &Varnode) -> Result<(), Stop> {
         let spot = if varnode.space == CONST_SPACE {
             Spot::Number(varnode.offset, varnode.size)
         } else {
@@ -437,7 +438,7 @@ impl Reader<'_> {
 
     /// Have the next step read several varnodes, in their order.
     fn take_all(&mut self, varnodes: &[Varnode]) -> Result<(), Stop> {
-        varnodes.iter().try_for_each(|varnode| self.take(*varnode))
+        varnodes.iter().try_for_each(|varnode| self.take(varnode))
     }
 }
 
@@ -449,7 +450,7 @@ impl Reader<'_> {
             Callee::Function(target) => Does::Call(Some(target)),
             // The stub jumps to whatever the caller left in this register.
             Callee::Held(register) => {
-                self.take(register)?;
+                self.take(&register)?;
                 Does::Call(None)
             }
         })
@@ -469,7 +470,7 @@ impl Reader<'_> {
     }
 
     /// `BRANCH`: to another operation of the instruction, or to an address.
-    fn branch(&mut self, here: Here, op: &PcodeOp) -> Result<(), Stop> {
+    fn branch(&mut self, here: Here, op: Op<'_>) -> Result<(), Stop> {
         let target = input(op, 0)?;
         if target.space != CONST_SPACE {
             return self.leave_to(target.offset);
@@ -480,7 +481,7 @@ impl Reader<'_> {
 
     /// `CBRANCH`: one way where its condition holds, and on to the next
     /// operation where it does not.
-    fn branch_if(&mut self, here: Here, op: &PcodeOp) -> Result<(), Stop> {
+    fn branch_if(&mut self, here: Here, op: Op<'_>) -> Result<(), Stop> {
         let target = input(op, 0)?;
         let taken = if target.space == CONST_SPACE {
             self.block(here.ahead(moves(target)?))
@@ -510,7 +511,7 @@ impl Reader<'_> {
     }
 
     /// `BRANCHIND`: a jump to one of the blocks the program knows it leads to.
-    fn branch_through(&mut self, op: &PcodeOp) -> Result<(), Stop> {
+    fn branch_through(&mut self, op: Op<'_>) -> Result<(), Stop> {
         let mut targets = self.program.jumps(self.address)?;
         targets.sort_unstable();
         targets.retain(|target| self.block_at(*target).is_some());
@@ -528,7 +529,7 @@ impl Reader<'_> {
 
     /// `CALL` and `CALLIND`: the call, and the way out after one that never
     /// comes back.
-    fn call_from(&mut self, op: &PcodeOp) -> Result<(), Stop> {
+    fn call_from(&mut self, op: Op<'_>) -> Result<(), Stop> {
         let target = input(op, 0)?;
         let direct = (op.opcode == Opcode::Call).then_some(target.offset);
         let does = if let Some(target) = direct {
@@ -549,7 +550,7 @@ impl Reader<'_> {
 impl Reader<'_> {
     /// `CALLOTHER`: what the language declares, or the system call it is.
     /// Gives whether the kernel was entered, when it is a system call.
-    fn call_other(&mut self, op: &PcodeOp) -> Result<Option<bool>, Stop> {
+    fn call_other(&mut self, op: Op<'_>) -> Result<Option<bool>, Stop> {
         let index = input(op, 0)?.offset;
         let has_output = op.output.is_some();
         match self.program.userop(self.address, index, has_output)? {
@@ -566,7 +567,7 @@ impl Reader<'_> {
                 result,
             } => {
                 self.take_all(&taken)?;
-                self.other(label, Some(result))?;
+                self.other(label, Some(&result))?;
                 Ok(Some(has_output))
             }
         }
@@ -574,14 +575,14 @@ impl Reader<'_> {
 
     /// Something else the processor does, with its result put where `output`
     /// says.
-    fn other(&mut self, name: Name, output: Option<Varnode>) -> Result<(), Stop> {
+    fn other(&mut self, name: Name, output: Option<&Varnode>) -> Result<(), Stop> {
         let output = output.map(|output| self.put(output)).transpose()?;
         self.step(Does::Other(name))?.output = output;
         Ok(())
     }
 
     /// `LOAD`: what memory holds at an address, put where the output says.
-    fn load(&mut self, op: &PcodeOp) -> Result<(), Stop> {
+    fn load(&mut self, op: Op<'_>) -> Result<(), Stop> {
         let (address, output) = (input(op, 1)?, output(op)?);
         if is_among_constants(op)? {
             return self.number(address, output);
@@ -593,7 +594,7 @@ impl Reader<'_> {
     }
 
     /// A number put where `output` says, cut or widened to what fits there.
-    fn number(&mut self, number: Varnode, output: Varnode) -> Result<(), Stop> {
+    fn number(&mut self, number: &Varnode, output: &Varnode) -> Result<(), Stop> {
         self.take(number)?;
         let opcode = match number.size.cmp(&output.size) {
             Ordering::Less => Opcode::IntZExt,
@@ -609,7 +610,7 @@ impl Reader<'_> {
     }
 
     /// `STORE`: a value put into memory at an address.
-    fn store(&mut self, here: Here, op: &PcodeOp) -> Result<(), Stop> {
+    fn store(&mut self, here: Here, op: Op<'_>) -> Result<(), Stop> {
         let (address, value) = (input(op, 1)?, input(op, 2)?);
         if here.calls && value.space == CONST_SPACE && value.offset == here.following {
             // The return address a call pushes is the machine's business.
@@ -618,26 +619,27 @@ impl Reader<'_> {
         if is_among_constants(op)? {
             return Ok(());
         }
-        self.take_all(&[address, value])?;
+        self.take(address)?;
+        self.take(value)?;
         self.step(Does::Store).map(drop)
     }
 
     /// Any other operation: a computation, put where the output says.
-    fn computation(&mut self, op: &PcodeOp) -> Result<(), Stop> {
+    fn computation(&mut self, op: Op<'_>) -> Result<(), Stop> {
         let output = output(op)?;
         if !op.opcode.is_computation() {
             return Err(Stop::NotRepeated(
                 "p-code the dialect has no computation for",
             ));
         }
-        self.take_all(&op.inputs)?;
+        self.take_all(op.inputs)?;
         let output = self.put(output)?;
         self.step(Does::Compute(op.opcode))?.output = Some(output);
         Ok(())
     }
 
     /// One operation that is no `CALLOTHER`.
-    fn operation(&mut self, here: Here, op: &PcodeOp) -> Result<(), Stop> {
+    fn operation(&mut self, here: Here, op: Op<'_>) -> Result<(), Stop> {
         match op.opcode {
             Opcode::Branch => self.branch(here, op),
             Opcode::CBranch => self.branch_if(here, op),
@@ -655,7 +657,7 @@ impl Reader<'_> {
 /// Instructions, and what is around them.
 impl Reader<'_> {
     /// Read the p-code of one instruction, where control gets.
-    fn instruction(&mut self, first: Here, ops: &[PcodeOp]) -> Result<(), Stop> {
+    fn instruction(&mut self, first: Here, ops: Ops<'_>) -> Result<(), Stop> {
         let leaders = leaders(ops)?;
         // An interrupt that is a system call is one operation, not a lookup
         // of a handler and a call of it.
@@ -687,7 +689,7 @@ impl Reader<'_> {
     fn span(
         &mut self,
         (number, (start, stop)): (usize, (u64, u64)),
-        ops: &mut Vec<PcodeOp>,
+        ops: &mut pcode::Pcode,
     ) -> Result<(), Stop> {
         self.current = None;
         self.enter((start, 0))?;
@@ -705,13 +707,14 @@ impl Reader<'_> {
             }
             if self.current.is_some() {
                 self.address = address;
-                let calls = |op: &PcodeOp| matches!(op.opcode, Opcode::Call | Opcode::CallInd);
+                let ops = ops.all();
+                let calls = |opcode| matches!(opcode, Opcode::Call | Opcode::CallInd);
                 let first = Here {
                     address,
                     index: 0,
-                    count: ops.len() as i128,
+                    count: ops.count() as i128,
                     following,
-                    calls: ops.iter().any(calls),
+                    calls: ops.opcodes().any(calls),
                 };
                 self.instruction(first, ops)?;
             }
@@ -733,10 +736,12 @@ impl Reader<'_> {
     /// Put the blocks in order, after one that leads to the block the function
     /// is entered at.
     fn finish(mut self, entry: u64) -> Result<Flow, Stop> {
-        let made: Vec<BlockId> = self.blocks.values().copied().collect();
+        let made = self.blocks.iter().map(|(label, block)| (*label, *block));
+        let mut made: Vec<(Label, BlockId)> = made.collect();
+        made.sort_unstable_by_key(|(label, _)| *label);
         // Blocks nothing filled were jumped to from inside an instruction
         // that ended the function.
-        for block in &made {
+        for (_, block) in &made {
             if !self.filled[block.index()] {
                 self.current = Some(*block);
                 self.end(Does::Leave)?.at = None;
@@ -750,7 +755,7 @@ impl Reader<'_> {
         self.current = Some(first);
         self.end(Does::Jump(entry))?.at = None;
         self.flow.order.push(first);
-        self.flow.order.extend(made);
+        self.flow.order.extend(made.iter().map(|(_, block)| block));
         Ok(self.flow)
     }
 }

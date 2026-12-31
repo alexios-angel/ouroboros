@@ -10,7 +10,7 @@ use ouro_library::printf::{self, Reads};
 use ouro_library::scanf;
 use ouro_print::Names;
 use ouro_program::Format;
-use ouro_sleigh::pcode::{Op, PcodeOp, Varnode};
+use ouro_sleigh::pcode::{Op, Pcode, Varnode};
 use ouro_tree::{Around, Prototype, Widths};
 
 use crate::body::Body;
@@ -28,7 +28,7 @@ pub(crate) struct Decoded<'a> {
 }
 
 impl Program for Decoded<'_> {
-    fn pcode(&mut self, _span: usize, address: u64, ops: &mut Vec<PcodeOp>) -> Result<u32, Stop> {
+    fn pcode(&mut self, _span: usize, address: u64, ops: &mut Pcode) -> Result<u32, Stop> {
         let rows = &self.body.rows;
         if rows.get(self.next).is_none_or(|row| row.address != address) {
             let missing = Stop::NotRepeated("an address has no instruction");
@@ -36,8 +36,7 @@ impl Program for Decoded<'_> {
         }
         let row = &rows[self.next];
         self.next += 1;
-        ops.clear();
-        ops.extend(self.body.ops_of(row).iter().map(PcodeOp::from));
+        ops.set(self.body.ops_of(row));
         Ok(row.length)
     }
 
