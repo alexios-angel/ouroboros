@@ -216,20 +216,28 @@ impl<'a> Raiser<'a> {
         var
     }
 
-    /// Have the arguments of a block and all values from here on get variables
-    /// of their own, until [`Self::put_back`] is given what this gives.
+    /// Have the arguments of a block and what it works out get variables of
+    /// their own, until [`Self::put_back`] is given what this gives.
     pub(crate) fn set_apart(&mut self, block: ir::BlockId) -> Apart {
         let arguments = self.function[block].args().iter();
         let kept = arguments.map(|value| (*value, self.places[value.index()].take()));
         Apart {
+            block,
             kept: kept.collect(),
             placed: self.placed.len(),
         }
     }
 
     pub(crate) fn put_back(&mut self, apart: Apart) {
-        for value in self.placed.drain(apart.placed..) {
-            self.places[value.index()] = None;
+        // What follows the block may have got variables too, and those stay.
+        let function = self.function;
+        for value in self.placed.split_off(apart.placed) {
+            let maker = function.maker(value);
+            if maker.is_some_and(|op| function[op].block() == Some(apart.block)) {
+                self.places[value.index()] = None;
+            } else {
+                self.placed.push(value);
+            }
         }
         for (value, var) in apart.kept {
             self.places[value.index()] = var;
@@ -473,6 +481,7 @@ impl<'a> Raiser<'a> {
 
 /// What [`Raiser::set_apart`] took away.
 pub(crate) struct Apart {
+    block: ir::BlockId,
     kept: Vec<(ValueId, Option<VarId>)>,
     placed: usize,
 }

@@ -208,13 +208,15 @@ fn write_block(at: usize, block: &Block, out: &mut String) {
         Some(Before::IsZero) => ("%rf".into(), "equal"),
         Some(Before::IsNot) => ("%rf".into(), "notequal"),
     };
-    write!(
-        out,
-        r#"  %c{at} = "pcode.int_{compares}"({asked}, %zero) : (i32, i32) -> i8
+    if ending(at, block).0 == "cf.cond_br" && block.ways.len() == 2 {
+        write!(
+            out,
+            r#"  %c{at} = "pcode.int_{compares}"({asked}, %zero) : (i32, i32) -> i8
   %b{at} = "pcode.bool"(%c{at}) : (i8) -> i1
 "#
-    )
-    .unwrap();
+        )
+        .unwrap();
+    }
     let given = |way: &Way| match way.hands {
         Hands::Answer => format!("%r{at}"),
         Hands::Handed => format!("%x{at}"),
@@ -526,31 +528,21 @@ fn statements_do_what_the_blocks_do() {
     panic!("{text}\n{c}");
 }
 
-#[test]
-fn a_test_that_two_sides_make_is_asked_once() {
-    // `if (a) { ask(1); } if (first) { ask(2); } ask(3);`, where each side of
-    // the first `if` asks for the second by itself.
-    let block = |ways: &[usize], before, asks| Block {
-        ways: ways
-            .iter()
-            .map(|to| Way {
-                to: *to,
-                hands: Hands::Zero,
-            })
-            .collect(),
+/// A block that leads to these, and hands them 0.
+fn block(ways: &[usize], before: Option<Before>, asks: bool) -> Block {
+    let hands = Hands::Zero;
+    Block {
+        ways: ways.iter().map(|to| Way { to: *to, hands }).collect(),
         is_switch: false,
         before,
         asks,
-    };
-    let blocks = [
-        block(&[1, 2], None, true),
-        block(&[3, 4], Some(Before::IsNot), true),
-        block(&[4, 3], Some(Before::IsZero), false),
-        block(&[4], None, true),
-        block(&[], None, true),
-    ];
-    let text = text(&blocks);
-    assert!(is_right(&blocks, &text));
+    }
+}
+
+/// The C of some blocks, which has to do what they do.
+fn right_c(blocks: &[Block]) -> String {
+    let text = text(blocks);
+    assert!(is_right(blocks, &text), "{text}");
     let mut c = String::new();
     let printer = Printer {
         tree: &raised(&text),
@@ -558,6 +550,35 @@ fn a_test_that_two_sides_make_is_asked_once() {
         language: Language::C,
     };
     printer.write("f", &mut c);
+    c
+}
+
+#[test]
+fn a_test_that_two_sides_make_is_asked_once() {
+    // `if (a) { ask(1); } if (first) { ask(3); } ask(4);`, where each side of
+    // the first `if` asks for the second by itself.
+    let c = right_c(&[
+        block(&[1, 2], None, true),
+        block(&[3, 4], Some(Before::IsNot), true),
+        block(&[4, 3], Some(Before::IsZero), false),
+        block(&[4], None, true),
+        block(&[], None, true),
+    ]);
     assert!(!c.contains("goto"), "{c}");
     assert_eq!(c.matches("if (").count(), 2, "{c}");
+}
+
+#[test]
+fn what_some_ways_go_past_is_written_on_the_others() {
+    // Both 1 and 2 go on to 3 or past it.
+    let c = right_c(&[
+        block(&[1, 2], None, true),
+        block(&[3, 4], None, true),
+        block(&[3, 4], None, true),
+        block(&[4], None, true),
+        block(&[5], None, true),
+        block(&[], None, true),
+    ]);
+    assert!(!c.contains("goto"), "{c}");
+    assert_eq!(c.matches("ask(3").count(), 2, "{c}");
 }

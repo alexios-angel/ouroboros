@@ -5,6 +5,7 @@ use ouro_ir::kinds::{Cf, Kind};
 use ouro_ir::{self as ir, Function, ValueId};
 use smallvec::{SmallVec, smallvec};
 
+use super::copies::copy_passed;
 use super::shared::share_tests;
 use crate::raise::Raiser;
 use crate::tree::Operator;
@@ -79,6 +80,8 @@ pub(super) struct Node<'a> {
     /// Whether it leaves the function after next to no work, what it is
     /// handed being set before that.
     pub is_short: bool,
+    /// Whether its block is written elsewhere as well.
+    pub is_copy: bool,
 }
 
 impl<'a> Node<'a> {
@@ -96,6 +99,7 @@ impl<'a> Node<'a> {
             test: None,
             is_handed: !function[block].args().is_empty(),
             is_short: false,
+            is_copy: false,
         };
         if let Some(last) = function[block].last() {
             node.exits = function
@@ -155,6 +159,17 @@ impl<'a> Node<'a> {
             test: self.test.clone(),
             is_handed: false,
             is_short: false,
+            is_copy: false,
+        }
+    }
+
+    /// This node once more, for one of the ways to it.
+    pub(super) fn copied(&self) -> Self {
+        Self {
+            work: self.work,
+            is_handed: self.is_handed,
+            is_copy: true,
+            ..self.only_test()
         }
     }
 
@@ -287,6 +302,14 @@ impl<'a> Graph<'a> {
             postorder = walked(&nodes).1;
         }
         join_tests(&mut nodes, &postorder);
+        let mut graph = Self::new(nodes);
+        if copy_passed(&mut graph) {
+            graph = Self::new(graph.nodes);
+        }
+        graph
+    }
+
+    fn new(mut nodes: Vec<Node<'a>>) -> Self {
         let preorder = renumber(&mut nodes);
         let before = before(&nodes);
         let children = gates(&before, &preorder);

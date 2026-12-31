@@ -8,13 +8,15 @@
 //! come through. Before that, a test that a compiler wrote for each side of an
 //! `if` is asked in one place again, and tests that share a way out are joined
 //! as `&&` and `||` join them. A short way out of the function is written again
-//! wherever a jump goes to it.
+//! wherever a jump goes to it, and so are a few statements that other ways
+//! would have to jump past.
 //!
 //! A jump that leaves more than one loop, or passes what comes next, is a
 //! `goto`. Each goes to a statement in a block that the `goto` stands in: none
 //! goes into a block. It goes on to one further down, but where a loop is
 //! entered in more than one place: such a loop goes round by a `goto` back.
 
+mod copies;
 mod graph;
 mod layout;
 mod shared;
@@ -185,6 +187,9 @@ impl<'a> Shaper<'_, 'a> {
         if self.graph.nodes[to].is_short && !is_next && !is_stop {
             return self.again(edge);
         }
+        if self.graph.nodes[to].is_copy {
+            return self.copy(edge, place);
+        }
         if !(place.is_settled && is_stop) {
             self.hand_on(edge)?;
         }
@@ -235,6 +240,16 @@ impl<'a> Shaper<'_, 'a> {
         let kept = self.raiser.set_apart(block);
         self.hand_on(edge)?;
         self.work(block)?;
+        self.raiser.put_back(kept);
+        Ok(())
+    }
+
+    /// A node whose block is written elsewhere as well, with variables of its
+    /// own.
+    fn copy(&mut self, edge: &Edge<'a>, place: Where) -> Done {
+        let kept = self.raiser.set_apart(self.graph.nodes[edge.to].block);
+        self.hand_on(edge)?;
+        self.tree(edge.to, place)?;
         self.raiser.put_back(kept);
         Ok(())
     }
