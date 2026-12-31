@@ -2,14 +2,12 @@
 
 use std::rc::Rc;
 
-use ouro_sleigh::pcode::Varnode;
 use rustc_hash::FxHashMap;
 
-use crate::graph::{Graph, Point};
+use crate::Stop;
+use crate::graph::Graph;
 use crate::state::{Key, STACK, State};
-use crate::value_set::{Plain, Stack, ValueSet};
-use crate::{Stop, engine};
-use ouro_core::Opcode::BranchInd;
+use crate::value_set::{Stack, ValueSet};
 
 /// What a solve asks of the program.
 pub trait Program {
@@ -46,6 +44,20 @@ pub struct Told {
     pub extra_pop: i128,
     /// For each space, whether its numbers have their highest byte first.
     pub bigendian: Vec<bool>,
+}
+
+impl Told {
+    /// What is known where a function starts: where the stack pointer is.
+    fn start(&self) -> Result<State, Stop> {
+        let mut named = self.killed.iter().chain([&self.sp]);
+        if self.ram == STACK || named.any(|key| key.space == STACK) {
+            return Err(NO_SPACE);
+        }
+        let mut start = State::default();
+        let entered = Rc::new(ValueSet::Stack(Stack::one(0, self.pointer)));
+        start.values.insert(self.sp, entered);
+        Ok(start)
+    }
 }
 
 /// One function's solve: what it is told, whom it asks, and what it was
@@ -92,58 +104,22 @@ impl<'a, P: Program> ValueSets<'a, P> {
     /// When the program cannot answer what it is asked, or was described by
     /// a language there cannot be.
     pub fn solve(mut self, graph: &Graph) -> Result<Solved, Stop> {
-        let told = self.told;
-        let mut named = told.killed.iter().chain([&told.sp]);
-        if told.ram == STACK || named.any(|key| key.space == STACK) {
-            return Err(NO_SPACE);
-        }
-        let mut start = State::default();
-        let entered = Rc::new(ValueSet::Stack(Stack::one(0, told.pointer)));
-        start.values.insert(told.sp, entered);
-        let before = engine::solve(graph, start, &mut self)?;
+        let start = self.told.start()?;
+        let before = self.before_each(graph, start)?;
         let mut jumps = Vec::new();
-        for node in &graph.nodes {
-            for (index, op) in node.ops.iter().enumerate() {
-                if op.opcode != BranchInd {
-                    continue;
-                }
-                let at = node.label.1.saturating_add(index as u64);
-                let found = self.at(graph, &before, (node.label.0, at), &op.inputs[0])?;
-                if let Some(ValueSet::Plain(Plain {
-                    members: Some(members),
-                    ..
-                })) = found.as_deref()
-                {
-                    jumps.push((node.label.0, Rc::clone(members)));
-                }
-            }
+        for (point, target) in graph.computed_jumps() {
+            let Some((node, done)) = graph.up_to(point) else {
+                continue;
+            };
+            let Some(mut state) = before[node].clone() else {
+                continue;
+            };
+            self.run(&mut state, done)?;
+            let found = self.value(&state, target)?;
+            let listed = found.as_deref().and_then(ValueSet::listed);
+            jumps.extend(listed.map(|all| (point.0, Rc::clone(all))));
         }
         Ok(Solved { before, jumps })
-    }
-
-    /// What `varnode` can hold just before the operation at `point`.
-    fn at(
-        &mut self,
-        graph: &Graph,
-        before: &[Option<State>],
-        point: Point,
-        varnode: &Varnode,
-    ) -> Result<Option<Rc<ValueSet>>, Stop> {
-        // The node the operation is in: the last one of its instruction
-        // that starts at or before it.
-        let within = graph
-            .nodes
-            .iter()
-            .zip(before)
-            .filter(|(node, _)| node.label.0 == point.0 && node.label.1 <= point.1)
-            .max_by_key(|(node, _)| node.label);
-        let Some((node, Some(state))) = within else {
-            return Ok(None);
-        };
-        let mut state = state.clone();
-        let done = usize::try_from(point.1 - node.label.1).unwrap_or(usize::MAX);
-        self.run(&mut state, &node.ops[..done.min(node.ops.len())])?;
-        self.value(&state, varnode)
     }
 }
 
@@ -152,8 +128,9 @@ mod tests {
     use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
+    use crate::graph::Point;
     use crate::testing::{RAM, SP, Table, constant, memory, op, register, told};
-    use ouro_core::Opcode::{CBranch, Copy, IntAdd, IntAnd, IntLess, IntMult, Load};
+    use ouro_core::Opcode::{BranchInd, CBranch, Copy, IntAdd, IntAnd, IntLess, IntMult, Load};
 
     const INDEX: u64 = 0x100;
     const TARGET: u64 = 0x108;

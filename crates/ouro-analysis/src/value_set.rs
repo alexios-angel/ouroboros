@@ -286,6 +286,14 @@ impl ValueSet {
         }
     }
 
+    /// The numbers of a set of plain numbers, rising, while they are listed.
+    pub(crate) fn listed(&self) -> Option<&Rc<[u128]>> {
+        match self {
+            Self::Plain(plain) => plain.members.as_ref(),
+            Self::Stack(_) => None,
+        }
+    }
+
     /// Both sets as one, or none when they are not of one kind and one
     /// width. A set that holds the other is handed back as it is.
     #[must_use]

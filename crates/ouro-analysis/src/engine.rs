@@ -13,24 +13,26 @@ use crate::vsa::{Program, ValueSets};
 /// [`State::widen`].
 pub(crate) const VISITS: u32 = 40;
 
-/// The state on entry to each node, in the graph's order. None for a node
-/// the entry does not lead to, or that no edge that can be taken reaches.
-pub(crate) fn solve<P: Program>(
-    graph: &Graph,
-    start: State,
-    sets: &mut ValueSets<'_, P>,
-) -> Result<Vec<Option<State>>, Stop> {
-    let mut work = Work::new(graph, start);
-    while let Some(node) = work.next() {
-        let Some(state) = &work.before[node] else {
-            continue;
-        };
-        let after = sets.node(&graph.nodes[node], state)?;
-        for &other in &graph.nodes[node].successors {
-            work.carry((node, other), &after);
+impl<P: Program> ValueSets<'_, P> {
+    /// The state on entry to each node, in the graph's order. None for a node
+    /// the entry does not lead to, or that no edge that can be taken reaches.
+    pub(crate) fn before_each(
+        &mut self,
+        graph: &Graph,
+        start: State,
+    ) -> Result<Vec<Option<State>>, Stop> {
+        let mut work = Work::new(graph, start);
+        while let Some(node) = work.next() {
+            let Some(state) = &work.before[node] else {
+                continue;
+            };
+            let after = self.node(&graph.nodes[node], state)?;
+            for &other in &graph.nodes[node].successors {
+                work.carry((node, other), &after);
+            }
         }
+        Ok(work.before)
     }
-    Ok(work.before)
 }
 
 /// What a solve has found so far, and what it still has to visit.
@@ -124,7 +126,8 @@ mod tests {
         let mut table = Table::default();
         let mut start = State::default();
         start.set(told.sp, Some(offsets(&[0])));
-        solve(&graph, start, &mut sets(&told, &mut table)).expect("no stop")
+        let mut sets = sets(&told, &mut table);
+        sets.before_each(&graph, start).expect("no stop")
     }
 
     /// What the place holds before the node at `at`.

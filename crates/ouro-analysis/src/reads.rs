@@ -85,39 +85,41 @@ impl<P: Program> ValueSets<'_, P> {
         address: &ValueSet,
         size: u32,
     ) -> Result<Option<Rc<ValueSet>>, Stop> {
-        let places = match address {
-            ValueSet::Stack(stack) => {
-                let slot = stack.single().and_then(|offset| Key::slot(offset, size));
-                return Ok(slot.and_then(|slot| state.values.get(&slot).cloned()));
-            }
-            ValueSet::Plain(plain) => match &plain.members {
-                Some(places) => places,
-                None => return Ok(None),
-            },
+        if let ValueSet::Stack(stack) = address {
+            let slot = stack.single().and_then(|offset| Key::slot(offset, size));
+            return Ok(slot.and_then(|slot| state.values.get(&slot).cloned()));
+        }
+        let place = |at: &u128| Key::memory(self.told.ram, *at, size);
+        let places = address
+            .listed()
+            .and_then(|all| all.iter().map(place).collect::<Option<Vec<_>>>());
+        let Some(places) = places else {
+            return Ok(None);
         };
+        let found = self.numbers_in(state, places)?;
+        let all = found.and_then(|found| Plain::of(found, bits_of(size)?));
+        Ok(all.map(plain))
+    }
+
+    /// Every number that one of these places in memory can hold, where each
+    /// lists its own and they are not too many together.
+    fn numbers_in(&mut self, state: &State, places: Vec<Key>) -> Result<Option<Vec<u128>>, Stop> {
         let mut found = BTreeSet::new();
-        for &place in places.iter() {
-            let Some(key) = Key::memory(self.told.ram, place, size) else {
-                return Ok(None);
-            };
-            let one = match state.values.get(&key) {
+        for place in places {
+            let one = match state.values.get(&place) {
                 Some(one) => Some(Rc::clone(one)),
-                // The key holds the address, so 64 bits do.
-                None => self.fixed(place as u64, size)?,
+                // The key holds an address, so 64 bits do.
+                None => self.fixed(place.offset as u64, place.size)?,
             };
-            let Some(ValueSet::Plain(one)) = one.as_deref() else {
+            let Some(listed) = one.as_deref().and_then(ValueSet::listed) else {
                 return Ok(None);
             };
-            let Some(members) = &one.members else {
-                return Ok(None);
-            };
-            found.extend(members.iter().copied());
+            found.extend(listed.iter().copied());
             if found.len() > EXACT {
                 return Ok(None);
             }
         }
-        let all = bits_of(size).and_then(|bits| Plain::of(found.into_iter().collect(), bits));
-        Ok(all.map(plain))
+        Ok(Some(found.into_iter().collect()))
     }
 }
 

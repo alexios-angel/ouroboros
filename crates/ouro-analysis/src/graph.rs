@@ -111,6 +111,30 @@ impl Graph {
         Ok(Self { nodes, entry })
     }
 
+    /// Every computed jump: where it is, and what holds its target.
+    pub(crate) fn computed_jumps(&self) -> impl Iterator<Item = (Point, &Varnode)> {
+        self.nodes.iter().flat_map(|node| {
+            let (address, first) = node.label;
+            let ops = node.ops.iter().enumerate();
+            let jumps = ops.filter(|(_, op)| op.opcode == BranchInd);
+            jumps.map(move |(index, op)| {
+                let index = first.saturating_add(index as u64);
+                ((address, index), &op.inputs[0])
+            })
+        })
+    }
+
+    /// The node that the operation at a point is in, and the operations of it
+    /// that come before: the last node of the instruction that starts there or
+    /// earlier.
+    pub(crate) fn up_to(&self, (address, index): Point) -> Option<(usize, &[PcodeOp])> {
+        let nodes = self.nodes.iter().enumerate();
+        let starts = nodes.filter(|(_, node)| node.label.0 == address && node.label.1 <= index);
+        let (place, node) = starts.max_by_key(|(_, node)| node.label)?;
+        let before = usize::try_from(index - node.label.1).unwrap_or(usize::MAX);
+        Some((place, &node.ops[..before.min(node.ops.len())]))
+    }
+
     /// Each node's place in reverse post-order from the entry, or none for
     /// a node the entry does not lead to.
     #[must_use]
