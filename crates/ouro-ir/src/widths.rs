@@ -10,6 +10,7 @@ use ouro_core::number::{ZERO, mask};
 use crate::Stop;
 use crate::function::{Function, NewOp, OpId, ValueId};
 use crate::kinds::{High, Kind, Pcode};
+use crate::known::Known;
 use crate::make::{Before, int_type};
 use crate::place::Place;
 use crate::prototype::Signature;
@@ -21,6 +22,15 @@ const INT: u32 = 4;
 
 /// How many bytes a result has, and how it is made as wide as its register.
 pub(crate) type Widened = (u32, Opcode);
+
+/// What a call takes and gives, where that is known.
+fn signature_of<'a>(known: &'a dyn Known, call: &Kind) -> Option<&'a Signature> {
+    match call {
+        Kind::High(High::Call { callee, .. }) => known.signature_of(callee),
+        Kind::Pcode(Pcode::Call { target, .. }) => known.signature_at(*target),
+        _ => None,
+    }
+}
 
 impl Naming<'_, '_> {
     /// Cut the arguments of a call down to what its callee reads of them.
@@ -78,12 +88,7 @@ impl Naming<'_, '_> {
         let mut changed = false;
         let mut walk = Walk::over(self.function);
         while let Some(op) = walk.next(self.function) {
-            let signature = match &self.function[op].kind {
-                Kind::High(High::Call { callee, .. }) => known.signature_of(callee),
-                Kind::Pcode(Pcode::Call { target, .. }) => known.signature_at(*target),
-                _ => None,
-            };
-            let Some(signature) = signature else {
+            let Some(signature) = signature_of(known, &self.function[op].kind) else {
                 continue;
             };
             changed |= self.narrow_arguments(op, &signature.reals)?;
@@ -99,6 +104,7 @@ impl Naming<'_, '_> {
 
 /// A function whose own parameters and result are given the widths it uses.
 pub(crate) struct Narrowing<'f> {
+    pub known: &'f dyn Known,
     pub function: &'f mut Function,
     pub signature: &'f mut Signature,
     /// Whether the most significant byte of a register comes first.
@@ -281,9 +287,28 @@ impl Narrowing<'_> {
         let is_constant = given
             .iter()
             .all(|value| self.function.constant(*value).is_some());
-        self.signature.gives_signed = is_constant || way.1 == IntSExt;
+        self.signature.gives_signed =
+            is_constant || way.1 == IntSExt || self.gives_a_signed_result();
         self.signature.widened = Some(way);
         Ok(true)
+    }
+
+    /// Whether every way out hands back a constant, or the result of a call that
+    /// gives a number with a sign.
+    fn gives_a_signed_result(&self) -> bool {
+        let function = &*self.function;
+        let is_signed = |maker: OpId| {
+            let signature = signature_of(self.known, &function[maker].kind);
+            signature.is_some_and(|signature| signature.gives_signed)
+        };
+        let mut given = function.exits().into_iter();
+        given.all(|exit| {
+            let given = function[exit].operands.first();
+            given.is_none_or(|value| {
+                let maker = function.maker(*value);
+                function.constant(*value).is_some() || maker.is_some_and(is_signed)
+            })
+        })
     }
 
     /// Give the parameters and the result the widths that are used. Says
@@ -391,6 +416,24 @@ mod tests {
         };
         name_in(&program(&[]), &mut function, &mut signature);
         assert_eq!(signature.widened, None);
+    }
+
+    #[test]
+    fn a_result_has_a_sign_if_that_of_the_function_asked_has_one() {
+        let gives = |gives_signed, after: &str, given: &str| {
+            let mut known = program(&[]);
+            let callee = Signature {
+                gives_signed,
+                widened: Some((4, IntZExt)),
+                ..Signature::default()
+            };
+            known.signatures = vec![("f", callee)];
+            let lines = [call("c", "f", "rdi"), after.into(), back(&[given])];
+            named(&known, &lines).1.gives_signed
+        };
+        assert!(gives(true, "", "c") && !gives(false, "", "c"));
+        let other = low("a", "rdi", 32) + &widen("r", "zext", "a");
+        assert!(!gives(true, &other, "r"));
     }
 
     #[test]

@@ -279,6 +279,7 @@ impl Function {
             simplify_once(self)?;
         }
         let mut narrowing = Narrowing {
+            known: context.known,
             bigendian: context.conventions.bigendian,
             function: self,
             signature,

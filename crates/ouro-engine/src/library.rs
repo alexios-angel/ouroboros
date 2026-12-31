@@ -21,6 +21,20 @@ pub(crate) struct Header {
 }
 
 impl Header {
+    /// The same for a program of a language in which an operation on the lower
+    /// half of a register clears the upper one. A result of 32 bits then has
+    /// nothing above them that anybody may count on, whatever its type is: a
+    /// caller that needs its sign there puts it there itself.
+    fn in_language(mut self, language: &str) -> Self {
+        let is_cleared = ["x86", "AARCH64"]
+            .iter()
+            .any(|one| language.starts_with(one));
+        if let Some((_, way)) = self.signature.widened.as_mut().filter(|_| is_cleared) {
+            *way = IntZExt;
+        }
+        self
+    }
+
     /// What is known of the function of this name, if only the name.
     pub fn of(name: &str) -> Self {
         let known = ouro_library::called(name);
@@ -107,15 +121,15 @@ pub(crate) struct Library<'a>(FxHashMap<&'a str, Header>);
 
 impl<'a> Library<'a> {
     pub fn of(program: &'a Program<'_>) -> Self {
+        let of = |name: &str| Header::of(name).in_language(program.language());
         let imports = program.imports().iter().map(|import| &*import.name);
-        let mut known: FxHashMap<_, _> = imports.map(|name| (name, Header::of(name))).collect();
+        let mut known: FxHashMap<_, _> = imports.map(|name| (name, of(name))).collect();
         // A stub can also lead to a function of the program. Of one that no
         // header knows its own code says more than its name.
         let starts = program.functions().iter();
         let stubs = starts.filter(|start| start.said_by.has(Sources::STUB));
         for name in stubs.filter_map(|stub| program.name_at(stub.address)) {
-            let header =
-                || Some(Header::of(name)).filter(|header| header.called.count != Count::AsSet);
+            let header = || Some(of(name)).filter(|header| header.called.count != Count::AsSet);
             if !known.contains_key(name)
                 && let Some(header) = header()
             {
@@ -172,6 +186,19 @@ mod tests {
         assert_eq!(ldexp.signature.widths, [(1, 4)]);
         assert_eq!(ldexp.signature.widened, None);
         assert_eq!(Header::of("getuid").signature.widened, Some((4, IntZExt)));
+    }
+
+    #[test]
+    fn nothing_counts_above_a_result_where_the_processor_clears_that() {
+        let widened = |name, language| Header::of(name).in_language(language).signature.widened;
+        let languages = [
+            "x86:LE:64:default",
+            "AARCH64:LE:64:v8A",
+            "RISCV:LE:64:default",
+        ];
+        let ways = languages.map(|language| widened("strcmp", language).unwrap().1);
+        assert_eq!(ways, [IntZExt, IntZExt, IntSExt]);
+        assert_eq!(widened("free", languages[0]), None);
     }
 
     #[test]
