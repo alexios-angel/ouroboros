@@ -1,0 +1,34 @@
+//! What there is still to do in a function, and what of it others know.
+
+/// How much of a function was written by the Python. What comes after in each
+/// list was made here.
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct Written {
+    pub types: usize,
+    pub ops: usize,
+    pub values: usize,
+    pub blocks: usize,
+}
+
+/// Which clean-ups may find something in a function. Every change says whom it
+/// concerns, and a clean-up that nothing concerned since it last ran has
+/// nothing to find.
+#[derive(Clone, Copy, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each is of another clean-up")]
+pub(crate) struct Due {
+    /// `narrow_arguments`: an argument has other readers.
+    pub narrow: bool,
+    /// `merge_repeats`: a computation is new or reads something else, or a
+    /// block leads elsewhere.
+    pub repeats: bool,
+    /// `drop_unused_loads`: a load has no readers.
+    pub loads: bool,
+    /// `erase_unreachable_blocks`: a block leads elsewhere.
+    pub ways: bool,
+    /// `drop_unwanted`: something lost a reader, or an argument is new.
+    pub wanted: bool,
+    /// `merge_identical_blocks`: a block leads elsewhere.
+    pub ends: bool,
+    /// `drop_redundant_arguments`: a branch hands on something else.
+    pub handed: bool,
+}

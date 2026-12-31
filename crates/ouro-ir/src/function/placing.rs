@@ -1,0 +1,219 @@
+//! Putting operations into blocks and blocks into regions, and taking them out.
+
+use super::{BlockId, Function, OpId, RegionId};
+use crate::kinds::{Does, Pcode};
+use crate::stop::Stop;
+
+impl Function {
+    /// The rules may have an answer for an operation.
+    pub(crate) fn is_quiet_no_more(&mut self, op: OpId) {
+        self[op].quiet = 0;
+        if let Some(block) = self[op].block {
+            self[block].quiet = 0;
+        }
+    }
+
+    /// An operation comes to be part of a block.
+    fn comes_in(&mut self, op: OpId, block: BlockId) {
+        self[op].block = Some(block);
+        self.is_quiet_no_more(op);
+        self.may_be_dead(op);
+        self.due.repeats |= self[op].kind.may_repeat();
+        if self[op].kind.does() == Does::Ends {
+            self.leads_anew();
+        }
+    }
+
+    /// Nothing reads a result of an operation.
+    pub(super) fn may_be_dead(&mut self, op: OpId) {
+        self.due.loads |= self[op].kind == Pcode::Load;
+        if let Some(maybe_dead) = &mut self.maybe_dead {
+            maybe_dead.push(op);
+        }
+    }
+
+    /// A block leads elsewhere than before, or is new, or is gone.
+    pub(super) const fn leads_anew(&mut self) {
+        self.due.repeats = true;
+        self.due.ways = true;
+        self.due.wanted = true;
+        self.due.ends = true;
+        self.due.handed = true;
+    }
+
+    /// `block.insert_op_before(new, existing)`.
+    pub(crate) fn insert_before(&mut self, new: OpId, existing: OpId) -> Result<(), Stop> {
+        let Some(block) = self[existing].block else {
+            return Err(Stop::NotRepeated(
+                "an operation is put before one that is in no block",
+            ));
+        };
+        self.comes_in(new, block);
+        let before = self[existing].prev;
+        self[new].prev = before;
+        self[new].next = Some(existing);
+        self[existing].prev = Some(new);
+        match before {
+            Some(before) => self[before].next = Some(new),
+            None => self[block].first_op = Some(new),
+        }
+        Ok(())
+    }
+
+    /// `block.insert_op_after(new, existing)`.
+    pub(crate) fn insert_after(&mut self, new: OpId, existing: OpId) -> Result<(), Stop> {
+        let Some(block) = self[existing].block else {
+            return Err(Stop::NotRepeated(
+                "an operation is put after one that is in no block",
+            ));
+        };
+        self.comes_in(new, block);
+        let after = self[existing].next;
+        self[new].prev = Some(existing);
+        self[new].next = after;
+        self[existing].next = Some(new);
+        match after {
+            Some(after) => self[after].prev = Some(new),
+            None => self[block].last_op = Some(new),
+        }
+        Ok(())
+    }
+
+    /// `block.insert_ops_before(new, existing)`: they keep their order.
+    pub(crate) fn insert_all_before(&mut self, new: &[OpId], existing: OpId) -> Result<(), Stop> {
+        new.iter()
+            .try_for_each(|op| self.insert_before(*op, existing))
+    }
+
+    /// `block.insert_ops_after(new, existing)`: they keep their order.
+    pub(crate) fn insert_all_after(&mut self, new: &[OpId], existing: OpId) -> Result<(), Stop> {
+        let mut before = existing;
+        for op in new {
+            self.insert_after(*op, before)?;
+            before = *op;
+        }
+        Ok(())
+    }
+
+    /// `block.add_op(op)`: an operation in no block becomes the block's last.
+    pub(crate) fn add_last(&mut self, block: BlockId, op: OpId) {
+        self.comes_in(op, block);
+        let before = self[block].last_op;
+        self[op].prev = before;
+        self[op].next = None;
+        match before {
+            Some(before) => self[before].next = Some(op),
+            None => self[block].first_op = Some(op),
+        }
+        self[block].last_op = Some(op);
+    }
+
+    /// An operation in no block becomes the block's first:
+    /// `InsertPoint.at_start(block)`.
+    pub(crate) fn add_first(&mut self, block: BlockId, op: OpId) {
+        self.comes_in(op, block);
+        let after = self[block].first_op;
+        self[op].prev = None;
+        self[op].next = after;
+        match after {
+            Some(after) => self[after].prev = Some(op),
+            None => self[block].last_op = Some(op),
+        }
+        self[block].first_op = Some(op);
+    }
+
+    /// `region.add_block(block)`: a block in no region becomes its last.
+    pub(crate) fn add_block(&mut self, region: RegionId, block: BlockId) {
+        self.leads_anew();
+        let before = self[region].last_block;
+        self[block].region = Some(region);
+        self[block].prev = before;
+        self[block].next = None;
+        match before {
+            Some(before) => self[before].next = Some(block),
+            None => self[region].first_block = Some(block),
+        }
+        self[region].last_block = Some(block);
+    }
+
+    /// The region a block is in, which a block that others are put beside
+    /// has to be in.
+    fn region_of(&self, block: BlockId) -> Result<RegionId, Stop> {
+        self[block].region.ok_or(Stop::NotRepeated(
+            "a block is put beside one that is in no region",
+        ))
+    }
+
+    /// `region.insert_block_after(new, existing)`.
+    pub(crate) fn insert_block_after(
+        &mut self,
+        new: BlockId,
+        existing: BlockId,
+    ) -> Result<(), Stop> {
+        self.leads_anew();
+        let region = self.region_of(existing)?;
+        let after = self[existing].next;
+        self[new].region = Some(region);
+        self[new].prev = Some(existing);
+        self[new].next = after;
+        self[existing].next = Some(new);
+        match after {
+            Some(after) => self[after].prev = Some(new),
+            None => self[region].last_block = Some(new),
+        }
+        Ok(())
+    }
+
+    /// `region.insert_block_before(new, existing)`.
+    pub(crate) fn insert_block_before(
+        &mut self,
+        new: BlockId,
+        existing: BlockId,
+    ) -> Result<(), Stop> {
+        self.leads_anew();
+        let region = self.region_of(existing)?;
+        let before = self[existing].prev;
+        self[new].region = Some(region);
+        self[new].prev = before;
+        self[new].next = Some(existing);
+        self[existing].prev = Some(new);
+        match before {
+            Some(before) => self[before].next = Some(new),
+            None => self[region].first_block = Some(new),
+        }
+        Ok(())
+    }
+
+    /// `block.detach_op(op)`.
+    pub(crate) fn detach_op(&mut self, op: OpId) {
+        let Some(block) = self[op].block.take() else {
+            return;
+        };
+        let (before, after) = (self[op].prev.take(), self[op].next.take());
+        match before {
+            Some(before) => self[before].next = after,
+            None => self[block].first_op = after,
+        }
+        match after {
+            Some(after) => self[after].prev = before,
+            None => self[block].last_op = before,
+        }
+    }
+
+    /// `region.detach_block(block)`, for the region the block is in.
+    pub(crate) fn detach_block(&mut self, block: BlockId) {
+        let Some(region) = self[block].region.take() else {
+            return;
+        };
+        self.leads_anew();
+        let (before, after) = (self[block].prev.take(), self[block].next.take());
+        match before {
+            Some(before) => self[before].next = after,
+            None => self[region].first_block = after,
+        }
+        match after {
+            Some(after) => self[after].prev = before,
+            None => self[region].last_block = before,
+        }
+    }
+}
