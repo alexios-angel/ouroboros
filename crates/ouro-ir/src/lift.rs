@@ -114,9 +114,10 @@ impl<R: Registers> Making<'_, R> {
         let inputs = self.inputs(step)?;
         let made = self.operation(step, &inputs)?;
         let value = self.registers.put(&mut self.function, (step.block, made))?;
-        match step.output.filter(|_| keep) {
-            Some(output) => self.assign(step, output, value),
-            None => Ok(()),
+        if keep {
+            self.assign(step, value)
+        } else {
+            Ok(())
         }
     }
 
@@ -177,11 +178,12 @@ impl<R: Registers> Making<'_, R> {
         }
     }
 
-    /// Put what a step made into its output.
-    fn assign(&mut self, step: &Step, output: Spot, value: ValueId) -> Result<(), Stop> {
+    /// Put what a step made into its output, if it has one.
+    fn assign(&mut self, step: &Step, value: ValueId) -> Result<(), Stop> {
         let block = step.block;
-        match output {
-            Spot::Memory(address, _) => {
+        match step.output {
+            None => Ok(()),
+            Some(Spot::Memory(address, _)) => {
                 let address = self.number(block, (address, self.flow.pointer_size))?;
                 let reads = [address, value];
                 let store = NewOp::reading(Pcode::Store, &reads).from(step.at);
@@ -189,8 +191,8 @@ impl<R: Registers> Making<'_, R> {
                 self.function.add_last(block, store);
                 Ok(())
             }
-            Spot::Place(place) => self.write(At { block, place }, value),
-            Spot::Number(..) => Err(Stop::NotRepeated("a number is written to")),
+            Some(Spot::Place(place)) => self.write(At { block, place }, value),
+            Some(Spot::Number(..)) => Err(Stop::NotRepeated("a number is written to")),
         }
     }
 }
