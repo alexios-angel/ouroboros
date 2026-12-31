@@ -19,6 +19,7 @@
 //! | `inside`    | assignments taken into the test right after them        |
 //! | `compound`  | `x = x + y` as `x += y`, and `x += 1` as `x++`          |
 //! | `liveness`  | which variables are read later than one is set          |
+//! | `digits`    | the digits a whole number is written in                 |
 //! | `language`  | what C reads in the text of a number and an operator    |
 //! | `prototype` | what a function takes and gives, apart from its tree    |
 //! | `declared`  | what a function that is called takes and gives          |
@@ -33,6 +34,7 @@ mod alike;
 mod around;
 mod compound;
 mod declared;
+mod digits;
 mod editor;
 mod effects;
 mod exprs;
@@ -53,8 +55,9 @@ mod uses;
 mod walk;
 
 pub use around::Around;
+pub use digits::Digits;
 pub use editor::Editor;
-pub use language::{Digits, Language, is_unset};
+pub use language::{Language, is_unset};
 pub use ouro_library::printf::Widths;
 pub use prototype::Prototype;
 pub use raise::{Called, raise};
