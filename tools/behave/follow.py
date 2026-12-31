@@ -307,7 +307,7 @@ class Followed:
         passed = call.passed
         given = (*passed.whole, *passed.real, *passed.above[:WORDS_ABOVE])
         memory = call.memory | call.stack
-        start = replace(self.start, given=given, memory=memory, top=call.top)
+        start = replace(self.start, given=given, memory=memory, top=call.top, frame={})
         return Run(Setting(self.setting.program, ALL), code, start)
 
     def _given_back(self, run: Run, call: Call) -> Iterator[tuple[int, int | None]]:

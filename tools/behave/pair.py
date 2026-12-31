@@ -235,8 +235,22 @@ class Pair:
         says += [header.gives[1:] == "4" for header in headers if header]
         return any(says) and is_short(self.program, who)
 
-    def _compared(self, setting: Setting, start: Start) -> str | None:
+    def _begun(self, setting: Setting, start: Start) -> tuple[Start, Run]:
+        """A run of the original, and what it started from. A compiler splits pieces off from a
+        function, such as what cleans up after an exception, and these work in its frame. What
+        such a piece looks for there is there: the guard of the stack, and where to go back to."""
         old = Run(setting, self.old, start)
+        # A frame has one of each.
+        for _ in range(2):
+            missing = Careful(setting, self.old, start).missing if old.end == STAYS else {}
+            if not missing:
+                break
+            start = replace(start, frame={**start.frame, **missing})
+            old = Run(setting, self.old, start)
+        return start, old
+
+    def _compared(self, setting: Setting, start: Start) -> str | None:
+        start, old = self._begun(setting, start)
         if old.end not in (RETURNS, STAYS):
             raise WorthlessError(old.end)
         for place, size in old.seen:
@@ -257,7 +271,7 @@ class Pair:
     def _is_tied(self, setting: Setting, start: Start, old: Run) -> bool:
         """Whether the original differs from itself where only its stack is elsewhere. Then it
         makes a number from an address there, and the C has its variables at other addresses."""
-        elsewhere = replace(start, top=start.top - ELSEWHERE)
+        elsewhere, _ = self._begun(setting, replace(start, top=start.top - ELSEWHERE))
         return bool(self._differs(old, Follower(setting, self.old, elsewhere, old)))
 
     def _differs(self, old: Run, new: Follower) -> str | None:

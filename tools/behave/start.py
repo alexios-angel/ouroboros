@@ -105,6 +105,8 @@ class Start:
     # The pages that somebody has written to before, and where the stack is.
     memory: Mapping[int, bytes] = field(default_factory=dict)
     top: int = TOP
+    # What is in the frame of the function that the code is a piece of, by its place.
+    frame: Mapping[int, int] = field(default_factory=dict)
 
     @classmethod
     def of(cls, seed: int, takes: Sequence[Kind], hints: tuple[int, ...] = ()) -> Start:

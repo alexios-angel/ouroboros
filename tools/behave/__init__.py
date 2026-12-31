@@ -21,6 +21,10 @@ started: one function runs at a time, and what it calls never runs.
 - A start is made up from a number, the seed: what the function is given, and all memory it
   may come to. Every address leads to memory, but for the lowest ones, so that what is read
   can be followed. What a function finds at an address depends on the seed alone.
+- A compiler splits pieces off from functions, such as what cleans up after an exception, and
+  gives them an entry of their own. Such a piece works in the frame of its function. Where the
+  original looks there for the guard of the stack, or for where to go back to, and has put
+  nothing in that place itself, both are started once more with it there, as in the program.
 - A call is only noted. It gives back a number made from the seed, from who is called and
   from what is passed, and changes nothing else. Where that is an address, it is none at
   times, as from `malloc`.

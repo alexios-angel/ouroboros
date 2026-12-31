@@ -6,7 +6,7 @@ import json
 import math
 import random
 import struct
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -48,8 +48,12 @@ STEPS, CALLS, ROOM = 100_000, 1000, 512
 # Below this an address leads to nothing, as in any program, and neither does the highest
 # page. The emulator knows no more than the lower 52 bits of an address.
 LOWEST, ALL_THERE_IS = 0x10000, 1 << 52
-# What belongs to the thread.
+# What belongs to the thread, and where in there the guard of the stack is. A function puts
+# that behind its arrays, and looks before it returns whether it is still there.
 THREAD = 0x6300_0000_0000
+GUARD = THREAD + 0x28
+# How far something in a frame can be from the register that tells where the frame is.
+FARTHEST = 1 << 31
 CALLED_SIZE = 0x40_0000
 RETURN = CALLED + CALLED_SIZE - PAGE
 # The calls in the C, by their number.
@@ -306,6 +310,8 @@ class Run:
         takes = self.setting.takes
         for place, kind, number in zip(places(takes), takes, self.start.given, strict=True):
             self._give_argument(place, kind, number)
+        for place, word in self.start.frame.items():
+            self._put(place, word.to_bytes(8, "little"))
         for name, register in REGISTERS.items():
             self.uc.mem_write(held_at(name), self.uc.reg_read(register).to_bytes(ROOMY, "little"))
         for name in (STACKED, UNSET, HOLLOW):
@@ -416,6 +422,9 @@ class Run:
         for page in range(address & -PAGE, address + size, PAGE):
             self._bring(page)
         return bytes(self.uc.mem_read(address, size))
+
+    def _word(self, address: int) -> int:
+        return int.from_bytes(self._get(address, 8), "little")
 
     def _put(self, address: int, data: bytes) -> None:
         if self._get(address, len(data)) or not data:
@@ -587,7 +596,7 @@ class Run:
     def _goes_on(self, call: Call) -> bool:
         """Whether something comes after a call. What follows one that never returns is no
         code of the function."""
-        back = int.from_bytes(self._get(self.uc.reg_read(RSP), 8), "little")
+        back = self._word(self.uc.reg_read(RSP))
         inside = back == RETURN or self.code.has(back)
         if self.setting.program.never_returns(call.who) or len(self.calls) == self.last:
             inside = False
@@ -605,7 +614,7 @@ class Run:
         """Go back to who called."""
         top = self.uc.reg_read(RSP)
         self.uc.reg_write(RSP, top + 8)
-        self._go_to(int.from_bytes(self._get(top, 8), "little"))
+        self._go_to(self._word(top))
 
     def _go_to(self, address: int) -> None:
         self.uc.reg_write(x86.UC_X86_REG_RIP, address)
@@ -650,14 +659,24 @@ class Careful(Run):
 
     def __init__(self, setting: Setting, code: Code, start: Start) -> None:
         self.blind = False
+        # What the code has written, and the last two places where it has read something.
         self.written: set[int] = set()
+        self.looked = deque[int](maxlen=2)
         self.passed = TOP
+        # What it looked for just before the last call, by its place, if it had written nothing
+        # there itself. Then that was up to the function that the code is a piece of.
+        self.missing: dict[int, int] = {}
         super().__init__(setting, code, start)
 
     def _watch(self) -> None:
         super()._watch()
-        self.uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self._writes, begin=STACK, end=TOP - 1)
-        self.uc.hook_add(unicorn.UC_HOOK_MEM_READ, self._reads, begin=STACK, end=TOP - 1)
+        self.uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self._writes)
+        self.uc.hook_add(unicorn.UC_HOOK_MEM_READ, self._reads)
+
+    def _lay_out(self) -> None:
+        super()._lay_out()
+        # That was who called.
+        self.written.clear()
 
     def _writes(self, _uc: Any, _access: int, address: int, size: int, *_more: Any) -> None:
         self.written.update(range(address, address + size))
@@ -676,8 +695,31 @@ class Careful(Run):
     def _reads(self, _uc: Any, _access: int, address: int, size: int, *_more: Any) -> None:
         if STACK <= address < self.passed:
             self.blind |= not self.written.issuperset(range(address, address + size))
+        self.looked.append(address)
 
     def _note(self, call: Call) -> None:
         handed = [one for one in call.passed.whole if STACK <= one < TOP]
         self.passed = min(self.passed, *handed, TOP)
+        self.missing = {
+            place: word
+            for place, word in self._wanted().items()
+            if self.written.isdisjoint(range(place, place + 8))
+        }
         super()._note(call)
+
+    def _wanted(self) -> dict[int, int]:
+        """What the code counts on where it has just looked in a frame, by its place: where to
+        go back to, or the guard of the stack."""
+        top, frame, here = map(self.uc.reg_read, (RSP, x86.UC_X86_REG_RBP, x86.UC_X86_REG_RIP))
+        last = (top - 8) % ALL_THERE_IS
+        if self._word(last) == here:
+            return {last: RETURN}
+        if GUARD not in self.looked:
+            return {}
+        near = (one for one in self.looked if min(_apart(one, top), _apart(one, frame)) < FARTHEST)
+        return dict.fromkeys(near, self._word(GUARD))
+
+
+def _apart(one: int, other: int) -> int:
+    """How far two addresses are from each other, for the emulator."""
+    return min((one - other) % ALL_THERE_IS, (other - one) % ALL_THERE_IS)

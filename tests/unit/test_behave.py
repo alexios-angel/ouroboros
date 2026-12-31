@@ -189,6 +189,30 @@ __asm__(
     " .p2align 4\\n 1: lea 3(%rdi), %eax\\n ret\\n"
     " .p2align 4\\n lea 5(%rdi), %eax\\n ret\\n .size leaps, . - leaps\\n"
 );
+/* Pieces that a compiler split off from functions. Such a function has put a guard into its
+   frame, above the piece, and where to go back to is there as well. The last ones are none:
+   one writes over the guard, one looks for it where no frame is, one goes back to where it
+   says itself, and one to what nobody has said. */
+CALLED __attribute__((noreturn)) void __stack_chk_fail(void) { for (;;); }
+#define STOPS " mov %r15, %rdi\\n call stop\\n"
+#define PIECE(name, first, place, last) \\
+    ".globl " name "\\n .type " name ", @function\\n " name ": " first \\
+    " mov %rbx, %rdi\\n call note\\n mov %r12, %rdi\\n call note\\n mov %r13, %rdi\\n" \\
+    " call note\\n mov %r14, %rdi\\n call note\\n mov " place ", %rax\\n" \\
+    " sub %fs:40, %rax\\n jne 1f\\n" last \\
+    " 1: call __stack_chk_fail\\n .size " name ", . - " name "\\n"
+__asm__(
+    PIECE("cleans_up", "", "-24(%rbp)", STOPS)
+    PIECE("cleans_up_above", "", "40(%rsp)", STOPS)
+    PIECE("goes_back", "", "-24(%rbp)", " mov %r15, %rax\\n leave\\n ret\\n")
+    PIECE("goes_back_above", "", "24(%rsp)",
+          " mov %r15, %rax\\n add $40, %rsp\\n pop %rbx\\n ret\\n")
+    PIECE("writes_over", " mov %rdi, 40(%rsp)\\n", "40(%rsp)", STOPS)
+    PIECE("looks_elsewhere", "", "(%r14)", STOPS)
+    PIECE("goes_elsewhere", "", "24(%rsp)",
+          " mov %r15, 40(%rsp)\\n add $40, %rsp\\n ret\\n")
+    PIECE("goes_anywhere", "", "24(%rsp)", " sub $64, %rsp\\n ret\\n")
+);
 void _start(void)
 {
     front(1); back(1); runs_on(1); behind(1); keeps(1); doubles(1); doubles_large(1); leaps(1);
@@ -468,6 +492,14 @@ NOT_TOLD = {
 }  # fmt: skip
 
 
+def piece(name: str, last: str, takes: str = "void") -> str:
+    """The C of a piece that was split off from a function. It says nothing of the guard."""
+    held = ["in_RBX", "in_R12", "in_R13", "in_R14"]
+    told = "".join(f"    uint64_t {one};\n" for one in [*held, "in_R15"])
+    calls = "".join(f"    FUN_{{note}}({one});\n" for one in held)
+    return f"uint64_t FUN_{{{name}}}({takes})\n{{\n{told}\n{calls}    {last};\n}}"
+
+
 # C that says nothing but the functions, as other programs write it. `{name}` stands for the
 # address of a function. Of several functions the last one is looked at.
 BARE_RIGHT = {
@@ -618,6 +650,15 @@ BARE_RIGHT |= {
         "void FUN_{keeps_text}(void)\n"
         '{\n    *(uint64_t *)(0x{kept} + 5) = (uint64_t)"a text to keep";\n}'
     ),
+    "a piece that goes by the guard of its function": piece("cleans_up", "FUN_{stop}(in_R15)"),
+    "a piece that has the guard above it": piece("cleans_up_above", "FUN_{stop}(in_R15)"),
+    "a piece with the guard where an argument would be": piece(
+        "cleans_up_above",
+        "FUN_{stop}(in_R15)",
+        ", ".join(f"uint64_t param_{at}" for at in range(1, 13)),
+    ),
+    "a piece that goes back for its function": piece("goes_back", "return in_R15"),
+    "a piece that has where to go back to above it": piece("goes_back_above", "return in_R15"),
 }
 BARE_WRONG = {
     "an argument that is read": (
@@ -712,6 +753,24 @@ BARE_WRONG = {
         "    *(uint8_t *)(0x{kept} + 14) = 0x99;\n}",
         " holds ",
     ),
+    "what a piece does after it looked at the guard": (
+        piece("cleans_up", "FUN_{stop}(in_RBX)"), "call 5: the original has stop(",
+    ),
+    "what a piece does that has the guard above it": (
+        piece("cleans_up_above", "FUN_{stop}(in_RBX)"), "call 5: the original has stop(",
+    ),
+    "what a piece gives back for its function": (
+        piece("goes_back", "return in_RBX"), "gives back",
+    ),
+    "a guard that the code itself has written over": (
+        piece("writes_over", "FUN_{stop}(in_R15)"), "goes on to call __stack_chk_fail(",
+    ),
+    "a guard that is in no frame": (
+        piece("looks_elsewhere", "FUN_{stop}(in_R15)"), "goes on to call __stack_chk_fail(",
+    ),
+    "code that goes back to where it says itself": (
+        piece("goes_elsewhere", "return in_R15"), "goes on to call what is at 0x",
+    ),
 }  # fmt: skip
 BARE_NOT_TOLD = {
     "an operation that nobody has written out": (
@@ -741,6 +800,10 @@ BARE_NOT_TOLD = {
         "uint32_t FUN_{leads_over}(uint32_t param_1)\n"
         "{\n    FUN_{runs_over}(param_1 | 1);\n    return param_1;\n}",
         "calls runs_over, the C passes something else, and nobody can say if that matters",
+    ),
+    "code that goes back to what nobody has said": (
+        piece("goes_anywhere", "return in_R15"),
+        "reads from the stack what nobody has written",
     ),
 }
 # The C, and whether there is a way on which it reads a variable that nobody has set.
