@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 use ouro_core::Opcode::{
     self, IntAdd, IntCarry, IntDiv, IntLess, IntMult, IntRem, IntSDiv, IntSRem, IntSub, IntZExt,
-    Piece, SubPiece,
+    SubPiece,
 };
 use rustc_hash::FxHashMap;
 
@@ -25,10 +25,9 @@ use crate::Stop;
 use crate::conventions::Conventions;
 use crate::function::{Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::{Kind, Pcode};
-use crate::make::{compute, constant_of, int_type};
+use crate::make::{Before, int_type};
 use crate::place::Place;
 use crate::rules::{at, inputs_of};
-use ouro_core::number::Number;
 
 /// Which result of a call the second register is, and which value of a
 /// return: it comes after the one for whole numbers and the one for
@@ -112,108 +111,117 @@ pub(crate) fn is_untouched(function: &Function, value: ValueId, result: Option<P
     }
 }
 
-/// A value nothing is known of in the place of `value`, made before `op`.
-pub(crate) fn lost(function: &mut Function, value: ValueId, op: OpId) -> Result<ValueId, Stop> {
-    let nothing = function.make(Pcode::Undef, &[], function[value].ty);
-    function.insert_before(nothing, op)?;
-    Ok(function.result(nothing))
-}
+impl Before<'_> {
+    /// A value nothing is known of in the place of `value`.
+    pub(crate) fn lost(&mut self, value: ValueId) -> Result<ValueId, Stop> {
+        let ty = self.function[value].ty;
+        let nothing = self.function.make(Pcode::Undef, &[], ty);
+        self.put(nothing)?;
+        Ok(self.function.result(nothing))
+    }
 
-/// Have what reads the results of a call from the one at `first` on read
-/// nothing known.
-pub(crate) fn forget(function: &mut Function, call: OpId, first: usize) -> Result<(), Stop> {
-    for result in function.results(call).skip(first) {
-        if function.is_read(result) {
-            let nothing = lost(function, result, call)?;
-            function.replace_all_uses_with(result, nothing);
+    /// Have what reads the results of the call at hand from the one at `first`
+    /// on read nothing known.
+    pub(crate) fn forget(&mut self, first: usize) -> Result<(), Stop> {
+        for result in self.function.results(self.op).skip(first) {
+            if self.function.is_read(result) {
+                let nothing = self.lost(result)?;
+                self.function.replace_all_uses_with(result, nothing);
+            }
+        }
+        Ok(())
+    }
+
+    /// What the call at hand is thought to pass, where nothing says so but the
+    /// registers that are set. One between them that an earlier call left
+    /// something in is not read by that.
+    pub(crate) fn without_leftovers(&mut self, kept: &mut [ValueId]) -> Result<(), Stop> {
+        for value in kept {
+            if is_leftover(self.function, *value) {
+                *value = self.lost(*value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Have what read the two registers after the call at hand read the halves
+    /// of `both`.
+    fn give_halves(&mut self, both: ValueId) -> Result<(), Stop> {
+        let low = self.function.result(self.op);
+        let high = self.function.results(self.op).last().unwrap_or(low);
+        for (half, start) in [(low, 0), (high, self.function.size_of(low)?)] {
+            if self.function.is_read(half) {
+                let size = self.function.size_of(half)?;
+                let cut = self.cut(both, start..start + size)?;
+                self.function.replace_all_uses_with(half, cut);
+            }
+        }
+        self.forget(0)
+    }
+
+    /// Write the call at hand, which does arithmetic on two numbers, each given
+    /// as its low word and its high one, as that arithmetic.
+    pub(crate) fn do_arithmetic(
+        mut self,
+        operation: Opcode,
+        words: [ValueId; 4],
+    ) -> Result<(), Stop> {
+        let [low, high, other_low, other_high] = words;
+        let sides = [self.join(high, low)?, self.join(other_high, other_low)?];
+        let made = self.compute(operation, sides)?;
+        self.give_halves(made)?;
+        self.function.erase_op(self.op, true)
+    }
+
+    /// Make the call at hand give back one number as wide as both registers.
+    fn with_pair(mut self) -> Result<(), Stop> {
+        let function = &mut *self.function;
+        let width = 2 * u64::from(function.size_of(function.result(self.op))?);
+        let ty = int_type(function, width)?;
+        let held = &function[self.op];
+        let (kind, operands, at) = (held.kind.clone(), held.operands.clone(), held.at);
+        let made = function.create(NewOp::reading(kind, &operands).making(&[ty]).from(at));
+        self.put(made)?;
+        self.give_halves(self.function.result(made))?;
+        self.function.erase_op(self.op, true)
+    }
+
+    /// Give up the results of the call at hand that its callee is known not to
+    /// give. `before` is what the second result register held as the call was
+    /// made.
+    pub(crate) fn settle(mut self, gives: Gives, before: Option<ValueId>) -> Result<(), Stop> {
+        let second = self.function.results(self.op).nth(SECOND);
+        match (gives, second, before) {
+            (Gives::Nothing, _, _) => self.forget(0),
+            (Gives::Unknown, _, _) | (_, None, _) => Ok(()),
+            (Gives::Pair, Some(_), _) => self.with_pair(),
+            (Gives::Kept, Some(second), Some(before)) => {
+                self.function.replace_all_uses_with(second, before);
+                Ok(())
+            }
+            (Gives::One | Gives::Kept, Some(_), _) => self.forget(SECOND),
         }
     }
-    Ok(())
-}
 
-/// What a call is thought to pass, where nothing says so but the registers
-/// that are set. One between them that an earlier call left something in is
-/// not read by that.
-pub(crate) fn without_leftovers(
-    function: &mut Function,
-    call: OpId,
-    kept: &mut [ValueId],
-) -> Result<(), Stop> {
-    for value in kept {
-        if is_leftover(function, *value) {
-            *value = lost(function, *value, call)?;
+    /// Have the return at hand, which reads both registers, hand back one
+    /// number of the two where they are a `pair`, and else what the first holds.
+    fn hand_back(mut self, pair: bool) -> Result<(), Stop> {
+        let values = self.function[self.op].operands.clone();
+        if !pair {
+            return self.replace_return(&values[..SECOND]);
         }
+        let both = self.join(values[SECOND], values[0])?;
+        self.replace_return(&[both])
     }
-    Ok(())
-}
 
-/// Have what read the two registers after a call read the halves of `both`.
-fn give_halves(function: &mut Function, call: OpId, both: ValueId) -> Result<(), Stop> {
-    let low = function.result(call);
-    let high = function.results(call).last().unwrap_or(low);
-    for (half, start) in [(low, 0), (high, function.size_of(low)?)] {
-        if !function.is_read(half) {
-            continue;
-        }
-        let size = function.size_of(half)?;
-        let skipped = constant_of(function, Number::from(start), 4)?;
-        let inputs = [both, function.result(skipped)];
-        let cut = compute(function, SubPiece, &inputs, size.into())?;
-        function.insert_all_before(&[skipped, cut], call)?;
-        function.replace_all_uses_with(half, function.result(cut));
-    }
-    forget(function, call, 0)
-}
-
-/// Write a call that does arithmetic on two numbers, each given as its low
-/// word and its high one, as that arithmetic.
-pub(crate) fn do_arithmetic(
-    function: &mut Function,
-    call: OpId,
-    operation: Opcode,
-    words: [ValueId; 4],
-) -> Result<(), Stop> {
-    let [low, high, other_low, other_high] = words;
-    let width = 2 * u64::from(function.size_of(low)?);
-    let one = compute(function, Piece, &[high, low], width)?;
-    let other = compute(function, Piece, &[other_high, other_low], width)?;
-    let sides = [function.result(one), function.result(other)];
-    let made = compute(function, operation, &sides, width)?;
-    function.insert_all_before(&[one, other, made], call)?;
-    give_halves(function, call, function.result(made))?;
-    function.erase_op(call, true)
-}
-
-/// Make a call hand back one number as wide as both registers.
-fn with_pair(function: &mut Function, call: OpId) -> Result<(), Stop> {
-    let width = 2 * u64::from(function.size_of(function.result(call))?);
-    let ty = int_type(function, width)?;
-    let held = &function[call];
-    let (kind, operands, at) = (held.kind.clone(), held.operands.clone(), held.at);
-    let made = function.create(NewOp::reading(kind, &operands).making(&[ty]).from(at));
-    function.insert_before(made, call)?;
-    give_halves(function, call, function.result(made))?;
-    function.erase_op(call, true)
-}
-
-/// Give up the results of a call that its callee is known not to give.
-/// `before` is what the second result register held as the call was made.
-pub(crate) fn settle(
-    function: &mut Function,
-    call: OpId,
-    gives: Gives,
-    before: Option<ValueId>,
-) -> Result<(), Stop> {
-    let second = function.results(call).nth(SECOND);
-    match (gives, second, before) {
-        (Gives::Nothing, _, _) => forget(function, call, 0),
-        (Gives::Unknown, _, _) | (_, None, _) => Ok(()),
-        (Gives::Pair, Some(_), _) => with_pair(function, call),
-        (Gives::Kept, Some(second), Some(before)) => {
-            function.replace_all_uses_with(second, before);
-            Ok(())
-        }
-        (Gives::One | Gives::Kept, Some(_), _) => forget(function, call, SECOND),
+    /// A return of `values` in place of the one at hand, that carries what it
+    /// carried.
+    pub(crate) fn replace_return(mut self, values: &[ValueId]) -> Result<(), Stop> {
+        let exit = &self.function[self.op];
+        let (kind, at) = (exit.kind.clone(), exit.at);
+        let made = self.function.create(NewOp::reading(kind, values).from(at));
+        self.put(made)?;
+        self.function.erase_op(self.op, true)
     }
 }
 
@@ -243,41 +251,43 @@ pub(crate) fn find_pairs(
         let second = function.results(op).nth(SECOND);
         if function[op].kind.is_call() && second.is_some_and(|second| function.is_read(second)) {
             found.extend(targets.get(&op));
-            with_pair(function, op)?;
+            function.before(op).with_pair()?;
         }
     }
     Ok(found.into_iter().collect())
 }
 
-/// Whether two values are the halves of one product, sum or difference, as
-/// the machine works them out. Nobody has the upper half worked out who does
-/// not want it.
-fn is_upper_half(function: &Function, high: ValueId, low: ValueId) -> Result<bool, Stop> {
-    if let Some(top) = inputs_of(function, high, SubPiece) {
-        let whole = inputs_of(function, at(&top, 0)?, IntMult);
-        let part = inputs_of(function, low, IntMult);
-        return match (whole, part) {
-            (Some(whole), Some(part)) => function.each_side_has_its_low_half(&whole, &part),
-            _ => Ok(false),
+impl Function {
+    /// Whether two values are the halves of one product, sum or difference, as
+    /// the machine works them out. Nobody has the upper half worked out who does
+    /// not want it.
+    fn is_upper_half(&self, high: ValueId, low: ValueId) -> Result<bool, Stop> {
+        if let Some(top) = inputs_of(self, high, SubPiece) {
+            let whole = inputs_of(self, at(&top, 0)?, IntMult);
+            let part = inputs_of(self, low, IntMult);
+            return match (whole, part) {
+                (Some(whole), Some(part)) => self.each_side_has_its_low_half(&whole, &part),
+                _ => Ok(false),
+            };
+        }
+        // What one half carries over to the other is worked out from what the low
+        // one is made of.
+        let carries = |side: ValueId, flag: Opcode, part: &Operands| {
+            let wide = inputs_of(self, side, IntZExt)?;
+            Some(inputs_of(self, *wide.first()?, flag)? == *part)
         };
+        let found = [(IntAdd, IntCarry), (IntSub, IntLess)]
+            .into_iter()
+            .any(|(kind, flag)| {
+                let part = inputs_of(self, low, kind);
+                let sides = inputs_of(self, high, kind);
+                part.zip(sides).is_some_and(|(part, sides)| {
+                    let mut sides = sides.into_iter();
+                    sides.any(|side| carries(side, flag, &part) == Some(true))
+                })
+            });
+        Ok(found)
     }
-    // What one half carries over to the other is worked out from what the low
-    // one is made of.
-    let carries = |side: ValueId, flag: Opcode, part: &Operands| {
-        let wide = inputs_of(function, side, IntZExt)?;
-        Some(inputs_of(function, *wide.first()?, flag)? == *part)
-    };
-    let found = [(IntAdd, IntCarry), (IntSub, IntLess)]
-        .into_iter()
-        .any(|(kind, flag)| {
-            let part = inputs_of(function, low, kind);
-            let sides = inputs_of(function, high, kind);
-            part.zip(sides).is_some_and(|(part, sides)| {
-                let mut sides = sides.into_iter();
-                sides.any(|side| carries(side, flag, &part) == Some(true))
-            })
-        });
-    Ok(found)
 }
 
 /// Have the returns, which read both registers, hand back what the function
@@ -295,42 +305,17 @@ pub(crate) fn join_returns(
         let values = &function[*exit].operands;
         let (low, high) = (values[0], values[SECOND]);
         keeps &= is_untouched(function, high, conventions.results.get(SECOND).copied());
-        halves = halves && is_upper_half(function, high, low)?;
+        halves = halves && function.is_upper_half(high, low)?;
     }
     let pair = halves || (wanted && !keeps);
     for exit in &exits {
-        hand_back(function, *exit, pair)?;
+        function.before(*exit).hand_back(pair)?;
     }
     Ok(match (pair, wanted && !exits.is_empty()) {
         (true, _) => Second::Pair,
         (false, true) => Second::Kept,
         (false, false) => Second::Unsaid,
     })
-}
-
-/// Have a return that reads both registers hand back one number of the two
-/// where they are a `pair`, and else what the first holds.
-fn hand_back(function: &mut Function, exit: OpId, pair: bool) -> Result<(), Stop> {
-    let values = function[exit].operands.clone();
-    if !pair {
-        return replace_return(function, exit, &values[..SECOND]);
-    }
-    let width = 2 * u64::from(function.size_of(values[0])?);
-    let both = compute(function, Piece, &[values[SECOND], values[0]], width)?;
-    function.insert_before(both, exit)?;
-    replace_return(function, exit, &[function.result(both)])
-}
-
-/// A return of `values` in place of `exit`, that carries what it carried.
-pub(crate) fn replace_return(
-    function: &mut Function,
-    exit: OpId,
-    values: &[ValueId],
-) -> Result<(), Stop> {
-    let (kind, at) = (function[exit].kind.clone(), function[exit].at);
-    let made = function.create(NewOp::reading(kind, values).from(at));
-    function.insert_before(made, exit)?;
-    function.erase_op(exit, true)
 }
 
 #[cfg(test)]
@@ -504,7 +489,7 @@ mod tests {
             let mut function = called(CALL, "high");
             let call = call_of(&function);
             let before = function[call].operands[1];
-            settle(&mut function, call, gives, Some(before)).unwrap();
+            function.before(call).settle(gives, Some(before)).unwrap();
             printed(&function)
         };
         assert_eq!(settled(Gives::Unknown), printed(&called(CALL, "high")));
@@ -529,7 +514,10 @@ mod tests {
         let [rdi, rdx] = function[call].operands[..] else {
             panic!("the call reads two values");
         };
-        do_arithmetic(&mut function, call, IntDiv, [rdi, rdx, rdx, rdi]).unwrap();
+        function
+            .before(call)
+            .do_arithmetic(IntDiv, [rdi, rdx, rdx, rdi])
+            .unwrap();
         let divided = "%one = \"pcode.piece\"(%rdx, %rdi) : (i64, i64) -> i128\n\
                        %other = \"pcode.piece\"(%rdi, %rdx) : (i64, i64) -> i128\n\
                        %both = \"pcode.int_div\"(%one, %other) : (i128, i128) -> i128\n";

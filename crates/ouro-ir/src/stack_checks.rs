@@ -18,7 +18,6 @@ use crate::calls::Calls;
 use crate::conventions::Conventions;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::{Cf, High, Kind, Pcode};
-use crate::pairs::lost;
 use crate::regions::erase_unreachable_blocks;
 use crate::stop::Stop;
 
@@ -88,7 +87,7 @@ fn forget_the_guard(function: &mut Function, check: OpId) -> Result<(), Stop> {
         let Some(maker) = function.maker(value) else {
             continue;
         };
-        let nothing = lost(function, value, maker)?;
+        let nothing = function.before(maker).lost(value)?;
         function.replace_uses_with_if(value, nothing, |function, reader| {
             function[reader.op].kind != Pcode::Store
         });

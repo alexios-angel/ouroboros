@@ -87,6 +87,13 @@ pub(crate) struct Before<'a> {
     pub op: OpId,
 }
 
+impl Function {
+    /// To make operations right before `op`.
+    pub(crate) const fn before(&mut self, op: OpId) -> Before<'_> {
+        Before { function: self, op }
+    }
+}
+
 impl Before<'_> {
     /// Put an operation there that is in no block yet.
     pub(crate) fn put(&mut self, made: OpId) -> Result<(), Stop> {
@@ -164,10 +171,7 @@ mod tests {
     fn two_values_of_any_width_are_put_together() {
         let mut function = x86_function(&back(&["rax"]));
         let op = function.ops_in_order().pop().unwrap();
-        let mut before = Before {
-            function: &mut function,
-            op,
-        };
+        let mut before = function.before(op);
         let [high, low] = [4, 2].map(|size| before.constant(Number::from(1_u32), size).unwrap());
         let joined = before.join(high, low).unwrap();
         assert_eq!(function.size_of(joined).ok(), Some(6));

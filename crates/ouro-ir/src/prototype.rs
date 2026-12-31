@@ -14,7 +14,7 @@ use crate::conventions::Conventions;
 use crate::function::{Function, ValueId};
 use crate::given::{hands_back, result_width};
 use crate::kinds::{Kind, Pcode};
-use crate::pairs::{Second, is_untouched, lost, replace_return};
+use crate::pairs::{Second, is_untouched};
 use crate::place::Place;
 use crate::reals::{find_real_results, holds_reals, real_parameters, return_reals};
 
@@ -148,7 +148,7 @@ pub(crate) fn forget_unset(
             && unset.iter().any(|register| register.overlaps(varnode))
         {
             let value = function.result(op);
-            let nothing = lost(function, value, op)?;
+            let nothing = function.before(op).lost(value)?;
             function.replace_all_uses_with(value, nothing);
         }
     }
@@ -195,7 +195,7 @@ fn own_signature(
     for exit in function.exits() {
         let kept = function[exit].operands.first().copied().filter(|_| returns);
         let kept: Vec<ValueId> = kept.into_iter().collect();
-        replace_return(function, exit, &kept)?;
+        function.before(exit).replace_return(&kept)?;
     }
     Ok(Signature {
         params: params as u32,

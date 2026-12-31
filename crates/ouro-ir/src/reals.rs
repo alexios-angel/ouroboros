@@ -22,7 +22,6 @@ use crate::conventions::Conventions;
 use crate::function::{Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
-use crate::pairs::forget;
 use crate::place::Place;
 use crate::web::{Stored, Web, gives_real, hands_on, is_width, low_part};
 use crate::worklist::Values;
@@ -251,7 +250,7 @@ pub(crate) fn with_real_result(
         wide = function.result(zext);
     }
     function.replace_all_uses_with(real, wide);
-    forget(function, call, 0)?;
+    function.before(call).forget(0)?;
     function.erase_op(call, true)
 }
 

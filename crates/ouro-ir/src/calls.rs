@@ -18,10 +18,7 @@ use crate::conventions::{Conventions, StackArguments};
 use crate::function::{Def, Function, NewOp, OpId, Operands, TypeId, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
-use crate::pairs::{
-    Gives, SECOND, arithmetic_of, do_arithmetic, empty_exit, is_leftover, lost, replace_return,
-    settle, without_leftovers,
-};
+use crate::pairs::{Gives, SECOND, arithmetic_of, empty_exit, is_leftover};
 use crate::place::{Place, Runs};
 use crate::reals::{cut, passed_width, with_real_result};
 use crate::restored::Restored;
@@ -120,6 +117,21 @@ pub struct Called {
     /// Which arguments it does not read, while others after them are on the
     /// stack: a caller may have left their registers as they were.
     pub idle: Range<u32>,
+}
+
+impl Called {
+    /// One of the compiler's own functions, which does arithmetic on two numbers
+    /// of two words each.
+    const fn of_arithmetic(name: Option<Name>) -> Self {
+        Self {
+            name,
+            count: Count::Exactly(4),
+            reals: Vec::new(),
+            real_result: None,
+            gives: Gives::Unknown,
+            idle: 0..0,
+        }
+    }
 }
 
 /// What these steps ask of the program.
@@ -777,7 +789,7 @@ impl Trimmer<'_> {
     ) -> Result<(), Stop> {
         for value in values.iter_mut().skip(idle.start as usize).take(idle.len()) {
             if !is_set(self.function, *value)? {
-                *value = lost(self.function, *value, op)?;
+                *value = self.function.before(op).lost(*value)?;
             }
         }
         Ok(())
@@ -840,7 +852,7 @@ impl Trimmer<'_> {
         if let Some((exit, address)) = empty_exit(self.function, call)
             && self.calls.jumps_out(address)?
         {
-            replace_return(self.function, exit, &[])?;
+            self.function.before(exit).replace_return(&[])?;
         }
         Ok(())
     }
@@ -895,14 +907,7 @@ impl Trimmer<'_> {
         }
         let operation = self.arithmetic(call.op, &called)?;
         if operation.is_some() {
-            called = Called {
-                name: called.name,
-                count: Count::Exactly(4),
-                reals: Vec::new(),
-                real_result: None,
-                gives: Gives::Unknown,
-                idle: 0..0,
-            };
+            called = Called::of_arithmetic(called.name);
         }
         let before = self.second_before(call);
         let mut passed = match self.pass_reals(call, &called)? {
@@ -912,11 +917,15 @@ impl Trimmer<'_> {
         if let Some(operation) = operation
             && let Ok(words) = <[ValueId; 4]>::try_from(&passed.values[..])
         {
-            do_arithmetic(self.function, call.op, operation, words)?;
+            self.function
+                .before(call.op)
+                .do_arithmetic(operation, words)?;
             return Ok(None);
         }
         if !matches!(called.count, Count::Exactly(_)) {
-            without_leftovers(self.function, call.op, &mut passed.values)?;
+            self.function
+                .before(call.op)
+                .without_leftovers(&mut passed.values)?;
         }
         self.leave_out_idle(call.op, &called.idle, &mut passed.values)?;
         let made = self.with_arguments(call, called.name, passed)?;
@@ -924,7 +933,7 @@ impl Trimmer<'_> {
             Some(width) if self.function.results(made).nth(1).is_some() => {
                 with_real_result(self.function, made, width)?;
             }
-            _ => settle(self.function, made, called.gives, before)?,
+            _ => self.function.before(made).settle(called.gives, before)?,
         }
         if called.gives == Gives::Kept {
             // Whoever stored the second register may store a constant now, which was
