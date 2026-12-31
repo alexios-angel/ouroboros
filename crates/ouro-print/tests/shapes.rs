@@ -2,10 +2,13 @@
 //! are raised to: both have to do the same, in the same order.
 //!
 //! Each block asks one question, with its own number and what it was handed,
-//! and goes on where the answer says. Most of these functions are such as no
-//! compiler makes, with loops that are entered in several places.
+//! and goes on where the answer says. Some ask nothing, or go by what was
+//! answered before the first block, so that several end with the same test.
+//! Most of these functions are such as no compiler makes, with loops that are
+//! entered in several places.
 
 use std::fmt::Write as _;
+use std::ops::Range;
 
 use ouro_ir::{Function, Place, Signature};
 use ouro_print::{Language, Names, write_function};
@@ -13,6 +16,9 @@ use ouro_tree::{
     Arm, Around, BlockId, CallId, Called, ExprId, ExprKind, Label, Operator, Prefix, StmtId,
     StmtKind, SwitchId, Tree, VarId, Widths,
 };
+
+/// The number that the question before the first block is asked with.
+const BEFORE: u64 = 99;
 
 /// How many questions a run asks before it is cut off: a loop may go round
 /// for good.
@@ -50,15 +56,35 @@ impl Asked {
     /// The answer to a question. None once enough were asked.
     fn ask(&mut self, block: u64, handed: u64) -> Option<u64> {
         self.questions.push((block, handed));
-        (self.questions.len() < ENOUGH).then(|| self.random.below(4))
+        (!self.is_enough()).then(|| self.random.below(4))
+    }
+
+    const fn is_enough(&self) -> bool {
+        self.questions.len() >= ENOUGH
     }
 }
 
-/// A way on to another block, which is handed the answer or else what this
-/// one was handed.
+/// What a block hands on.
+#[derive(Clone, Copy)]
+enum Hands {
+    Answer,
+    Handed,
+    Zero,
+}
+
+/// A way on to another block.
+#[derive(Clone, Copy)]
 struct Way {
     to: usize,
-    hands_answer: bool,
+    hands: Hands,
+}
+
+/// What an `if` goes by, besides whether the answer of its block is 0:
+/// whether that of the first question is, or is not.
+#[derive(Clone, Copy, PartialEq)]
+enum Before {
+    IsZero,
+    IsNot,
 }
 
 /// How a block goes on: out of the function with no way, by an `if` or by a
@@ -66,22 +92,56 @@ struct Way {
 struct Block {
     ways: Vec<Way>,
     is_switch: bool,
+    before: Option<Before>,
+    /// Whether it asks a question of its own.
+    asks: bool,
 }
 
 impl Block {
-    fn random(random: &mut Random, count: usize) -> Self {
+    /// `onto` are the blocks it may lead to.
+    fn random(random: &mut Random, onto: Range<usize>) -> Self {
         let ways = [0, 1, 1, 2, 2, 2, 2, 2, 3, 4][random.place(10)];
+        let ways = if onto.is_empty() { 0 } else { ways };
+        let is_switch = ways > 2 || random.below(6) == 0;
+        let goes_by = [Some(Before::IsZero), Some(Before::IsNot), None][random.place(3)];
+        let before = goes_by.filter(|_| ways == 2 && !is_switch);
+        let asks = before.is_none() || random.below(2) == 0;
+        let handed = if asks { Hands::Answer } else { Hands::Handed };
         let way = |_| Way {
-            to: random.place(count),
-            hands_answer: random.below(2) == 0,
+            to: onto.start + random.place(onto.len()),
+            hands: [handed, Hands::Handed, Hands::Zero][random.place(3)],
         };
         Self {
             ways: (0..ways).map(way).collect(),
-            is_switch: ways > 2 || random.below(6) == 0,
+            is_switch,
+            before,
+            asks,
         }
     }
 
-    fn way(&self, answer: u64) -> Option<&Way> {
+    /// Have it end much as another block does, with its ways the same way round
+    /// or not.
+    fn take_after(&mut self, other: &Self, random: &mut Random) {
+        let turned = random.place(2);
+        for (side, way) in self.ways.iter_mut().enumerate() {
+            let Way { to, hands } = other.ways[side ^ turned];
+            way.to = to;
+            let is_answer = matches!(hands, Hands::Answer);
+            if random.below(4) > 0 && (self.asks || !is_answer) {
+                way.hands = hands;
+            }
+        }
+        if random.below(4) > 0 {
+            let is_zero = (other.before == Some(Before::IsZero)) == (turned == 0);
+            self.before = Some([Before::IsNot, Before::IsZero][usize::from(is_zero)]);
+        }
+    }
+
+    fn way(&self, answer: u64, first: u64) -> Option<&Way> {
+        if let Some(before) = self.before {
+            let holds = (first == 0) == (before == Before::IsZero);
+            return self.ways.get(usize::from(!holds));
+        }
         let answer = usize::try_from(answer).unwrap();
         let number = if self.is_switch || answer == 0 {
             answer
@@ -90,6 +150,23 @@ impl Block {
         };
         self.ways.get(number).or(self.ways.first())
     }
+}
+
+/// Up to nine blocks. Of those that go by the first question, some lead to
+/// where another one does, as copies of one test do. Half of the functions
+/// have no way back.
+fn random_blocks(random: &mut Random) -> Vec<Block> {
+    let count = 1 + random.place(9);
+    let first = if random.below(2) == 0 { count } else { 0 };
+    let blocks = (1..=count).map(|next| Block::random(random, next.min(first)..count));
+    let mut blocks: Vec<_> = blocks.collect();
+    let goes_by = |at: &usize| blocks[*at].before.is_some();
+    let alike: Vec<_> = (0..count).filter(goes_by).collect();
+    for pair in alike.windows(2).rev() {
+        let (first, second) = blocks.split_at_mut(pair[1]);
+        first[pair[0]].take_after(&second[0], random);
+    }
+    blocks
 }
 
 /// How the operation at the end of a block is written: its name, what goes by
@@ -109,19 +186,40 @@ fn ending(at: usize, block: &Block) -> (&'static str, String, String, &'static s
     }
 }
 
-/// A block in the text form of a function.
-fn write_block(at: usize, block: &Block, out: &mut String) {
+/// A question in the text form of a function, whose answer is `%r` and `name`.
+fn write_question(name: &str, number: u64, handed: &str, out: &mut String) {
     write!(
         out,
-        r#"^bb{at}(%x{at}: i32):
-  %k{at} = "pcode.const"() <{{value = {at} : i32}}> : () -> i32
-  %r{at} = "high.call"(%k{at}, %x{at}) <{{callee = "ask"}}> : (i32, i32) -> i32
-  %c{at} = "pcode.int_equal"(%r{at}, %zero) : (i32, i32) -> i8
+        r#"  %k{name} = "pcode.const"() <{{value = {number} : i32}}> : () -> i32
+  %r{name} = "high.call"(%k{name}, {handed}) <{{callee = "ask"}}> : (i32, i32) -> i32
+"#
+    )
+    .unwrap();
+}
+
+/// A block in the text form of a function.
+fn write_block(at: usize, block: &Block, out: &mut String) {
+    writeln!(out, "^bb{at}(%x{at}: i32):").unwrap();
+    if block.asks {
+        write_question(&at.to_string(), at as u64, &format!("%x{at}"), out);
+    }
+    let (asked, compares) = match block.before {
+        None => (format!("%r{at}"), "equal"),
+        Some(Before::IsZero) => ("%rf".into(), "equal"),
+        Some(Before::IsNot) => ("%rf".into(), "notequal"),
+    };
+    write!(
+        out,
+        r#"  %c{at} = "pcode.int_{compares}"({asked}, %zero) : (i32, i32) -> i8
   %b{at} = "pcode.bool"(%c{at}) : (i8) -> i1
 "#
     )
     .unwrap();
-    let given = |way: &Way| format!("%{}{at}", if way.hands_answer { "r" } else { "x" });
+    let given = |way: &Way| match way.hands {
+        Hands::Answer => format!("%r{at}"),
+        Hands::Handed => format!("%x{at}"),
+        Hands::Zero => "%zero".into(),
+    };
     let given: Vec<_> = block.ways.iter().map(given).collect();
     let to: Vec<_> = block
         .ways
@@ -149,9 +247,10 @@ fn text(blocks: &[Block]) -> String {
     let mut out = String::from(
         r#""func.func"() <{function_type = () -> (), sym_name = "f"}> ({
   %zero = "pcode.const"() <{value = 0 : i32}> : () -> i32
-  "cf.br"(%zero)[^bb0] : (i32) -> ()
 "#,
     );
+    write_question("f", BEFORE, "%zero", &mut out);
+    out.push_str("  \"cf.br\"(%zero)[^bb0] : (i32) -> ()\n");
     for (at, block) in blocks.iter().enumerate() {
         write_block(at, block, &mut out);
     }
@@ -372,36 +471,46 @@ fn run_statements(tree: &Tree, seed: u64) -> Option<Vec<(u64, u64)>> {
     matches!(flow, Flow::On | Flow::Over).then_some(runner.asked.questions)
 }
 
-fn run_blocks(blocks: &[Block], seed: u64) -> Vec<(u64, u64)> {
+/// What a run of the blocks asks. None where it goes round for good and asks
+/// nothing.
+fn run_blocks(blocks: &[Block], seed: u64) -> Option<Vec<(u64, u64)>> {
     let mut asked = Asked::new(seed);
+    let first = asked.ask(BEFORE, 0).expect("more than one is enough");
     let (mut at, mut handed) = (0, 0);
-    while let Some(answer) = asked.ask(at as u64, handed) {
-        let Some(way) = blocks[at].way(answer) else {
+    // Blocks that ask nothing may go round for good.
+    for _ in 0..ENOUGH * blocks.len() {
+        let block = &blocks[at];
+        let own = block.asks.then(|| asked.ask(at as u64, handed));
+        let Some(answer) = own.unwrap_or(Some(0)) else {
             break;
         };
-        if way.hands_answer {
-            handed = answer;
-        }
+        let Some(way) = block.way(answer, first) else {
+            return Some(asked.questions);
+        };
+        handed = match way.hands {
+            Hands::Answer => answer,
+            Hands::Handed => handed,
+            Hands::Zero => 0,
+        };
         at = way.to;
     }
-    asked.questions
+    asked.is_enough().then_some(asked.questions)
 }
 
 /// Whether the statements that some blocks are raised to do what they do,
 /// whatever the answers are.
 fn is_right(blocks: &[Block], text: &str) -> bool {
     let tree = raised(text);
-    (0..8).all(|seed| run_statements(&tree, seed) == Some(run_blocks(blocks, seed)))
+    (0..8).all(|seed| {
+        run_blocks(blocks, seed).is_none_or(|asked| run_statements(&tree, seed) == Some(asked))
+    })
 }
 
 #[test]
 fn statements_do_what_the_blocks_do() {
     let wrong = (0..3_000).filter_map(|seed| {
         let mut random = Random(seed);
-        let count = 1 + random.place(9);
-        let blocks: Vec<_> = (0..count)
-            .map(|_| Block::random(&mut random, count))
-            .collect();
+        let blocks = random_blocks(&mut random);
         let text = text(&blocks);
         (!is_right(&blocks, &text)).then_some(text)
     });
@@ -410,4 +519,35 @@ fn statements_do_what_the_blocks_do() {
     let mut c = String::new();
     write_function(&raised(&text), "f", &Nowhere, Language::C, &mut c);
     panic!("{text}\n{c}");
+}
+
+#[test]
+fn a_test_that_two_sides_make_is_asked_once() {
+    // `if (a) { ask(1); } if (first) { ask(2); } ask(3);`, where each side of
+    // the first `if` asks for the second by itself.
+    let block = |ways: &[usize], before, asks| Block {
+        ways: ways
+            .iter()
+            .map(|to| Way {
+                to: *to,
+                hands: Hands::Zero,
+            })
+            .collect(),
+        is_switch: false,
+        before,
+        asks,
+    };
+    let blocks = [
+        block(&[1, 2], None, true),
+        block(&[3, 4], Some(Before::IsNot), true),
+        block(&[4, 3], Some(Before::IsZero), false),
+        block(&[4], None, true),
+        block(&[], None, true),
+    ];
+    let text = text(&blocks);
+    assert!(is_right(&blocks, &text));
+    let mut c = String::new();
+    write_function(&raised(&text), "f", &Nowhere, Language::C, &mut c);
+    assert!(!c.contains("goto"), "{c}");
+    assert_eq!(c.matches("if (").count(), 2, "{c}");
 }

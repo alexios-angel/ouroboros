@@ -456,7 +456,7 @@ impl Raiser<'_> {
 
     /// The value that a truth only passes on, and whether it turns that
     /// over.
-    fn truth_under(&self, value: ValueId) -> Option<(ValueId, bool)> {
+    pub(super) fn truth_under(&self, value: ValueId) -> Option<(ValueId, bool)> {
         let held = &self.function[self.function.maker(value)?];
         let turns = match held.kind() {
             Kind::Pcode(Pcode::Bool) | Kind::Upstream(Upstream::TruncI) => false,

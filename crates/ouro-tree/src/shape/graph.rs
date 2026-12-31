@@ -5,6 +5,7 @@ use ouro_ir::kinds::{Cf, Kind};
 use ouro_ir::{self as ir, Function, ValueId};
 use smallvec::{SmallVec, smallvec};
 
+use super::shared::share_tests;
 use crate::raise::Raiser;
 use crate::tree::Operator;
 
@@ -140,6 +141,23 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// Whether it does nothing but go on.
+    pub(super) const fn is_bare(&self) -> bool {
+        self.work == 0 && !self.is_handed
+    }
+
+    /// The test of this node in one of its own, with its ways on.
+    pub(super) fn only_test(&self) -> Self {
+        Self {
+            block: self.block,
+            work: 0,
+            exits: self.exits.clone(),
+            test: self.test.clone(),
+            is_handed: false,
+            is_short: false,
+        }
+    }
+
     /// Join to this node's test that of a block that does nothing else and is
     /// reached from here alone, where both have a way on to one place: `if
     /// (a) { if (b) x; }` is `if (a && b) x;`. A block that is handed
@@ -229,7 +247,7 @@ fn join_test(nodes: &mut [Node<'_>], at: usize, entering: &[u32]) -> Option<usiz
     (0..2).find_map(|side| {
         let to = nodes[at].exits[side].to;
         let inner = &nodes[to];
-        let only_asks = inner.test.is_some() && inner.work == 0 && !inner.is_handed;
+        let only_asks = inner.test.is_some() && inner.is_bare();
         if to == at || entering[to] != 1 || !only_asks {
             return None;
         }
@@ -264,7 +282,10 @@ pub(super) struct Graph<'a> {
 impl<'a> Graph<'a> {
     pub(super) fn of(raiser: &Raiser<'a>) -> Self {
         let mut nodes = nodes_of(raiser);
-        let (_, postorder) = walked(&nodes);
+        let (_, mut postorder) = walked(&nodes);
+        if share_tests(raiser, &mut nodes, &postorder) {
+            postorder = walked(&nodes).1;
+        }
         join_tests(&mut nodes, &postorder);
         let preorder = renumber(&mut nodes);
         let before = before(&nodes);

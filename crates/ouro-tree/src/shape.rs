@@ -5,8 +5,9 @@
 //! The blocks are taken along the dominator tree, after Ramsey's "Beyond
 //! Relooper" (ICFP 2022), read for its idea: what is reached from one place is
 //! written there, and what several ways meet at, after the block all of them
-//! come through. Before that, tests that share a way out are joined as `&&`
-//! and `||` join them. A short way out of the function is written again
+//! come through. Before that, a test that a compiler wrote for each side of an
+//! `if` is asked in one place again, and tests that share a way out are joined
+//! as `&&` and `||` join them. A short way out of the function is written again
 //! wherever a jump goes to it.
 //!
 //! A jump that leaves more than one loop, or passes what comes next, is a
@@ -16,6 +17,7 @@
 
 mod graph;
 mod layout;
+mod shared;
 
 use ouro_ir as ir;
 use ouro_ir::kinds::Kind;
@@ -119,7 +121,9 @@ impl<'a> Shaper<'_, 'a> {
     /// the other is seen to, then what those meet at.
     fn onto(&mut self, at: usize, place: Where, side: Option<usize>) -> Done {
         let node = &self.graph.nodes[at];
-        self.work(node.block)?;
+        if node.work > 0 {
+            self.work(node.block)?;
+        }
         let meets = self.meets(at);
         if node.exits.len() > 1 && node.test.is_none() {
             return self.cases(at, &meets, place);
