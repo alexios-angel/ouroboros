@@ -1,4 +1,4 @@
-//! Links by calls.
+//! Links by calls. Who takes the address of a function counts as a caller.
 
 use crate::groups::Groups;
 use crate::links::{BOTH, EARLIER, Found, LATER, users_class};

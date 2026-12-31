@@ -45,18 +45,19 @@ impl<'a> Evidence<'a> {
         let pointers = Pointers::of(facts);
         let mut uses = uses(facts, order);
         let known = known(facts, order, &uses);
+        let taken = taken(&mut uses, starts, order);
         let said = said(facts, &pointers, &mut uses);
         let tables = Tables::of(&pointers, starts, order);
         let mut found = Found::new(order.count);
-        calls::join(&callers, &mut found);
+        calls::join(&callers.with(&taken), &mut found);
         Data { facts, order }.join(&uses, &mut found);
         tables.join(&uses, &mut found);
         said::join(&said, &mut found);
         origins::join(&known, &mut found);
         found.once();
 
-        let taken = taken(&uses, starts, order);
-        let pointed = taken.chain(tables.slots.iter().map(|(_, place)| *place));
+        let pointed = tables.slots.iter().map(|(_, place)| *place);
+        let pointed = pointed.chain(taken.iter().map(|(place, _)| *place));
         let ways = reached::ways(&callers, pointed);
         Self {
             begins: order.begins[..order.count].to_vec(),
@@ -110,10 +111,19 @@ fn behind_stubs(facts: &Facts<'_>, starts: &Starts<'_>, order: &Order) -> FxHash
     behind.collect()
 }
 
-/// The functions whose address another one takes.
-fn taken(uses: &[Use], starts: &Starts<'_>, order: &Order) -> impl Iterator<Item = u32> {
-    let addresses = uses.iter().map(|(address, _)| *address);
-    addresses.filter_map(|address| order.place_of(starts.number_at(address)?))
+/// The functions whose address another one takes, each with that one. They are
+/// taken out of what is used: a compiler puts data in the order in which it is
+/// used, but not functions. Who takes the address of one is as good as a
+/// caller of it.
+fn taken(uses: &mut Vec<Use>, starts: &Starts<'_>, order: &Order) -> Vec<(u32, u32)> {
+    let mut taken = Vec::new();
+    uses.retain(|(address, user)| {
+        let number = starts.number_at(*address);
+        let place = number.and_then(|number| order.place_of(number));
+        taken.extend(place.map(|place| (place, *user)));
+        place.is_none()
+    });
+    taken
 }
 
 /// What speaks against a border before each place, less what the way its
@@ -169,11 +179,31 @@ mod tests {
             rows.collect::<Vec<_>>()
         };
         assert_eq!([row(1), row(3), row(6)], [[LATER], [CONSTANT], [TABLE]]);
-        let few = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let few = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0];
         assert_eq!(evidence.ready, ready(&few));
         // Those in the table are only known by pointers, and so is the one
         // whose address is taken.
         assert_eq!(evidence.costs[6..8], [COST - GAPS[1][1]; 2]);
+    }
+
+    #[test]
+    fn who_takes_the_address_of_a_function_is_as_good_as_a_caller() {
+        let sorted = starts(5);
+        let bytes = made(5, &[1; 8]);
+        let facts = Facts {
+            program: &Program::read(&bytes).unwrap(),
+            starts: &sorted,
+            calls: &[(1, 2)],
+            refers: &[(0, sorted[4]), (1, sorted[2]), (3, sorted[4])],
+        };
+        let links = evidence(&facts).links;
+        let rows = [2, 3, 4].map(|place| {
+            let links = links.at(place).iter();
+            let rows = links.map(|link| usize::from(link.cell) / DISTANCES.len());
+            rows.collect::<Vec<_>>()
+        });
+        // Who calls it and takes its address counts once.
+        assert_eq!(rows, [vec![LATER], vec![BOTH + 1], vec![LATER + 1]]);
     }
 
     #[test]

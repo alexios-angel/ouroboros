@@ -52,6 +52,21 @@ impl<T: Copy + Default + Ord> Groups<T> {
         }
         self
     }
+
+    /// The same with more things, all of them sorted. These are sorted here,
+    /// and what a number has already is not added again.
+    pub fn with(&self, more: &[(u32, T)]) -> Self {
+        let is_new = |(number, thing): &&(u32, T)| {
+            let own = self.at(*number as usize);
+            own.binary_search(thing).is_err()
+        };
+        let more = more.iter().filter(is_new).copied();
+        let own = (0..self.len()).flat_map(|number| {
+            let things = self.at(number).iter();
+            things.map(move |thing| (number as u32, *thing))
+        });
+        Self::of(self.len(), own.chain(more)).sorted()
+    }
 }
 
 #[cfg(test)]
@@ -65,6 +80,9 @@ mod tests {
         let all: Vec<&[char]> = (0..5).map(|number| groups.at(number)).collect();
         assert_eq!(all, [&['z'][..], &[], &['b', 'a'], &['c'], &[]]);
         assert_eq!(groups.len(), 5);
-        assert_eq!(groups.sorted().at(2), ['a', 'b']);
+        let groups = groups.sorted();
+        assert_eq!(groups.at(2), ['a', 'b']);
+        let more = groups.with(&[(2, 'b'), (1, 'd'), (2, 'a'), (2, '_')]);
+        assert_eq!([more.at(1), more.at(2)], [&['d'][..], &['_', 'a', 'b']]);
     }
 }
