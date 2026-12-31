@@ -65,6 +65,11 @@ pub(crate) struct Body {
     /// The places in memory that such jumps, and calls of the same kind, take
     /// their address from.
     pub slots: Vec<u64>,
+    /// The instructions after its calls that never come back, as far as nothing
+    /// else leads there. They are no part of it.
+    beyond: Vec<Row>,
+    /// Where what stands after such calls starts.
+    behind: Vec<u64>,
     /// Whether an instruction of it goes back to who called it.
     returns: bool,
     /// The p-code of all instructions.
@@ -102,6 +107,20 @@ impl Body {
         self.settle();
     }
 
+    /// Read what stands after its calls that never come back, once all of its
+    /// own code is known. Most of it runs when something is thrown, and it
+    /// names addresses as well as any other code.
+    pub fn look_beyond(&mut self, job: Job<'_>) {
+        if self.behind.is_empty() {
+            return;
+        }
+        let walk = Walk::new(job);
+        self.work.append(&mut self.behind);
+        while let Some(address) = self.work.pop() {
+            walk.run_beyond(address, self);
+        }
+    }
+
     /// Take the instruction at an address, with which a block starts.
     fn lead_to(&mut self, address: u64) {
         *self.marks.on(address) |= LED_TO;
@@ -121,6 +140,8 @@ impl Body {
         self.computed.clear();
         self.open.clear();
         self.slots.clear();
+        self.beyond.clear();
+        self.behind.clear();
         self.ops.clear();
         self.returns = false;
     }

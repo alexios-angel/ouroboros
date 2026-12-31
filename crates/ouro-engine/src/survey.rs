@@ -24,10 +24,17 @@ use crate::target::Target;
 /// nobody wants.
 pub(crate) type Looks = Vec<Option<Look>>;
 
+/// How many bytes the functions have at most that are looked at first, those that are
+/// looked at next, and so on.
+const LONGEST: [u64; 4] = [1 << 6, 1 << 8, 1 << 10, u64::MAX];
+
 /// The first look at a program.
 struct Survey<'a> {
     ground: Ground<'a>,
     looks: FxHashMap<u64, Look>,
+    /// The functions that are looked at after the shorter ones, the lowest
+    /// address first.
+    longer: Vec<u64>,
     /// The functions with a table that no test guards. Whom they call is not
     /// asked before all others are known.
     aside: Vec<u64>,
@@ -49,21 +56,16 @@ pub(crate) fn survey<'a>(
     } else {
         only.to_vec()
     };
-    let mut survey = Survey {
-        ground: Ground {
-            program,
-            target,
-            library: Library::of(program),
-            names: Renamed::of(program),
-            functions,
-            named: Vec::new(),
-            choices: FxHashMap::default(),
-            varying: FxHashMap::default(),
-        },
-        looks: FxHashMap::default(),
-        aside: Vec::new(),
-        ends: FxHashSet::default(),
-    };
+    let mut survey = Survey::of(Ground {
+        program,
+        target,
+        library: Library::of(program),
+        names: Renamed::of(program),
+        functions,
+        named: Vec::new(),
+        choices: FxHashMap::default(),
+        varying: FxHashMap::default(),
+    });
     survey.look_at_all(wanted);
     let Survey {
         mut ground,
@@ -77,8 +79,51 @@ pub(crate) fn survey<'a>(
     (ground, looks)
 }
 
-impl Survey<'_> {
+impl<'a> Survey<'a> {
+    /// Nobody looked at anything yet.
+    fn of(ground: Ground<'a>) -> Self {
+        Self {
+            ground,
+            looks: FxHashMap::default(),
+            longer: Vec::new(),
+            aside: Vec::new(),
+            ends: FxHashSet::default(),
+        }
+    }
+
+    /// Look at functions, the short ones first. Nearly all that never come back
+    /// are short: they say what went wrong, and end the program. Once that is
+    /// known, whoever calls them is looked at only once.
     fn look_at_all(&mut self, mut wanted: Vec<u64>) {
+        wanted.sort_unstable();
+        self.longer = wanted;
+        for longest in LONGEST {
+            let wanted = self.no_longer_than(longest);
+            self.look_as_far_as_known(wanted);
+        }
+        loop {
+            let wanted = self.settle();
+            if wanted.is_empty() {
+                return;
+            }
+            self.look_as_far_as_known(wanted);
+        }
+    }
+
+    /// Take the functions out of those to come that have at most so many bytes.
+    fn no_longer_than(&mut self, longest: u64) -> Vec<u64> {
+        let is_short = |entry: &u64| {
+            let own = self.ground.extent(*entry);
+            own.end - own.start <= longest
+        };
+        let longer = self.longer.par_iter().copied();
+        let (short, longer) = longer.partition(is_short);
+        self.longer = longer;
+        short
+    }
+
+    /// Look at functions, and at all that are wanted because of what is found.
+    fn look_as_far_as_known(&mut self, mut wanted: Vec<u64>) {
         while !wanted.is_empty() {
             wanted.extend(self.split_by(&wanted));
             wanted.sort_unstable();
@@ -88,9 +133,6 @@ impl Survey<'_> {
             self.ground.learn_names(&found);
             wanted = self.keep(found);
             wanted.extend(self.misled());
-            if wanted.is_empty() {
-                wanted = self.settle();
-            }
         }
     }
 
@@ -175,10 +217,14 @@ impl Survey<'_> {
         wanted
     }
 
-    /// The functions that one calls and nobody looked at.
+    /// The functions that one calls and nobody looked at or is going to.
     fn new_in(&self, look: &Look) -> impl Iterator<Item = u64> {
         let called = look.passed.calls.iter().map(|call| call.0);
-        called.filter(|entry| !self.looks.contains_key(entry) && self.ground.is_code(*entry))
+        called.filter(|entry| {
+            !self.looks.contains_key(entry)
+                && self.longer.binary_search(entry).is_err()
+                && self.ground.is_code(*entry)
+        })
     }
 }
 
@@ -265,6 +311,21 @@ mod tests {
             assert_eq!(calls(look), [callee]);
             assert!(look.unwrap().ends);
         }
+    }
+
+    #[test]
+    fn short_functions_come_before_longer_ones() {
+        let mut survey = Survey::of(ground(b""));
+        put(&survey.ground, &[(SECOND, &[call(CODE), back()])]);
+        survey.ground.functions.add(&[THIRD]);
+        survey.longer = vec![CODE, SECOND, THIRD];
+        assert_eq!(survey.no_longer_than(THIRD - SECOND), [SECOND]);
+        assert_eq!(survey.longer, [CODE, THIRD]);
+        let look = survey.look_at(vec![SECOND]).remove(0).1;
+        assert_eq!(calls(Some(&look)), [CODE]);
+        assert!(survey.new_in(&look).next().is_none(), "its turn comes");
+        assert_eq!(survey.no_longer_than(u64::MAX), [CODE, THIRD]);
+        assert!(survey.new_in(&look).eq([CODE]));
     }
 
     #[test]

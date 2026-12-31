@@ -130,7 +130,9 @@ impl<'a> Ground<'a> {
 
     /// Add what more functions name.
     pub fn learn_names(&mut self, found: &[(u64, Look)]) {
-        let new = found.par_iter().flat_map_iter(|(_, look)| &look.names);
+        let new = found
+            .par_iter()
+            .flat_map_iter(|(_, look)| look.names.iter().chain(&look.names_beyond));
         self.named.par_extend(new.copied());
         self.named.par_sort_unstable_by_key(|named| named.address);
         join_same(&mut self.named);

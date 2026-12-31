@@ -25,8 +25,17 @@ impl Body {
     /// The addresses in the program that its instructions name, each once, and
     /// what they do with it.
     pub fn names(&self, ground: &Ground<'_>) -> Vec<Reference> {
-        let rows = self.rows.iter();
-        let mut names: Vec<_> = rows.flat_map(|row| self.named_in(row, ground)).collect();
+        self.names_in(&self.rows, ground)
+    }
+
+    /// The same for what stands after its calls that never come back.
+    pub fn names_beyond(&self, ground: &Ground<'_>) -> Vec<Reference> {
+        self.names_in(&self.beyond, ground)
+    }
+
+    fn names_in(&self, rows: &[Row], ground: &Ground<'_>) -> Vec<Reference> {
+        let named = rows.iter().flat_map(|row| self.named_in(row, ground));
+        let mut names: Vec<_> = named.collect();
         names.sort_unstable_by_key(|named| named.address);
         join_same(&mut names);
         names
@@ -149,7 +158,7 @@ fn makes_page(bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use ouro_core::Opcode::{Call, Copy, IntAdd, IntAnd, Return};
+    use ouro_core::Opcode::{Branch, CBranch, Call, Copy, IntAdd, IntAnd, Return};
 
     use super::*;
     use crate::ground::Jumps;
@@ -182,6 +191,35 @@ mod tests {
             named(CONSTANTS + 0x30, false, false),
         ];
         assert_eq!(body.names(&ground), names);
+    }
+
+    #[test]
+    fn what_stands_after_a_call_that_never_comes_back_names_addresses_too() {
+        let (mut ground, jumps) = (ground(&[0; 64]), Jumps::default());
+        let ends = op(Call, "", "@1900:8");
+        let code = [
+            op(CBranch, "", "@1010:8 r38:1"),
+            ends.clone(),
+            op(Copy, "r0:8", "#2010:8"),
+            op(Branch, "", "@1018:8"),
+            ends,
+            op(Return, "", "r0:8"),
+            op(Copy, "r0:8", "#2020:8"),
+            op(Return, "", "r0:8"),
+        ];
+        ground
+            .functions
+            .end_with(&std::iter::once(0x1900).collect());
+        let mut body = body(&ground, &jumps, &code.map(|op| [op]));
+        body.look_beyond(ground.job(CODE, &jumps));
+        let named = |names: Vec<Reference>| -> Vec<u64> {
+            names.iter().map(|named| named.address).collect()
+        };
+        assert_eq!(named(body.names(&ground)), [CODE + 0x10, 0x1900]);
+        let beyond = [CODE + 0x18, CONSTANTS + 0x10, CONSTANTS + 0x20];
+        assert_eq!(named(body.names_beyond(&ground)), beyond);
+        assert_eq!(body.rows.len(), 3, "none of it is code of the function");
+        assert!(!body.comes_back());
     }
 
     #[test]

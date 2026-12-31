@@ -58,6 +58,9 @@ pub(crate) struct Look {
     pub unguarded: Vec<Range<u64>>,
     /// The addresses in the program that it names, each once.
     pub names: Vec<Reference>,
+    /// Those that are named after its calls that never come back. What stands
+    /// there is real code, but not reached from the function.
+    pub names_beyond: Vec<Reference>,
     /// Whether it never comes back to who called it.
     pub ends: bool,
     /// The places in memory that it calls or jumps through and that are filled
@@ -110,6 +113,7 @@ impl Maker {
     fn look_at(&mut self, entry: u64, ground: &Ground<'_>) -> Look {
         let Followed { jumps, unguarded } = switches::follow(entry, ground, &mut self.body);
         let job = ground.job(entry, &jumps);
+        self.body.look_beyond(job);
         let (named_arguments, mut passed) = (
             named_arguments(&self.body, job),
             Passed::of(&self.body, job),
@@ -122,6 +126,7 @@ impl Maker {
             jumps,
             unguarded,
             names: self.body.names(ground),
+            names_beyond: self.body.names_beyond(ground),
             ends: !self.body.comes_back() || !ground.returns_from_stub(entry),
             chosen: self.body.chosen(ground.program),
             range: self.body.range(),

@@ -124,25 +124,51 @@ impl<'a> Walk<'a> {
         target.forms.pcode(bytes, address, ops).ok()
     }
 
-    /// Take the instruction at an address, and note where it goes.
-    fn take(&self, address: u64, body: &mut Body) -> Option<Row> {
+    /// Read the instruction at an address, and where control can go from it.
+    fn read(&self, address: u64, body: &mut Body) -> Option<(Row, Flow)> {
         let from = body.ops.count();
         let length = self.decode(address, &mut body.ops)?;
         let to = body.ops.count();
         let flow = Flow::of(body.ops.ops(from..to), self.job.ground.target.machine.ram);
+        *body.marks.on(address) |= TAKEN;
         let row = Row {
             address,
             length,
             from: from as u32,
             to: to as u32,
-            falls: flow.falls && self.comes_back(&flow),
+            falls: flow.falls,
             jumps: !flow.jumps.is_empty(),
             is_last: false,
         };
-        *body.marks.on(address) |= TAKEN;
+        Some((row, flow))
+    }
+
+    /// Take the instruction at an address, and note where it goes.
+    fn take(&self, address: u64, body: &mut Body) -> Option<Row> {
+        let (mut row, flow) = self.read(address, body)?;
+        if row.falls && !self.comes_back(&flow) {
+            row.falls = false;
+            body.behind.push(row.end());
+        }
         body.rows.push(row);
         self.note(address, &flow, body);
         Some(row)
+    }
+
+    /// Follow what stands after a call that never comes back as far as it goes.
+    /// More of these calls stand there, one after the other.
+    pub fn run_beyond(&self, mut address: u64, body: &mut Body) {
+        while *body.marks.on(address) & TAKEN == 0 && !self.is_other_function(address) {
+            let Some((row, flow)) = self.read(address, body) else {
+                return;
+            };
+            body.beyond.push(row);
+            body.work.extend(&flow.jumps);
+            if !row.falls {
+                return;
+            }
+            address = row.end();
+        }
     }
 
     /// Whether control comes back from everything an instruction calls.
