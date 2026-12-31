@@ -69,6 +69,17 @@ impl<T: Copy + Default + Ord> Groups<T> {
     }
 }
 
+impl Groups<u32> {
+    /// The other way round: for each thing, the numbers that have it, sorted.
+    pub fn turned(&self) -> Self {
+        let pairs = (0..self.len()).flat_map(|number| {
+            let things = self.at(number).iter();
+            things.map(move |thing| (*thing, number as u32))
+        });
+        Self::of(self.len(), pairs)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +95,12 @@ mod tests {
         assert_eq!(groups.at(2), ['a', 'b']);
         let more = groups.with(&[(2, 'b'), (1, 'd'), (2, 'a'), (2, '_')]);
         assert_eq!([more.at(1), more.at(2)], [&['d'][..], &['_', 'a', 'b']]);
+    }
+
+    #[test]
+    fn groups_can_be_turned_round() {
+        let groups = Groups::of(4, [(3, 0), (1, 2), (0, 2), (3, 2)].into_iter()).turned();
+        let all: Vec<&[u32]> = (0..4).map(|number| groups.at(number)).collect();
+        assert_eq!(all, [&[3][..], &[], &[0, 1, 3], &[]]);
     }
 }
