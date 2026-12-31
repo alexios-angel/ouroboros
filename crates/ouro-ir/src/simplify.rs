@@ -1,9 +1,10 @@
 //! The rules and the clean-ups, round after round.
 
 use crate::Stop;
-use crate::cleanups::{drop_unused_loads, merge_repeats, narrow_arguments};
+use crate::cleanups::{drop_unused_loads, narrow_arguments};
 use crate::function::Function;
 use crate::regions::clean_regions;
+use crate::repeats::merge_repeats;
 use crate::rewrite::{Apply, run_rules};
 
 /// How many rounds are run at most before the function is said not to have

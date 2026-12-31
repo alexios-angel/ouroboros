@@ -58,6 +58,7 @@
 //! | `mba`          | the one of the group `mba`                          |
 //! | `double_prec`  | those of the group `double_prec`                    |
 //! | `cleanups`     | the clean-ups beside the rules                      |
+//! | `repeats`      | there: what is worked out twice                     |
 //! | `dominance`    | `dominance.py`                                      |
 //! | `regions`      | `clean_regions` of `simplify_regions.py`            |
 //! | `liveness`     | what is live there, and the deleting of the rest    |
@@ -146,6 +147,7 @@ mod program;
 mod prototype;
 mod reals;
 mod regions;
+mod repeats;
 mod restored;
 mod results;
 mod rewrite;
@@ -284,7 +286,7 @@ pub fn run(written: &[i64], step: Step, groups: &[Group]) -> Result<Vec<i64>, St
         Step::Simplify => i64::from(simplify::simplify(&mut function, &mut apply)?),
         Step::Rules => i64::from(rewrite::run_rules(&mut function, &mut apply)?),
         Step::NarrowArguments => i64::from(cleanups::narrow_arguments(&mut function)?),
-        Step::MergeRepeats => i64::from(cleanups::merge_repeats(&mut function)?),
+        Step::MergeRepeats => i64::from(repeats::merge_repeats(&mut function)?),
         Step::DropUnusedLoads => i64::from(cleanups::drop_unused_loads(&mut function)?),
         Step::CleanRegions => {
             let cleaned = regions::clean_regions(&mut function)?;
