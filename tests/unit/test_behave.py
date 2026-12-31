@@ -152,8 +152,11 @@ uint32_t goes_through(char *a) { uint32_t b = 0; while ((a = next(a))) b++; retu
 uint32_t never_asks(char *a) { TAKES_MORE TAKES_MORE TAKES_MORE TAKES_MORE return 1; }
 /* Two functions that end in the same code, one that runs on into the next, and one that has
    its result before it goes on to another, which leaves that alone. Then two that use all
-   64 bits of a result, which has only 32 in the first. */
+   64 bits of a result, which has only 32 in the first. The last goes on at an address that it
+   works out. The project does not know what is there, so that only its size says that this is
+   its own. It has a second name, which has no size. */
 uint32_t front(uint32_t), back(uint32_t), runs_on(uint32_t), behind(uint32_t), keeps(uint32_t);
+uint32_t leaps(uint32_t);
 uint64_t doubles(uint64_t), doubles_large(uint64_t);
 /* These pass a seventh argument on the stack, and right behind it have a number of their own
    that they give the address of: one in a register, one in that argument. */
@@ -180,10 +183,15 @@ __asm__(
     "back: add $2, %edi\\n shared: lea (%rdi, %rdi), %eax\\n ret\\n .size back, . - back\\n"
     "runs_on: add $1, %edi\\n .size runs_on, . - runs_on\\n"
     "behind: lea 7(%rdi), %eax\\n ret\\n .size behind, . - behind\\n"
+    ".globl leaps, also_leaps\\n .type leaps, @function\\n .type also_leaps, @function\\n"
+    "also_leaps: leaps: mov %edi, %eax\\n and $1, %eax\\n je 2f\\n 2: shl $4, %eax\\n"
+    " lea 1f(%rip), %rcx\\n add %rcx, %rax\\n jmp *%rax\\n"
+    " .p2align 4\\n 1: lea 3(%rdi), %eax\\n ret\\n"
+    " .p2align 4\\n lea 5(%rdi), %eax\\n ret\\n .size leaps, . - leaps\\n"
 );
 void _start(void)
 {
-    front(1); back(1); runs_on(1); behind(1); keeps(1); doubles(1); doubles_large(1);
+    front(1); back(1); runs_on(1); behind(1); keeps(1); doubles(1); doubles_large(1); leaps(1);
     in_a_register(1); in_an_argument(1);
 }
 """
@@ -239,9 +247,12 @@ def program(scratch: Path) -> Iterator[Program]:
     options = ["-O1", "-w", "-fwrapv", "-nostdlib", "-static", "-fno-stack-protector"]
     subprocess.run(["gcc", *options, "-o", built, source, second, "-lgcc"], check=True)
     with analysed(scratch, built) as analysis:
-        square = analysis.program.function_named("square")
-        assert square is not None
+        square, leaps = map(analysis.program.function_named, ("square", "leaps"))
+        assert square is not None and leaps is not None
         analysis.program.set_function(square.entry, signature='{"changes": false}')
+        # The two blocks up to its jump begin before that, and the others behind it.
+        behind = "DELETE FROM blocks WHERE function = ? AND start > ?"
+        analysis.program.execute(behind, (leaps.entry, leaps.entry + 16))
         analysis.program.commit()
     small = Program(scratch / "small.ouro")
     choose(small)
@@ -543,6 +554,9 @@ BARE_RIGHT = {
     "code that runs on into the next function": (
         "uint32_t FUN_{runs_on}(uint32_t param_1)\n{\n    return FUN_{behind}(param_1 + 1);\n}"
     ),
+    "code that only the size of a function tells of": (
+        "uint32_t FUN_{leaps}(uint32_t param_1)\n{\n    return param_1 + (param_1 & 1 ? 5 : 3);\n}"
+    ),
     "an operation, and a lock nobody waits for": (
         "uint32_t FUN_{calls}(uint32_t param_1)\n"
         "{\n    LOCK();\n    param_1 = param_1 + 1 + carry32(param_1, 0);\n    UNLOCK();\n"
@@ -675,6 +689,11 @@ BARE_WRONG = {
         "uint64_t FUN_{runs_on}(uint32_t param_1)\n"
         "{\n    uint64_t in_RAX;\n\n    return in_RAX;\n}",
         "only the original goes on to call behind(...)",
+    ),
+    "code that only the size of a function tells of": (
+        "uint32_t FUN_{leaps}(uint32_t param_1)\n"
+        "{\n    return param_1 + (param_1 & 1 ? 4 : 3);\n}",
+        "gives back",
     ),
     "a result of 64 bits that is said to have 32": (
         "uint32_t FUN_{large}(uint64_t param_1)\n{\n    return param_1;\n}\n\n"

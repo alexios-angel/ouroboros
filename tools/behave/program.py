@@ -248,6 +248,14 @@ class Program:
             todo += [target for (target,) in self.db.execute(LEADS_TO, (start, *row))]
         return found
 
+    def _sized(self, entry: int) -> Iterator[tuple[int, int]]:
+        """The code of a function by the size that its symbol has. Where nobody saw what a jump
+        leads to, there are no blocks for all of it."""
+        query = "SELECT max(size) FROM symbols WHERE address = ?"
+        ((size,),) = self.db.execute(query, (entry,))
+        if size:
+            yield entry, entry + size
+
     def own(self, entry: int) -> list[tuple[int, int]]:
         """Where the code of a function is. What fills the room between two pieces of it
         counts as part of it, but not another function."""
@@ -257,11 +265,11 @@ class Program:
 
     def _joined(self, entry: int) -> list[tuple[int, int]]:
         found: list[tuple[int, int]] = []
-        for start, stop in sorted(self._pieces(entry).items()):
+        for start, stop in sorted([*self._sized(entry), *self._pieces(entry).items()]):
             between = (found[-1][1], start - 1) if found else (0, start - 1)
             query = "SELECT count(*) FROM functions WHERE entry BETWEEN ? AND ?"
             if found and not self.db.execute(query, between).fetchone()[0]:
-                found[-1] = found[-1][0], stop
+                found[-1] = found[-1][0], max(found[-1][1], stop)
             else:
                 found.append((start, stop))
         return found
