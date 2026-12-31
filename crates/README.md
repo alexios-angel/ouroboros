@@ -112,7 +112,7 @@ should stand in for it, or with nothing. It stands in the file of its group
 at the top of that file says which computations it is asked of.
 
 An operation is declared once, in the table of its dialect in
-`crates/ouro-ir/src/dialects.rs`: its name, what it carries, reads and makes,
+`crates/ouro-ir/src/dialects/`: its name, what it carries, reads and makes,
 and what it does besides. To add one, add an entry. The compiler then names
 every `match` that has to say what it does with it, and the Python writes and
 reads it by the same table (`_ouro.OPERATIONS`).
