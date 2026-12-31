@@ -131,6 +131,21 @@ fn sign(
     Ok(signature)
 }
 
+/// The same for a function that any number of arguments may be passed to, of
+/// which only so many have a name. All of these are parameters, read or not:
+/// C finds the others from behind the last of them.
+fn sign_named(
+    function: &mut Function,
+    (conventions, named): (&Conventions, usize),
+    found: (Second, &[u64], bool),
+) -> Result<Signature, Stop> {
+    let mut own = conventions.clone();
+    own.integers.truncate(named);
+    let mut signature = sign(function, &own, found)?;
+    signature.params = (signature.reals.len() + named) as u32;
+    Ok(signature)
+}
+
 /// What the steps of [`apply`] work on and with, and what they found so far.
 struct Steps<'a> {
     function: &'a mut Function,
@@ -179,7 +194,10 @@ impl Steps<'_> {
                 leave_out_unset(function);
                 self.pairs = find_pairs(function, &self.targets)?;
                 let found = (self.second, &self.pairs[..], self.calls.is_result_read());
-                self.signature = Some(sign(function, conventions, found)?);
+                self.signature = Some(match self.calls.named() {
+                    Some(named) => sign_named(function, (conventions, named), found)?,
+                    None => sign(function, conventions, found)?,
+                });
             }
             Upto::StackChecks => {
                 if drop_stack_checks(function, conventions, self.calls)? {
@@ -315,6 +333,28 @@ mod tests {
         let done = handed_over(body, handed);
         let unknown = printed(&done.function).matches("pcode.undef").count();
         (done.signature.unwrap().params, unknown)
+    }
+
+    #[test]
+    fn just_the_arguments_with_a_name_are_parameters() {
+        let taken = |body: &str, named: Option<usize>| {
+            let mut begun = Begun::decoded(x86_function(&(body.to_owned() + &back(&[]))));
+            begun.after = Upto::StackChecks;
+            let calls = &mut Callees {
+                named,
+                ..Callees::default()
+            };
+            let done = apply(begun, (&on_the_stack(), ENTRY), Upto::Framed, calls).unwrap();
+            assert!(!printed(&done.function).contains("pcode.undef"));
+            let signature = done.signature.unwrap();
+            (signature.params, signature.registers.len())
+        };
+        let registers = on_the_stack().integers.len();
+        assert_eq!(taken(STORED, None), (2, registers));
+        assert_eq!(taken(STORED, Some(1)), (1, 1));
+        // Those without one come behind them all, also behind one nobody reads.
+        assert_eq!(taken("", None), (0, registers));
+        assert_eq!(taken("", Some(2)), (2, 2));
     }
 
     #[test]

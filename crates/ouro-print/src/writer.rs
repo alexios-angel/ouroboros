@@ -4,7 +4,7 @@ use ouro_core::Opcode;
 use ouro_core::number::Number;
 use ouro_tree::{
     BlockId, CallId, Callee, ExprId, ExprKind, Exprs, Intrinsic, Label, Language, Operator, Prefix,
-    StmtId, StmtKind, SwitchId, Tree, Ty, Type, VarId, VarName, is_unset,
+    StmtId, StmtKind, SwitchId, Tree, Ty, Type, UNNAMED, VarId, VarName, is_unset,
 };
 
 use crate::number;
@@ -197,10 +197,36 @@ impl Writer<'_> {
                 }
             }
         }
+        let mut unnamed = 0;
         for (name, ty) in found {
+            let text = tree.texts.get(name);
+            if let Some(index) = text.strip_prefix(UNNAMED) {
+                unnamed = unnamed.max(index.parse().unwrap_or(0));
+                continue;
+            }
             self.indent();
-            self.declare(ty, |out| out.push_str(tree.texts.get(name)));
+            self.declare(ty, |out| out.push_str(text));
             self.put(";\n");
+        }
+        self.unnamed(unnamed);
+    }
+
+    /// Take so many arguments from behind those that have a name.
+    fn unnamed(&mut self, count: u32) {
+        let how = self.how;
+        let Some(last) = how.tree.params.last().filter(|_| count > 0) else {
+            return;
+        };
+        self.indent();
+        self.put("va_list unnamed;\n");
+        self.indent();
+        self.put("va_start(unnamed, ");
+        how.write_var(*last, self.out);
+        self.put(");\n");
+        for index in 1..=count {
+            self.indent();
+            let one = format!("uint64_t {UNNAMED}{index} = va_arg(unnamed, uint64_t);\n");
+            self.put(&one);
         }
     }
 
@@ -801,6 +827,44 @@ mod tests {
             out.push(';');
         }
         assert_eq!(out, "struct tm *;uint16_t;");
+    }
+
+    #[test]
+    fn arguments_without_a_name_are_taken_from_behind_the_others() {
+        let mut tree = Tree::default();
+        for index in 0..2 {
+            let param = tree.declare(VarName::Param(index + 1), Ty::unsigned(32));
+            tree.params.push(param);
+        }
+        tree.takes_more = true;
+        let body = tree.block();
+        for name in ["in_RAX", "unnamed_2"] {
+            let name = tree.texts.add(name);
+            let read = tree.expr(ExprKind::Name(name), Ty::unsigned(64));
+            let read = tree.stmt(StmtKind::Expr(read));
+            tree[body].push(read);
+        }
+        tree.body = Some(body);
+        let mut out = String::new();
+        let how = Printer {
+            tree: &tree,
+            names: &Nameless,
+            language: Language::C,
+        };
+        how.write("logs", &mut out);
+        let expected = "void logs(uint32_t param_1, uint32_t param_2, ...)
+{
+    uint64_t in_RAX;
+    va_list unnamed;
+    va_start(unnamed, param_2);
+    uint64_t unnamed_1 = va_arg(unnamed, uint64_t);
+    uint64_t unnamed_2 = va_arg(unnamed, uint64_t);
+
+    in_RAX;
+    unnamed_2;
+}
+";
+        assert_eq!(out, expected);
     }
 
     #[test]

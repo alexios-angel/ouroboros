@@ -218,6 +218,13 @@ pub trait Calls {
         Ok(None)
     }
 
+    /// How many arguments of the function have a name, if any number may
+    /// follow them and the first of those come in registers. `None` for any
+    /// other function.
+    fn named(&self) -> Option<usize> {
+        None
+    }
+
     /// Whether the function leaves at `address` by a jump to another one that
     /// comes back to the caller. `false` for a call that never comes back, and
     /// when that is not known.

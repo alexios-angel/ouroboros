@@ -140,11 +140,12 @@ impl<'a> Surveyed<'a> {
         index.is_some_and(|index| self.pairs[index])
     }
 
-    /// How many arguments it has at most in registers for whole numbers. Those
-    /// that may follow, if it takes any number of them, do not count.
+    /// How many arguments it has at most in registers for whole numbers. If any
+    /// number may follow those with a name, C reads them from behind the last
+    /// of these. So where none has a name, nothing is known of the others.
     pub fn most_arguments(&self, entry: u64) -> Option<usize> {
         if let Some(named) = self.ground.varying.get(&entry) {
-            return Some(*named as usize);
+            return (*named == 0).then_some(0);
         }
         let index = self.ground.functions.index_of(entry)?;
         let most = usize::from(self.most[index]);

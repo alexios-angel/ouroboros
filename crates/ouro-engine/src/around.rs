@@ -287,6 +287,10 @@ impl Calls for Others<'_> {
         Ok(most.map(|most| (most, reals)))
     }
 
+    fn named(&self) -> Option<usize> {
+        self.job.ground.named_arguments(self.job.entry)
+    }
+
     fn jumps_out(&mut self, address: u64) -> Result<bool, Stop> {
         Ok(self.body.jumps_out(self.job.ground, address))
     }
@@ -331,6 +335,14 @@ impl Around for Here<'_> {
         self.found(address)?.prototype.as_ref()
     }
 
+    fn unnamed(&self, held: Place) -> Option<usize> {
+        let named = self.ground.named_arguments(self.entry)?;
+        let registers = &self.ground.target.conventions.integers;
+        let at = |place: &Place| (place.space, place.offset);
+        let index = registers.iter().position(|place| at(place) == at(&held))?;
+        index.checked_sub(named)
+    }
+
     fn widths(&self) -> Widths {
         self.ground.widths()
     }
@@ -341,6 +353,14 @@ impl Ground<'_> {
     /// what it hands on to.
     pub fn library_at(&self, address: u64) -> Option<&str> {
         self.header(address)?.called.name.as_deref()
+    }
+
+    /// How many arguments of a function have a name, if any number may follow
+    /// them and the first of those come in registers.
+    fn named_arguments(&self, entry: u64) -> Option<usize> {
+        let named = *self.varying.get(&entry)? as usize;
+        let registers = 1..self.target.conventions.integers.len();
+        registers.contains(&named).then_some(named)
     }
 
     fn widths(&self) -> Widths {
@@ -409,6 +429,52 @@ mod tests {
         };
         let through = |slot| others.through(slot).unwrap().count;
         assert_eq!([8, 16].map(through), [Count::Exactly(3), Count::AsSet]);
+    }
+
+    /// Three functions that take any number of arguments, of which two come in
+    /// registers. The first has a name for one of these, the second for none
+    /// and the third for both.
+    fn varying() -> Ground<'static> {
+        let mut ground = ground(b"");
+        ground.varying = [(16, 1), (32, 0), (48, 2)].into_iter().collect();
+        ground
+    }
+
+    #[test]
+    fn those_without_a_name_may_follow_in_registers() {
+        let ground = varying();
+        let (memory, jumps) = (Memory::of(&ground), Jumps::default());
+        let calls = crate::calls::Calls::of(&ground, &[None, None]);
+        let known = &Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists));
+        for (entry, named, most) in [(16, Some(1), None), (32, None, Some(0)), (48, None, None)] {
+            let others = Others {
+                job: ground.job(entry, &jumps),
+                body: &Body::default(),
+                known,
+            };
+            assert_eq!(others.named(), named, "{entry}");
+            assert_eq!(known.most_arguments(entry), most, "{entry}");
+        }
+    }
+
+    #[test]
+    fn those_without_a_name_are_counted_from_behind_the_others() {
+        let ground = varying();
+        let unnamed = |entry| {
+            let here = Here {
+                ground: &ground,
+                entry,
+                calls: &[],
+            };
+            let registers = &ground.target.conventions.integers;
+            let half = Place {
+                size: 4,
+                ..registers[1]
+            };
+            [registers[0], registers[1], half].map(|place| here.unnamed(place))
+        };
+        assert_eq!(unnamed(16), [None, Some(0), Some(0)]);
+        assert_eq!([32, 48].map(unnamed), [[None; 3]; 2]);
     }
 
     #[test]

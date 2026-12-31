@@ -99,6 +99,7 @@ pub(crate) struct Callees {
     pub depth: i64,
     pub gives_pair: bool,
     pub handed: Option<(usize, usize)>,
+    pub named: Option<usize>,
     pub jumps_out: Vec<u64>,
     /// The function that reports an overwritten stack guard.
     pub report: Option<u64>,
@@ -158,6 +159,10 @@ impl Calls for Callees {
 
     fn handed(&mut self) -> Result<Option<(usize, usize)>, Stop> {
         Ok(self.handed)
+    }
+
+    fn named(&self) -> Option<usize> {
+        self.named
     }
 
     fn jumps_out(&mut self, address: u64) -> Result<bool, Stop> {

@@ -32,6 +32,12 @@ pub trait Around {
         None
     }
 
+    /// Which of the arguments that the function has no name for comes in a
+    /// register, counted from zero.
+    fn unnamed(&self, _: Place) -> Option<usize> {
+        None
+    }
+
     /// The structure with a number.
     fn structure(&self, _number: u32) -> Option<&Structure> {
         None

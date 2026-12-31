@@ -16,11 +16,15 @@ pub enum Language {
     Cxx,
 }
 
+/// How the names of the arguments begin that a function has no name for. The
+/// first has a 1 behind that.
+pub const UNNAMED: &str = "unnamed_";
+
 /// Whether this is the name of a value that was in a register or on the stack
 /// when the function was entered.
 #[must_use]
 pub fn is_unset(name: &str) -> bool {
-    let starts = ["in_", "stack_", "uninit_"];
+    let starts = ["in_", "stack_", "uninit_", UNNAMED];
     starts.iter().any(|start| name.starts_with(start))
 }
 

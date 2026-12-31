@@ -29,6 +29,9 @@ struct About {
     registers: Vec<(u32, u64, u32, String)>,
     functions: Vec<u64>,
     names: BTreeMap<u64, String>,
+    /// Where arguments come in that have no name.
+    #[serde(skip)]
+    unnamed: Vec<(u32, u64)>,
 }
 
 impl About {
@@ -80,6 +83,11 @@ impl Around for About {
 
     fn library(&self, _: u64) -> Option<&str> {
         None
+    }
+
+    fn unnamed(&self, place: Place) -> Option<usize> {
+        let mut unnamed = self.unnamed.iter();
+        unnamed.position(|one| *one == (place.space, place.offset))
     }
 
     fn widths(&self) -> Widths {
@@ -194,10 +202,16 @@ fn a_tree_is_read_as_it_was_written_down() {
 
 /// A function given an address in `RDI` and a number in `ESI`.
 fn small(blocks: &str, language: Language) -> Result<String, Unshaped> {
+    small_with(2, blocks, language)
+}
+
+/// The same with only so many of its arguments given a name.
+fn small_with(params: u32, blocks: &str, language: Language) -> Result<String, Unshaped> {
     let about = About {
         spaces: vec!["const".into(), "ram".into(), "register".into()],
-        params: 2,
-        places: vec![(2, 56, 8), (2, 48, 8)],
+        params,
+        places: [(2, 56, 8), (2, 48, 8)][..params as usize].to_vec(),
+        unnamed: vec![(2, 8), (2, 48)],
         ..About::default()
     };
     let text = format!(
@@ -252,6 +266,22 @@ fn each_language_has_its_own_casts() {
         cxx.contains("*reinterpret_cast<uint32_t *>(param_1) = param_2;"),
         "{cxx}"
     );
+}
+
+#[test]
+fn an_argument_without_a_name_is_read_as_wide_as_it_is_needed() {
+    let blocks = r#"  "pcode.store"(%p, %n) : (i64, i32) -> ()
+  "pcode.return"() : () -> ()
+"#;
+    let c = small_with(1, blocks, Language::C).unwrap();
+    let taken = "
+    va_list unnamed;
+    va_start(unnamed, param_1);
+    uint64_t unnamed_1 = va_arg(unnamed, uint64_t);
+    uint64_t unnamed_2 = va_arg(unnamed, uint64_t);
+";
+    let read = "*(uint32_t *)param_1 = (uint32_t)unnamed_2;";
+    assert!(c.contains(taken) && c.contains(read), "{c}");
 }
 
 #[test]

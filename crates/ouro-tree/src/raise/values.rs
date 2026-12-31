@@ -7,9 +7,10 @@ use ouro_ir::{OpId, Place, ValueId};
 
 use super::Raiser;
 use super::signs::reads_reals;
+use crate::language::UNNAMED;
 use crate::shape::Unshaped;
 use crate::tree::{ExprId, ExprKind, Intrinsic, Operator, Prefix};
-use crate::ty::Ty;
+use crate::ty::{Ty, Type};
 
 type Made = Result<ExprId, Unshaped>;
 
@@ -200,7 +201,8 @@ impl Raiser<'_> {
     fn input(&mut self, op: OpId, held: Place) -> ExprId {
         let ty = Ty::unsigned(8 * held.size);
         let Some(index) = self.parameter_of(held) else {
-            return self.left_over(held);
+            let unnamed = self.unnamed(held);
+            return unnamed.unwrap_or_else(|| self.left_over(held));
         };
         let Some(param) = self.tree.params.get(index).copied() else {
             let name = self.tree.texts.format(format_args!("param_{}", index + 1));
@@ -217,6 +219,17 @@ impl Raiser<'_> {
         } else {
             cut
         }
+    }
+
+    /// An argument without a name that comes behind the parameters.
+    fn unnamed(&mut self, held: Place) -> Option<ExprId> {
+        let index = self.around.unnamed(held)?;
+        let tree = &mut *self.tree;
+        let list = tree.texts.add("va_list");
+        tree.types.add(Type::Named(list, Ty::VOID));
+        let name = tree.texts.format(format_args!("{UNNAMED}{}", index + 1));
+        let whole = tree.expr(ExprKind::Name(name), Ty::unsigned(64));
+        Some(tree.cast(Ty::unsigned(8 * held.size), whole))
     }
 
     /// What a register or the stack held when the function was called, and is
