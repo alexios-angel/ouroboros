@@ -183,6 +183,8 @@ fn halves_of(function: &Function, value: ValueId) -> Result<Option<Vec<(OpId, u3
         }
         halves.push((reader.op, start));
     }
+    // The readers of a value are in no order that means anything.
+    halves.sort_by_key(|(_, start)| *start);
     Ok(Some(halves).filter(|halves| !halves.is_empty()))
 }
 
@@ -374,7 +376,7 @@ mod tests {
     fn two_numbers_loaded_at_once_are_loaded_one_by_one() {
         let (function, changed) = taken(&loaded_at_once(), &x86());
         assert!(changed);
-        // The half that was cut out last is loaded first.
+        // The lower half is loaded first, though it was cut out first.
         let half = |name: &str, start: u32| {
             format!(
                 "%a{name} = \"pcode.const\"() <{{value = {start} : i64}}> : () -> i64\n\
@@ -383,8 +385,8 @@ mod tests {
             )
         };
         let expected = [
-            &half("u", 8),
             &half("x", 0),
+            &half("u", 8),
             TWICE,
             "\"pcode.store\"(%rdi, %u) : (i64, i64) -> ()\n",
             &back(&["rax", "r"]),
