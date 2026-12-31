@@ -53,6 +53,7 @@ impl<'a> Evidence<'a> {
         tables.join(&uses, &mut found);
         said::join(&said, &mut found);
         origins::join(&known, &mut found);
+        found.once();
 
         let taken = taken(&uses, starts, order);
         let pointed = taken.chain(tables.slots.iter().map(|(_, place)| *place));
@@ -140,7 +141,7 @@ fn ready(few: &[f32]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::links::{CONSTANT, DISTANCES, LATER, TABLE};
+    use crate::links::{BOTH, CONSTANT, DISTANCES, LATER, TABLE};
     use crate::tests::{CONSTANTS, CORPUS, Chance, made, starts};
     use ouro_program::Program;
 
@@ -173,6 +174,22 @@ mod tests {
         // Those in the table are only known by pointers, and so is the one
         // whose address is taken.
         assert_eq!(evidence.costs[6..8], [COST - GAPS[1][1]; 2]);
+    }
+
+    #[test]
+    fn functions_that_call_the_same_two_are_linked_once() {
+        let bytes = made(4, &[1; 8]);
+        let facts = Facts {
+            program: &Program::read(&bytes).unwrap(),
+            starts: &starts(4),
+            calls: &[(2, 0), (3, 0), (2, 1), (3, 1)],
+            refers: &[],
+        };
+        let links = evidence(&facts).links;
+        let rows = links.at(3).iter();
+        let rows = rows.map(|link| usize::from(link.cell) / DISTANCES.len());
+        // Each of the two is of three functions: of its callers and itself.
+        assert_eq!(rows.filter(|row| *row == BOTH + 1).count(), 1);
     }
 
     /// Two functions of a program, the stub for `strlen`, and its slot.

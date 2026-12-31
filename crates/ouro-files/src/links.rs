@@ -67,7 +67,7 @@ pub(crate) fn users_class(users: usize) -> Option<usize> {
 }
 
 /// A link from a function to one before it.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) struct Link {
     /// How many functions stand between the two.
     pub between: u8,
@@ -105,6 +105,13 @@ impl Found {
             };
             self.links.push((one.max(other), link));
         }
+    }
+
+    /// Keep each link once. Two functions that both call ten others are linked
+    /// ten times, and this says little more than that they both call one.
+    pub fn once(&mut self) {
+        self.links.sort_unstable();
+        self.links.dedup();
     }
 
     /// Link each of those who share a thing to the next. So many share it.
