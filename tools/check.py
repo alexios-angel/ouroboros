@@ -91,6 +91,7 @@ def quality() -> Gate:
     command_gate(gate, "ruff check", sys.executable, "-m", "ruff", "check")
     command_gate(gate, "ruff format", sys.executable, "-m", "ruff", "format", "--check")
     command_gate(gate, "ty check", sys.executable, "-m", "ty", "check")
+    command_gate(gate, "maintainability", sys.executable, "tools/maintain.py")
     pytest_gate(gate, "tests/unit")
     # The Ink viewer is a separate bun project; it is checked where bun exists.
     bun = shutil.which("bun")
