@@ -22,10 +22,8 @@
 mod patterns;
 mod rewriter;
 
-use smallvec::SmallVec;
-
 use crate::Stop;
-use crate::function::{BlockId, Def, Function, NewOp, OpId, Operands, RegionId, TypeId, ValueId};
+use crate::function::{BlockId, Def, Function, NewOp, OpId, RegionId, TypeId, ValueId};
 use crate::kinds::{Scf, Upstream};
 use crate::nested::{Flag, arith_flag, walk};
 use rewriter::Rewriter;
@@ -38,9 +36,11 @@ const ELSE: usize = 1;
 /// What is said of a loop that hands on other than is taken.
 const UNEVEN: Stop = Stop::NotRepeated("a loop hands over other than is taken");
 
-/// The parts of a loop that the steps here ask for.
+/// A loop, and the parts of it that the steps here ask for.
 #[derive(Clone, Copy)]
 struct Parts {
+    /// The loop itself.
+    op: OpId,
     /// Its first region, which says whether to go round again.
     test: RegionId,
     /// The one block of that region.
@@ -70,80 +70,168 @@ impl Parts {
                 "a loop whose test does not end in a condition",
             ))?;
         Ok(Self {
+            op,
             test,
             before,
             after,
             condition,
         })
     }
-}
 
-/// The value a loop's test goes by.
-fn goes_by(function: &Function, condition: OpId) -> ValueId {
-    function[condition].operands[0]
-}
-
-/// The values a loop's test hands on, to the body and to what follows the
-/// loop.
-fn handed_on(function: &Function, condition: OpId) -> Operands {
-    function[condition].operands[1..].into()
-}
-
-/// The operation an arm of an `scf.if` ends in.
-fn arm_end(function: &Function, branch: OpId, arm: usize) -> Result<OpId, Stop> {
-    let region = function[branch].regions.get(arm);
-    let region = region.ok_or(Stop::NotRepeated("an `scf.if` without its two regions"))?;
-    let block = function.only_block(*region)?;
-    function[block]
-        .last_op
-        .ok_or(Stop::NotRepeated("an arm of an `scf.if` that is empty"))
-}
-
-/// Take an operation out of the block it is in. Nothing may read it any more.
-fn erase(function: &mut Function, op: OpId) -> Result<(), Stop> {
-    if !function.is_in_a_block(op) {
-        return Err(Stop::NotRepeated("an operation in no block is erased"));
+    /// The value the test goes by.
+    fn goes_by(self, function: &Function) -> ValueId {
+        function[self.condition].operands[0]
     }
-    function.erase_op(op, true)
+
+    /// The values the test hands on, to the body and to what follows the
+    /// loop.
+    fn handed_on(self, function: &Function) -> &[ValueId] {
+        &function[self.condition].operands[1..]
+    }
+
+    /// A loop that gives values of these types, put before this one, which
+    /// gives up its two blocks to it.
+    fn retyped(self, function: &mut Function, result_types: &[TypeId]) -> Result<OpId, Stop> {
+        function.detach_block(self.before);
+        function.detach_block(self.after);
+        let regions = [function.new_region(), function.new_region()];
+        function.add_block(regions[0], self.before);
+        function.add_block(regions[1], self.after);
+        let reads = function[self.op].operands.clone();
+        let made = function.create(
+            NewOp::reading(Scf::While, &reads)
+                .making(result_types)
+                .holding(&regions),
+        );
+        function.insert_before(made, self.op)?;
+        Ok(made)
+    }
+
+    /// The pattern that moves the guarded part puts what that part yields
+    /// straight into the body. A value made in the test cannot be read there. So
+    /// this gives what an `scf.if` yields for the value the test hands on at
+    /// `index`, when that is made in the test and the body reads it.
+    fn escaping(self, function: &Function, index: usize) -> Result<Option<ValueId>, Stop> {
+        let Some(outcome) = Outcome::of(function, self.handed_on(function)[index]) else {
+            return Ok(None);
+        };
+        let yielded = outcome.yielded_by(function, THEN)?;
+        let taken = function[self.after].args.get(index).ok_or(UNEVEN)?;
+        let escapes = function.is_read(*taken) && function.made_in(yielded) == Some(self.test);
+        Ok(escapes.then_some(yielded))
+    }
+
+    /// The values of the test that would escape to the body through `branch`.
+    /// None where the loop has to be left as it is: its test hands on a result of
+    /// another `scf.if`, or one result twice.
+    fn captures(self, function: &Function, branch: OpId) -> Result<Vec<Capture>, Stop> {
+        let handed = self.handed_on(function);
+        let mut captures = Vec::new();
+        for (index, value) in handed.iter().enumerate() {
+            let Some(outcome) = Outcome::of(function, *value) else {
+                continue;
+            };
+            if outcome.branch != branch || handed[..index].contains(value) {
+                return Ok(Vec::new());
+            }
+            let escaping = self.escaping(function, index)?;
+            captures.extend(escaping.map(|value| Capture { value, index }));
+        }
+        Ok(captures)
+    }
+
+    /// Hand each value of the test that would escape to the body as an argument
+    /// of its own, so that the pattern that moves the guarded part finds nothing
+    /// in the body that reads the old one. Gives the loop as it then is: this
+    /// one, or the one made in its place.
+    fn forward_captures(self, function: &mut Function, branch: OpId) -> Result<OpId, Stop> {
+        let captures = self.captures(function, branch)?;
+        if captures.is_empty() {
+            return Ok(self.op);
+        }
+        let old: Vec<ValueId> = function.results(self.op).collect();
+        let gives = old.iter().chain(captures.iter().map(|each| &each.value));
+        let kinds: Vec<TypeId> = gives.map(|value| function[*value].ty).collect();
+        // The blocks and the condition are the new loop's from here on.
+        let made = self.retyped(function, &kinds)?;
+        for capture in captures {
+            self.hand_over(function, &capture);
+        }
+        for (old, new) in old.into_iter().zip(function.results(made)) {
+            function.replace_all_uses_with(old, new);
+        }
+        function.erase(self.op)?;
+        Ok(made)
+    }
+
+    /// Have the body take a value of the test as its last argument, and read it
+    /// there.
+    fn hand_over(self, function: &mut Function, capture: &Capture) {
+        let argument = function.add_arg(self.after, function[capture.value].ty);
+        let mut reads = function[self.condition].operands.clone();
+        reads.push(capture.value);
+        function.set_operands(self.condition, &reads);
+        let old = function[self.after].args[capture.index];
+        function.replace_all_uses_with(old, argument);
+    }
 }
 
-/// A loop that gives values of these types, put before `op`, which gives up
-/// its two blocks to it.
-fn retyped(function: &mut Function, op: OpId, result_types: &[TypeId]) -> Result<OpId, Stop> {
-    let parts = Parts::of(function, op)?;
-    function.detach_block(parts.before);
-    function.detach_block(parts.after);
-    let regions = [function.new_region(), function.new_region()];
-    function.add_block(regions[0], parts.before);
-    function.add_block(regions[1], parts.after);
-    let reads = function[op].operands.clone();
-    let made = function.create(
-        NewOp::reading(Scf::While, &reads)
-            .making(result_types)
-            .holding(&regions),
-    );
-    function.insert_before(made, op)?;
-    Ok(made)
-}
-
-/// The pattern that moves the guarded part puts what that part yields
-/// straight into the body. A value made in the test cannot be read there. So
-/// this gives what the `scf.if` yields for the value the test hands on at
-/// `index`, when that is made in the test and the body reads it.
-fn escaping_capture(
-    function: &Function,
-    parts: Parts,
-    branch: OpId,
+/// A value of a loop's test that would escape to the body.
+struct Capture {
     value: ValueId,
+    /// The place at which the test hands on the result that stands for it.
     index: usize,
-) -> Result<Option<ValueId>, Stop> {
-    let Def::Result { index: which, .. } = function[value].def else {
-        return Err(Stop::NotRepeated("an argument is taken for a result"));
-    };
-    let yielded = function.operand_of(arm_end(function, branch, THEN)?, which as usize)?;
-    let taken = function[parts.after].args.get(index).ok_or(UNEVEN)?;
-    let escapes = function.is_read(*taken) && function.made_in(yielded) == Some(parts.test);
-    Ok(escapes.then_some(yielded))
+}
+
+/// A result of an `scf.if`.
+#[derive(Clone, Copy)]
+struct Outcome {
+    branch: OpId,
+    /// Which of the results it is.
+    which: usize,
+}
+
+impl Outcome {
+    /// The result of an `scf.if` that a value is, if it is one.
+    fn of(function: &Function, value: ValueId) -> Option<Self> {
+        let Def::Result { op: branch, index } = function[value].def else {
+            return None;
+        };
+        let which = index as usize;
+        (function[branch].kind == Scf::If).then_some(Self { branch, which })
+    }
+
+    /// What an arm of the `scf.if` yields for it.
+    fn yielded_by(self, function: &Function, arm: usize) -> Result<ValueId, Stop> {
+        function.operand_of(function.arm_end(self.branch, arm)?, self.which)
+    }
+}
+
+impl Function {
+    /// The operation an arm of an `scf.if` ends in.
+    fn arm_end(&self, branch: OpId, arm: usize) -> Result<OpId, Stop> {
+        let region = self[branch].regions.get(arm);
+        let region = region.ok_or(Stop::NotRepeated("an `scf.if` without its two regions"))?;
+        let block = self.only_block(*region)?;
+        self[block]
+            .last_op
+            .ok_or(Stop::NotRepeated("an arm of an `scf.if` that is empty"))
+    }
+
+    /// Whether an `scf.if` says what to run when its condition does not hold.
+    fn has_other_arm(&self, branch: OpId) -> bool {
+        let other = self[branch].regions.get(ELSE);
+        other.is_some_and(|arm| self[*arm].first_block.is_some())
+    }
+
+    /// Take an operation out of the block it is in. Nothing may read it any
+    /// more.
+    fn erase(&mut self, op: OpId) -> Result<(), Stop> {
+        if !self.is_in_a_block(op) {
+            return Err(Stop::NotRepeated("an operation in no block is erased"));
+        }
+        self.erase_op(op, true)
+    }
 }
 
 /// Whether the patterns are sound on this loop. The one that moves the
@@ -151,136 +239,89 @@ fn escaping_capture(
 /// `scf.if`, and lets values of the test escape.
 fn safe_while_inputs(function: &Function, op: OpId) -> Result<bool, Stop> {
     let parts = Parts::of(function, op)?;
-    let mut forwarded: SmallVec<[ValueId; 8]> = SmallVec::new();
-    for (index, value) in handed_on(function, parts.condition).into_iter().enumerate() {
-        let made_by_branch = |maker: &OpId| function[*maker].kind == Scf::If;
-        let Some(branch) = function.maker(value).filter(made_by_branch) else {
+    let handed = parts.handed_on(function);
+    for (index, value) in handed.iter().enumerate() {
+        if Outcome::of(function, *value).is_none() {
             continue;
-        };
-        if forwarded.contains(&value)
-            || escaping_capture(function, parts, branch, value, index)?.is_some()
-        {
+        }
+        if handed[..index].contains(value) || parts.escaping(function, index)?.is_some() {
             return Ok(false);
         }
-        forwarded.push(value);
     }
     Ok(true)
 }
 
-/// Hand each value of the test that would escape to the body as an argument
-/// of its own, so that the pattern that moves the guarded part finds nothing
-/// in the body that reads the old one. Gives the loop as it then is: `op`, or
-/// the one made in its place.
-fn forward_header_captures(function: &mut Function, op: OpId, branch: OpId) -> Result<OpId, Stop> {
-    let parts = Parts::of(function, op)?;
-    let mut forwarded: SmallVec<[ValueId; 8]> = SmallVec::new();
-    let mut captures: SmallVec<[(usize, ValueId); 4]> = SmallVec::new();
-    for (index, value) in handed_on(function, parts.condition).into_iter().enumerate() {
-        let maker = function.maker(value);
-        if maker != Some(branch) {
-            // A result of another `scf.if` is left as it is, and so is the loop.
-            if maker.is_some_and(|maker| function[maker].kind == Scf::If) {
-                return Ok(op);
-            }
-            continue;
-        }
-        if forwarded.contains(&value) {
-            return Ok(op);
-        }
-        forwarded.push(value);
-        if let Some(yielded) = escaping_capture(function, parts, branch, value, index)? {
-            captures.push((index, yielded));
-        }
-    }
-    if captures.is_empty() {
-        return Ok(op);
-    }
-    let mut kinds: Vec<TypeId> = function.results(op).map(|old| function[old].ty).collect();
-    kinds.extend(captures.iter().map(|(_, value)| function[*value].ty));
-    // The blocks and the condition are the new loop's from here on.
-    let made = retyped(function, op, &kinds)?;
-    for (index, value) in captures {
-        let argument = function.add_arg(parts.after, function[value].ty);
-        let mut reads = function[parts.condition].operands.clone();
-        reads.push(value);
-        function.set_operands(parts.condition, &reads);
-        let old = function[parts.after].args[index];
-        function.replace_all_uses_with(old, argument);
-    }
-    let old: Vec<ValueId> = function.results(op).collect();
-    for (old, new) in old.into_iter().zip(function.results(made)) {
-        function.replace_all_uses_with(old, new);
-    }
-    erase(function, op)?;
-    Ok(made)
+/// What the lifting has a loop go by: a flag that an `scf.if` yields, cut down
+/// to one bit.
+struct Guard {
+    flag: Outcome,
+    /// The operation that cuts it down.
+    truncate: OpId,
 }
 
-/// Whether what an arm of an `scf.if` yields at `index` is the number
-/// `expected`, made by an `arith.constant`.
-fn is_flag(function: &Function, end: OpId, index: u32, expected: Flag) -> Result<bool, Stop> {
-    let yielded = function.operand_of(end, index as usize)?;
-    Ok(arith_flag(function, yielded) == Some(expected))
+impl Guard {
+    /// The flag a loop goes by, if it goes by one.
+    fn of(function: &Function, parts: Parts) -> Result<Option<Self>, Stop> {
+        let cut = parts.goes_by(function);
+        let is_truncation = |maker: &OpId| function[*maker].kind == Upstream::TruncI;
+        let Some(truncate) = function.maker(cut).filter(is_truncation) else {
+            return Ok(None);
+        };
+        if !function.is_one_bit(cut) {
+            return Ok(None);
+        }
+        let flag = Outcome::of(function, function.operand_of(truncate, 0)?);
+        Ok(flag.map(|flag| Self { flag, truncate }))
+    }
+
+    /// Whether the `scf.if`, the cut and the condition come one after the
+    /// other, with nothing reading them but each other.
+    fn is_by_itself(&self, function: &Function, condition: OpId) -> bool {
+        let Outcome { branch, .. } = self.flag;
+        let mut results = function.results(branch);
+        function.has_one_reader(function.result(self.truncate))
+            && function[self.truncate].next == Some(condition)
+            && function[branch].next == Some(self.truncate)
+            && results.all(|result| {
+                let mut readers = function.readers(result);
+                readers.all(|reader| [self.truncate, condition].contains(&reader.op))
+            })
+    }
+
+    /// Whether the flag is one where the condition of the `scf.if` holds and
+    /// zero where it does not.
+    fn is_the_condition(&self, function: &Function) -> Result<bool, Stop> {
+        if !function.has_other_arm(self.flag.branch) {
+            return Ok(false);
+        }
+        for (arm, expected) in [(THEN, Flag::One), (ELSE, Flag::Zero)] {
+            let yielded = self.flag.yielded_by(function, arm)?;
+            if arith_flag(function, yielded) != Some(expected) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 /// Have a loop go by the condition of the `scf.if` its test ends with, where
 /// it goes by the flag that `scf.if` yields. True if it does now.
 fn recover(function: &mut Function, op: OpId) -> Result<bool, Stop> {
-    let condition = Parts::of(function, op)?.condition;
-    let cut = goes_by(function, condition);
-    // The loop goes by a number cut down to one bit...
-    let is_truncation = |maker: &OpId| function[*maker].kind == Upstream::TruncI;
-    let Some(truncate) = function.maker(cut).filter(is_truncation) else {
+    let parts = Parts::of(function, op)?;
+    let Some(guard) = Guard::of(function, parts)? else {
         return Ok(false);
     };
-    if function.widths[function[cut].ty.index()] != 1 {
+    if !guard.is_by_itself(function, parts.condition) || !guard.is_the_condition(function)? {
         return Ok(false);
     }
-    // ...which is a result of an `scf.if`...
-    let flag = function.operand_of(truncate, 0)?;
-    let Def::Result {
-        op: branch,
-        index: which,
-    } = function[flag].def
-    else {
-        return Ok(false);
-    };
-    if function[branch].kind != Scf::If {
-        return Ok(false);
-    }
-    // ...and the three come one after the other, with nothing reading them
-    // but each other.
-    if !function.has_one_reader(cut) || function[truncate].next != Some(condition) {
-        return Ok(false);
-    }
-    let other_arm = function[branch].regions.get(ELSE);
-    let has_other_arm = other_arm.is_some_and(|arm| function[*arm].first_block.is_some());
-    if function[branch].next != Some(truncate) || !has_other_arm {
-        return Ok(false);
-    }
-    let mut readers = function
-        .results(branch)
-        .flat_map(|result| function.readers(result));
-    if !readers.all(|reader| reader.op == truncate || reader.op == condition) {
-        return Ok(false);
-    }
-    // The flag is one where the condition holds and zero where it does not.
-    if !is_flag(function, arm_end(function, branch, THEN)?, which, Flag::One)?
-        || !is_flag(
-            function,
-            arm_end(function, branch, ELSE)?,
-            which,
-            Flag::Zero,
-        )?
-    {
-        return Ok(false);
-    }
-    let forwarded = forward_header_captures(function, op, branch)?;
+    let Outcome { branch, .. } = guard.flag;
+    let forwarded = parts.forward_captures(function, branch)?;
     if !safe_while_inputs(function, forwarded)? {
         return Ok(false);
     }
     let decides = function.operand_of(branch, 0)?;
-    function.replace_all_uses_with(cut, decides);
-    erase(function, truncate)?;
+    function.replace_all_uses_with(function.result(guard.truncate), decides);
+    function.erase(guard.truncate)?;
     Ok(true)
 }
 
@@ -521,7 +562,7 @@ mod tests {
         for (arm, becomes) in [(THEN, 0), (THEN, 2), (ELSE, 1)] {
             let said = spoiled(|function, held| {
                 let (branch, _, _) = ending(function, held);
-                let end = arm_end(function, branch, arm).unwrap();
+                let end = function.arm_end(branch, arm).unwrap();
                 let maker = function.maker(function[end].operands[0]).unwrap();
                 let was = &mut function[maker].kind;
                 assert!(matches!(was, Kind::Upstream(Upstream::Constant { .. })));
@@ -562,7 +603,8 @@ mod tests {
         // The body reads what the `scf.if` yields, which is made in the test.
         assert_eq!(safe_while_inputs(&function, held), Ok(false));
         let (branch, _, _) = ending(&function, held);
-        let made = forward_header_captures(&mut function, held, branch).unwrap();
+        let old = Parts::of(&function, held).unwrap();
+        let made = old.forward_captures(&mut function, branch).unwrap();
         assert_ne!(made, held);
         assert!(!function.is_in_a_block(held));
         // The loop gives one value more, the test hands the sum on, and the
@@ -570,7 +612,7 @@ mod tests {
         assert_eq!(function[made].results, 2);
         let parts = Parts::of(&function, made).unwrap();
         assert_eq!(function[parts.after].args.len(), 2);
-        assert_eq!(handed_on(&function, parts.condition).len(), 2);
+        assert_eq!(parts.handed_on(&function).len(), 2);
         let first = function[parts.after].args[0];
         assert!(!function.is_read(first));
         assert_eq!(safe_while_inputs(&function, made), Ok(true));
@@ -603,7 +645,7 @@ mod tests {
     fn a_loop_made_anew_keeps_its_blocks() {
         let (mut function, held) = lifted();
         let old = Parts::of(&function, held).unwrap();
-        let made = retyped(&mut function, held, &[WORD, WORD]).unwrap();
+        let made = old.retyped(&mut function, &[WORD, WORD]).unwrap();
         let new = Parts::of(&function, made).unwrap();
         assert_eq!((new.before, new.after), (old.before, old.after));
         assert_eq!(new.condition, old.condition);

@@ -10,7 +10,7 @@ use std::collections::hash_map::Entry;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use super::{UNEVEN, erase, safe_while_inputs};
+use super::{UNEVEN, safe_while_inputs};
 use crate::Stop;
 use crate::function::{BlockId, Function, OpId, RegionId, Use, ValueId};
 use crate::kinds::Scf;
@@ -19,6 +19,24 @@ use crate::nested::{is_trivially_dead, walk, walk_from};
 /// MLIR's default: a rewriting that still changes the function after this
 /// many sweeps has failed.
 const MAX_SWEEPS: usize = 10;
+
+/// Where in a function operations are put.
+#[derive(Clone, Copy)]
+pub(super) struct Spot {
+    pub(super) block: BlockId,
+    /// The operation of the block they come before. With none they come last.
+    pub(super) before: Option<OpId>,
+}
+
+impl Spot {
+    /// After all that is in a block.
+    pub(super) const fn end_of(block: BlockId) -> Self {
+        Self {
+            block,
+            before: None,
+        }
+    }
+}
 
 /// A function, and the operations of it that are to be looked at again.
 pub(super) struct Rewriter<'a> {
@@ -43,26 +61,26 @@ impl<'a> Rewriter<'a> {
     /// around it. One in no block, or in a region that is not the function's,
     /// is left out with all around it.
     pub(super) fn touch(&mut self, op: OpId) {
-        let mut chain: SmallVec<[OpId; 8]> = SmallVec::new();
-        let mut at = op;
-        loop {
-            chain.push(at);
-            let Some(region) = self.function.region_around(at) else {
-                return;
-            };
-            if region == RegionId::TOP {
-                break;
-            }
-            let Some(holder) = self.function[region].holder else {
-                return;
-            };
-            at = holder;
-        }
-        for each in chain {
+        for each in self.way_up(op).into_iter().flatten() {
             if let Entry::Vacant(place) = self.position.entry(each) {
                 place.insert(self.stack.len());
                 self.stack.push(Some(each));
             }
+        }
+    }
+
+    /// An operation and those around it, from the inside out. None where the
+    /// last of them is not in the function's own region.
+    fn way_up(&self, op: OpId) -> Option<SmallVec<[OpId; 8]>> {
+        let mut chain: SmallVec<[OpId; 8]> = SmallVec::new();
+        let mut at = op;
+        loop {
+            chain.push(at);
+            let region = self.function.region_around(at)?;
+            if region == RegionId::TOP {
+                return Some(chain);
+            }
+            at = self.function[region].holder?;
         }
     }
 
@@ -85,17 +103,10 @@ impl<'a> Rewriter<'a> {
             let Some(definer) = self.function.maker(operand) else {
                 continue;
             };
-            // The operations that read it besides the dying one, up to two.
-            let mut others: SmallVec<[OpId; 2]> = SmallVec::new();
-            for reader in self.function.readers(operand) {
-                if reader.op != op && !others.contains(&reader.op) {
-                    others.push(reader.op);
-                    if others.len() == 2 {
-                        break;
-                    }
-                }
-            }
-            if others.len() < 2 {
+            let readers = self.function.readers(operand).map(|reader| reader.op);
+            let mut others = readers.filter(|reader| *reader != op);
+            let first = others.next();
+            if others.all(|other| Some(other) == first) {
                 self.touch(definer);
             }
         }
@@ -110,21 +121,32 @@ impl<'a> Rewriter<'a> {
             if let Some(index) = self.position.remove(&op) {
                 self.stack[index] = None;
             }
-            erase(self.function, op)?;
+            self.function.erase(op)?;
         }
         Ok(())
     }
 
     /// Have the readers of `old` read `new`, the newest reader first, and
-    /// wait to be looked at. With `only`, just the readers inside that region.
-    pub(super) fn replace_uses(&mut self, old: ValueId, new: ValueId, only: Option<RegionId>) {
+    /// wait to be looked at.
+    pub(super) fn replace_uses(&mut self, old: ValueId, new: ValueId) {
         let readers: SmallVec<[Use; 8]> = self.function.readers(old).collect();
+        self.have_read(&readers, new);
+    }
+
+    /// The readers of a value that are anywhere within a region.
+    pub(super) fn readers_inside(&self, value: ValueId, region: RegionId) -> SmallVec<[Use; 8]> {
+        let readers = self.function.readers(value);
+        readers
+            .filter(|reader| self.function.is_inside(reader.op, region))
+            .collect()
+    }
+
+    /// Have these operands be `new`, and what reads them wait to be looked at.
+    pub(super) fn have_read(&mut self, readers: &[Use], new: ValueId) {
         for reader in readers {
-            if only.is_none_or(|region| self.function.is_inside(reader.op, region)) {
-                self.function
-                    .set_operand(reader.op, reader.index as usize, new);
-                self.touch(reader.op);
-            }
+            self.function
+                .set_operand(reader.op, reader.index as usize, new);
+            self.touch(reader.op);
         }
     }
 
@@ -137,7 +159,7 @@ impl<'a> Rewriter<'a> {
         }
         for (result, value) in results.into_iter().zip(values) {
             if let Some(value) = value {
-                self.replace_uses(result, *value, None);
+                self.replace_uses(result, *value);
             }
         }
         self.erase(op)
@@ -150,34 +172,33 @@ impl<'a> Rewriter<'a> {
         Ok(())
     }
 
-    /// Move the operations of `source` before `anchor` in `into`, or to its
-    /// end when there is no anchor, with `values` standing in for what
-    /// `source` takes. `source` is left in no region.
-    pub(super) fn inline_block(
-        &mut self,
-        source: BlockId,
-        into: BlockId,
-        anchor: Option<OpId>,
-        values: &[ValueId],
-    ) -> Result<(), Stop> {
-        let arguments = self.function[source].args.clone();
+    /// Have what reads each value that a block takes read the one given for it.
+    pub(super) fn give(&mut self, block: BlockId, values: &[ValueId]) -> Result<(), Stop> {
+        let arguments = self.function[block].args.clone();
         if arguments.len() != values.len() {
             return Err(UNEVEN);
         }
-        if anchor.is_some_and(|anchor| self.function[anchor].block != Some(into)) {
+        for (argument, value) in arguments.into_iter().zip(values) {
+            self.replace_uses(argument, *value);
+        }
+        Ok(())
+    }
+
+    /// Move the operations of `source` to a spot, to be looked at. `source` is
+    /// left in no region.
+    pub(super) fn empty_into(&mut self, source: BlockId, spot: Spot) -> Result<(), Stop> {
+        let Spot { block, before } = spot;
+        if before.is_some_and(|anchor| self.function[anchor].block != Some(block)) {
             return Err(Stop::NotRepeated(
                 "operations are moved before one in another block",
             ));
         }
-        for (argument, value) in arguments.into_iter().zip(values) {
-            self.replace_uses(argument, *value, None);
-        }
         let moved: Vec<OpId> = self.function.ops_of(source).collect();
         for op in moved {
             self.function.detach_op(op);
-            match anchor {
+            match before {
                 Some(anchor) => self.function.insert_before(op, anchor)?,
-                None => self.function.add_last(into, op),
+                None => self.function.add_last(block, op),
             }
             self.touch(op);
         }
@@ -185,32 +206,40 @@ impl<'a> Rewriter<'a> {
         Ok(())
     }
 
-    /// Sweep over the function until a sweep changes nothing. In a sweep
-    /// every operation is looked at, the last first and one inside another
-    /// before it, and whatever a change touches is looked at again.
+    /// Sweep over the function until a sweep changes nothing.
     pub(super) fn run(&mut self) -> Result<(), Stop> {
         for _ in 0..MAX_SWEEPS {
-            self.stack.clear();
-            self.position.clear();
-            for op in walk(self.function, RegionId::TOP, true) {
-                self.touch(op);
-            }
-            let mut changed = false;
-            while let Some(op) = self.pop() {
-                if is_trivially_dead(self.function, op) {
-                    self.erase(op)?;
-                    changed = true;
-                } else if self.function[op].kind == Scf::While
-                    && safe_while_inputs(self.function, op)?
-                {
-                    changed |= self.rewrite(op)?;
-                }
-            }
-            if !changed {
+            if !self.sweep()? {
                 return Ok(());
             }
         }
         Err(Stop::NotRepeated("the loops still change after ten sweeps"))
+    }
+
+    /// Look at every operation, the last first and one inside another before
+    /// it, and again at whatever a change touches. True if something changed.
+    fn sweep(&mut self) -> Result<bool, Stop> {
+        self.stack.clear();
+        self.position.clear();
+        for op in walk(self.function, RegionId::TOP, true) {
+            self.touch(op);
+        }
+        let mut changed = false;
+        while let Some(op) = self.pop() {
+            changed |= self.look_at(op)?;
+        }
+        Ok(changed)
+    }
+
+    /// Take an operation away that nothing needs, and try the patterns on a
+    /// loop. True if something changed.
+    fn look_at(&mut self, op: OpId) -> Result<bool, Stop> {
+        if is_trivially_dead(self.function, op) {
+            self.erase(op)?;
+            return Ok(true);
+        }
+        let is_loop = self.function[op].kind == Scf::While;
+        Ok(is_loop && safe_while_inputs(self.function, op)? && self.rewrite(op)?)
     }
 }
 
@@ -356,7 +385,7 @@ mod tests {
         let mut rewriter = Rewriter::new(&mut function);
         // Only the reader inside the arm.
         let arm = rewriter.function[held].regions[0];
-        rewriter.replace_uses(read, given, Some(arm));
+        rewriter.have_read(&rewriter.readers_inside(read, arm), given);
         assert_eq!(waiting(&rewriter), [held, inner]);
         assert_eq!(rewriter.function[inner].operands[..], [given, given]);
         assert_eq!(rewriter.function[last].operands[..], [read, read]);
@@ -379,23 +408,20 @@ mod tests {
         let entry = function[held].block.unwrap();
         let mut rewriter = Rewriter::new(&mut function);
         // A block that takes nothing is given nothing.
-        assert_eq!(
-            rewriter.inline_block(inside, entry, Some(last), &[ValueId(0)]),
-            Err(UNEVEN)
-        );
+        assert_eq!(rewriter.give(inside, &[ValueId(0)]), Err(UNEVEN));
+        assert_eq!(rewriter.give(inside, &[]), Ok(()));
         // An anchor has to be in the block that is moved into.
-        assert!(
-            rewriter
-                .inline_block(inside, entry, Some(inner), &[])
-                .is_err()
-        );
-        let ending = rewriter.function[inside].last_op.unwrap();
-        rewriter.erase(ending).unwrap();
+        let before = |anchor| Spot {
+            block: entry,
+            before: Some(anchor),
+        };
+        assert!(rewriter.empty_into(inside, before(inner)).is_err());
+        rewriter
+            .erase(rewriter.function[inside].last_op.unwrap())
+            .unwrap();
         rewriter.stack.clear();
         rewriter.position.clear();
-        rewriter
-            .inline_block(inside, entry, Some(last), &[])
-            .unwrap();
+        rewriter.empty_into(inside, before(last)).unwrap();
         // They are at the top now, so nothing around them waits with them.
         assert_eq!(waiting(&rewriter), [stored, inner]);
         assert_eq!(rewriter.function[arm].first_block, None);

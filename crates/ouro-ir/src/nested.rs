@@ -112,6 +112,11 @@ impl Function {
         ))
     }
 
+    /// Whether a value is one bit wide.
+    pub(crate) fn is_one_bit(&self, value: ValueId) -> bool {
+        self.widths[self[value].ty.index()] == 1
+    }
+
     /// A new `arith.constant` that is true, in no block yet: the one bit, set.
     pub(crate) fn make_true(&mut self) -> OpId {
         let bit = self.type_of_width(1);
@@ -164,10 +169,9 @@ pub(crate) fn arith_flag(function: &Function, value: ValueId) -> Option<Flag> {
     else {
         return None;
     };
-    let one_bit = function.widths[function[value].ty.index()] == 1;
     Some(if number == ZERO {
         Flag::Zero
-    } else if number == ONE && !one_bit {
+    } else if number == ONE && !function.is_one_bit(value) {
         Flag::One
     } else {
         Flag::Other

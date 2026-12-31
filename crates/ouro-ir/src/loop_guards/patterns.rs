@@ -9,8 +9,8 @@ use indexmap::{IndexMap, IndexSet};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec};
 
-use super::rewriter::Rewriter;
-use super::{ELSE, Parts, THEN, UNEVEN, arm_end, goes_by, handed_on, retyped};
+use super::rewriter::{Rewriter, Spot};
+use super::{ELSE, Outcome, Parts, THEN, UNEVEN};
 use crate::Stop;
 use crate::function::{BlockId, Def, Function, NewOp, OpId, Operands, RegionId, TypeId, ValueId};
 use crate::kinds::Scf;
@@ -20,9 +20,50 @@ use crate::nested::{Flag, arith_flag, walk};
 /// come from.
 type Source = (OpId, usize);
 
+/// The values that stand at some operands, as (operation, value).
+type Signature = SmallVec<[(OpId, ValueId); 2]>;
+
 /// For each value a loop hands over, where it can come from. They are what
 /// its test takes, what its body takes and what it gives, in that order.
-type Sources = IndexMap<ValueId, SmallVec<[Source; 2]>, FxBuildHasher>;
+struct Sources(IndexMap<ValueId, SmallVec<[Source; 2]>, FxBuildHasher>);
+
+impl Sources {
+    fn of(function: &Function, op: OpId) -> Result<Self, Stop> {
+        let parts = Parts::of(function, op)?;
+        let back = parts.back(function)?;
+        let mut sources = IndexMap::default();
+        // What the test takes is what the loop is given, and then what the body
+        // hands back.
+        for (index, argument) in function[parts.before].args.iter().enumerate() {
+            sources.insert(*argument, smallvec![(op, index), (back, index)]);
+        }
+        // What the body takes and what the loop gives is what the test hands on.
+        let taken = function[parts.after].args.iter().copied().enumerate();
+        for (index, value) in taken.chain(function.results(op).enumerate()) {
+            sources.insert(value, smallvec![(parts.condition, index + 1)]);
+        }
+        Ok(Self(sources))
+    }
+
+    /// The one value from outside the hand-overs that `value` always is, if
+    /// there is one.
+    fn only(&self, function: &Function, value: ValueId) -> Result<Option<ValueId>, Stop> {
+        let mut reached: Option<ValueId> = None;
+        let mut seen: FxHashSet<ValueId> = FxHashSet::default();
+        let mut pending = vec![value];
+        while let Some(current) = pending.pop() {
+            if let Some(comes_from) = self.0.get(&current) {
+                let operands = function.values_at(comes_from)?.into_iter();
+                let operands = operands.map(|(_, operand)| operand);
+                pending.extend(operands.filter(|operand| seen.insert(*operand)));
+            } else if *reached.get_or_insert(current) != current {
+                // Nobody hands over the one or the other: both are from outside.
+                return Ok(None);
+            }
+        }
+        Ok(reached)
+    }
+}
 
 /// What a value is one of: the arguments of a block, or the results of an
 /// operation.
@@ -32,84 +73,118 @@ enum Owner {
     Op(OpId),
 }
 
-/// The values handed over from one place: the operands they come from, as
-/// (operation, value), in one order whatever order they were found in.
-type Signature = SmallVec<[(OpId, ValueId); 2]>;
-
-fn sources(function: &Function, op: OpId) -> Result<Sources, Stop> {
-    let parts = Parts::of(function, op)?;
-    let back = function[parts.after]
-        .last_op
-        .ok_or(Stop::NotRepeated("a loop whose body is empty"))?;
-    let mut sources = Sources::default();
-    // What the test takes is what the loop is given, and then what the body
-    // hands back.
-    for (index, argument) in function[parts.before].args.iter().enumerate() {
-        sources.insert(*argument, smallvec![(op, index), (back, index)]);
-    }
-    // What the body takes and what the loop gives is what the test hands on.
-    let taken = function[parts.after].args.iter().copied().enumerate();
-    for (index, value) in taken.chain(function.results(op).enumerate()) {
-        sources.insert(value, smallvec![(parts.condition, index + 1)]);
-    }
-    Ok(sources)
+/// The places of what a loop hands over for nothing.
+struct Unread {
+    /// What the test takes and does not read is carried round for nothing.
+    carried: Vec<usize>,
+    /// What neither the body nor anything after the loop reads is handed on
+    /// for nothing.
+    passed: Vec<usize>,
 }
 
-/// The one value from outside the hand-overs that `value` always is, if there
-/// is one.
-fn only_source(
-    function: &Function,
-    value: ValueId,
-    sources: &Sources,
-) -> Result<Option<ValueId>, Stop> {
-    let mut reached: Option<ValueId> = None;
-    let mut seen: FxHashSet<ValueId> = FxHashSet::default();
-    let mut pending = vec![value];
-    while let Some(current) = pending.pop() {
-        let Some(comes_from) = sources.get(&current) else {
-            // It is handed over by nobody: a value from outside.
-            if reached.is_some_and(|other| other != current) {
-                return Ok(None);
-            }
-            reached = Some(current);
-            continue;
+/// A loop whose two blocks are still empty.
+struct Shell {
+    op: OpId,
+    before: BlockId,
+    after: BlockId,
+}
+
+impl Parts {
+    /// The operation the body ends in, which hands back what goes round.
+    fn back(self, function: &Function) -> Result<OpId, Stop> {
+        let last = function[self.after].last_op;
+        last.ok_or(Stop::NotRepeated("a loop whose body is empty"))
+    }
+
+    /// Where the test takes each value that it hands on. None where it hands
+    /// on what it takes as it comes, or not each of it once.
+    fn order(self, function: &Function) -> Option<Vec<usize>> {
+        let handed = self.handed_on(function);
+        let taken = &function[self.before].args;
+        let each_once = (1..handed.len()).all(|at| !handed[..at].contains(&handed[at]));
+        if handed[..] == taken[..] || !each_once || handed.len() != taken.len() {
+            return None;
+        }
+        let place_of = |value: &ValueId| taken.iter().position(|argument| argument == value);
+        handed.iter().map(place_of).collect()
+    }
+
+    /// The `scf.if` whose guarded part can become the body: the one the test
+    /// ends with before its condition, when it goes by what the loop goes by
+    /// and its other arm does nothing.
+    fn guard(self, function: &Function) -> Result<Option<OpId>, Stop> {
+        let is_branch = |before: &OpId| function[*before].kind == Scf::If;
+        let Some(branch) = function[self.condition].prev.filter(is_branch) else {
+            return Ok(None);
         };
-        for (from, index) in comes_from {
-            let operand = function.operand_of(*from, *index)?;
-            if seen.insert(operand) {
-                pending.push(operand);
-            }
+        if function.operand_of(branch, 0)? != self.goes_by(function) {
+            return Ok(None);
         }
+        let does_nothing = !function.has_other_arm(branch)
+            || function[function.arm_end(branch, ELSE)?].prev.is_none();
+        Ok(does_nothing.then_some(branch))
     }
-    Ok(reached)
+
+    fn unread(self, function: &Function) -> Result<Unread, Stop> {
+        let taken = &function[self.before].args;
+        let given = &function[self.after].args;
+        let results: Vec<ValueId> = function.results(self.op).collect();
+        if given.len() != results.len() {
+            return Err(UNEVEN);
+        }
+        let unread = |value: ValueId| !function.is_read(value);
+        let carried = (0..taken.len()).filter(|at| unread(taken[*at]));
+        let passed = (0..given.len()).filter(|at| unread(given[*at]) && unread(results[*at]));
+        Ok(Unread {
+            carried: carried.collect(),
+            passed: passed.collect(),
+        })
+    }
 }
 
-/// Whether `value` can be read where `target` is. A value made directly in
-/// one of the loop's regions can only stand in for another argument of its
-/// own block.
-fn defined_before(function: &Function, op: OpId, value: ValueId, target: ValueId) -> bool {
-    let region = function.made_in(value);
-    if region.and_then(|region| function[region].holder) != Some(op) {
-        return true;
+impl Function {
+    /// The values at these operands, each with the operation that reads it.
+    fn values_at(&self, operands: &[Source]) -> Result<Signature, Stop> {
+        let value_at = |(op, index): &Source| Ok((*op, self.operand_of(*op, *index)?));
+        operands.iter().map(value_at).collect()
     }
-    match (function[value].def, function[target].def) {
-        (Def::Argument { block, .. }, Def::Argument { block: other, .. }) => block == other,
-        _ => false,
-    }
-}
 
-/// The values made directly in `home` that operations inside `region` read,
-/// in the order they are first read.
-fn values_from(function: &Function, region: RegionId, home: RegionId) -> Vec<ValueId> {
-    let mut found: IndexSet<ValueId, FxBuildHasher> = IndexSet::default();
-    for op in walk(function, region, true) {
-        for operand in &function[op].operands {
-            if function.made_in(*operand) == Some(home) {
-                found.insert(*operand);
-            }
+    /// Whether `value` can be read where `target` is, which a loop hands over.
+    /// A value made directly in one of that loop's regions can only stand in
+    /// for another argument of its own block.
+    fn defined_before(&self, value: ValueId, target: ValueId) -> bool {
+        let holder_of = |value| self.made_in(value).and_then(|region| self[region].holder);
+        match (self[value].def, self[target].def) {
+            (Def::Argument { block: own, .. }, Def::Argument { block, .. }) if own == block => true,
+            (_, Def::Argument { .. }) => holder_of(value) != holder_of(target),
+            (_, Def::Result { op, .. }) => holder_of(value) != Some(op),
         }
     }
-    found.into_iter().collect()
+
+    /// The values made directly in `home` that operations inside `region`
+    /// read, in the order they are first read.
+    fn values_from(&self, home: RegionId, region: RegionId) -> Vec<ValueId> {
+        let inside = walk(self, region, true).into_iter();
+        let read = inside.flat_map(|op| self[op].operands.iter().copied());
+        let found: IndexSet<ValueId, FxBuildHasher> = read
+            .filter(|value| self.made_in(*value) == Some(home))
+            .collect();
+        found.into_iter().collect()
+    }
+
+    /// Have a block take nothing at these places, which nothing may read any
+    /// more.
+    fn drop_args(&mut self, block: BlockId, places: &[usize]) -> Result<(), Stop> {
+        for place in places.iter().rev() {
+            self.erase_arg(self[block].args[*place], true)?;
+        }
+        Ok(())
+    }
+
+    /// The types of these values.
+    fn types_of(&self, values: &[ValueId]) -> Vec<TypeId> {
+        values.iter().map(|value| self[*value].ty).collect()
+    }
 }
 
 /// The values whose places are not among `dropped`.
@@ -123,11 +198,6 @@ fn without(values: &[ValueId], dropped: &[usize]) -> Operands {
 /// The values at these places, in the order of the places.
 fn at_places(values: &[ValueId], places: &[usize]) -> Vec<ValueId> {
     places.iter().map(|place| values[*place]).collect()
-}
-
-/// The types of these values.
-fn types_of(function: &Function, values: &[ValueId]) -> Vec<TypeId> {
-    values.iter().map(|value| function[*value].ty).collect()
 }
 
 impl Rewriter<'_> {
@@ -147,29 +217,27 @@ impl Rewriter<'_> {
     /// Inside the body the loop's condition held, so a copy of it that the
     /// test hands on is true there.
     fn condition_truth(&mut self, op: OpId) -> Result<bool, Stop> {
-        let parts = Parts::of(self.function, op)?;
-        let handed = handed_on(self.function, parts.condition);
-        let taken = self.function[parts.after].args.clone();
+        let function = &*self.function;
+        let parts = Parts::of(function, op)?;
+        let (handed, taken) = (parts.handed_on(function), &function[parts.after].args);
         if handed.len() != taken.len() {
             return Err(UNEVEN);
         }
-        let held = goes_by(self.function, parts.condition);
-        let mut truth: Option<ValueId> = None;
-        for (yielded, argument) in handed.into_iter().zip(taken) {
-            if yielded != held || !self.function.is_read(argument) {
-                continue;
-            }
-            // One `true` is made, before the loop, when the first is needed.
-            let truth = if let Some(made) = truth {
-                made
-            } else {
-                let made = self.function.make_true();
-                self.insert_before(made, op)?;
-                *truth.insert(self.function.result(made))
-            };
-            self.replace_uses(argument, truth, None);
+        let held = parts.goes_by(function);
+        let copies: SmallVec<[ValueId; 2]> = (handed.iter().zip(taken))
+            .filter(|(yielded, argument)| **yielded == held && function.is_read(**argument))
+            .map(|(_, argument)| *argument)
+            .collect();
+        if copies.is_empty() {
+            return Ok(false);
         }
-        Ok(truth.is_some())
+        let made = self.function.make_true();
+        self.insert_before(made, op)?;
+        let truth = self.function.result(made);
+        for copy in copies {
+            self.replace_uses(copy, truth);
+        }
+        Ok(true)
     }
 
     /// When the test hands on what it takes in another order, put the results
@@ -177,162 +245,141 @@ impl Rewriter<'_> {
     /// hands them on as they come.
     fn align_before_arguments(&mut self, op: OpId) -> Result<bool, Stop> {
         let old = Parts::of(self.function, op)?;
-        let handed = handed_on(self.function, old.condition);
-        let taken = self.function[old.before].args.clone();
-        let each_once = (1..handed.len()).all(|at| !handed[..at].contains(&handed[at]));
-        if handed[..] == taken[..] || !each_once || handed.len() != taken.len() {
-            return Ok(false);
-        }
         // Result `index` of the old loop is result `position[index]` of the
         // new one.
-        let place_of = |value: &ValueId| taken.iter().position(|argument| argument == value);
-        let Some(position) = handed.iter().map(place_of).collect::<Option<Vec<usize>>>() else {
+        let Some(position) = old.order(self.function) else {
             return Ok(false);
         };
-
-        let mut reads: Operands = smallvec![goes_by(self.function, old.condition)];
-        reads.extend_from_slice(&taken);
-        let aligned = self.function.create(NewOp::reading(Scf::Condition, &reads));
-        self.insert_before(aligned, old.condition)?;
-        self.replace(old.condition, &[])?;
-
+        self.hand_on_as_taken(old)?;
         let results: Vec<ValueId> = self.function.results(op).collect();
         if results.len() != position.len() {
             return Err(UNEVEN);
         }
-        let mut kinds = types_of(self.function, &results);
+        let mut kinds = self.function.types_of(&results);
         for (index, moved) in position.iter().enumerate() {
             kinds[*moved] = self.function[results[index]].ty;
         }
-        let given = self.function[op].operands.clone();
-        let takes = types_of(self.function, &given);
-        let (test, before) = self.function.new_region_of(&takes);
-        let (body, after) = self.function.new_region_of(&kinds);
-        let made = self.function.create(
-            NewOp::reading(Scf::While, &given)
-                .making(&kinds)
-                .holding(&[test, body]),
-        );
-        self.insert_before(made, op)?;
-        let stand_in = self.function[before].args.clone();
-        self.inline_block(old.before, before, None, &stand_in)?;
-        let stand_in = at_places(&self.function[after].args, &position);
-        self.inline_block(old.after, after, None, &stand_in)?;
-        let new_results: Vec<ValueId> = self.function.results(made).collect();
-        let by: Vec<Option<ValueId>> = at_places(&new_results, &position)
-            .into_iter()
-            .map(Some)
-            .collect();
-        self.replace(op, &by)?;
+        let new = self.shell(op, &kinds)?;
+        let stand_in = self.function[new.before].args.clone();
+        self.give(old.before, &stand_in)?;
+        self.empty_into(old.before, Spot::end_of(new.before))?;
+        let stand_in = at_places(&self.function[new.after].args, &position);
+        self.give(old.after, &stand_in)?;
+        self.empty_into(old.after, Spot::end_of(new.after))?;
+        let results: Vec<ValueId> = self.function.results(new.op).collect();
+        let by = at_places(&results, &position).into_iter().map(Some);
+        self.replace(op, &by.collect::<Vec<_>>())?;
         Ok(true)
     }
 
-    /// The `scf.if` that the pattern below moves: the one a loop's test ends
-    /// with before its condition, when it goes by what the loop goes by and
-    /// its other arm does nothing.
-    fn guard_of(&self, condition: OpId) -> Result<Option<OpId>, Stop> {
-        let function = &*self.function;
-        let is_branch = |before: &OpId| function[*before].kind == Scf::If;
-        let Some(branch) = function[condition].prev.filter(is_branch) else {
-            return Ok(None);
-        };
-        if function.operand_of(branch, 0)? != goes_by(function, condition) {
-            return Ok(None);
-        }
-        let other = function[branch].regions.get(ELSE);
-        if other.is_some_and(|arm| function[*arm].first_block.is_some()) {
-            let end = arm_end(function, branch, ELSE)?;
-            if function[end].prev.is_some() {
-                return Ok(None);
-            }
-        }
-        Ok(Some(branch))
+    /// Have a loop's test hand on what it takes, as it comes.
+    fn hand_on_as_taken(&mut self, parts: Parts) -> Result<(), Stop> {
+        let mut reads: Operands = smallvec![parts.goes_by(self.function)];
+        reads.extend_from_slice(&self.function[parts.before].args);
+        let aligned = self.function.create(NewOp::reading(Scf::Condition, &reads));
+        self.insert_before(aligned, parts.condition)?;
+        self.replace(parts.condition, &[])
+    }
+
+    /// A loop that is given what `op` is given and gives values of these types,
+    /// put before `op`.
+    fn shell(&mut self, op: OpId, gives: &[TypeId]) -> Result<Shell, Stop> {
+        let given = self.function[op].operands.clone();
+        let takes = self.function.types_of(&given);
+        let (test, before) = self.function.new_region_of(&takes);
+        let (body, after) = self.function.new_region_of(gives);
+        let regions = [test, body];
+        let made = NewOp::reading(Scf::While, &given).making(gives);
+        let made = self.function.create(made.holding(&regions));
+        self.insert_before(made, op)?;
+        Ok(Shell {
+            op: made,
+            before,
+            after,
+        })
     }
 
     /// A test that ends in `if (c) {...}` and then `condition(c)` runs the
     /// guarded part exactly when the loop goes round again, so that part
     /// becomes the body.
     fn move_if_down(&mut self, op: OpId) -> Result<bool, Stop> {
-        let Parts {
-            test,
-            after,
-            condition,
-            ..
-        } = Parts::of(self.function, op)?;
-        let Some(branch) = self.guard_of(condition)? else {
+        let parts = Parts::of(self.function, op)?;
+        let Some(branch) = parts.guard(self.function)? else {
             return Ok(false);
         };
-        // What the test hands on of the guard's results is, in the body,
-        // what the guarded part yields; after the loop, what the other arm
-        // does.
-        for index in 0..handed_on(self.function, condition).len() {
-            let value = self.function[condition].operands[index + 1];
-            let Def::Result {
-                op: maker,
-                index: which,
-            } = self.function[value].def
-            else {
+        self.tell_outcomes(parts, branch)?;
+        let guarded = self.function[branch].regions[THEN];
+        let made = self.hand_captured(parts, guarded)?;
+
+        let end = self.function.arm_end(branch, THEN)?;
+        self.erase(end)?;
+        let inside = self.function.only_block(guarded)?;
+        self.give(inside, &[])?;
+        let top = Spot {
+            block: parts.after,
+            before: self.function[parts.after].first_op,
+        };
+        self.empty_into(inside, top)?;
+        self.erase(branch)?;
+        let kept = self.function[op].results as usize;
+        let by = self.function.results(made).take(kept).map(Some);
+        self.replace(op, &by.collect::<Vec<_>>())?;
+        Ok(true)
+    }
+
+    /// What the test hands on of the results of `branch` is, in the body, what
+    /// the guarded part yields; after the loop, what the other arm does.
+    fn tell_outcomes(&mut self, parts: Parts, branch: OpId) -> Result<(), Stop> {
+        for index in 0..parts.handed_on(self.function).len() {
+            let value = parts.handed_on(self.function)[index];
+            let outcome = Outcome::of(self.function, value);
+            let Some(outcome) = outcome.filter(|outcome| outcome.branch == branch) else {
                 continue;
             };
-            if maker != branch {
-                continue;
-            }
-            let which = which as usize;
-            let taken = (self.function).operand_of(arm_end(self.function, branch, THEN)?, which)?;
-            let skipped =
-                (self.function).operand_of(arm_end(self.function, branch, ELSE)?, which)?;
-            self.replace_uses(value, skipped, None);
-            let argument = *self.function[after].args.get(index).ok_or(UNEVEN)?;
-            self.replace_uses(argument, taken, None);
+            let taken = outcome.yielded_by(self.function, THEN)?;
+            let skipped = outcome.yielded_by(self.function, ELSE)?;
+            self.replace_uses(value, skipped);
+            let argument = *self.function[parts.after].args.get(index).ok_or(UNEVEN)?;
+            self.replace_uses(argument, taken);
         }
+        Ok(())
+    }
 
-        // What the guarded part reads of the test has to be handed to the body.
-        let guarded = self.function[branch].regions[THEN];
-        let captured = values_from(self.function, guarded, test);
-        let results: Vec<ValueId> = self.function.results(op).collect();
-        let mut kinds = types_of(self.function, &results);
-        kinds.extend(types_of(self.function, &captured));
-        let made = retyped(self.function, op, &kinds)?;
+    /// Hand the body what the guarded part reads of the test. Gives the loop
+    /// that does, which is put before the old one.
+    fn hand_captured(&mut self, parts: Parts, guarded: RegionId) -> Result<OpId, Stop> {
+        let captured = self.function.values_from(parts.test, guarded);
+        let gives = self.function.results(parts.op).chain(captured.clone());
+        let kinds = self.function.types_of(&gives.collect::<Vec<_>>());
+        let made = parts.retyped(self.function, &kinds)?;
         self.touch(made);
-        let mut handed: Vec<ValueId> = Vec::new();
-        for value in &captured {
-            let ty = self.function[*value].ty;
-            handed.push(self.function.add_arg(after, ty));
-        }
-        self.touch(made);
-        let mut reads = self.function[condition].operands.clone();
+        let mut reads = self.function[parts.condition].operands.clone();
         reads.extend_from_slice(&captured);
-        self.function.set_operands(condition, &reads);
-        self.touch(condition);
-        for (value, argument) in captured.iter().zip(handed) {
-            self.replace_uses(*value, argument, Some(guarded));
+        self.function.set_operands(parts.condition, &reads);
+        self.touch(parts.condition);
+        for value in captured {
+            let ty = self.function[value].ty;
+            let argument = self.function.add_arg(parts.after, ty);
+            let inside = self.readers_inside(value, guarded);
+            self.have_read(&inside, argument);
         }
-
-        self.erase(arm_end(self.function, branch, THEN)?)?;
-        let inside = self.function.only_block(guarded)?;
-        let first = self.function[after].first_op;
-        self.inline_block(inside, after, first, &[])?;
-        self.erase(branch)?;
-        let kept = self.function.results(made).take(results.len());
-        let by: Vec<Option<ValueId>> = kept.map(Some).collect();
-        self.replace(op, &by)?;
-        Ok(true)
+        Ok(made)
     }
 
     /// A value handed over that is always the same value from outside is that
     /// value.
     fn forward_only_sources(&mut self, op: OpId) -> Result<bool, Stop> {
-        let sources = sources(self.function, op)?;
+        let sources = Sources::of(self.function, op)?;
         let mut changed = false;
-        for value in sources.keys() {
+        for value in sources.0.keys() {
             if !self.function.is_read(*value) {
                 continue;
             }
-            let Some(only) = only_source(self.function, *value, &sources)? else {
+            let Some(only) = sources.only(self.function, *value)? else {
                 continue;
             };
-            if defined_before(self.function, op, only, *value) {
-                self.replace_uses(*value, only, None);
+            if self.function.defined_before(only, *value) {
+                self.replace_uses(*value, only);
                 changed = true;
             }
         }
@@ -341,20 +388,18 @@ impl Rewriter<'_> {
 
     /// Two values handed over from the very same operands are one value.
     fn merge_duplicates(&mut self, op: OpId) -> Result<bool, Stop> {
-        let sources = sources(self.function, op)?;
+        let sources = Sources::of(self.function, op)?;
         // By the place each has among what its block takes or its loop
         // gives. Those of one place keep the order the sources have them in.
-        let mut values: Vec<ValueId> = sources.keys().copied().collect();
+        let mut values: Vec<ValueId> = sources.0.keys().copied().collect();
         values.sort_by_key(|value| match self.function[*value].def {
             Def::Argument { index, .. } | Def::Result { index, .. } => index,
         });
         let mut first: FxHashMap<(Signature, Owner), ValueId> = FxHashMap::default();
         let mut changed = false;
         for value in values {
-            let mut signature = Signature::new();
-            for (from, index) in &sources[&value] {
-                signature.push((*from, self.function.operand_of(*from, *index)?));
-            }
+            // In one order, whatever order they were found in.
+            let mut signature = self.function.values_at(&sources.0[&value])?;
             signature.sort_unstable();
             let owner = match self.function[value].def {
                 Def::Argument { block, .. } => Owner::Block(block),
@@ -362,7 +407,7 @@ impl Rewriter<'_> {
             };
             let canonical = *first.entry((signature, owner)).or_insert(value);
             if canonical != value && self.function.is_read(value) {
-                self.replace_uses(value, canonical, None);
+                self.replace_uses(value, canonical);
                 changed = true;
             }
         }
@@ -371,91 +416,67 @@ impl Rewriter<'_> {
 
     /// Stop handing over values nothing reads.
     fn drop_dead(&mut self, op: OpId) -> Result<bool, Stop> {
-        let Parts {
-            before,
-            after,
-            condition,
-            ..
-        } = Parts::of(self.function, op)?;
-        let function = &*self.function;
-        let back = function[after]
-            .last_op
-            .ok_or(Stop::NotRepeated("a loop whose body is empty"))?;
-        let unread = |values: &[ValueId], index: &usize| !function.is_read(values[*index]);
-        // What the test takes and does not read is carried round for nothing.
-        let taken = &function[before].args;
-        let carried: Vec<usize> = (0..taken.len()).filter(|at| unread(taken, at)).collect();
-        // What neither the body nor anything after the loop reads is handed
-        // on for nothing.
-        let given = function[after].args.clone();
-        let results: Vec<ValueId> = function.results(op).collect();
-        if given.len() != results.len() {
-            return Err(UNEVEN);
-        }
-        let passed: Vec<usize> = (0..given.len())
-            .filter(|at| unread(&given, at) && unread(&results, at))
-            .collect();
-        if carried.is_empty() && passed.is_empty() {
-            return Ok(false);
-        }
-
+        let parts = Parts::of(self.function, op)?;
+        let Unread { carried, passed } = parts.unread(self.function)?;
         if !carried.is_empty() {
-            let kept = without(&self.function[op].operands, &carried);
+            self.drop_carried(parts, &carried)?;
+        }
+        if !passed.is_empty() {
+            self.drop_passed(parts, &passed)?;
+        }
+        Ok(!carried.is_empty() || !passed.is_empty())
+    }
+
+    /// Carry nothing round at these places any more.
+    fn drop_carried(&mut self, parts: Parts, places: &[usize]) -> Result<(), Stop> {
+        for op in [parts.op, parts.back(self.function)?] {
+            let kept = without(&self.function[op].operands, places);
             self.function.set_operands(op, &kept);
             self.touch(op);
-            let kept = without(&self.function[back].operands, &carried);
-            self.function.set_operands(back, &kept);
-            self.touch(back);
         }
-        if !passed.is_empty() {
-            let mut reads: Operands = smallvec![goes_by(self.function, condition)];
-            reads.extend(without(&handed_on(self.function, condition), &passed));
-            self.function.set_operands(condition, &reads);
-            self.touch(condition);
-        }
-        for index in carried.iter().rev() {
-            let argument = self.function[before].args[*index];
-            self.function.erase_arg(argument, true)?;
-        }
-        if !carried.is_empty() {
-            self.touch(op);
-        }
-        for index in passed.iter().rev() {
-            let argument = self.function[after].args[*index];
-            self.function.erase_arg(argument, true)?;
-        }
-        if !passed.is_empty() {
-            self.touch(op);
-            let kinds = types_of(self.function, &without(&results, &passed));
-            let made = retyped(self.function, op, &kinds)?;
-            self.touch(made);
-            // Each result that stays is the next one of the new loop.
-            let mut next = self.function.results(made);
-            let by: Vec<Option<ValueId>> = (0..results.len())
-                .map(|index| (!passed.contains(&index)).then(|| next.next()).flatten())
-                .collect();
-            self.replace(op, &by)?;
-        }
-        Ok(true)
+        self.function.drop_args(parts.before, places)
+    }
+
+    /// Hand nothing on at these places any more, neither to the body nor to
+    /// what follows the loop, which is made anew.
+    fn drop_passed(&mut self, parts: Parts, places: &[usize]) -> Result<(), Stop> {
+        let mut reads: Operands = smallvec![parts.goes_by(self.function)];
+        reads.extend(without(parts.handed_on(self.function), places));
+        self.function.set_operands(parts.condition, &reads);
+        self.touch(parts.condition);
+        self.function.drop_args(parts.after, places)?;
+        let results: Vec<ValueId> = self.function.results(parts.op).collect();
+        let kinds = self.function.types_of(&without(&results, places));
+        let made = parts.retyped(self.function, &kinds)?;
+        self.touch(made);
+        // Each result that stays is the next one of the new loop.
+        let mut next = self.function.results(made);
+        let by: Vec<Option<ValueId>> = (0..results.len())
+            .map(|index| (!places.contains(&index)).then(|| next.next()).flatten())
+            .collect();
+        self.replace(parts.op, &by)
     }
 
     /// A loop whose condition is the constant false runs its test once.
     fn inline_never_repeated(&mut self, op: OpId) -> Result<bool, Stop> {
-        let Parts {
-            before, condition, ..
-        } = Parts::of(self.function, op)?;
-        if arith_flag(self.function, goes_by(self.function, condition)) != Some(Flag::Zero) {
+        let parts = Parts::of(self.function, op)?;
+        if arith_flag(self.function, parts.goes_by(self.function)) != Some(Flag::Zero) {
             return Ok(false);
         }
         let Some(home) = self.function[op].block else {
             return Err(Stop::NotRepeated("a loop in no block is rewritten"));
         };
         let given = self.function[op].operands.clone();
-        self.inline_block(before, home, Some(op), &given)?;
+        self.give(parts.before, &given)?;
+        let here = Spot {
+            block: home,
+            before: Some(op),
+        };
+        self.empty_into(parts.before, here)?;
         // What the test handed on is what the loop gave.
-        let handed = handed_on(self.function, condition);
-        let by: Vec<Option<ValueId>> = handed.into_iter().map(Some).collect();
-        self.erase(condition)?;
+        let handed = parts.handed_on(self.function).iter();
+        let by: Vec<Option<ValueId>> = handed.copied().map(Some).collect();
+        self.erase(parts.condition)?;
         self.replace(op, &by)?;
         Ok(true)
     }
@@ -784,24 +805,24 @@ mod tests {
         ended(&mut function, entry);
         let parts = Parts::of(&function, held).unwrap();
         let back = function[parts.after].last_op.unwrap();
-        let found = sources(&function, held).unwrap();
+        let found = Sources::of(&function, held).unwrap();
         let taken = function[parts.before].args[0];
         let handed = function[parts.after].args[0];
         let result = function.result(held);
-        let keys: Vec<ValueId> = found.keys().copied().collect();
+        let keys: Vec<ValueId> = found.0.keys().copied().collect();
         assert_eq!(keys, [taken, handed, result]);
-        assert_eq!(found[&taken][..], [(held, 0), (back, 0)]);
-        assert_eq!(found[&handed][..], [(parts.condition, 1)]);
-        assert_eq!(found[&result][..], [(parts.condition, 1)]);
+        assert_eq!(found.0[&taken][..], [(held, 0), (back, 0)]);
+        assert_eq!(found.0[&handed][..], [(parts.condition, 1)]);
+        assert_eq!(found.0[&result][..], [(parts.condition, 1)]);
         // All of it is the one value the loop was given.
         for value in keys {
-            assert_eq!(only_source(&function, value, &found), Ok(Some(given)));
+            assert_eq!(found.only(&function, value), Ok(Some(given)));
         }
         // A value from outside can be read anywhere in the loop. One of the
         // loop's own only stands in for another argument of its block.
-        assert!(defined_before(&function, held, given, handed));
-        assert!(!defined_before(&function, held, taken, handed));
-        assert!(!defined_before(&function, held, taken, result));
-        assert!(defined_before(&function, held, taken, taken));
+        assert!(function.defined_before(given, handed));
+        assert!(!function.defined_before(taken, handed));
+        assert!(!function.defined_before(taken, result));
+        assert!(function.defined_before(taken, taken));
     }
 }
