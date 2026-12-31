@@ -8,11 +8,11 @@
 use smallvec::{SmallVec, smallvec};
 
 use crate::Stop;
+use crate::answer::{Answer, Builder};
 use crate::function::{OpId, ValueId};
 use crate::inputs::two;
 use crate::kinds::Kind;
 use crate::known_bits::share_no_bit;
-use crate::rewrite::{Answer, Builder};
 use crate::rules::{less, sum};
 use ouro_core::Opcode::{IntAdd, IntEqual, IntOr, IntSub, IntXor};
 use ouro_core::number::{Number, ONE, ZERO};

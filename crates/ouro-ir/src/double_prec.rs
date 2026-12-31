@@ -8,9 +8,9 @@
 //! twice the word size comes in two halves as well.
 
 use crate::Stop;
+use crate::answer::{Answer, Builder, Rule};
 use crate::function::{Function, OpId, Operands, ValueId};
 use crate::inputs::{at, inputs_of, two};
-use crate::rewrite::{Answer, Builder, Rule};
 use ouro_core::Opcode::{
     self, IntAdd, IntCarry, IntLess, IntMult, IntSExt, IntSub, IntZExt, Piece, SubPiece,
 };

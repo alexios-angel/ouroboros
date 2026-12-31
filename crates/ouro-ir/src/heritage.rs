@@ -12,13 +12,14 @@
 //! | `take_from_the_stack`, `simplify`         | what the function takes from the stack ([`crate::stack_parameters`]) |
 
 use crate::calls::{Calls, trim_calls};
+use crate::conventions::Conventions;
 use crate::frame::recover_frame;
 use crate::function::{Function, OpId};
 use crate::lanes::take_from_lanes;
 use crate::pairs::{Second, find_pairs, join_returns};
 use crate::place::Place;
 use crate::prototype::{Signature, forget_unset, leave_out_unset, recover_signature};
-use crate::ssa::{self, Changes, Conventions, Runs, Variables};
+use crate::ssa::{self, Changes, Runs, Variables};
 use crate::stack_checks::drop_stack_checks;
 use crate::stack_parameters::take_from_the_stack;
 use crate::{Group, Stop, rewrite, simplify};

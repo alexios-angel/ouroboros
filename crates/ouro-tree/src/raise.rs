@@ -19,7 +19,7 @@ use ouro_ir::kinds::{Cf, Kind, Pcode};
 use ouro_ir::{Function, OpId, Place, Signature, ValueId};
 use rustc_hash::FxHashMap;
 
-pub(crate) use crate::around::Around;
+use crate::around::Around;
 use crate::shape::Unshaped;
 use crate::tree::{BlockId, ExprId, ExprKind, StmtKind, Tree, VarId, VarName};
 use crate::ty::Ty;

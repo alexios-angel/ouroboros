@@ -12,10 +12,10 @@ use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
 
 use crate::Stop;
+use crate::answer::{Answer, Builder, Rule};
 use crate::function::{Function, OpId, ValueId};
 use crate::inputs::{at, inputs_of};
 use crate::kinds::{Kind, Pcode, is_truth};
-use crate::rewrite::{Answer, Builder, Rule};
 use crate::same_sum::a_sum_and_itself;
 use ouro_core::Opcode::{
     self, Copy, IntAdd, IntAnd, IntEqual, IntLeft, IntMult, IntNot, IntNotEqual, IntOr, IntRight,

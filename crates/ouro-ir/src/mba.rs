@@ -22,9 +22,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::Stop;
+use crate::answer::{Answer, Builder, Rule};
 use crate::function::{Function, OpId, ValueId};
 use crate::inputs::at;
-use crate::rewrite::{Answer, Builder, Rule};
 use ouro_core::Opcode::{
     self, IntAdd, IntAnd, IntLeft, IntMult, IntNegative, IntNot, IntOr, IntSub, IntXor,
 };

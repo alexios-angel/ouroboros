@@ -18,12 +18,12 @@ use ouro_core::Opcode::{Copy, IntZExt, SubPiece};
 use ouro_core::floating;
 
 use crate::Stop;
+use crate::conventions::Conventions;
 use crate::function::{Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
 use crate::pairs::forget;
 use crate::place::Place;
-use crate::ssa::Conventions;
 use crate::web::{Stored, Web, gives_real, hands_on, is_width, low_part};
 use crate::worklist::Values;
 use ouro_core::number::ZERO;

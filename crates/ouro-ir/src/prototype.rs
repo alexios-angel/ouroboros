@@ -10,13 +10,13 @@ use std::ops::Range;
 use ouro_core::Opcode;
 
 use crate::Stop;
+use crate::conventions::Conventions;
 use crate::function::{Function, ValueId};
 use crate::given::{hands_back, result_width};
 use crate::kinds::{Kind, Pcode};
 use crate::pairs::{Second, is_untouched, lost, replace_return};
 use crate::place::Place;
 use crate::reals::{find_real_results, holds_reals, real_parameters, return_reals};
-use crate::ssa::Conventions;
 
 /// What a function takes and hands back.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]

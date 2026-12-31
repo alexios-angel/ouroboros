@@ -27,7 +27,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Stop;
 use crate::calls::Calls;
-pub(crate) use crate::conventions::Conventions;
+use crate::conventions::Conventions;
 use crate::dominance::DominatorTree;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
 use crate::kinds::{Cf, Kind, NO_PCODE, Pcode};

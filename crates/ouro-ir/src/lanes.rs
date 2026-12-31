@@ -11,11 +11,11 @@ use ouro_core::Opcode::{
 };
 
 use crate::Stop;
+use crate::conventions::Conventions;
 use crate::function::{BlockId, Def, Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
 use crate::reals::cut;
-use crate::ssa::Conventions;
 use crate::web::makes_real;
 use ouro_core::number::{Number, below};
 

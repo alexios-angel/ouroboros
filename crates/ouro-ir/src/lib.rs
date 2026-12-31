@@ -98,11 +98,12 @@
 
 #![forbid(unsafe_code)]
 
+use answer::Rule;
 use ouro_core::Opcode;
-use rewrite::Rule;
 
 mod accesses;
 mod addresses;
+mod answer;
 mod attribute;
 mod bases;
 mod calls;

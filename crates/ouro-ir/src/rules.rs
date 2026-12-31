@@ -9,11 +9,11 @@
 use smallvec::SmallVec;
 
 use crate::Stop;
+use crate::answer::{Answer, Builder, Rule};
 use crate::function::{Function, OpId, Operands, ValueId};
 use crate::inputs::{apart, sides, two};
 pub(crate) use crate::inputs::{at, inputs_of};
 use crate::kinds::{self, Kind, Pcode};
-use crate::rewrite::{Answer, Builder, Rule};
 use ouro_core::Opcode::{
     self, BoolAnd, BoolNot, BoolOr, BoolXor, Copy, FloatEqual, FloatNotEqual, IntAdd, IntAnd,
     IntCarry, IntDiv, IntEqual, IntLeft, IntLess, IntLessEqual, IntMult, IntNotEqual, IntOr,
