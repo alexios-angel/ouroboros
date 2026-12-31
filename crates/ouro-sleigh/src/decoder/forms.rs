@@ -149,11 +149,12 @@ impl Forms {
         let varnodes = varnodes.as_mut_slice();
         own(varnodes, &self.image, address);
         let place = Place {
+            image: &self.image,
             data,
             address,
             next_address: Number::from(address) + Number::from(form.length),
         };
-        run(&form.steps, &self.image, place, varnodes)?;
+        run(&form.steps, place, varnodes)?;
         let varnode = |place: u8| {
             let varnode = varnodes.get(usize::from(place)).copied();
             varnode.unwrap_or(Varnode::constant(0, 0))

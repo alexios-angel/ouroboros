@@ -74,7 +74,7 @@ impl View<'_> {
             let Some(value) = self.operand_of(node).and_then(Operand::value) else {
                 continue;
             };
-            let reads = self.steps_to(value, Point::Node(node))?.reads;
+            let reads = self.reads_of(value, Point::Node(node))?;
             seen.read(if self.is_choice(node) {
                 reads
             } else {
@@ -104,7 +104,7 @@ impl View<'_> {
             let Some(value) = self.operand_of(node).and_then(Operand::value) else {
                 return Some(false);
             };
-            let reads = self.steps_to(value, Point::Node(node))?.reads;
+            let reads = self.reads_of(value, Point::Node(node))?;
             return Some(reads.more || reads.bytes & !known != 0);
         }
         let template = self.constructor(node).template();
@@ -173,10 +173,10 @@ impl View<'_> {
     }
 
     fn slot(&self, varnode: Varnode, source: Option<&Source>) -> Option<Slot> {
-        let mut steps = Steps::default();
+        let mut steps = Steps::new(*self);
         let mut offset = varnode.offset;
         if let Some(source) = source {
-            self.offset_steps(source, varnode, &mut steps)?;
+            steps.offset(source, varnode)?;
             offset = 0;
         }
         Some(Slot {

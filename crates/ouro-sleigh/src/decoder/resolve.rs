@@ -208,8 +208,8 @@ impl<'a> Resolver<'a> {
 
     /// What an expression at `node` looks at.
     fn reads(&self, expression: ExpressionId, node: NodeId) -> Reads {
-        let steps = self.view().steps_to(expression, Point::Node(node));
-        steps.map_or(Reads::anything(), |steps| steps.reads)
+        let reads = self.view().reads_of(expression, Point::Node(node));
+        reads.unwrap_or(Reads::anything())
     }
 
     /// Refuse the bytes when they pick an entry that the symbol's table leaves out.

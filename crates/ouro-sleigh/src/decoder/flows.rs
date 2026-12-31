@@ -55,24 +55,35 @@ fn is_built(constructor: Constructor<'_>, index: usize) -> bool {
 
 impl View<'_> {
     pub(super) fn flows(&self) -> Result<Flows, Stop> {
-        let mut flows = Flows::default();
-        match self.note(Tree::ROOT, &mut flows) {
+        let mut noted = Noted {
+            view: *self,
+            flows: Flows::default(),
+        };
+        match noted.note(Tree::ROOT) {
             // What comes before a constructor with no semantics is noted all the same.
-            Ok(()) | Err(Halt::MissingSemantics) => Ok(flows),
+            Ok(()) | Err(Halt::MissingSemantics) => Ok(noted.flows),
             Err(Halt::Stop(stop)) => Err(stop),
         }
     }
+}
 
+/// What is noted of an instruction so far.
+struct Noted<'a> {
+    view: View<'a>,
+    flows: Flows,
+}
+
+impl Noted<'_> {
     /// Note the operations of the constructor at `node`, and of those it builds.
-    fn note(&self, node: NodeId, flows: &mut Flows) -> Result<(), Halt> {
-        let constructor = self.constructor(node);
+    fn note(&mut self, node: NodeId) -> Result<(), Halt> {
+        let constructor = self.view.constructor(node);
         for op in constructor.template().ok_or(Halt::MissingSemantics)?.ops() {
             match op {
                 TemplateOp::Build(index) if is_built(constructor, index) => {
-                    self.note(self.child(node, index)?, flows)?;
+                    self.note(self.view.child(node, index)?)?;
                 }
-                TemplateOp::Label(_) => flows.kinds.push(Flow::Label),
-                TemplateOp::Op(op) => self.note_op(&op, node, flows)?,
+                TemplateOp::Label(_) => self.flows.kinds.push(Flow::Label),
+                TemplateOp::Op(op) => self.note_op(&op, node)?,
                 TemplateOp::Build(_)
                 | TemplateOp::DelaySlot
                 | TemplateOp::CrossBuild
@@ -82,7 +93,7 @@ impl View<'_> {
         Ok(())
     }
 
-    fn note_op(&self, op: &OpTemplate<'_>, node: NodeId, flows: &mut Flows) -> Result<(), Stop> {
+    fn note_op(&mut self, op: &OpTemplate<'_>, node: NodeId) -> Result<(), Stop> {
         let Some(to) = op.inputs.first().map(|to| &to.offset) else {
             return Ok(());
         };
@@ -99,26 +110,26 @@ impl View<'_> {
             Opcode::CBranch => Flow::BranchOut,
             _ => return Ok(()),
         };
-        flows.kinds.push(kind);
+        self.flows.kinds.push(kind);
         if matches!(kind, Flow::Call | Flow::JumpOut | Flow::BranchOut) {
-            self.note_target(to, node, flows)?;
+            self.note_target(to, node)?;
         }
         Ok(())
     }
 
     /// Note where a branch or call out of the instruction goes. As Ghidra does, note
     /// nothing for memory at a computed address, nor for a number in the template.
-    fn note_target(&self, to: &Constant, node: NodeId, flows: &mut Flows) -> Result<(), Stop> {
+    fn note_target(&mut self, to: &Constant, node: NodeId) -> Result<(), Stop> {
         match to.kind() {
             ConstantKind::Next2 => Err(Stop::next2_is_not_available()),
             ConstantKind::Handle => {
-                let handle = self.child_handle(node, to)?;
+                let handle = self.view.child_handle(node, to)?;
                 if handle.pointer.is_none() {
                     // ponytail: a script's addresses are of the default space. Follow
                     // other spaces when a language `ouro` reads has code in two.
-                    let in_code = i64::from(handle.space) == self.image.default_space().index;
-                    let address = handle.value as u64 & self.space_mask(handle.space)?;
-                    flows.targets.push(in_code.then_some(address));
+                    let in_code = i64::from(handle.space) == self.view.image.default_space().index;
+                    let address = handle.value as u64 & self.view.space_mask(handle.space)?;
+                    self.flows.targets.push(in_code.then_some(address));
                 }
                 Ok(())
             }

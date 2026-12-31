@@ -30,43 +30,68 @@ pub(super) enum Point {
     },
 }
 
-impl View<'_> {
-    /// The value of an expression at `point`.
-    pub(super) fn eval(&self, expression: ExpressionId, point: Point) -> Result<Number, Stop> {
-        self.eval_nested(expression, point, 0)
-    }
+/// An operand as an expression names it: by its constructor and its number there.
+#[derive(Clone, Copy)]
+pub(super) struct Named(pub ConstructorId, pub usize);
 
-    fn eval_nested(
-        &self,
-        expression: ExpressionId,
-        point: Point,
-        nesting: u32,
-    ) -> Result<Number, Stop> {
-        if nesting > MAX_NESTING {
-            return Err(Stop::Damaged("an expression nests very deeply"));
-        }
-        let below = |inner: ExpressionId| self.eval_nested(inner, point, nesting + 1);
-        Ok(match self.image.expression(expression) {
-            Expression::Token(field) => field.read(self.data, self.offset_of(point) as usize),
-            Expression::Context(field) => field.read(self.context),
+/// An evaluation at one point, so deep inside of others.
+#[derive(Clone, Copy)]
+struct Evaluation<'a> {
+    view: &'a View<'a>,
+    point: Point,
+    nesting: u32,
+}
+
+impl Evaluation<'_> {
+    fn value(&self, expression: ExpressionId) -> Result<Number, Stop> {
+        let view = self.view;
+        Ok(match view.image.expression(expression) {
+            Expression::Token(field) => field.read(view.data, view.offset_of(self.point) as usize),
+            Expression::Context(field) => field.read(view.context),
             Expression::Constant(value) => Number::from(value),
-            Expression::Start => Number::from(self.address),
-            Expression::End => self.next_address,
+            Expression::Start => Number::from(view.address),
+            Expression::End => view.next_address,
             Expression::Next2 => return Err(Stop::next2_is_not_available()),
             Expression::OperandValue {
                 constructor,
                 operand,
-            } => match self.operand_at(constructor, operand, point)? {
-                Some((inner, point)) => self.eval_nested(inner, point, nesting + 1)?,
+            } => match view.operand_at(Named(constructor, operand), self.point)? {
+                Some((inner, point)) => Self { point, ..*self }.below(inner)?,
                 None => 0,
             },
-            Expression::Negate(inner) => wrap_signed_64(-below(inner)?),
-            Expression::Not(inner) => !below(inner)?,
+            Expression::Negate(inner) => wrap_signed_64(-self.below(inner)?),
+            Expression::Not(inner) => !self.below(inner)?,
             Expression::Binary(operator, left, right) => {
-                let left = below(left)?;
-                binary(operator, left, below(right)?)?
+                let left = self.below(left)?;
+                binary(operator, left, self.below(right)?)?
             }
         })
+    }
+
+    /// The value of an expression inside of the one that is worked out.
+    fn below(&self, inner: ExpressionId) -> Result<Number, Stop> {
+        let nesting = self.nesting + 1;
+        if nesting > MAX_NESTING {
+            return Err(Stop::Damaged("an expression nests very deeply"));
+        }
+        Self { nesting, ..*self }.value(inner)
+    }
+}
+
+/// Why an operand has no place.
+fn outside() -> Stop {
+    Stop::invalid("an operand is used outside its constructor")
+}
+
+impl View<'_> {
+    /// The value of an expression at `point`.
+    pub(super) fn eval(&self, expression: ExpressionId, point: Point) -> Result<Number, Stop> {
+        let evaluation = Evaluation {
+            view: self,
+            point,
+            nesting: 0,
+        };
+        evaluation.value(expression)
     }
 
     pub(super) fn offset_of(&self, point: Point) -> u32 {
@@ -76,48 +101,41 @@ impl View<'_> {
         }
     }
 
-    /// The expression that gives the value of operand `index` of `constructor`,
-    /// which must be at or above `point`, and where it is evaluated. `None` when
-    /// it has none; its value is then zero.
+    /// The expression that gives the value of an operand, whose constructor must be at or
+    /// above `point`, and where it is evaluated. `None` when it has none; its value is then
+    /// zero.
     pub(super) fn operand_at(
         &self,
-        constructor: ConstructorId,
-        index: usize,
+        Named(constructor, index): Named,
         point: Point,
     ) -> Result<Option<(ExpressionId, Point)>, Stop> {
-        let operand = self
-            .image
-            .constructor(constructor)
-            .operand(index)
-            .ok_or(Stop::Damaged(
-                "an expression names an operand its constructor does not have",
-            ))?;
+        let operand = self.image.constructor(constructor).operand(index);
+        let operand = operand.ok_or(Stop::Damaged(
+            "an expression names an operand its constructor does not have",
+        ))?;
         let Some(expression) = operand.value() else {
             return Ok(None);
         };
-        let outside = || Stop::invalid("an operand is used outside its constructor");
-        let offset = match point {
-            Point::Node(start) => {
-                let mut found = start;
-                while self.tree[found].constructor != Some(constructor) {
-                    found = self.tree[found].parent.ok_or_else(outside)?;
-                }
-                match operand.base() {
-                    None => add_offset(self.tree[found].offset, operand.offset())?,
-                    Some(_) => self.tree[self.child(found, index)?].offset,
-                }
+        let offset = match (point, operand.base()) {
+            (Point::Node(start), None) => {
+                let found = self.above(start, constructor)?;
+                add_offset(self.tree[found].offset, operand.offset())?
             }
-            Point::Scratch {
-                offset,
-                constructor: own,
-            } => {
-                if own != constructor {
-                    return Err(outside());
-                }
-                if operand.base().is_some() {
-                    return Err(Stop::Damaged("an operand is looked at before it is made"));
-                }
-                add_offset(offset, operand.offset())?
+            (Point::Node(start), Some(_)) => {
+                let found = self.above(start, constructor)?;
+                self.tree[self.child(found, index)?].offset
+            }
+            (
+                Point::Scratch {
+                    constructor: own, ..
+                },
+                _,
+            ) if own != constructor => {
+                return Err(outside());
+            }
+            (Point::Scratch { offset, .. }, None) => add_offset(offset, operand.offset())?,
+            (Point::Scratch { .. }, Some(_)) => {
+                return Err(Stop::Damaged("an operand is looked at before it is made"));
             }
         };
         let place = Point::Scratch {
@@ -125,6 +143,15 @@ impl View<'_> {
             constructor,
         };
         Ok(Some((expression, place)))
+    }
+
+    /// The node of `constructor` that is nearest above `start`, or `start` itself.
+    fn above(&self, start: NodeId, constructor: ConstructorId) -> Result<NodeId, Stop> {
+        let mut found = start;
+        while self.tree[found].constructor != Some(constructor) {
+            found = self.tree[found].parent.ok_or_else(outside)?;
+        }
+        Ok(found)
     }
 }
 

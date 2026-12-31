@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 
 use super::View;
 use super::emit::{Source, size_mask};
-use super::eval::{Point, binary};
+use super::eval::{Named, Point, binary};
 use super::handles::table_of;
 use super::node::NodeId;
 use crate::Number;
@@ -51,14 +51,14 @@ pub(super) enum Step {
 
 impl Step {
     /// What the number is after a step that works on nothing else. `None` when that fails.
-    fn next(self, number: Number, image: &Image, place: Place<'_>) -> Option<Number> {
+    fn next(self, number: Number, place: Place<'_>) -> Option<Number> {
         Some(match self {
-            Self::Token(field, base) => image.token(field)?.read(place.data, base.into()),
+            Self::Token(field, base) => place.image.token(field)?.read(place.data, base.into()),
             Self::Address => place.address.into(),
             Self::Next => place.next_address,
-            Self::Constant(constant) => image.constant(constant)?.into(),
+            Self::Constant(constant) => place.image.constant(constant)?.into(),
             Self::Number(value) => value.into(),
-            Self::Entry(table) => image.symbol(table).number_at(number)?.into(),
+            Self::Entry(table) => place.image.symbol(table).number_at(number)?.into(),
             Self::Negate => wrap_signed_64(-number),
             Self::Not => !number,
             Self::Keep(bits) => number & ((1 << bits) - 1),
@@ -70,39 +70,24 @@ impl Step {
 }
 
 /// Steps while they are written down.
-#[derive(Default)]
-pub(super) struct Steps {
+pub(super) struct Steps<'a> {
+    view: View<'a>,
     pub list: Vec<Step>,
     /// What they look at.
     pub reads: Reads,
 }
 
-impl Steps {
-    fn push(&mut self, step: Step) {
-        self.list.push(step);
-    }
-
-    fn push_reading(&mut self, step: Step, reads: Reads) {
-        self.list.push(step);
-        self.reads = self.reads.and(reads);
-    }
-}
-
 /// An instruction whose numbers are worked out.
 #[derive(Clone, Copy)]
 pub(super) struct Place<'a> {
+    pub image: &'a Image,
     pub data: &'a [u8],
     pub address: u64,
     pub next_address: Number,
 }
 
 /// Do the steps, and put the numbers into the varnodes. `None` when that fails.
-pub(super) fn run(
-    steps: &[Step],
-    image: &Image,
-    place: Place<'_>,
-    varnodes: &mut [Varnode],
-) -> Option<()> {
+pub(super) fn run(steps: &[Step], place: Place<'_>, varnodes: &mut [Varnode]) -> Option<()> {
     let mut number: Number = 0;
     let mut aside: SmallVec<[Number; 4]> = SmallVec::new();
     for step in steps {
@@ -110,7 +95,7 @@ pub(super) fn run(
             Step::Save => aside.push(number),
             Step::Binary(operator) => number = binary(operator, aside.pop()?, number).ok()?,
             Step::Put(varnode) => varnodes.get_mut(usize::from(varnode))?.offset = number as u64,
-            step => number = step.next(number, image, place)?,
+            step => number = step.next(number, place)?,
         }
     }
     Some(())
@@ -132,61 +117,67 @@ fn plus(constant: &Constant, space: u32) -> Step {
     }
 }
 
-impl View<'_> {
-    /// The steps to the value of an expression at `point`. `None` when it may have none
-    /// in some instructions.
-    pub(super) fn steps_to(&self, expression: ExpressionId, point: Point) -> Option<Steps> {
-        let mut steps = Steps::default();
-        self.expression_steps(expression, point, &mut steps)?;
-        Some(steps)
+impl<'a> Steps<'a> {
+    /// No steps yet, for the instruction of `view`.
+    pub(super) fn new(view: View<'a>) -> Self {
+        Self {
+            view,
+            list: Vec::new(),
+            reads: Reads::default(),
+        }
     }
 
-    fn expression_steps(
-        &self,
-        expression: ExpressionId,
-        point: Point,
-        steps: &mut Steps,
-    ) -> Option<()> {
-        let last = match self.image.expression(expression) {
+    fn push(&mut self, step: Step) {
+        self.list.push(step);
+    }
+
+    /// Add the steps to the value of an expression at `point`. `None` when it may have none
+    /// in some instructions.
+    pub(super) fn expression(&mut self, expression: ExpressionId, point: Point) -> Option<()> {
+        let last = match self.view.image.expression(expression) {
             Expression::OperandValue {
                 constructor,
                 operand,
-            } => match self.operand_at(constructor, operand, point).ok()? {
-                Some((inner, point)) => return self.expression_steps(inner, point, steps),
+            } => match self
+                .view
+                .operand_at(Named(constructor, operand), point)
+                .ok()?
+            {
+                Some((inner, point)) => return self.expression(inner, point),
                 None => Step::Number(0),
             },
             Expression::Negate(inner) => {
-                self.expression_steps(inner, point, steps)?;
+                self.expression(inner, point)?;
                 Step::Negate
             }
             Expression::Not(inner) => {
-                self.expression_steps(inner, point, steps)?;
+                self.expression(inner, point)?;
                 Step::Not
             }
             Expression::Binary(BinaryOperator::Divide, ..) => return None,
             Expression::Binary(operator, left, right) => {
-                self.expression_steps(left, point, steps)?;
-                steps.push(Step::Save);
-                self.expression_steps(right, point, steps)?;
+                self.expression(left, point)?;
+                self.push(Step::Save);
+                self.expression(right, point)?;
                 Step::Binary(operator)
             }
-            _ => return self.first_step(expression, point, steps),
+            _ => return self.leaf(expression, point),
         };
-        steps.push(last);
+        self.push(last);
         Some(())
     }
 
     /// Add the step that begins with the value of an expression which has none inside it.
-    fn first_step(&self, leaf: ExpressionId, point: Point, steps: &mut Steps) -> Option<()> {
-        let base = self.offset_of(point);
-        let (step, reads) = match self.image.expression(leaf) {
+    fn leaf(&mut self, leaf: ExpressionId, point: Point) -> Option<()> {
+        let base = self.view.offset_of(point);
+        let (step, reads) = match self.view.image.expression(leaf) {
             Expression::Token(field) => {
                 let bits = field.bits(base as usize);
                 let step = Step::Token(leaf, u8::try_from(base).ok()?);
                 (step, Reads::of_bytes(bits))
             }
             Expression::Context(field) => {
-                let value = i32::try_from(field.read(self.context)).ok()?;
+                let value = i32::try_from(field.read(self.view.context)).ok()?;
                 (Step::Number(value), Reads::of_context(field.bits()))
             }
             Expression::Constant(_) => (Step::Constant(leaf), Reads::default()),
@@ -194,51 +185,38 @@ impl View<'_> {
             Expression::End => (Step::Next, Reads::anything()),
             _ => return None,
         };
-        steps.push_reading(step, reads);
+        self.push(step);
+        self.reads = self.reads.and(reads);
         Some(())
     }
 
     /// Add the steps to the offset of a varnode.
-    pub(super) fn offset_steps(
-        &self,
-        source: &Source,
-        varnode: Varnode,
-        steps: &mut Steps,
-    ) -> Option<()> {
+    pub(super) fn offset(&mut self, source: &Source, varnode: Varnode) -> Option<()> {
         match source {
-            Source::Address(node) => self.value_steps(*node, steps)?,
+            Source::Address(node) => self.value(*node)?,
             Source::Template(template, node) => {
                 let mut others = [template.space, template.size].into_iter();
-                if others.any(|other| self.is_moving(&other, *node)) {
+                if others.any(|other| self.view.is_moving(&other, *node)) {
                     return None;
                 }
-                self.constant_steps(&template.offset, *node, steps)?;
+                self.constant(&template.offset, *node)?;
             }
         }
-        let mask = if varnode.space == CONST_SPACE {
-            size_mask(varnode.size.min(8))
-        } else {
-            // A temporary would get bits of the address too.
-            let is_temporary = i64::from(varnode.space) == self.image.unique_space();
-            self.space_mask(varnode.space)
-                .ok()
-                .filter(|_| !is_temporary)?
-        };
-        steps.push(keep(mask)?);
+        self.push(keep(self.view.mask_of(varnode)?)?);
         Some(())
     }
 
     /// Add the steps to what a constant stands for that is another number in each
     /// instruction of a form.
-    fn constant_steps(&self, constant: &Constant, node: NodeId, steps: &mut Steps) -> Option<()> {
+    fn constant(&mut self, constant: &Constant, node: NodeId) -> Option<()> {
         match constant.kind() {
-            ConstantKind::Start => steps.push(Step::Address),
-            ConstantKind::Next => steps.push(Step::Next),
+            ConstantKind::Start => self.push(Step::Address),
+            ConstantKind::Next => self.push(Step::Next),
             ConstantKind::Handle => {
-                let child = self.tree.child(node, constant.operand())?;
-                self.value_steps(child, steps)?;
+                let child = self.view.tree.child(node, constant.operand())?;
+                self.value(child)?;
                 if constant.field() == HandleField::OffsetPlus {
-                    steps.push(plus(constant, self.tree[child].handle.space));
+                    self.push(plus(constant, self.view.tree[child].handle.space));
                 }
             }
             _ => return None,
@@ -247,25 +225,46 @@ impl View<'_> {
     }
 
     /// Add the steps to the value of the handle of `node`.
-    fn value_steps(&self, node: NodeId, steps: &mut Steps) -> Option<()> {
-        if self.tree[node].constructor.is_none() {
-            let operand = self.operand_of(node)?;
-            self.expression_steps(operand.value()?, Point::Node(node), steps)?;
+    fn value(&mut self, node: NodeId) -> Option<()> {
+        if self.view.tree[node].constructor.is_none() {
+            let operand = self.view.operand_of(node)?;
+            self.expression(operand.value()?, Point::Node(node))?;
             let entry = table_of(operand).map(|table| Step::Entry(table.id()));
-            steps.list.extend(entry);
+            self.list.extend(entry);
             return Some(());
         }
-        let template = self.constructor(node).template();
+        let template = self.view.constructor(node).template();
         let result = template.and_then(Template::result)?;
-        if let Some(child) = self.passed_on(result, node) {
-            return self.value_steps(child, steps);
+        if let Some(child) = self.view.passed_on(result, node) {
+            return self.value(child);
         }
-        self.constant_steps(&result.pointer_offset, node, steps)?;
-        let handle = &self.tree[node].handle;
+        self.constant(&result.pointer_offset, node)?;
+        let handle = &self.view.tree[node].handle;
         if handle.pointer.is_none() {
-            steps.push(keep(self.space_mask(handle.space).ok()?)?);
+            self.push(keep(self.view.space_mask(handle.space).ok()?)?);
         }
         Some(())
+    }
+}
+
+impl View<'_> {
+    /// What the value of an expression at `point` depends on. `None` when it may have none
+    /// in some instructions.
+    pub(super) fn reads_of(&self, expression: ExpressionId, point: Point) -> Option<Reads> {
+        let mut steps = Steps::new(*self);
+        steps.expression(expression, point)?;
+        Some(steps.reads)
+    }
+
+    /// The bits that the offset of a varnode may have.
+    fn mask_of(&self, varnode: Varnode) -> Option<u64> {
+        if varnode.space == CONST_SPACE {
+            return Some(size_mask(varnode.size.min(8)));
+        }
+        // A temporary would get bits of the address too.
+        let is_temporary = i64::from(varnode.space) == self.image.unique_space();
+        let mask = self.space_mask(varnode.space).ok();
+        mask.filter(|_| !is_temporary)
     }
 
     /// The child of `node` whose handle is passed on as the node's own: its value, and what
@@ -287,17 +286,14 @@ mod tests {
     /// What steps that need no language put into a varnode.
     fn result(steps: &[Step]) -> Option<u64> {
         let mut varnodes = [Varnode::constant(0, 8)];
+        let image = image(with_empty_subtable(), "");
         let place = Place {
+            image: &image,
             data: &[],
             address: 0x1000,
             next_address: 0x1004,
         };
-        run(
-            &[steps, &[Step::Put(0)]].concat(),
-            &image(with_empty_subtable(), ""),
-            place,
-            &mut varnodes,
-        )?;
+        run(&[steps, &[Step::Put(0)]].concat(), place, &mut varnodes)?;
         Some(varnodes[0].offset)
     }
 
