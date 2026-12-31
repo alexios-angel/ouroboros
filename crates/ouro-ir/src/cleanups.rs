@@ -132,18 +132,20 @@ fn hash_of(function: &Function, op: OpId) -> Option<u64> {
     Some(hasher.finish())
 }
 
-/// Whether one computation is a repeat of another: it is the same and reads
-/// the same, or the same two the other way round where that is as good.
-fn is_repeat(function: &Function, one: OpId, other: OpId) -> bool {
-    let (ours, theirs) = (&function[one], &function[other]);
-    let [our_type, their_type] = [one, other].map(|op| function[function.result(op)].ty);
-    let turned = || {
-        ours.kind.opcode().is_some_and(is_commutative)
-            && ours.operands.iter().eq(theirs.operands.iter().rev())
-    };
-    ours.kind == theirs.kind
-        && our_type == their_type
-        && (ours.operands == theirs.operands || turned())
+impl Function {
+    /// Whether one computation is a repeat of another: it is the same and reads
+    /// the same, or the same two the other way round where that is as good.
+    fn is_repeat(&self, one: OpId, other: OpId) -> bool {
+        let (ours, theirs) = (&self[one], &self[other]);
+        let [our_type, their_type] = [one, other].map(|op| self[self.result(op)].ty);
+        let turned = || {
+            ours.kind.opcode().is_some_and(is_commutative)
+                && ours.operands.iter().eq(theirs.operands.iter().rev())
+        };
+        ours.kind == theirs.kind
+            && our_type == their_type
+            && (ours.operands == theirs.operands || turned())
+    }
 }
 
 /// One step of the walk `merge_repeats` takes over the dominator tree.
@@ -169,7 +171,7 @@ impl Seen {
     /// The computation that `op` is a repeat of. With none, `op` is one to be
     /// repeated from now on.
     fn first_of(&mut self, function: &Function, hash: u64, op: OpId) -> Option<OpId> {
-        let same = |held: &(u64, OpId)| held.0 == hash && is_repeat(function, held.1, op);
+        let same = |held: &(u64, OpId)| held.0 == hash && function.is_repeat(held.1, op);
         let found = self.table.find(hash, same).map(|held| held.1);
         if found.is_none() {
             self.table.insert_unique(hash, (hash, op), |held| held.0);
@@ -210,33 +212,31 @@ pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
         walk.push(Visit::Leave(seen.made.len()));
         let children = tree.children(block).iter();
         walk.extend(children.map(|child| Visit::Enter(*child)));
-        changed |= keep_first_of_each(function, block, &mut seen)?;
+        changed |= function.keep_first_of_each(block, &mut seen)?;
     }
     // What reads the first now was looked at after it, so no repeat is left.
     function.due.repeats = false;
     Ok(changed)
 }
 
-/// The same in one block, for what was met on the way to it.
-fn keep_first_of_each(
-    function: &mut Function,
-    block: BlockId,
-    seen: &mut Seen,
-) -> Result<bool, Stop> {
-    let mut changed = false;
-    let mut at = function[block].first_op;
-    while let Some(op) = at {
-        at = function[op].next;
-        let Some(hash) = hash_of(function, op) else {
-            continue;
-        };
-        if let Some(first) = seen.first_of(function, hash, op) {
-            function.replace_all_uses_with(function.result(op), function.result(first));
-            function.erase_op(op, true)?;
-            changed = true;
+impl Function {
+    /// The same in one block, for what was met on the way to it.
+    fn keep_first_of_each(&mut self, block: BlockId, seen: &mut Seen) -> Result<bool, Stop> {
+        let mut changed = false;
+        let mut at = self[block].first_op;
+        while let Some(op) = at {
+            at = self[op].next;
+            let Some(hash) = hash_of(self, op) else {
+                continue;
+            };
+            if let Some(first) = seen.first_of(self, hash, op) {
+                self.replace_all_uses_with(self.result(op), self.result(first));
+                self.erase_op(op, true)?;
+                changed = true;
+            }
         }
+        Ok(changed)
     }
-    Ok(changed)
 }
 
 /// A read of memory nobody reads the result of goes. True if one went.
@@ -318,7 +318,7 @@ mod tests {
         }
         let function = build.done();
         let ops = function.ops_in_order();
-        let repeats = ops.iter().map(|op| is_repeat(&function, ops[0], *op));
+        let repeats = ops.iter().map(|op| function.is_repeat(ops[0], *op));
         assert!(repeats.eq([true, true, false, false, false, false]));
     }
 

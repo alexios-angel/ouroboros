@@ -23,14 +23,16 @@ use crate::make::compute;
 use crate::place::Place;
 use crate::prototype::{Signature, parameters_up_to};
 
-/// The lower of the two parts `whole` is put together of, where that is all
-/// that is read of it: its `read` low bytes.
-fn read_part(function: &Function, whole: ValueId, read: u32) -> Result<Option<ValueId>, Stop> {
-    let Some((_, low)) = sides(function, whole, Piece)? else {
-        return Ok(None);
-    };
-    let is_enough = function.is_read(whole) && read <= function.size_of(low)?;
-    Ok(is_enough.then_some(low))
+impl Function {
+    /// The lower of the two parts `whole` is put together of, where that is all
+    /// that is read of it: its `read` low bytes.
+    fn read_part(&self, whole: ValueId, read: u32) -> Result<Option<ValueId>, Stop> {
+        let Some((_, low)) = sides(self, whole, Piece)? else {
+            return Ok(None);
+        };
+        let is_enough = self.is_read(whole) && read <= self.size_of(low)?;
+        Ok(is_enough.then_some(low))
+    }
 }
 
 /// Make a value put together of two parts its lower one alone, where no more
@@ -45,7 +47,7 @@ fn forget_upper(function: &mut Function) -> Result<bool, Stop> {
     let mut changed = false;
     for op in joined {
         let whole = function.result(op);
-        if let Some(low) = read_part(function, whole, need[whole.index()])? {
+        if let Some(low) = function.read_part(whole, need[whole.index()])? {
             let size = function.size_of(whole)?;
             let wide = compute(function, IntZExt, &[low], size.into())?;
             function.replace_op(op, wide)?;

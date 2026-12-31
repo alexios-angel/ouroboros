@@ -296,8 +296,8 @@ pub(crate) fn propagate_constants(function: &mut Function) -> Result<bool, Stop>
     blocks.retain(|block| runs[block.index()]);
     let mut changed = false;
     for block in blocks {
-        changed |= write_numbers(function, block, &seen)?;
-        changed |= settle_branch(function, block, &seen)?;
+        changed |= function.write_numbers(block, &seen)?;
+        changed |= function.settle_branch(block, &seen)?;
     }
     if changed {
         erase_unreachable_blocks(function)?;
@@ -305,25 +305,27 @@ pub(crate) fn propagate_constants(function: &mut Function) -> Result<bool, Stop>
     Ok(changed)
 }
 
-/// Do it for the values a block is handed and makes. True if there was one.
-fn write_numbers(function: &mut Function, block: BlockId, seen: &[Seen]) -> Result<bool, Stop> {
-    let mut values = function[block].args.clone();
-    values.extend(function.ops_of(block).flat_map(|op| function.results(op)));
-    values.retain(|value| is_to_be_written(function, *value));
-    let mut changed = false;
-    for value in values {
-        let Seen::One(number) = seen[value.index()] else {
-            continue;
-        };
-        let made = function.make_constant(function[value].ty, number);
-        match function.maker(value) {
-            Some(maker) => function.insert_before(made, maker)?,
-            None => function.add_first(block, made),
+impl Function {
+    /// Do it for the values a block is handed and makes. True if there was one.
+    fn write_numbers(&mut self, block: BlockId, seen: &[Seen]) -> Result<bool, Stop> {
+        let mut values = self[block].args.clone();
+        values.extend(self.ops_of(block).flat_map(|op| self.results(op)));
+        values.retain(|value| is_to_be_written(self, *value));
+        let mut changed = false;
+        for value in values {
+            let Seen::One(number) = seen[value.index()] else {
+                continue;
+            };
+            let made = self.make_constant(self[value].ty, number);
+            match self.maker(value) {
+                Some(maker) => self.insert_before(made, maker)?,
+                None => self.add_first(block, made),
+            }
+            self.replace_all_uses_with(value, self.result(made));
+            changed = true;
         }
-        function.replace_all_uses_with(value, function.result(made));
-        changed = true;
+        Ok(changed)
     }
-    Ok(changed)
 }
 
 /// Whether a value would be better a constant, if it is one number: one that
@@ -333,21 +335,23 @@ fn is_to_be_written(function: &Function, value: ValueId) -> bool {
     width > 0 && width % 8 == 0 && function.is_read(value) && function.constant(value).is_none()
 }
 
-/// Do it for the branch two ways at the end of a block, if there is one and
-/// its ways are not to one block. True if there was.
-fn settle_branch(function: &mut Function, block: BlockId, seen: &[Seen]) -> Result<bool, Stop> {
-    let Some(branch) = fork_of(function, block) else {
-        return Ok(false);
-    };
-    let held = &function[branch];
-    let differ = held.successors.first() != held.successors.last();
-    // Nothing was seen of a constant that was made since.
-    match seen.get(at(&held.operands, 0)?.index()) {
-        Some(Seen::One(number)) if differ => {
-            go_one_way(function, block, (*number & ONE) != ZERO)?;
-            Ok(true)
+impl Function {
+    /// Do it for the branch two ways at the end of a block, if there is one and
+    /// its ways are not to one block. True if there was.
+    fn settle_branch(&mut self, block: BlockId, seen: &[Seen]) -> Result<bool, Stop> {
+        let Some(branch) = fork_of(self, block) else {
+            return Ok(false);
+        };
+        let held = &self[branch];
+        let differ = held.successors.first() != held.successors.last();
+        // Nothing was seen of a constant that was made since.
+        match seen.get(at(&held.operands, 0)?.index()) {
+            Some(Seen::One(number)) if differ => {
+                go_one_way(self, block, (*number & ONE) != ZERO)?;
+                Ok(true)
+            }
+            _ => Ok(false),
         }
-        _ => Ok(false),
     }
 }
 

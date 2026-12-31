@@ -21,10 +21,12 @@ impl ExitCombiner {
     }
 }
 
-/// Whether two ways out are of one kind, which they are when they differ in
-/// what they read and in nothing else.
-fn one_kind(function: &Function, left: OpId, right: OpId) -> bool {
-    function.do_the_same(left, right) && function[left].at == function[right].at
+impl Function {
+    /// Whether two ways out are of one kind, which they are when they differ in
+    /// what they read and in nothing else.
+    fn one_kind(&self, left: OpId, right: OpId) -> bool {
+        self.do_the_same(left, right) && self[left].at == self[right].at
+    }
 }
 
 impl Lifting<'_> {
@@ -32,7 +34,7 @@ impl Lifting<'_> {
     /// of a kind is moved to.
     pub(super) fn combine(&mut self, op: OpId) -> Result<(), Stop> {
         let mut exits = self.combiner.exits.iter().copied();
-        let known = exits.find(|(first, _)| one_kind(self.function, *first, op));
+        let known = exits.find(|(first, _)| self.function.one_kind(*first, op));
         if known.is_some_and(|(first, _)| first == op) {
             return Ok(());
         }

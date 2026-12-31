@@ -60,7 +60,7 @@ fn clusters_of(function: &Function, blocks: &[BlockId]) -> Result<Vec<Cluster>, 
         return Ok(clusters);
     }
     for block in blocks {
-        if used_outside(function, &function[*block].args, *block) {
+        if function.used_outside(&function[*block].args, *block) {
             continue;
         }
         let mut joined = false;
@@ -111,13 +111,15 @@ fn grouped_by_where_they_lead(function: &Function) -> Vec<Vec<BlockId>> {
     groups
 }
 
-/// `_used_outside`: whether an operation of another block reads one of
-/// `values`.
-fn used_outside(function: &Function, values: &[ValueId], block: BlockId) -> bool {
-    values
-        .iter()
-        .flat_map(|value| function.readers(*value))
-        .any(|reader| function[reader.op].block != Some(block))
+impl Function {
+    /// `_used_outside`: whether an operation of another block reads one of
+    /// `values`.
+    fn used_outside(&self, values: &[ValueId], block: BlockId) -> bool {
+        values
+            .iter()
+            .flat_map(|value| self.readers(*value))
+            .any(|reader| self[reader.op].block != Some(block))
+    }
 }
 
 /// `_order_in_block`: each value the block makes, numbered in the order it
@@ -132,22 +134,24 @@ fn order_in(function: &Function, block: BlockId) -> FxHashMap<ValueId, usize> {
         .collect()
 }
 
-/// `_valid_successor_argument`: false for a value that the last operation of
-/// a block leading to `block` makes, which that operation cannot hand on.
-fn can_be_handed_to(function: &Function, block: BlockId, operand: ValueId) -> Result<bool, Stop> {
-    let Def::Result { op, .. } = function[operand].def else {
-        return Ok(true);
-    };
-    let Some(home) = function[op].block else {
-        return Ok(true);
-    };
-    if function[home].last_op != Some(op) {
-        return Ok(true);
+impl Function {
+    /// `_valid_successor_argument`: false for a value that the last operation of
+    /// a block leading to `block` makes, which that operation cannot hand on.
+    fn can_be_handed_to(&self, block: BlockId, operand: ValueId) -> Result<bool, Stop> {
+        let Def::Result { op, .. } = self[operand].def else {
+            return Ok(true);
+        };
+        let Some(home) = self[op].block else {
+            return Ok(true);
+        };
+        if self[home].last_op != Some(op) {
+            return Ok(true);
+        }
+        Ok(self
+            .predecessors(block)?
+            .iter()
+            .all(|edge| edge.source != home))
     }
-    Ok(function
-        .predecessors(block)?
-        .iter()
-        .all(|edge| edge.source != home))
 }
 
 /// `_signature`: whether two operations differ in their operands at most.
@@ -228,8 +232,8 @@ impl Cluster {
                         return Ok(false);
                     }
                 } else {
-                    if !can_be_handed_to(function, leader, *ours)?
-                        || !can_be_handed_to(function, block, *theirs)?
+                    if !function.can_be_handed_to(leader, *ours)?
+                        || !function.can_be_handed_to(block, *theirs)?
                     {
                         return Ok(false);
                     }
@@ -237,8 +241,8 @@ impl Cluster {
                 }
             }
             let results = |op: OpId| -> SmallVec<[ValueId; 1]> { function.results(op).collect() };
-            if used_outside(function, &results(*right), block)
-                || used_outside(function, &results(*left), leader)
+            if function.used_outside(&results(*right), block)
+                || function.used_outside(&results(*left), leader)
             {
                 return Ok(false);
             }

@@ -117,30 +117,32 @@ fn each_is_its_own(function: &Function) -> bool {
     let mut before = left.len() + 1;
     while left.len() < before {
         before = left.len();
-        left.retain(|block| !are_own(function, *block, &mut own));
+        left.retain(|block| !function.are_own(*block, &mut own));
     }
     left.is_empty()
 }
 
-/// Tell for each argument of a block whether it is a value of its own, by what
-/// is known of others so far. True if all are.
-fn are_own(function: &Function, block: BlockId, own: &mut [bool]) -> bool {
-    let ways: Option<SmallVec<[&[ValueId]; 4]>> = function
-        .branches_to(block)
-        .map(|branch| handed_by(function, branch))
-        .collect();
-    let ways = ways.unwrap_or_default();
-    let mut all = true;
-    for (index, argument) in function[block].args.iter().enumerate() {
-        let known = |value: &&ValueId| own[value.index()] || function.maker(**value).is_some();
-        let mut handed = ways.iter().filter_map(|way| way.get(index)).filter(known);
-        let first = handed.next();
-        // What no branch hands over is no other value.
-        let is_own = ways.is_empty() || handed.any(|value| Some(value) != first);
-        own[argument.index()] |= is_own;
-        all &= is_own;
+impl Function {
+    /// Tell for each argument of a block whether it is a value of its own, by what
+    /// is known of others so far. True if all are.
+    fn are_own(&self, block: BlockId, own: &mut [bool]) -> bool {
+        let ways: Option<SmallVec<[&[ValueId]; 4]>> = self
+            .branches_to(block)
+            .map(|branch| handed_by(self, branch))
+            .collect();
+        let ways = ways.unwrap_or_default();
+        let mut all = true;
+        for (index, argument) in self[block].args.iter().enumerate() {
+            let known = |value: &&ValueId| own[value.index()] || self.maker(**value).is_some();
+            let mut handed = ways.iter().filter_map(|way| way.get(index)).filter(known);
+            let first = handed.next();
+            // What no branch hands over is no other value.
+            let is_own = ways.is_empty() || handed.any(|value| Some(value) != first);
+            own[argument.index()] |= is_own;
+            all &= is_own;
+        }
+        all
     }
-    all
 }
 
 /// The values a branch hands one of the blocks it leads to.

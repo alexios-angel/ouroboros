@@ -217,17 +217,19 @@ fn trailing(known: Number) -> u32 {
 /// Whether one of two values is the other with an odd number added to it or
 /// taken from it.
 fn apart_by_odd(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
-    Ok(is_odd_step_from(function, a, b)? || is_odd_step_from(function, b, a)?)
+    Ok(function.is_odd_step_from(a, b)? || function.is_odd_step_from(b, a)?)
 }
 
-/// Whether `value` is `other` with an odd number added to it or taken from it.
-fn is_odd_step_from(function: &Function, value: ValueId, other: ValueId) -> Result<bool, Stop> {
-    let sum = inputs_of(function, value, IntAdd);
-    let Some(sides) = sum.or_else(|| inputs_of(function, value, IntSub)) else {
-        return Ok(false);
-    };
-    let is_odd = |number: Number| number.bit(0);
-    Ok(at(&sides, 0)? == other && function.constant(at(&sides, 1)?).is_some_and(is_odd))
+impl Function {
+    /// Whether `value` is `other` with an odd number added to it or taken from it.
+    fn is_odd_step_from(&self, value: ValueId, other: ValueId) -> Result<bool, Stop> {
+        let sum = inputs_of(self, value, IntAdd);
+        let Some(sides) = sum.or_else(|| inputs_of(self, value, IntSub)) else {
+            return Ok(false);
+        };
+        let is_odd = |number: Number| number.bit(0);
+        Ok(at(&sides, 0)? == other && self.constant(at(&sides, 1)?).is_some_and(is_odd))
+    }
 }
 
 /// The bits of `value` known to be zero and those known to be one.

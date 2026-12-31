@@ -3,7 +3,7 @@
 use indexmap::IndexMap;
 use rustc_hash::FxBuildHasher;
 
-use super::{Lifting, add_arguments_from};
+use super::Lifting;
 use crate::Stop;
 use crate::function::{BlockId, Edge, OpId, TypeId, ValueId};
 use crate::make::{Case, switch};
@@ -38,7 +38,7 @@ impl Lifting<'_> {
         for entry in entries {
             if !offsets.contains_key(entry) {
                 offsets.insert(*entry, self.function[block].args.len());
-                add_arguments_from(self.function, block, *entry);
+                self.function.add_arguments_from(block, *entry);
             }
         }
         let mut discriminator = None;

@@ -618,47 +618,51 @@ fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
         return Ok(None);
     }
     let (leaves, cost) = (shape.leaves, shape.cost);
-    let answer = write_out(b, &leaves, &form);
+    let answer = b.write_out(&leaves, &form);
     fewer(b, cost, answer)
 }
 
-/// Make the sum that `form` says, of the variables in `leaves`.
-fn write_out(b: &mut Builder<'_>, leaves: &[ValueId], form: &Form) -> ValueId {
-    if form.negation {
-        let joined = join(b, leaves, form.terms[0].part);
-        return b.op(IntNot, &[joined]);
-    }
-    let mut total: Option<ValueId> = None;
-    for term in &form.terms {
-        let mut joined = join(b, leaves, term.part);
-        if term.times != ONE {
-            let times = b.constant(term.times);
-            joined = b.op(IntMult, &[joined, times]);
+impl Builder<'_> {
+    /// Make the sum that `form` says, of the variables in `leaves`.
+    fn write_out(&mut self, leaves: &[ValueId], form: &Form) -> ValueId {
+        if form.negation {
+            let joined = self.join(leaves, form.terms[0].part);
+            return self.op(IntNot, &[joined]);
         }
-        total = Some(match total {
-            None if term.negative => b.op(IntNegative, &[joined]),
-            None => joined,
-            Some(total) if term.negative => b.op(IntSub, &[total, joined]),
-            Some(total) => b.op(IntAdd, &[total, joined]),
-        });
-    }
-    match total {
-        None => b.constant(form.constant),
-        Some(total) if form.constant.is_zero() => total,
-        Some(total) => {
-            let constant = b.constant(form.constant);
-            b.op(IntAdd, &[total, constant])
+        let mut total: Option<ValueId> = None;
+        for term in &form.terms {
+            let mut joined = self.join(leaves, term.part);
+            if term.times != ONE {
+                let times = self.constant(term.times);
+                joined = self.op(IntMult, &[joined, times]);
+            }
+            total = Some(match total {
+                None if term.negative => self.op(IntNegative, &[joined]),
+                None => joined,
+                Some(total) if term.negative => self.op(IntSub, &[total, joined]),
+                Some(total) => self.op(IntAdd, &[total, joined]),
+            });
+        }
+        match total {
+            None => self.constant(form.constant),
+            Some(total) if form.constant.is_zero() => total,
+            Some(total) => {
+                let constant = self.constant(form.constant);
+                self.op(IntAdd, &[total, constant])
+            }
         }
     }
 }
 
-/// The variables of a part, joined its way.
-fn join(b: &mut Builder<'_>, leaves: &[ValueId], part: &Part) -> ValueId {
-    let mut joined = leaves[part.chosen[0]];
-    for place in &part.chosen[1..] {
-        joined = b.op(part.kind, &[joined, leaves[*place]]);
+impl Builder<'_> {
+    /// The variables of a part, joined its way.
+    fn join(&mut self, leaves: &[ValueId], part: &Part) -> ValueId {
+        let mut joined = leaves[part.chosen[0]];
+        for place in &part.chosen[1..] {
+            joined = self.op(part.kind, &[joined, leaves[*place]]);
+        }
+        joined
     }
-    joined
 }
 
 /// The answer, which was found beforehand to take fewer operations than the

@@ -23,31 +23,29 @@ const MOST: usize = 24;
 /// Values that are added up, each with whether it is taken away instead.
 type Terms = SmallVec<[(ValueId, bool); 8]>;
 
-/// By what number `left` is more than `right`, where that is one number whatever
-/// they are.
-fn how_far_apart(
-    b: &mut Builder<'_>,
-    left: ValueId,
-    right: ValueId,
-) -> Result<Option<Number>, Stop> {
-    let size = b.function.size_of(left)?;
-    let mut number = Some(ZERO);
-    let mut terms = Terms::new();
-    let mut waiting: Terms = smallvec![(left, false), (right, true)];
-    for _ in 0..MOST {
-        let Some((term, is_less)) = waiting.pop() else {
-            return Ok(number.filter(|_| terms.is_empty()));
-        };
-        if let Some(known) = b.function.constant(term) {
-            let add = if is_less { less } else { sum };
-            number = number.and_then(|number| add(number, known, size));
-        } else if let Some(parts) = added_up(b, term)? {
-            waiting.extend(parts.map(|(one, is_taken)| (one, is_less != is_taken)));
-        } else {
-            count(&mut terms, (term, is_less));
+impl Builder<'_> {
+    /// By what number `left` is more than `right`, where that is one number whatever
+    /// they are.
+    fn how_far_apart(&mut self, left: ValueId, right: ValueId) -> Result<Option<Number>, Stop> {
+        let size = self.function.size_of(left)?;
+        let mut number = Some(ZERO);
+        let mut terms = Terms::new();
+        let mut waiting: Terms = smallvec![(left, false), (right, true)];
+        for _ in 0..MOST {
+            let Some((term, is_less)) = waiting.pop() else {
+                return Ok(number.filter(|_| terms.is_empty()));
+            };
+            if let Some(known) = self.function.constant(term) {
+                let add = if is_less { less } else { sum };
+                number = number.and_then(|number| add(number, known, size));
+            } else if let Some(parts) = added_up(self, term)? {
+                waiting.extend(parts.map(|(one, is_taken)| (one, is_less != is_taken)));
+            } else {
+                count(&mut terms, (term, is_less));
+            }
         }
+        Ok(None)
     }
-    Ok(None)
 }
 
 /// Count one more, which goes away with its like of the other sign.
@@ -82,7 +80,7 @@ pub(crate) fn a_sum_and_itself(b: &mut Builder<'_>, op: OpId) -> Answer {
     if b.function.constant(right).is_some() {
         return Ok(None);
     }
-    let Some(number) = how_far_apart(b, left, right)? else {
+    let Some(number) = b.how_far_apart(left, right)? else {
         return Ok(None);
     };
     let holds = (number == ZERO) == (b.opcode == IntEqual);

@@ -81,13 +81,15 @@ fn is_truth(function: &Function, value: ValueId) -> bool {
     }
 }
 
-/// Whether two values are surely equal, being one value or one constant.
-fn same(function: &Function, a: ValueId, b: ValueId) -> Result<bool, Stop> {
-    if a == b {
-        return Ok(true);
+impl Function {
+    /// Whether two values are surely equal, being one value or one constant.
+    fn same(&self, a: ValueId, b: ValueId) -> Result<bool, Stop> {
+        if a == b {
+            return Ok(true);
+        }
+        let (x, y) = (self.constant(a), self.constant(b));
+        Ok(x.is_some() && x == y && self.size_of(a)? == self.size_of(b)?)
     }
-    let (x, y) = (function.constant(a), function.constant(b));
-    Ok(x.is_some() && x == y && function.size_of(a)? == function.size_of(b)?)
 }
 
 /// `a - b` in a value of `size` bytes, when a number holds it. In a value wider
@@ -116,7 +118,7 @@ fn is_difference(
     y: ValueId,
 ) -> Result<bool, Stop> {
     if let Some(parts) = sides(function, value, IntSub)? {
-        return Ok(parts.0 == x && same(function, parts.1, y)?);
+        return Ok(parts.0 == x && function.same(parts.1, y)?);
     }
     let Some(k) = function.constant(y) else {
         return Ok(false);
@@ -135,8 +137,8 @@ fn is_equality(
     x: ValueId,
     y: ValueId,
 ) -> Result<bool, Stop> {
-    if (same(function, pair.0, x)? && same(function, pair.1, y)?)
-        || (same(function, pair.0, y)? && same(function, pair.1, x)?)
+    if (function.same(pair.0, x)? && function.same(pair.1, y)?)
+        || (function.same(pair.0, y)? && function.same(pair.1, x)?)
     {
         return Ok(true);
     }
@@ -260,18 +262,20 @@ fn constants_added_twice_add_once(b: &mut Builder<'_>, op: OpId) -> Answer {
     Ok(Some(b.op(IntAdd, &[inner[0], both])))
 }
 
-/// Whether a constant is another number, signed or not, once cut to `size` bytes.
-fn cut_changes(function: &Function, value: ValueId, size: u32) -> Result<bool, Stop> {
-    let Some(known) = function.constant(value) else {
-        return Ok(false);
-    };
-    let Some(kept) = mask(size) else {
-        return Ok(false);
-    };
-    // Below zero, every bit from the part's sign on is set. No constant wider
-    // than a number is below zero.
-    let all = mask(function.size_of(value)?);
-    Ok(known > kept && all.is_none_or(|all| known <= all - (kept >> 1_usize) - ONE))
+impl Function {
+    /// Whether a constant is another number, signed or not, once cut to `size` bytes.
+    fn cut_changes(&self, value: ValueId, size: u32) -> Result<bool, Stop> {
+        let Some(known) = self.constant(value) else {
+            return Ok(false);
+        };
+        let Some(kept) = mask(size) else {
+            return Ok(false);
+        };
+        // Below zero, every bit from the part's sign on is set. No constant wider
+        // than a number is below zero.
+        let all = mask(self.size_of(value)?);
+        Ok(known > kept && all.is_none_or(|all| known <= all - (kept >> 1_usize) - ONE))
+    }
 }
 
 /// Whether the low part of a value is plain to see: the value is a narrower
@@ -363,7 +367,7 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
             // An addend the cut would change may be an address, which has no name yet.
             if matches!(opcode, IntAdd | IntSub) {
                 for value in &inner {
-                    if cut_changes(function, *value, size)? {
+                    if function.cut_changes(*value, size)? {
                         return Ok(None);
                     }
                 }

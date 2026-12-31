@@ -118,34 +118,36 @@ pub(crate) fn lift(function: &mut Function) -> Result<(), Stop> {
     Ok(())
 }
 
-/// Give `block` an argument more for each of `other`'s.
-fn add_arguments_from(function: &mut Function, block: BlockId, other: BlockId) {
-    for argument in function[other].args.clone() {
-        let ty = function[argument].ty;
-        function.add_arg(block, ty);
+impl Function {
+    /// Give `block` an argument more for each of `other`'s.
+    fn add_arguments_from(&mut self, block: BlockId, other: BlockId) {
+        for argument in self[other].args.clone() {
+            let ty = self[argument].ty;
+            self.add_arg(block, ty);
+        }
     }
-}
 
-/// Have what reads an argument of `block` read the value in its place instead.
-fn read_instead(function: &mut Function, block: BlockId, values: &[ValueId]) {
-    for (old, new) in function[block].args.clone().into_iter().zip(values) {
-        function.replace_all_uses_with(old, *new);
+    /// Have what reads an argument of `block` read the value in its place instead.
+    fn read_instead(&mut self, block: BlockId, values: &[ValueId]) {
+        for (old, new) in self[block].args.clone().into_iter().zip(values) {
+            self.replace_all_uses_with(old, *new);
+        }
     }
-}
 
-/// Move every operation of `emptied` to the end of `block`, and take
-/// `emptied` out of the function.
-fn splice(function: &mut Function, block: BlockId, emptied: BlockId) -> Result<(), Stop> {
-    let ops: Vec<OpId> = function.ops_of(emptied).collect();
-    for op in ops {
-        function.detach_op(op);
-        function.add_last(block, op);
+    /// Move every operation of `emptied` to the end of `block`, and take
+    /// `emptied` out of the function.
+    fn splice(&mut self, block: BlockId, emptied: BlockId) -> Result<(), Stop> {
+        let ops: Vec<OpId> = self.ops_of(emptied).collect();
+        for op in ops {
+            self.detach_op(op);
+            self.add_last(block, op);
+        }
+        if self[emptied].region.is_none() {
+            return Err(Stop::NotRepeated("a block in no region is emptied"));
+        }
+        self.detach_block(emptied);
+        Ok(())
     }
-    if function[emptied].region.is_none() {
-        return Err(Stop::NotRepeated("a block in no region is emptied"));
-    }
-    function.detach_block(emptied);
-    Ok(())
 }
 
 impl Lifting<'_> {
@@ -228,10 +230,10 @@ impl Lifting<'_> {
             source: entry,
             index: 0,
         })?;
-        read_instead(self.function, only, &handed);
+        self.function.read_instead(only, &handed);
         let terminator = self.terminator(entry)?;
         self.function.erase_op(terminator, true)?;
-        splice(self.function, entry, only)
+        self.function.splice(entry, only)
     }
 
     /// The blocks of each arm of the branch that ends `entry`: all that a
@@ -344,7 +346,7 @@ impl Lifting<'_> {
                 .first_block
                 .ok_or(Stop::NotRepeated("an arm with no blocks"))?;
             let handed = self.function.edge_operands(entry_edge)?;
-            read_instead(self.function, first, &handed);
+            self.function.read_instead(first, &handed);
             for argument in self.function[first].args.clone().into_iter().rev() {
                 self.function.erase_arg(argument, true)?;
             }
@@ -397,8 +399,8 @@ impl Lifting<'_> {
             self.function.erase_op(user, true)?;
         }
         let results: Vec<ValueId> = self.function.results(structured).collect();
-        read_instead(self.function, continuation, &results);
-        splice(self.function, entry, continuation)
+        self.function.read_instead(continuation, &results);
+        self.function.splice(entry, continuation)
     }
 
     /// The operation of structured control flow for a branch whose arms are
@@ -461,7 +463,7 @@ impl Lifting<'_> {
                     exit
                 } else {
                     let exit = function.new_block();
-                    add_arguments_from(function, exit, continuation);
+                    function.add_arguments_from(exit, continuation);
                     function.redirect(first_edge, exit)?;
                     empty_blocks.push((exit, function[exit].args.clone()));
                     single_exit = Some(exit);

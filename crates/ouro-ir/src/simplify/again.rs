@@ -53,48 +53,49 @@ fn change(function: &mut Function, [kind, op, place, chance]: [usize; 4]) {
     let ops = function.ops_in_order();
     let op = ops[op % ops.len()];
     match kind % 6 {
-        0..3 => read_another(function, op, (place, chance)),
+        0..3 => function.read_another(op, (place, chance)),
         3 => lead_elsewhere(function, op, (place, chance)),
-        4 => read_a_copy(function, op, place),
+        4 => function.read_a_copy(op, place),
         _ if function[op].kind == Pcode::Store => function.erase_op(op, true).unwrap(),
         _ => store_what_is_read(function, op),
     }
 }
 
-/// Have an operation read another value of the same type at a place: what the one
-/// before is made of, what the function is given, or a number.
-fn read_another(function: &mut Function, op: OpId, (place, chance): (usize, usize)) {
-    let Some(place) = place.checked_rem(function[op].operands.len()) else {
-        return;
-    };
-    let old = function[op].operands[place];
-    let ty = function[old].ty;
-    let mut others: Vec<ValueId> = function[function.entry().unwrap()].args.clone();
-    others.extend(
-        function
-            .maker(old)
-            .iter()
-            .flat_map(|maker| &function[*maker].operands),
-    );
-    others.retain(|other| function[*other].ty == ty);
-    let new = others
-        .get(chance % (others.len() + 1))
-        .copied()
-        .unwrap_or_else(|| {
-            let constant = function.make_constant(ty, Number::from(chance % 3));
-            function.insert_before(constant, op).unwrap();
-            function.result(constant)
-        });
-    function.set_operand(op, place, new);
-}
+impl Function {
+    /// Have an operation read another value of the same type at a place: what the one
+    /// before is made of, what the function is given, or a number.
+    fn read_another(&mut self, op: OpId, (place, chance): (usize, usize)) {
+        let Some(place) = place.checked_rem(self[op].operands.len()) else {
+            return;
+        };
+        let old = self[op].operands[place];
+        let ty = self[old].ty;
+        let mut others: Vec<ValueId> = self[self.entry().unwrap()].args.clone();
+        others.extend(
+            self.maker(old)
+                .iter()
+                .flat_map(|maker| &self[*maker].operands),
+        );
+        others.retain(|other| self[*other].ty == ty);
+        let new = others
+            .get(chance % (others.len() + 1))
+            .copied()
+            .unwrap_or_else(|| {
+                let constant = self.make_constant(ty, Number::from(chance % 3));
+                self.insert_before(constant, op).unwrap();
+                self.result(constant)
+            });
+        self.set_operand(op, place, new);
+    }
 
-/// Have an operation read a new copy of what it reads at a place.
-fn read_a_copy(function: &mut Function, op: OpId, place: usize) {
-    if let Some(place) = place.checked_rem(function[op].operands.len()) {
-        let old = function[op].operands[place];
-        let copy = function.make(Copy, &[old], function[old].ty);
-        function.insert_before(copy, op).unwrap();
-        function.set_operand(op, place, function.result(copy));
+    /// Have an operation read a new copy of what it reads at a place.
+    fn read_a_copy(&mut self, op: OpId, place: usize) {
+        if let Some(place) = place.checked_rem(self[op].operands.len()) {
+            let old = self[op].operands[place];
+            let copy = self.make(Copy, &[old], self[old].ty);
+            self.insert_before(copy, op).unwrap();
+            self.set_operand(op, place, self.result(copy));
+        }
     }
 }
 

@@ -29,13 +29,15 @@ pub(crate) fn of(opcode: Opcode) -> &'static [Rule] {
     }
 }
 
-/// The two numbers whose carry or borrow `value` is, seen through a widening.
-fn flag(function: &Function, value: ValueId, overflow: Opcode) -> Result<Option<Operands>, Stop> {
-    let seen = match inputs_of(function, value, IntZExt) {
-        Some(widened) => at(&widened, 0)?,
-        None => value,
-    };
-    Ok(inputs_of(function, seen, overflow))
+impl Function {
+    /// The two numbers whose carry or borrow `value` is, seen through a widening.
+    fn flag(&self, value: ValueId, overflow: Opcode) -> Result<Option<Operands>, Stop> {
+        let seen = match inputs_of(self, value, IntZExt) {
+            Some(widened) => at(&widened, 0)?,
+            None => value,
+        };
+        Ok(inputs_of(self, seen, overflow))
+    }
 }
 
 /// The halves of the two numbers a high half is computed from: the high ones,
@@ -50,7 +52,7 @@ fn halves_of(
     overflow: Opcode,
 ) -> Result<Option<(Operands, Operands)>, Stop> {
     let function = &*b.function;
-    let low = flag(function, carried, overflow)?;
+    let low = function.flag(carried, overflow)?;
     let high = inputs_of(function, halves, opcode);
     let (Some(low), Some(high)) = (low, high) else {
         return Ok(None);
@@ -99,17 +101,19 @@ fn high_half_of_a_difference(b: &mut Builder<'_>, op: OpId) -> Answer {
     }
 }
 
-/// Whether the low half of a wide number is `half`. The number is joined of
-/// halves, or is a narrow one widened, or both are constants.
-fn has_low_half(function: &Function, wide: ValueId, half: ValueId) -> Result<bool, Stop> {
-    if let Some(known) = function.constant(wide) {
-        let low = mask(function.size_of(half)?).map_or(known, |ones| known & ones);
-        return Ok(function.constant(half) == Some(low));
+impl Function {
+    /// Whether the low half of a wide number is `half`. The number is joined of
+    /// halves, or is a narrow one widened, or both are constants.
+    fn has_low_half(&self, wide: ValueId, half: ValueId) -> Result<bool, Stop> {
+        if let Some(known) = self.constant(wide) {
+            let low = mask(self.size_of(half)?).map_or(known, |ones| known & ones);
+            return Ok(self.constant(half) == Some(low));
+        }
+        let parts = [Piece, IntZExt, IntSExt]
+            .into_iter()
+            .find_map(|opcode| inputs_of(self, wide, opcode));
+        Ok(parts.is_some_and(|parts| parts.last() == Some(&half)))
     }
-    let parts = [Piece, IntZExt, IntSExt]
-        .into_iter()
-        .find_map(|opcode| inputs_of(function, wide, opcode));
-    Ok(parts.is_some_and(|parts| parts.last() == Some(&half)))
 }
 
 /// Joining the top of a wide sum to the sum of the low halves gives the wide
@@ -148,7 +152,7 @@ pub(crate) fn each_side_has_its_low_half(
     low: &[ValueId],
 ) -> Result<bool, Stop> {
     for (side, half) in whole.iter().zip(low) {
-        if !has_low_half(function, *side, *half)? {
+        if !function.has_low_half(*side, *half)? {
             return Ok(false);
         }
     }

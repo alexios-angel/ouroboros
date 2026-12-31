@@ -4,9 +4,9 @@ use indexmap::IndexSet;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use smallvec::SmallVec;
 
+use super::Lifting;
 use super::components::Components;
 use super::multiplexer::Multiplexer;
-use super::{Lifting, add_arguments_from, read_instead, splice};
 use crate::Stop;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, RegionId, Use, ValueId};
 use crate::kinds::{Scf, Upstream};
@@ -331,17 +331,17 @@ impl Lifting<'_> {
     fn enclose(&mut self, latched: &Latched) -> Result<(), Stop> {
         let parent = self.function.new_block();
         self.function.insert_block_before(parent, latched.header)?;
-        add_arguments_from(self.function, parent, latched.header);
+        self.function.add_arguments_from(parent, latched.header);
         let body = self.body_of(latched)?;
-        let made = make_while(self.function, parent, body);
+        let made = self.function.make_while(parent, body);
         self.end_body(latched)?;
         let results: Vec<ValueId> = self.function.results(made).collect();
-        read_instead(self.function, latched.leave, &results);
+        self.function.read_instead(latched.leave, &results);
         let into: Vec<Use> = self.function.branches_to(latched.header).collect();
         for Use { op, index, .. } in into {
             self.function.set_successor(op, index as usize, parent);
         }
-        splice(self.function, parent, latched.leave)
+        self.function.splice(parent, latched.leave)
     }
 
     /// Move the blocks of a loop into a region of their own.
@@ -376,22 +376,24 @@ impl Lifting<'_> {
     }
 }
 
-/// Put a do-while loop into a block, which it takes all from that this takes.
-/// The whole body is the region that says whether to go on, and the other
-/// region does nothing.
-fn make_while(function: &mut Function, block: BlockId, body: RegionId) -> OpId {
-    let after = function.new_block();
-    add_arguments_from(function, after, block);
-    let handed_on = function[after].args.clone();
-    let forward = function.create(NewOp::reading(Scf::Yield, &handed_on));
-    function.add_last(after, forward);
-    let does_nothing = function.new_region();
-    function.add_block(does_nothing, after);
-    let initial = function[block].args.clone();
-    let kinds: Vec<_> = initial.iter().map(|value| function[*value].ty).collect();
-    let regions = [body, does_nothing];
-    let made = NewOp::reading(Scf::While, &initial).making(&kinds);
-    let made = function.create(made.holding(&regions));
-    function.add_last(block, made);
-    made
+impl Function {
+    /// Put a do-while loop into a block, which it takes all from that this takes.
+    /// The whole body is the region that says whether to go on, and the other
+    /// region does nothing.
+    fn make_while(&mut self, block: BlockId, body: RegionId) -> OpId {
+        let after = self.new_block();
+        self.add_arguments_from(after, block);
+        let handed_on = self[after].args.clone();
+        let forward = self.create(NewOp::reading(Scf::Yield, &handed_on));
+        self.add_last(after, forward);
+        let does_nothing = self.new_region();
+        self.add_block(does_nothing, after);
+        let initial = self[block].args.clone();
+        let kinds: Vec<_> = initial.iter().map(|value| self[*value].ty).collect();
+        let regions = [body, does_nothing];
+        let made = NewOp::reading(Scf::While, &initial).making(&kinds);
+        let made = self.create(made.holding(&regions));
+        self.add_last(block, made);
+        made
+    }
 }

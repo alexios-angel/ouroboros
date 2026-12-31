@@ -249,7 +249,7 @@ pub(crate) fn delete_dead(function: &mut Function, live: &Liveness) -> Result<De
         let several = function.only_block(region).is_err();
         for block in in_reach(function, region) {
             if several && function.is_branch(function[block].last_op) {
-                hand_on_what_is_taken(function, live, block)?;
+                function.hand_on_what_is_taken(live, block)?;
             }
             deleted.erased |= delete_ops(function, live, block, &mut regions)?;
         }
@@ -289,32 +289,30 @@ fn delete_ops(
     Ok(erased)
 }
 
-/// Have the branch that ends a block hand on only the values whose arguments
-/// are live.
-fn hand_on_what_is_taken(
-    function: &mut Function,
-    live: &Liveness,
-    block: BlockId,
-) -> Result<(), Stop> {
-    for edge in function.successor_edges(block).rev() {
-        let successor = function.successor(edge)?;
-        let handed = function.edge_operands(edge)?;
-        let arguments = &function[successor].args;
-        if handed.len() != arguments.len() {
-            return Err(Stop::NotRepeated(
-                "an edge hands on other than its block takes",
-            ));
+impl Function {
+    /// Have the branch that ends a block hand on only the values whose arguments
+    /// are live.
+    fn hand_on_what_is_taken(&mut self, live: &Liveness, block: BlockId) -> Result<(), Stop> {
+        for edge in self.successor_edges(block).rev() {
+            let successor = self.successor(edge)?;
+            let handed = self.edge_operands(edge)?;
+            let arguments = &self[successor].args;
+            if handed.len() != arguments.len() {
+                return Err(Stop::NotRepeated(
+                    "an edge hands on other than its block takes",
+                ));
+            }
+            let taken = handed.iter().zip(arguments);
+            let kept: Operands = taken
+                .filter(|(_, argument)| live.has_argument(**argument))
+                .map(|(operand, _)| *operand)
+                .collect();
+            if kept.len() != arguments.len() {
+                self.assign(edge, &kept)?;
+            }
         }
-        let taken = handed.iter().zip(arguments);
-        let kept: Operands = taken
-            .filter(|(_, argument)| live.has_argument(**argument))
-            .map(|(operand, _)| *operand)
-            .collect();
-        if kept.len() != arguments.len() {
-            function.assign(edge, &kept)?;
-        }
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

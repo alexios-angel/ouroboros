@@ -32,7 +32,7 @@ pub(crate) fn drop_stack_checks(
     let blocks: Vec<BlockId> = function.blocks_in_order().collect();
     for source in blocks {
         let reports = |kind: &Kind| reports_the_guard(kind, conventions, calls);
-        let Some((check, index)) = check_in(function, source, &reports) else {
+        let Some((check, index)) = function.check_in(source, &reports) else {
             continue;
         };
         forget_the_guard(function, check)?;
@@ -49,28 +49,26 @@ pub(crate) fn drop_stack_checks(
     Ok(changed)
 }
 
-/// The branch at the end of a block, when it checks the guard, and which of
-/// its ways it goes when that is as it was. The other way starts with an
-/// operation that `reports` the guard overwritten.
-fn check_in(
-    function: &Function,
-    block: BlockId,
-    reports: &dyn Fn(&Kind) -> bool,
-) -> Option<(OpId, usize)> {
-    let branch = function[block].last_op?;
-    if !matches!(function[branch].kind, Kind::Cf(Cf::CondBranch { .. })) {
-        return None;
+impl Function {
+    /// The branch at the end of a block, when it checks the guard, and which of
+    /// its ways it goes when that is as it was. The other way starts with an
+    /// operation that `reports` the guard overwritten.
+    fn check_in(&self, block: BlockId, reports: &dyn Fn(&Kind) -> bool) -> Option<(OpId, usize)> {
+        let branch = self[block].last_op?;
+        if !matches!(self[branch].kind, Kind::Cf(Cf::CondBranch { .. })) {
+            return None;
+        }
+        let mut ways = self.successors(block).iter();
+        let failing = ways.position(|way| {
+            // A call that gives nothing has the registers for results hold what
+            // nobody knows, which is written before it.
+            let mut kinds = self.ops_of(*way).map(|op| &self[op].kind);
+            kinds
+                .find(|kind| **kind != Pcode::Undef)
+                .is_some_and(reports)
+        })?;
+        Some((branch, usize::from(failing == 0)))
     }
-    let mut ways = function.successors(block).iter();
-    let failing = ways.position(|way| {
-        // A call that gives nothing has the registers for results hold what
-        // nobody knows, which is written before it.
-        let mut kinds = function.ops_of(*way).map(|op| &function[op].kind);
-        kinds
-            .find(|kind| **kind != Pcode::Undef)
-            .is_some_and(reports)
-    })?;
-    Some((branch, usize::from(failing == 0)))
 }
 
 /// Have what reads one of the two numbers a check compares, or their

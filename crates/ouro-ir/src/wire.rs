@@ -625,7 +625,7 @@ pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop
     out.push(new_widths.len() as i64);
     out.extend(new_widths.iter().map(|width| i64::from(*width)));
 
-    write_new(function, &kept, &mut out)?;
+    function.write_new(&kept, &mut out)?;
     out.push(kept.new_blocks as i64);
     out.push(kept.regions.len() as i64);
     for region in &kept.regions {
@@ -645,26 +645,28 @@ pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop
     Ok(out)
 }
 
-/// What was made here and is still there, for `rebuild.py` to make: how many
-/// operations, and each as its class, what it carries, how many results it
-/// has and the type of each; then how many values, and what each is of.
-fn write_new(function: &Function, kept: &Kept, out: &mut Vec<i64>) -> Result<(), Stop> {
-    out.push(kept.new_ops.len() as i64);
-    for op in &kept.new_ops {
-        let made = &function[*op];
-        write_kind(made, out)?;
-        out.push(i64::from(made.results));
-        let types = function.results(*op).map(|result| function[result].ty);
-        out.extend(types.map(|ty| i64::from(ty.0)));
-    }
-    out.push(kept.new_values.len() as i64);
-    for value in &kept.new_values {
-        match function[*value].def {
-            Def::Result { op, index } => out.extend([0, kept.op(op)?, i64::from(index)]),
-            Def::Argument { .. } => out.extend([1, i64::from(function[*value].ty.0)]),
+impl Function {
+    /// What was made here and is still there, for `rebuild.py` to make: how many
+    /// operations, and each as its class, what it carries, how many results it
+    /// has and the type of each; then how many values, and what each is of.
+    fn write_new(&self, kept: &Kept, out: &mut Vec<i64>) -> Result<(), Stop> {
+        out.push(kept.new_ops.len() as i64);
+        for op in &kept.new_ops {
+            let made = &self[*op];
+            write_kind(made, out)?;
+            out.push(i64::from(made.results));
+            let types = self.results(*op).map(|result| self[result].ty);
+            out.extend(types.map(|ty| i64::from(ty.0)));
         }
+        out.push(kept.new_values.len() as i64);
+        for value in &kept.new_values {
+            match self[*value].def {
+                Def::Result { op, index } => out.extend([0, kept.op(op)?, i64::from(index)]),
+                Def::Argument { .. } => out.extend([1, i64::from(self[*value].ty.0)]),
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// The class of an operation and what it carries, as [`read_kind`] reads them.

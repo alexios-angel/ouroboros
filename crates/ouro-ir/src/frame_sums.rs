@@ -69,23 +69,25 @@ fn total_of(numbers: &[i64]) -> i64 {
 /// The sums with `value` in them that something else than another sum reads.
 fn sums_with(function: &Function, value: ValueId) -> Vec<ValueId> {
     let mut found = Vec::new();
-    add_sums(function, value, &mut found);
+    function.add_sums(value, &mut found);
     found.retain(|total| *total != value);
     found
 }
 
-/// Put those into `found`, and `value` where something else reads that.
-fn add_sums(function: &Function, value: ValueId, found: &mut Vec<ValueId>) {
-    let is_sum = |reader: &Use| function[reader.op].kind == IntAdd;
-    let mut sums = Vec::new();
-    for sum in function.readers(value).filter(is_sum) {
-        add_once(&mut sums, function.result(sum.op));
-    }
-    for total in sums {
-        add_sums(function, total, found);
-    }
-    if !function.readers(value).all(|reader| is_sum(&reader)) {
-        add_once(found, value);
+impl Function {
+    /// Put those into `found`, and `value` where something else reads that.
+    fn add_sums(&self, value: ValueId, found: &mut Vec<ValueId>) {
+        let is_sum = |reader: &Use| self[reader.op].kind == IntAdd;
+        let mut sums = Vec::new();
+        for sum in self.readers(value).filter(is_sum) {
+            add_once(&mut sums, self.result(sum.op));
+        }
+        for total in sums {
+            self.add_sums(total, found);
+        }
+        if !self.readers(value).all(|reader| is_sum(&reader)) {
+            add_once(found, value);
+        }
     }
 }
 
@@ -110,7 +112,7 @@ pub(crate) fn gather_constants(
             conventions,
         };
         for total in sums_to_gather(entered, pointer)? {
-            changed |= gathered(function, total, pointer)?;
+            changed |= function.gathered(total, pointer)?;
         }
     }
     Ok(changed)
@@ -131,23 +133,25 @@ fn sums_to_gather(entered: Entered<'_>, pointer: ValueId) -> Result<Vec<ValueId>
     Ok(totals)
 }
 
-/// Write a sum with the stack pointer as the other terms, and that pointer and
-/// all the constants together. Whether they were apart.
-fn gathered(function: &mut Function, total: ValueId, pointer: ValueId) -> Result<bool, Stop> {
-    let (terms, numbers) = terms_of(function, total)?;
-    let is_pointer = |term: &ValueId| *term == pointer;
-    let (pointers, others): (Vec<_>, Vec<_>) = terms.into_iter().partition(is_pointer);
-    if numbers.len() < 2 || others.is_empty() || pointers.len() != 1 {
-        return Ok(false);
+impl Function {
+    /// Write a sum with the stack pointer as the other terms, and that pointer and
+    /// all the constants together. Whether they were apart.
+    fn gathered(&mut self, total: ValueId, pointer: ValueId) -> Result<bool, Stop> {
+        let (terms, numbers) = terms_of(self, total)?;
+        let is_pointer = |term: &ValueId| *term == pointer;
+        let (pointers, others): (Vec<_>, Vec<_>) = terms.into_iter().partition(is_pointer);
+        if numbers.len() < 2 || others.is_empty() || pointers.len() != 1 {
+            return Ok(false);
+        }
+        let mut before = before(self, total)?;
+        let first = moved_on(&mut before, (pointer, total_of(&numbers)))?;
+        let mut others = others.into_iter();
+        let last = others.try_fold(first, |sum, term| before.compute(IntAdd, [sum, term]))?;
+        let op = before.op;
+        self.replace_all_uses_with(total, last);
+        forget(self, op)?;
+        Ok(true)
     }
-    let mut before = before(function, total)?;
-    let first = moved_on(&mut before, (pointer, total_of(&numbers)))?;
-    let mut others = others.into_iter();
-    let last = others.try_fold(first, |sum, term| before.compute(IntAdd, [sum, term]))?;
-    let Before { function, op } = before;
-    function.replace_all_uses_with(total, last);
-    forget(function, op)?;
-    Ok(true)
 }
 
 /// Makes operations where an address is worked out, right before that.
@@ -193,7 +197,7 @@ pub(crate) fn steps_from(function: &Function, value: ValueId) -> Result<Steps, S
     let mut reached = Values::from(value);
     while let Some(one) = reached.next() {
         for total in sums_with(function, one) {
-            found = both(found, steps_in(function, total, one)?);
+            found = both(found, function.steps_in(total, one)?);
             reached.add([total]);
         }
         for argument in carried(function, one) {
@@ -204,12 +208,14 @@ pub(crate) fn steps_from(function: &Function, value: ValueId) -> Result<Steps, S
     Ok(found)
 }
 
-/// How many bytes one more of each index is in a sum with an address.
-fn steps_in(function: &Function, total: ValueId, address: ValueId) -> Result<Steps, Stop> {
-    let mut weights = weights(function, total, address)?;
-    weights.remove(&None);
-    let steps = weights.into_values().map(|step| Some((step, step)));
-    Ok(steps.fold(None, both))
+impl Function {
+    /// How many bytes one more of each index is in a sum with an address.
+    fn steps_in(&self, total: ValueId, address: ValueId) -> Result<Steps, Stop> {
+        let mut weights = self.weights(total, address)?;
+        weights.remove(&None);
+        let steps = weights.into_values().map(|step| Some((step, step)));
+        Ok(steps.fold(None, both))
+    }
 }
 
 /// The arguments of blocks that `value` is handed on as.
@@ -267,29 +273,31 @@ pub(crate) fn filled(function: &Function, address: ValueId) -> Result<i64, Stop>
     let mut most = 0;
     for walk in carried(function, address) {
         let step = strides(function, walk)?.map_or(0, |(_, most)| most.max(0));
-        let times = times(function, walk, address)?;
+        let times = function.times(walk, address)?;
         most = step.saturating_mul(times).max(most);
     }
     Ok(most)
 }
 
-/// How often a loop goes round that `walk`, an argument of its first block, is
-/// in and began at `address`: until an argument beside it that is counted down
-/// is 0.
-fn times(function: &Function, walk: ValueId, address: ValueId) -> Result<i64, Stop> {
-    let begun = handed_as(function, walk)?;
-    let block = function.home(walk);
-    let mut most = 0;
-    for count in block.iter().flat_map(|block| &function[*block].args) {
-        if strides(function, *count)? != Some((-1, -1)) {
-            continue;
+impl Function {
+    /// How often a loop goes round that `walk`, an argument of its first block, is
+    /// in and began at `address`: until an argument beside it that is counted down
+    /// is 0.
+    fn times(&self, walk: ValueId, address: ValueId) -> Result<i64, Stop> {
+        let begun = handed_as(self, walk)?;
+        let block = self.home(walk);
+        let mut most = 0;
+        for count in block.iter().flat_map(|block| &self[*block].args) {
+            if strides(self, *count)? != Some((-1, -1)) {
+                continue;
+            }
+            let both = begun.iter().zip(handed_as(self, *count)?);
+            for (_, first) in both.filter(|(begun, _)| **begun == address) {
+                most = number_of(self, first).max(most);
+            }
         }
-        let both = begun.iter().zip(handed_as(function, *count)?);
-        for (_, first) in both.filter(|(begun, _)| **begun == address) {
-            most = number_of(function, first).max(most);
-        }
+        Ok(most)
     }
-    Ok(most)
 }
 
 /// The number a value is known to be. Nought for one that is not known.
@@ -303,7 +311,7 @@ fn number_of(function: &Function, value: ValueId) -> i64 {
 pub(crate) fn begun(function: &Function, address: ValueId) -> Result<i64, Stop> {
     let mut found = 0;
     for total in sums_with(function, address) {
-        let past = weights(function, total, address)?.remove(&None);
+        let past = function.weights(total, address)?.remove(&None);
         found = past.map_or(0, |past| past.saturating_add(1)).max(found);
     }
     Ok(found)
@@ -313,16 +321,18 @@ pub(crate) fn begun(function: &Function, address: ValueId) -> Result<i64, Stop> 
 /// has besides.
 type Weighed = FxHashMap<Option<ValueId>, i64>;
 
-/// By how much `value` grows with each thing it is worked out from, `base`
-/// left out: `8 * k + k` by nine with `k`.
-fn weights(function: &Function, value: ValueId, base: ValueId) -> Result<Weighed, Stop> {
-    let mut weights = Weights {
-        function,
-        base,
-        found: Weighed::default(),
-    };
-    weights.add((value, 1), DEPTH)?;
-    Ok(weights.found)
+impl Function {
+    /// By how much `value` grows with each thing it is worked out from, `base`
+    /// left out: `8 * k + k` by nine with `k`.
+    fn weights(&self, value: ValueId, base: ValueId) -> Result<Weighed, Stop> {
+        let mut weights = Weights {
+            function: self,
+            base,
+            found: Weighed::default(),
+        };
+        weights.add((value, 1), DEPTH)?;
+        Ok(weights.found)
+    }
 }
 
 /// What was found so far of what a value grows with.
@@ -463,7 +473,7 @@ mod tests {
         let (function, start, step) = first_step(-16, -104);
         assert_eq!(step, Number::from(-120_i64 as u64));
         // One more of the index is nine bytes, however that was worked out.
-        let steps = weights(&function, stored_at(&function), start).unwrap();
+        let steps = function.weights(stored_at(&function), start).unwrap();
         assert_eq!(steps.values().copied().collect::<Vec<_>>(), [9]);
     }
 

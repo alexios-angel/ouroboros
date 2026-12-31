@@ -72,45 +72,43 @@ pub(crate) fn recover_switches(
     let blocks: Vec<BlockId> = function.blocks_in_order().collect();
     let mut changed = false;
     for block in blocks {
-        changed |= recover_switch(function, block, memory)?;
+        changed |= function.recover_switch(block, memory)?;
     }
     Ok(changed)
 }
 
-/// The same for the jump at the end of one block, if there is one.
-fn recover_switch(
-    function: &mut Function,
-    block: BlockId,
-    memory: &mut Memory<'_>,
-) -> Result<bool, Stop> {
-    let Some(jump) = Jump::of(function, block) else {
-        return Ok(false);
-    };
-    let Some(bound) = jump.bound(function)? else {
-        return Ok(false);
-    };
-    // An index is most often how far a number is from the least that has a
-    // case. Then the switch goes by that number.
-    let (number, added) = apart(function, bound.index)?;
-    let goes = Goes {
-        number,
-        added,
-        largest: bound.largest,
-    };
-    let Some(table) = jump.table(function, number)? else {
-        return Ok(false);
-    };
-    let Some(cases) = table.cases(&goes, memory)? else {
-        return Ok(false);
-    };
-    let others = bound.others;
-    let ways = Ways {
-        number,
-        cases,
-        others,
-    };
-    jump.put_switch(function, ways)?;
-    Ok(true)
+impl Function {
+    /// The same for the jump at the end of one block, if there is one.
+    fn recover_switch(&mut self, block: BlockId, memory: &mut Memory<'_>) -> Result<bool, Stop> {
+        let Some(jump) = Jump::of(self, block) else {
+            return Ok(false);
+        };
+        let Some(bound) = jump.bound(self)? else {
+            return Ok(false);
+        };
+        // An index is most often how far a number is from the least that has a
+        // case. Then the switch goes by that number.
+        let (number, added) = apart(self, bound.index)?;
+        let goes = Goes {
+            number,
+            added,
+            largest: bound.largest,
+        };
+        let Some(table) = jump.table(self, number)? else {
+            return Ok(false);
+        };
+        let Some(cases) = table.cases(&goes, memory)? else {
+            return Ok(false);
+        };
+        let others = bound.others;
+        let ways = Ways {
+            number,
+            cases,
+            others,
+        };
+        jump.put_switch(self, ways)?;
+        Ok(true)
+    }
 }
 
 /// The computed jump at the end of a block, if there is one.
@@ -195,7 +193,7 @@ impl Jump {
         let mut given = self.read_again(function, number)?;
         given.push(number);
         let successors = held.successors.iter().copied();
-        Ok(steps_to(function, target, &given).map(|steps| Table {
+        Ok(function.steps_to(target, &given).map(|steps| Table {
             function,
             given,
             steps,
@@ -295,7 +293,7 @@ impl Jump {
             (last.1, Operands::new())
         };
         // A case that only goes where the default goes is the default.
-        cases.retain(|case| !only_goes_on_to(function, case.1, default.0));
+        cases.retain(|case| !function.only_goes_on_to(case.1, default.0));
         let made = switch(function, ways.number, &cases, (default.0, &default.1));
         function[made].at = function[self.op].at;
         function.replace_op(self.op, made)?;
@@ -307,12 +305,14 @@ impl Jump {
     }
 }
 
-/// Whether a block does nothing but go on to another, which it hands nothing.
-fn only_goes_on_to(function: &Function, block: BlockId, to: BlockId) -> bool {
-    function[block].first_op.is_some_and(|first| {
-        let held = &function[first];
-        held.kind == Cf::Branch && held.successors[..] == [to] && held.operands.is_empty()
-    })
+impl Function {
+    /// Whether a block does nothing but go on to another, which it hands nothing.
+    fn only_goes_on_to(&self, block: BlockId, to: BlockId) -> bool {
+        self[block].first_op.is_some_and(|first| {
+            let held = &self[first];
+            held.kind == Cf::Branch && held.successors[..] == [to] && held.operands.is_empty()
+        })
+    }
 }
 
 /// The test at the end of the only block that leads to this one: what it
@@ -434,31 +434,34 @@ impl Trial<'_, '_> {
     }
 }
 
-/// The operations that make `target`, each after those it reads from, back to
-/// the values that are `given`. None when it hangs on anything but them,
-/// constants and memory.
-fn steps_to(function: &Function, target: ValueId, given: &[ValueId]) -> Option<Vec<OpId>> {
-    let mut met: FxHashSet<ValueId> = given.iter().copied().collect();
-    let mut steps = Vec::new();
-    // Each value is met before what it is made from, and its maker is a step
-    // once all of that was.
-    let mut work = vec![(target, false)];
-    while let Some((value, is_step)) = work.pop() {
-        if is_step {
-            steps.push(function.maker(value)?);
-            continue;
+impl Function {
+    /// The operations that make `target`, each after those it reads from, back to
+    /// the values that are `given`. None when it hangs on anything but them,
+    /// constants and memory.
+    fn steps_to(&self, target: ValueId, given: &[ValueId]) -> Option<Vec<OpId>> {
+        let mut met: FxHashSet<ValueId> = given.iter().copied().collect();
+        let mut steps = Vec::new();
+        // Each value is met before what it is made from, and its maker is a step
+        // once all of that was.
+        let mut work = vec![(target, false)];
+        while let Some((value, is_step)) = work.pop() {
+            if is_step {
+                steps.push(self.maker(value)?);
+                continue;
+            }
+            if !met.insert(value) {
+                continue;
+            }
+            let maker = &self[self.maker(value)?];
+            let (Kind::Compute(_) | Kind::Pcode(Pcode::Const { .. } | Pcode::Load)) = maker.kind
+            else {
+                return None;
+            };
+            work.push((value, true));
+            work.extend(maker.operands.iter().map(|operand| (*operand, false)));
         }
-        if !met.insert(value) {
-            continue;
-        }
-        let maker = &function[function.maker(value)?];
-        let (Kind::Compute(_) | Kind::Pcode(Pcode::Const { .. } | Pcode::Load)) = maker.kind else {
-            return None;
-        };
-        work.push((value, true));
-        work.extend(maker.operands.iter().map(|operand| (*operand, false)));
+        Some(steps)
     }
-    Some(steps)
 }
 
 #[cfg(test)]
