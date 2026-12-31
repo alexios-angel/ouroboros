@@ -10,6 +10,7 @@ use crate::text;
 use crate::{Called, Calls, Conventions, Count, Gives, Place, Runs, Stop};
 
 pub(crate) mod made_up;
+pub(crate) mod runs;
 
 /// The spaces of the language these tests make their functions in.
 pub(crate) const TEMPORARY: u32 = 1;
