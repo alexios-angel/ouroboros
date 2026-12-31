@@ -169,7 +169,7 @@ impl Steps<'_> {
                 return simplify_once(function);
             }
             Upto::TrimCalls => {
-                self.targets = trim_calls(function, conventions, self.calls)?;
+                self.targets = trim_calls(function, (conventions, &self.changes), self.calls)?;
                 self.second = join_returns(function, conventions, self.calls.gives_pair()?)?;
             }
             Upto::Signature => {
@@ -463,7 +463,12 @@ mod tests {
         /// The steps to what the function takes and gives.
         fn sign(&mut self) -> Signature {
             let (function, conventions) = (&mut self.function, &self.conventions);
-            let targets = trim_calls(function, conventions, &mut self.calls).unwrap();
+            let targets = trim_calls(
+                function,
+                (conventions, &Changes::default()),
+                &mut self.calls,
+            )
+            .unwrap();
             let second = join_returns(function, conventions, false).unwrap();
             self.note(false);
             self.simplify();

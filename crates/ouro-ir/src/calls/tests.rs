@@ -141,6 +141,64 @@ fn the_registers_set_are_all_up_to_the_last_one_set() {
     assert_eq!(set_count(&function, &[unknown, made, entry]), Ok(2));
 }
 
+/// How many registers the call of this function passes in the end.
+fn passed_to(function: &mut Function, target: u64, changes: &Changes) -> usize {
+    let around = (&conventions(), changes);
+    let targets = trim_calls(function, around, &mut Callees::default()).unwrap();
+    let call = targets.iter().find(|call| *call.1 == target).unwrap();
+    function[*call.0].operands.len()
+}
+
+/// How many registers a call of 0x3000 passes that is handed these, each as
+/// the register at this offset was when the function was entered. A call of
+/// 0x2000 comes first, which leaves `changes` changed.
+fn passed_on(offsets: &[u64], changes: Option<Runs>) -> usize {
+    let mut build = Build::new(&[64]);
+    let block = build.block(&[]);
+    let held: Vec<_> = offsets
+        .iter()
+        .map(|offset| input(&mut build, block, register(*offset, 8)))
+        .collect();
+    let first = Pcode::call(0x2000).with_registers(&[], &[]);
+    build.noted(block, (first, None), &[], &[], &[]);
+    let registers = &conventions().integers[..held.len()];
+    let second = Pcode::call(0x3000).with_registers(registers, &[]);
+    build.noted(block, (second, None), &held, &[], &[]);
+    ret(&mut build, block, &[]);
+    let changes = Changes::from_iter([(0x2000, changes)]);
+    passed_to(&mut build.done(), 0x3000, &changes)
+}
+
+#[test]
+fn what_was_put_back_after_a_call_is_passed() {
+    assert_eq!(passed_on(&[0, 8], None), 2);
+    // The first call leaves the registers alone, or one of them.
+    assert_eq!(passed_on(&[0, 8], Some(vec![])), 0);
+    assert_eq!(passed_on(&[0, 8], Some(vec![(0, 4)])), 1);
+    // The second register holds what came in the first.
+    assert_eq!(passed_on(&[0, 0], Some(vec![])), 2);
+}
+
+#[test]
+fn what_comes_in_another_register_on_one_way_is_passed() {
+    // On one way the register for the first argument holds what came in that
+    // for the second, on the other a number.
+    let passed = |came_in: u64| {
+        let mut build = Build::new(&[64]);
+        let first = build.block(&[]);
+        let second = build.block(&[QUAD]);
+        let found = input(&mut build, first, register(came_in, 8));
+        let number = build.constant(first, 1, QUAD);
+        build.split(first, number, (second, &[found]), (second, &[number]));
+        let held = build.argument(second, 0);
+        let call = Pcode::call(0x3000).with_registers(&[register(0, 8)], &[]);
+        build.noted(second, (call, None), &[held], &[], &[]);
+        ret(&mut build, second, &[]);
+        passed_to(&mut build.done(), 0x3000, &Changes::default())
+    };
+    assert_eq!([8, 0].map(passed), [1, 0]);
+}
+
 #[test]
 fn a_count_that_is_known_is_kept_and_what_was_set_fills_in_the_rest() {
     let (function, [made, unknown, entry]) = three_values();
@@ -159,7 +217,16 @@ fn a_count_that_is_known_is_kept_and_what_was_set_fills_in_the_rest() {
     assert_eq!(count(Count::Mangled(2)), Ok(2));
     assert_eq!(count(Count::Mangled(0)), Ok(1));
     assert_eq!(count(Count::Mangled(9)), Ok(3));
-    assert_eq!(count(Count::AsSet), Ok(2));
+    // Who knows nothing of the callee does not take it that something is
+    // passed behind a register with nothing in it.
+    assert_eq!(count(Count::AsSet), Ok(0));
+    let mut as_set = |values: &[_]| argument_count(&function, &mut calls, Count::AsSet, values);
+    assert_eq!(as_set(&[made, unknown, made]), Ok(1));
+    assert_eq!(as_set(&[entry, made, entry]), Ok(2));
+    let (function, [both, one, _]) = joined();
+    let mut as_set = |values: &[_]| argument_count(&function, &mut calls, Count::AsSet, values);
+    assert_eq!(as_set(&[both, both]), Ok(2));
+    assert_eq!(as_set(&[one, both]), Ok(0));
     // None of these asks anything of the program.
     assert_eq!(calls.asked, []);
 }
@@ -263,7 +330,12 @@ fn a_call_of_a_function_with_a_name_becomes_a_call_by_that_name() {
         ..NOBODY
     };
     calls.at.insert(0x2000, named);
-    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    trim_calls(
+        &mut function,
+        (&conventions(), &Changes::default()),
+        &mut calls,
+    )
+    .unwrap();
     let expected = "^0(): v0 = const 5; v1 = input[2:8:8](); v2 = INT_ADD(v0, v1); \
                     v4 = high.call[named#puts @1000](v0, v1); return[@1009](v4)";
     assert_eq!(text(&function), [expected]);
@@ -277,7 +349,12 @@ fn a_call_of_a_function_with_a_name_becomes_a_call_by_that_name() {
 fn a_call_of_no_name_stays_a_call_and_keeps_where_it_goes() {
     let mut function = calling(both());
     let mut calls = Callees::default();
-    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    trim_calls(
+        &mut function,
+        (&conventions(), &Changes::default()),
+        &mut calls,
+    )
+    .unwrap();
     // Nothing is known of the callee, so the one register set is passed.
     let expected = "^0(): v0 = const 5; v1 = input[2:8:8](); v2 = INT_ADD(v0, v1); \
                     v4 = call[->2000 out(2:0:8) @1000](v0); return[@1009](v4)";
@@ -308,7 +385,12 @@ fn what_a_callee_does_not_give_is_nothing_known() {
         let mut function = giving_three();
         let mut calls = Callees::default();
         calls.at.insert(0x2000, Called { gives, ..NOBODY });
-        trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+        trim_calls(
+            &mut function,
+            (&conventions(), &Changes::default()),
+            &mut calls,
+        )
+        .unwrap();
         text(&function).remove(0)
     };
     let count = |gives| after(gives).matches("= undef()").count();
@@ -339,7 +421,7 @@ fn a_jump_to_a_function_that_gives_nothing_hands_back_nothing() {
         let mut calls = Callees::default();
         calls.at.insert(0x1000, Called { gives, ..NOBODY });
         calls.jumps_out.extend(jumps_out.then_some(0x1000));
-        trim_calls(&mut function, &x86(), &mut calls).unwrap();
+        trim_calls(&mut function, (&x86(), &Changes::default()), &mut calls).unwrap();
         function[function.exits()[0]].operands.len()
     };
     assert_eq!(given(Gives::Nothing, true), 0);
@@ -360,7 +442,12 @@ fn a_call_that_names_no_registers_is_passed_over() {
     let mut function = calling(Pcode::call(0x2000));
     let before = text(&function);
     let mut calls = Callees::default();
-    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    trim_calls(
+        &mut function,
+        (&conventions(), &Changes::default()),
+        &mut calls,
+    )
+    .unwrap();
     assert_eq!(text(&function), before);
     assert_eq!(calls.asked, []);
 }
@@ -376,7 +463,12 @@ fn only_the_registers_of_whole_numbers_are_counted() {
         ..NOBODY
     };
     calls.at.insert(0x2000, named);
-    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    trim_calls(
+        &mut function,
+        (&conventions(), &Changes::default()),
+        &mut calls,
+    )
+    .unwrap();
     let expected = "^0(): v0 = const 5; v1 = input[2:8:8](); v2 = INT_ADD(v0, v1); \
                     v4 = call[->2000 out(2:0:8) @1000](v1); return[@1009](v4)";
     assert_eq!(text(&function), [expected]);
@@ -385,7 +477,11 @@ fn only_the_registers_of_whole_numbers_are_counted() {
 #[test]
 fn a_call_that_reads_other_than_its_registers_is_an_error() {
     let mut function = calling(reads(&[register(0, 8)]));
-    let found = trim_calls(&mut function, &conventions(), &mut Callees::default());
+    let found = trim_calls(
+        &mut function,
+        (&conventions(), &Changes::default()),
+        &mut Callees::default(),
+    );
     let stop = Stop::Malformed("a call that reads other than its registers");
     assert_eq!(found, Err(stop));
 }
@@ -426,7 +522,12 @@ fn a_call_through_a_pointer_loaded_from_a_constant_is_of_what_is_imported_there(
         ..NOBODY
     };
     calls.through.insert(0x3000, named);
-    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    trim_calls(
+        &mut function,
+        (&conventions(), &Changes::default()),
+        &mut calls,
+    )
+    .unwrap();
     // The call by name no longer reads the pointer.
     let expected = "^0(): v0 = const 12288; v1 = load(v0); \
                     v3 = high.call[named#free @1000](v0); store(v0, v3); return[@1009]()";
@@ -438,7 +539,12 @@ fn a_call_through_a_pointer_loaded_from_a_constant_is_of_what_is_imported_there(
 fn a_computed_call_of_no_name_keeps_its_pointer() {
     let mut function = calling_through(true);
     let mut calls = Callees::default();
-    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    trim_calls(
+        &mut function,
+        (&conventions(), &Changes::default()),
+        &mut calls,
+    )
+    .unwrap();
     let expected = "^0(): v0 = const 12288; v1 = load(v0); \
                     v3 = callind[out(2:0:8) @1000](v1, v0); store(v0, v3); return[@1009]()";
     assert_eq!(text(&function), [expected]);
@@ -451,7 +557,12 @@ fn of_any_other_computed_call_nothing_is_known() {
     let mut calls = Callees::default();
     // The slot is known, but the pointer was not loaded from it.
     calls.through.insert(0x3000, NOBODY);
-    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    trim_calls(
+        &mut function,
+        (&conventions(), &Changes::default()),
+        &mut calls,
+    )
+    .unwrap();
     let expected = "^0(): v0 = const 12288; v1 = input[2:10:8](); \
                     v3 = callind[out(2:0:8) @1000](v1, v0); store(v0, v3); return[@1009]()";
     assert_eq!(text(&function), [expected]);
@@ -463,7 +574,12 @@ fn nothing_is_imported_at_an_address_wider_than_64_bits() {
     let mut function = calling_through(true);
     function[OpId::new(0)].kind = Pcode::Const { value: ONE << 64 }.into();
     let mut calls = Callees::default();
-    trim_calls(&mut function, &conventions(), &mut calls).unwrap();
+    trim_calls(
+        &mut function,
+        (&conventions(), &Changes::default()),
+        &mut calls,
+    )
+    .unwrap();
     assert_eq!(calls.asked, [Question::Nobody]);
 }
 
@@ -531,7 +647,11 @@ fn trimmed(
     calls.at.insert(4096, called.clone());
     calls.takes.insert(FORMAT, takes.to_vec());
     calls.formats.insert(FORMAT, takes.len() as u32);
-    trim_calls(&mut function, conventions, &mut calls)?;
+    trim_calls(
+        &mut function,
+        (conventions, &Changes::default()),
+        &mut calls,
+    )?;
     Ok(printed(&function))
 }
 
@@ -853,9 +973,16 @@ fn what_a_call_left_in_a_register_is_no_argument_by_a_guess() {
     assert_eq!(found, Ok(printed(&whole(&known))));
     let lost = "%lost = \"pcode.undef\"() : () -> i64\n";
     let guessed = gave("", "") + lost + &passing("", "%lost, %n", "");
+    let found = trimmed(&body, &x86(), &taking(Count::AtLeast(0), &[]), &[]);
+    assert_eq!(found, Ok(printed(&whole(&guessed))));
+    // Where nothing at all is known, nothing is passed behind it.
+    let nothing = gave("", "")
+        + &passing("", "%n", "")
+            .replace("%n", "")
+            .replace("(i64)", "()");
     assert_eq!(
         trimmed(&body, &x86(), &NOBODY, &[]),
-        Ok(printed(&whole(&guessed)))
+        Ok(printed(&whole(&nothing)))
     );
 }
 

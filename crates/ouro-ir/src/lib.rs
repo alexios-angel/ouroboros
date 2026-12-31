@@ -28,6 +28,7 @@
 //! | `direct`       | one function in SSA form, without the steps between |
 //! | `ssa`          | the steps that put a function into SSA form         |
 //! | `calls`        | what each call passes                               |
+//! | `restored`     | there: registers put back before a call              |
 //! | `pairs`        | results that take two registers                     |
 //! | `prototype`    | what a function takes and gives                     |
 //! | `reals`        | which registers carry floating-point numbers        |
@@ -145,6 +146,7 @@ mod program;
 mod prototype;
 mod reals;
 mod regions;
+mod restored;
 mod results;
 mod rewrite;
 mod rules;

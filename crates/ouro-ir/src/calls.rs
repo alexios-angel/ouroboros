@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::iter::repeat_n;
 use std::ops::Range;
 
-use ouro_core::Opcode::IntAdd;
+use ouro_core::Opcode::{Copy, IntAdd};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Stop;
@@ -24,6 +24,8 @@ use crate::pairs::{
 };
 use crate::place::{Place, Runs};
 use crate::reals::{cut, passed_width, with_real_result};
+use crate::restored::Restored;
+use crate::ssa::Changes;
 use crate::stack_parameters::LONG;
 use crate::web::Stored;
 use ouro_core::number::as_bits;
@@ -244,9 +246,13 @@ fn is_made(function: &Function, value: ValueId) -> bool {
     !is_empty && !is_leftover(function, value)
 }
 
-/// Whether the caller put this value in its register, as far as can be told.
-/// A value that arrives from several places was set only if all of them set it.
-fn is_set(function: &Function, value: ValueId) -> Result<bool, Stop> {
+/// Whether something is so of a value. It is of one that arrives from several
+/// places if it is of all that do.
+fn is_always(
+    function: &Function,
+    value: ValueId,
+    is_so: impl Fn(&Function, ValueId) -> bool,
+) -> Result<bool, Stop> {
     let mut seen = FxHashSet::default();
     let mut pending = vec![value];
     while let Some(value) = pending.pop() {
@@ -254,7 +260,7 @@ fn is_set(function: &Function, value: ValueId) -> Result<bool, Stop> {
             // An argument met again is one this is inside of, or one looked into.
             Def::Argument { .. } if !seen.insert(value) => continue,
             Def::Argument { block, index } => function.arriving(block, index)?,
-            Def::Result { .. } if is_made(function, value) => continue,
+            Def::Result { .. } if is_so(function, value) => continue,
             Def::Result { .. } => return Ok(false),
         };
         // A block nothing leads to is handed nothing.
@@ -264,6 +270,28 @@ fn is_set(function: &Function, value: ValueId) -> Result<bool, Stop> {
         pending.extend(coming);
     }
     Ok(true)
+}
+
+/// Whether the caller put this value in its register, as far as can be told.
+fn is_set(function: &Function, value: ValueId) -> Result<bool, Stop> {
+    is_always(function, value, is_made)
+}
+
+/// Whether a value is anything, set here or by who called the function.
+fn is_something(function: &Function, value: ValueId) -> bool {
+    let maker = function.maker(value).map(|maker| &function[maker].kind);
+    !matches!(maker, Some(Kind::Pcode(Pcode::Undef))) && !is_leftover(function, value)
+}
+
+/// The registers up to the first that holds nothing, be it on one way alone. A
+/// call passes nothing behind that: what is there is for something else.
+fn up_to_empty<'a>(function: &Function, values: &'a [ValueId]) -> Result<&'a [ValueId], Stop> {
+    for (index, value) in values.iter().enumerate() {
+        if !is_always(function, *value, is_something)? {
+            return Ok(&values[..index]);
+        }
+    }
+    Ok(values)
 }
 
 /// How many of the registers count as set, which is all up to the last one
@@ -310,7 +338,7 @@ fn argument_count(
         },
         Count::AtLeast(_) => stated.max(set_count(function, values)?),
         Count::Mangled(_) => stated + usize::from(set_count(function, values)? > stated),
-        Count::AsSet => set_count(function, values)?,
+        Count::AsSet => set_count(function, up_to_empty(function, values)?)?,
     };
     Ok(counted.min(values.len()))
 }
@@ -381,6 +409,7 @@ struct Trimmer<'a> {
     conventions: &'a Conventions,
     calls: &'a mut dyn Calls,
     stored: Stored,
+    restored: Restored,
 }
 
 impl Trimmer<'_> {
@@ -811,10 +840,46 @@ impl Trimmer<'_> {
         Some(*value)
     }
 
+    /// Whether somebody put a value into a register for this call. It may be
+    /// what the function was handed itself, in another register or in this one,
+    /// if an earlier call may have changed that.
+    fn is_put(&self, call: OpId, place: Place, value: ValueId) -> Result<bool, Stop> {
+        let mut registers = self.conventions.integers.iter();
+        let index = registers.position(|register| *register == place);
+        let is_restored = index.is_some_and(|index| self.restored.is_after_change(call, index));
+        is_always(self.function, value, |function, value| {
+            let maker = function.maker(value).map(|maker| &function[maker].kind);
+            match maker {
+                Some(Kind::Pcode(Pcode::Input { varnode })) => is_restored || *varnode != place,
+                _ => is_made(function, value),
+            }
+        })
+    }
+
+    /// Have a call read a copy of what was put into a register for it, where
+    /// it may be as the function found it. Then it counts as set.
+    fn copy_what_is_put(&mut self, call: &mut Untrimmed) -> Result<(), Stop> {
+        for (place, value) in &mut call.held {
+            let is_argument = self.conventions.integers.contains(place);
+            if is_argument
+                && !is_set(self.function, *value)?
+                && self.is_put(call.op, *place, *value)?
+            {
+                let copy = compute(self.function, Copy, &[*value], place.size.into())?;
+                self.function.insert_before(copy, call.op)?;
+                *value = self.function.result(copy);
+            }
+        }
+        Ok(())
+    }
+
     /// Cut a call down to what it passes and gives. Gives the call as it then
     /// is, unless it was one of arithmetic.
-    fn trim(&mut self, call: &Untrimmed) -> Result<Option<OpId>, Stop> {
+    fn trim(&mut self, call: &mut Untrimmed) -> Result<Option<OpId>, Stop> {
         let mut called = self.called(call)?;
+        if !matches!(called.count, Count::Exactly(_)) {
+            self.copy_what_is_put(call)?;
+        }
         let operation = self.arithmetic(call.op, &called)?;
         if operation.is_some() {
             called = Called {
@@ -859,25 +924,28 @@ impl Trimmer<'_> {
 }
 
 /// Cut each call down to what it passes and gives. Says where those of a
-/// known address go, by the call as it then is.
+/// known address go, by the call as it then is. `changes` is what each may
+/// leave changed.
 pub(crate) fn trim_calls(
     function: &mut Function,
-    conventions: &Conventions,
+    (conventions, changes): (&Conventions, &Changes),
     calls: &mut dyn Calls,
 ) -> Result<FxHashMap<OpId, u64>, Stop> {
     let mut targets = FxHashMap::default();
     let ops = function.ops_in_order();
+    let restored = Restored::of(function, conventions, changes);
     let mut trimmer = Trimmer {
         function,
         conventions,
         calls,
         stored: Stored::beside(conventions.pointer),
+        restored,
     };
     for op in ops {
-        let Some(call) = Untrimmed::of(trimmer.function, op)? else {
+        let Some(mut call) = Untrimmed::of(trimmer.function, op)? else {
             continue;
         };
-        if let Some(made) = trimmer.trim(&call)?
+        if let Some(made) = trimmer.trim(&mut call)?
             && let Pcode::Call { target, .. } = call.kind
         {
             targets.insert(made, target);
