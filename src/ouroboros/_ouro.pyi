@@ -1,5 +1,6 @@
 """The compiled module: the crates of `crates/`, as `crates/ouro-python` shows them."""
 
+import os
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Literal, final
 
@@ -206,4 +207,11 @@ def value_sets(
     known: Known,
     states: bool,
 ) -> tuple[list[tuple[int, list[int]]], list[tuple[Any, ...] | None] | None]: ...
+
+# Threads, memory and storage that a run may use.
+type May = tuple[int, str | None, str | None]
+
+def write_source(
+    program: bytes, processor: tuple[bytes, str], folder: os.PathLike[str], may: May
+) -> str: ...
 def __getattr__(name: str) -> Any: ...

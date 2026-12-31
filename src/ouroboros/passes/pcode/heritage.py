@@ -164,7 +164,7 @@ def told_of(analysis: Analysis) -> Told:
         tuple(sorted(names).index(name) for name in names),
         arguments,
         places((prototype.integer_result, prototype.float_result)) + second,
-        places(conventions.kept),
+        places(sorted(conventions.kept)),
         pointer[0],
         prototype.extra_pop or 0,
         places(prototype.integer_arguments),

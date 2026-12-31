@@ -28,6 +28,7 @@ from ouroboros.api import (
     pyghidra,
     pyghidra_command,
     sleigh,
+    source,
     workspace,
 )
 from ouroboros.api.command import opened, say
@@ -676,6 +677,10 @@ def _view_commands(command: Callable[..., argparse.ArgumentParser]) -> None:
 
 def _own_target_commands(commands: Commands) -> None:
     """What takes other programs than one that may have a project file."""
+    text = "write the whole program as a folder of source files and headers, on all cores"
+    whole = commands.add_parser("source", help=text, description=text)
+    source.options(whole)
+    whole.set_defaults(run=source.run)
     linked = commands.add_parser("link", help="find the links between several analysed programs")
     linked.add_argument("targets", type=Path, nargs="+", help="binaries or their project files")
     linked.add_argument("-o", "--output", type=Path, required=True, help="the workspace file")

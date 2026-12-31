@@ -4,7 +4,7 @@
 //! This crate only translates. What is computed is in a crate of its own that
 //! knows nothing of Python (`ouro-sleigh` for the instruction decoder,
 //! `ouro-ir` for the decompiler's passes, `ouro-analysis` for the value
-//! sets), and this one turns Python's arguments into that crate's, and its
+//! sets, `ouro-engine` for a whole program at once), and this one turns Python's arguments into that crate's, and its
 //! results and errors back into Python's.
 //!
 //! # When something cannot go on
@@ -31,6 +31,7 @@ mod objects;
 mod pointers;
 mod simplify;
 mod valuesets;
+mod whole;
 
 use pyo3::prelude::*;
 
@@ -64,6 +65,8 @@ mod module {
     use crate::simplify::{promote, settle, simplify, structure};
     #[pymodule_export]
     use crate::valuesets::value_sets;
+    #[pymodule_export]
+    use crate::whole::write_source;
 
     /// What a class of `ouroboros.ir` is made from: an operation's name in
     /// the text form and in its enum, what it reads, makes and carries, how

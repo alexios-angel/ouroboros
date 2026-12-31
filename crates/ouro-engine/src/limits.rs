@@ -1,25 +1,51 @@
 //! How much memory and storage a run may take.
 
+use std::path::PathBuf;
+use std::process::exit;
 use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
+
+use bytesize::ByteSize;
+
+use crate::project::discard;
 
 /// The limits of a run, in bytes. None is no limit.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Limits {
     /// How much memory the whole process should hold. Fewer functions are
     /// made at the same time when it gets scarce. What one function alone
-    /// needs is not held back: see [`watch`].
+    /// needs is not held back: see [`end_above`].
     pub memory: Option<u64>,
     /// How much may be written.
     pub storage: Option<u64>,
 }
 
-/// Call `then` once this process holds nearly as much memory as this.
+/// Read a size in bytes, such as `8G` or `512MiB`.
 ///
-/// For a program that has to stop then: it is called on a thread of its own
-/// while all others go on.
-pub fn watch(most: u64, then: impl FnOnce() + Send + 'static) {
+/// # Errors
+///
+/// When it is none.
+pub fn size(text: &str) -> Result<u64, String> {
+    let size: Result<ByteSize, _> = text.parse();
+    let size = size.map_err(|error| format!("`{text}` is no size such as 8G: {error}"))?;
+    Ok(size.as_u64())
+}
+
+/// End this process with an error as soon as it holds more memory than this,
+/// and leave nothing unfinished in the folder of the project.
+pub fn end_above(most: u64, folder: Option<PathBuf>) {
+    watch(most, move || {
+        folder.as_deref().map(discard);
+        let most = ByteSize(most).display().si();
+        eprintln!("error: this program takes more than the {most} of memory that are allowed");
+        exit(1);
+    });
+}
+
+/// Call `then` once this process holds nearly as much memory as this, on a
+/// thread of its own while all others go on.
+fn watch(most: u64, then: impl FnOnce() + Send + 'static) {
     // What is taken between two looks has to fit as well.
     let nearly = most - most / 32;
     thread::spawn(move || {

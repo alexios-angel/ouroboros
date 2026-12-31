@@ -238,6 +238,7 @@ Put `uv run` in front of each of these:
 uv run ouro decompile program -j 4       # the same output, on four cores
 uv run ouro decompile program --base 0x7f0000000000   # place a position-independent file
 uv run ouro decompile firmware.hex --language x86:LE:32:default   # raw, Intel HEX and S-record need a processor
+uv run ouro source program -o folder --memory 8G   # the whole program as source files and headers, on all cores
 uv run ouro decompile program --names names.json   # print C under the names `ouro suggest` exported
 uv run ouro decompile program --passes tests/corpus/structures.toml   # with p->field structure types
 uv run ouro status program               # what is done, left and failed

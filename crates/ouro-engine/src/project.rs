@@ -34,7 +34,7 @@ mod source;
 
 use data::Data;
 pub(crate) use draft::Draft;
-pub use draft::discard;
+pub(crate) use draft::discard;
 use mentions::Mentions;
 use plan::Plan;
 use source::Writer;

@@ -56,8 +56,8 @@ mod varying;
 mod way;
 mod whole;
 
-pub use limits::{Limits, watch};
+pub use limits::{Limits, end_above, size};
 pub use maker::Refused;
-pub use project::{Written, discard};
+pub use project::Written;
 pub use target::{Target, Untold};
 pub use whole::{Made, Report, Taker, Whole};
