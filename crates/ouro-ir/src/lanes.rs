@@ -14,7 +14,7 @@ use crate::Stop;
 use crate::conventions::Conventions;
 use crate::function::{BlockId, Def, Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
-use crate::make::{compute, constant_of, int_type};
+use crate::make::{Before, int_type};
 use crate::web::makes_real;
 use ouro_core::number::{Number, below};
 
@@ -23,77 +23,87 @@ const WIDE: u32 = 16;
 const HALF: u32 = 8;
 
 /// Whether each low byte of a computation's result is made of no higher byte
-/// of what it is given.
-const fn carries_up(opcode: Opcode) -> bool {
-    matches!(
-        opcode,
-        Copy | IntZExt
-            | IntSExt
-            | IntAdd
-            | IntSub
-            | IntMult
-            | IntNegative
-            | IntNot
-            | IntAnd
-            | IntOr
-            | IntXor
-    )
-}
-
-/// How many low bytes a reader reads of a value, given how many are read of
-/// what it makes: `need`.
-fn demand(function: &Function, (value, reader): (ValueId, Use), need: &[u32]) -> Result<u32, Stop> {
-    let whole = function.size_of(value)?;
-    let read_of = |value: ValueId| need[value.index()];
-    let op = &function[reader.op];
-    let is_first = reader.index == 0;
-    let opcode = match op.kind {
-        // What a branch goes by is read as it is, and what is handed on as it
-        // is read there.
-        Kind::Cf(Cf::CondBranch { .. } | Cf::Switch { .. }) if is_first => return Ok(whole),
-        Kind::Cf(_) => return Ok(function.handed_on_as(reader).map_or(0, read_of)),
-        Kind::Compute(opcode) => opcode,
-        _ => return Ok(whole),
-    };
-    let wanted = read_of(function.result(reader.op));
-    let read = match opcode {
-        SubPiece if is_first => {
-            let start = op
-                .operands
-                .get(1)
-                .and_then(|start| function.constant(*start));
-            match start.map(|start| below(start, whole)) {
-                Some(Some(start)) if wanted > 0 => start + wanted,
-                Some(_) if wanted == 0 => 0,
-                _ => whole,
-            }
-        }
-        // The upper part of what is made is only read past the lower one.
-        Piece if is_first => match op.operands.get(1) {
-            Some(low) => wanted.saturating_sub(function.size_of(*low)?),
-            None => whole,
-        },
-        Piece => wanted,
-        IntLeft if is_first => wanted,
-        opcode if carries_up(opcode) => wanted,
-        _ => whole,
-    };
-    Ok(read.min(whole))
-}
-
-/// How many of a value's low bytes its readers read, as far as is known.
-fn demanded(function: &Function, value: ValueId, need: &[u32]) -> Result<u32, Stop> {
-    let mut read = 0;
-    for reader in function.readers(value) {
-        read = read.max(demand(function, (value, reader), need)?);
+/// of the operand at `index`.
+const fn carries_up(opcode: Opcode, index: u32) -> bool {
+    match opcode {
+        Copy | IntZExt | IntSExt | IntAdd | IntSub | IntMult | IntNegative | IntNot | IntAnd
+        | IntOr | IntXor => true,
+        IntLeft => index == 0,
+        Piece => index == 1,
+        _ => false,
     }
-    Ok(read)
+}
+
+/// How many low bytes are read of each value of a function, as far as is known.
+struct Need<'f> {
+    function: &'f Function,
+    /// By the number of the value.
+    read: Vec<u32>,
+}
+
+impl Need<'_> {
+    fn of(&self, value: ValueId) -> u32 {
+        self.read[value.index()]
+    }
+
+    /// How many low bytes its readers read of a value.
+    fn by_readers(&self, value: ValueId) -> Result<u32, Stop> {
+        let mut read = 0;
+        for reader in self.function.readers(value) {
+            read = read.max(self.by_reader(reader, value)?);
+        }
+        Ok(read)
+    }
+
+    /// How many low bytes one of them reads of it.
+    fn by_reader(&self, reader: Use, value: ValueId) -> Result<u32, Stop> {
+        let whole = self.function.size_of(value)?;
+        let read = match self.function[reader.op].kind {
+            // What a branch goes by is read as it is, and what is handed on as it
+            // is read there.
+            Kind::Cf(Cf::CondBranch { .. } | Cf::Switch { .. }) if reader.index == 0 => None,
+            Kind::Cf(_) => {
+                let handed = self.function.handed_on_as(reader);
+                return Ok(handed.map_or(0, |value| self.of(value)));
+            }
+            Kind::Compute(opcode) => self.by_computation(opcode, reader)?,
+            _ => None,
+        };
+        Ok(read.map_or(whole, |read| read.min(whole)))
+    }
+
+    /// How many low bytes a computation reads of an operand. None where it
+    /// reads the whole.
+    fn by_computation(&self, opcode: Opcode, operand: Use) -> Result<Option<u32>, Stop> {
+        let wanted = self.of(self.function.result(operand.op));
+        let second = self.function[operand.op].operands.get(1).copied();
+        Ok(match (opcode, operand.index, second) {
+            (SubPiece, 0, Some(start)) => self.by_cut(start, wanted),
+            // The upper part of what is made is only read past the lower one.
+            (Piece, 0, Some(low)) => Some(wanted.saturating_sub(self.function.size_of(low)?)),
+            (_, index, _) if carries_up(opcode, index) => Some(wanted),
+            _ => None,
+        })
+    }
+
+    /// The same for the operation that cuts out what starts at the byte
+    /// `start`, when `wanted` bytes are read of that.
+    fn by_cut(&self, start: ValueId, wanted: u32) -> Option<u32> {
+        let start = self.function.constant(start)?;
+        if wanted == 0 {
+            return Some(0);
+        }
+        u32::try_from(start).ok()?.checked_add(wanted)
+    }
 }
 
 /// How many of each value's low bytes something reads, other than to carry
 /// them on, by the number of the value.
 pub(crate) fn demands(function: &Function) -> Result<Vec<u32>, Stop> {
-    let mut need = vec![0; function.values.len()];
+    let mut need = Need {
+        function,
+        read: vec![0; function.values.len()],
+    };
     let mut pending = Vec::new();
     for block in function.blocks_in_order() {
         pending.extend(&function[block].args);
@@ -104,11 +114,11 @@ pub(crate) fn demands(function: &Function) -> Result<Vec<u32>, Stop> {
     let mut waits = vec![true; function.values.len()];
     while let Some(value) = pending.pop() {
         waits[value.index()] = false;
-        let read = demanded(function, value, &need)?;
-        if read <= need[value.index()] {
+        let read = need.by_readers(value)?;
+        if read <= need.of(value) {
             continue;
         }
-        need[value.index()] = read;
+        need.read[value.index()] = read;
         // More is read now of what the value is made of.
         let again = |from: &ValueId| !std::mem::replace(&mut waits[from.index()], true);
         match function[value].def {
@@ -120,47 +130,44 @@ pub(crate) fn demands(function: &Function) -> Result<Vec<u32>, Stop> {
             }
         }
     }
-    Ok(need)
+    Ok(need.read)
 }
 
-/// Have every branch to a block hand on the low `width` bytes of the argument
-/// at `index`, as the block's last one, in place of the whole.
-fn hand_low_bytes(
-    function: &mut Function,
-    (block, index): (BlockId, u32),
-    width: u32,
-) -> Result<(), Stop> {
-    for edge in function.predecessors(block)? {
-        let mut given = function.edge_operands(edge)?;
-        let last = function[edge.source].last_op;
-        let (Some(last), Some(value)) = (last, given.get(index as usize).copied()) else {
-            return Err(Stop::Malformed(
-                "a branch that hands on less than its block takes",
-            ));
-        };
-        given.remove(index as usize);
-        given.push(function.before(last).low(value, width)?);
-        function.assign(edge, &given)?;
+impl Function {
+    /// Have every branch to a block hand on the low `width` bytes of the argument
+    /// at `index`, as the block's last one, in place of the whole.
+    fn hand_low_bytes(&mut self, (block, index): (BlockId, u32), width: u32) -> Result<(), Stop> {
+        for edge in self.predecessors(block)? {
+            let mut given = self.edge_operands(edge)?;
+            let last = self[edge.source].last_op;
+            let (Some(last), Some(value)) = (last, given.get(index as usize).copied()) else {
+                return Err(Stop::Malformed(
+                    "a branch that hands on less than its block takes",
+                ));
+            };
+            given.remove(index as usize);
+            given.push(self.before(last).low(value, width)?);
+            self.assign(edge, &given)?;
+        }
+        Ok(())
     }
-    Ok(())
-}
 
-/// Hand a block only the low `width` bytes of an argument, as its last one.
-fn narrow_argument(function: &mut Function, old: ValueId, width: u32) -> Result<(), Stop> {
-    let Def::Argument { block, index } = function[old].def else {
-        return Err(Stop::Malformed("an argument that is none"));
-    };
-    let ty = int_type(function, width.into())?;
-    let new = function.add_arg(block, ty);
-    hand_low_bytes(function, (block, index), width)?;
-    let size = function.size_of(old)?;
-    let wide = compute(function, IntZExt, &[new], size.into())?;
-    let Some(first) = function[block].first_op else {
-        return Err(Stop::Malformed("a block with no operation"));
-    };
-    function.insert_before(wide, first)?;
-    function.replace_all_uses_with(old, function.result(wide));
-    function.erase_arg(old, true)
+    /// Hand a block only the low `width` bytes of an argument, as its last one.
+    fn narrow_argument(&mut self, old: ValueId, width: u32) -> Result<(), Stop> {
+        let Def::Argument { block, index } = self[old].def else {
+            return Err(Stop::Malformed("an argument that is none"));
+        };
+        let ty = int_type(self, width.into())?;
+        let new = self.add_arg(block, ty);
+        self.hand_low_bytes((block, index), width)?;
+        let size = self.size_of(old)?;
+        let Some(first) = self[block].first_op else {
+            return Err(Stop::Malformed("a block with no operation"));
+        };
+        let wide = self.before(first).widened(new, size)?;
+        self.replace_all_uses_with(old, wide);
+        self.erase_arg(old, true)
+    }
 }
 
 /// The halves a wide value is cut to, each with where in it the half starts.
@@ -187,19 +194,22 @@ fn halves_of(function: &Function, value: ValueId) -> Result<Option<Vec<(OpId, u3
     Ok(Some(halves).filter(|halves| !halves.is_empty()))
 }
 
-/// The half of what `load` loads that starts at its byte `start`, loaded by
-/// itself before it.
-fn load_half(function: &mut Function, load: OpId, start: u32) -> Result<ValueId, Stop> {
-    let (pointer, at) = (function[load].operands[0], function[load].at);
-    let size = function.size_of(pointer)?;
-    let offset = constant_of(function, Number::from(start), size)?;
-    let inputs = [pointer, function.result(offset)];
-    let address = compute(function, IntAdd, &inputs, size.into())?;
-    let read = [function.result(address)];
-    let ty = int_type(function, HALF.into())?;
-    let part = function.create(NewOp::reading(Pcode::Load, &read).making(&[ty]).from(at));
-    function.insert_all_before(&[offset, address, part], load)?;
-    Ok(function.result(part))
+impl Before<'_> {
+    /// The half of what the load at hand loads that starts at its byte `start`,
+    /// loaded by itself.
+    fn half(&mut self, start: u32) -> Result<ValueId, Stop> {
+        let load = &self.function[self.op];
+        let (pointer, at) = (load.operands[0], load.at);
+        let size = self.function.size_of(pointer)?;
+        let offset = self.constant(Number::from(start), size)?;
+        let read = [self.compute(IntAdd, [pointer, offset])?];
+        let ty = int_type(self.function, HALF.into())?;
+        let half = self
+            .function
+            .create(NewOp::reading(Pcode::Load, &read).making(&[ty]).from(at));
+        self.put(half)?;
+        Ok(self.function.result(half))
+    }
 }
 
 /// Load the two halves of a wide value one by one, where only halves of it
@@ -212,7 +222,7 @@ fn split_load(function: &mut Function, load: OpId) -> Result<bool, Stop> {
         return Ok(false);
     };
     for (half, start) in halves {
-        let part = load_half(function, load, start)?;
+        let part = function.before(load).half(start)?;
         function.replace_all_uses_with(function.result(half), part);
         function.erase_op(half, true)?;
     }
@@ -238,6 +248,13 @@ pub(crate) fn take_from_lanes(
             changed |= split_load(function, op)?;
         }
     }
+    Ok(narrow_arguments(function)? || changed)
+}
+
+/// Make each argument of a block that is as wide as the register, where only a
+/// number in its low bytes is read, as wide as the number. Says whether there
+/// was one.
+fn narrow_arguments(function: &mut Function) -> Result<bool, Stop> {
     let blocks = function.blocks_in_order();
     let arguments: Vec<ValueId> = blocks
         .flat_map(|block| function[block].args.clone())
@@ -249,13 +266,14 @@ pub(crate) fn take_from_lanes(
         }
     }
     if wide.is_empty() {
-        return Ok(changed);
+        return Ok(false);
     }
     let need = demands(function)?;
+    let mut changed = false;
     for argument in wide {
         let read = need[argument.index()];
         if (1..=HALF).contains(&read) {
-            narrow_argument(function, argument, if read <= 4 { 4 } else { HALF })?;
+            function.narrow_argument(argument, if read <= 4 { 4 } else { HALF })?;
             changed = true;
         }
     }
