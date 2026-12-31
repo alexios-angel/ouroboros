@@ -33,7 +33,7 @@ from .jobs import follow_code
 from .program import Program
 from .run import RSP, Code, Run, Setting, named
 from .start import Start
-from .vectors import Place, whole
+from .vectors import STATUS, Place, whole
 
 HERE = Path(__file__).resolve().parents[2]
 HEADER = HERE / "crates/ouro-engine/src/project/ouro.h"
@@ -51,8 +51,6 @@ SIZES = {
 PLACES = dict(zip(SIZES, accumulate(SIZES.values(), initial=0), strict=False))
 # How far behind the state at the start the one at the end is.
 BEHIND = 1024
-# The flags that say something of a number.
-FLAGS = 0x8D5
 # Where the emulator has the memory that is part of a state.
 MEMORY = 0x6200_0000_0000
 BITS = {"x": 128, "y": 256, "z": 512, "e": 32, "r": 64}
@@ -105,7 +103,7 @@ def _state(dice: random.Random) -> State:
         return int.from_bytes(b"".join(one.to_bytes(size, "little") for one in some)[:length])
 
     state = {name: number(length) for name, length in SIZES.items()}
-    return {**state, "eflags": state["eflags"] & FLAGS}
+    return {**state, "eflags": state["eflags"] & STATUS}
 
 
 def packed(state: State) -> bytes:
@@ -115,7 +113,7 @@ def packed(state: State) -> bytes:
 def unpacked(data: bytes) -> State:
     held = {name: data[at : at + SIZES[name]] for name, at in PLACES.items()}
     state = {name: int.from_bytes(one, "little") for name, one in held.items()}
-    return {**state, "eflags": state["eflags"] & FLAGS}
+    return {**state, "eflags": state["eflags"] & STATUS}
 
 
 def digest(made: Sequence[State]) -> str:
@@ -187,7 +185,7 @@ class Emulated(Run):
             self.end = ""
             super()._go()
             made = {name: self._held(place) for name, place in places.items()}
-            self.made.append({**made, "eflags": made["eflags"] & FLAGS})
+            self.made.append({**made, "eflags": made["eflags"] & STATUS})
 
 
 class Compiled:

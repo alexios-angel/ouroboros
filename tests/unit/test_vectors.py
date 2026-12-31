@@ -82,7 +82,7 @@ def test_every_compiler_takes_the_header(compiler: str, language: str) -> None:
 # What each function is there for is said by the cases below.
 ORIGINAL = """
 #include <immintrin.h>
-#include <stdint.h>
+#include "ouro.h"
 
 uint64_t first(const char *a)
 {
@@ -150,6 +150,14 @@ void unknown(__m256i_u *to, const __m256i_u *a)
     _mm256_storeu_si256(to, _mm256_sad_epu8(*a, *a));
 }
 void passes(__m256i a, uint8_t *to) { *to = 1; }
+/* It asks three times: for a flag that is cleared, as the header does, and as gcc does. */
+__attribute__((target("rtm"))) uint64_t asks(uint64_t a)
+{
+    uint8_t carry;
+    __asm__("cmp $-1, %1\\n\\txtest\\n\\tsetc %0" : "=q"(carry) : "r"(a) : "cc");
+    return xtest() && !_xtest() ? a : carry;
+}
+void insists(void) { for (;;) xtest(); }
 """
 # The right C, with what makes it wrong: some of it, and what stands there instead.
 RIGHT = {
@@ -193,6 +201,11 @@ RIGHT = {
         "uint64_t beside(void)\n{\n    return 3;\n}\n",
         ("3", "2"),
     ),
+    "a question to the processor": (
+        "uint64_t asks(uint64_t a)\n{\n"
+        "    xtest();\n    if (!xtest()) return 0;\n    return xtest() ? a : 0;\n}\n",
+        ("!xtest()", "xtest()"),
+    ),
 }
 # What nothing can be told of, and why.
 NOT_TOLD = {
@@ -208,6 +221,10 @@ NOT_TOLD = {
         "void passes(uint256_t a, uint8_t *to)\n{\n    *to = 1;\n}\n",
         "`unsigned _BitInt(256)` is passed",
     ),
+    "a question without end": (
+        "void insists(void)\n{\n    for (;;) xtest();\n}\n",
+        "makes 1,000 calls",
+    ),
 }
 # What is wrong in no way that is easily seen.
 WRONG = {
@@ -222,21 +239,24 @@ WRONG = {
 
 
 @pytest.fixture(scope="module")
-def told(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], pair.Verdict]:
-    """What the tool says of one function, given as C that includes the header."""
+def told(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., pair.Verdict]:
+    """What the tool says of one function, given as C that includes the header, or as C alone."""
     scratch = tmp_path_factory.mktemp("vectors")
     source, built = scratch / "small.c", scratch / "small"
     source.write_text(ORIGINAL, encoding="utf-8")
     options = ["-O1", "-w", "-mavx2", "-nostdlib", "-static", "-Wl,-e,first"]
+    options += [f"-I{HEADER.parent}"]
     subprocess.run(["gcc", *options, "-o", built, source], check=True)
     with analysed(scratch, built):
         pass
 
-    def tell(text: str) -> pair.Verdict:
+    def tell(text: str, *, alone: bool = False) -> pair.Verdict:
         folder = Path(tempfile.mkdtemp(dir=scratch))
-        shutil.copy(HEADER, folder)
-        (folder / "one.c").write_text(f'#include "ouro.h"\n\n{text}', encoding="utf-8")
         name = text.partition("(")[0].split()[-1]
+        if not alone:
+            shutil.copy(HEADER, folder)
+            text = f'#include "ouro.h"\n\n{text}'
+        (folder / "one.c").write_text(text, encoding="utf-8")
         return judged(Job(built, folder, scratch / "small.ouro"), name)
 
     return tell
@@ -251,6 +271,13 @@ def test_right_c_is_the_same_and_wrong_c_is_not(
     assert (found.said, found.share) == (pair.SAME, 1), found
     assert right.count(some) == 1
     assert told(right.replace(some, other)).said == pair.DIFFERENT
+
+
+def test_c_without_the_header_asks_the_same(told: Callable[..., pair.Verdict]) -> None:
+    """It does not say how wide the answer is."""
+    right, (some, other) = RIGHT["a question to the processor"]
+    assert told(right, alone=True).said == pair.SAME
+    assert told(right.replace(some, other), alone=True).said == pair.DIFFERENT
 
 
 @pytest.mark.parametrize("case", WRONG)

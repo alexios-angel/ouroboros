@@ -286,3 +286,14 @@ static inline uint256_t vpminud_avx2(uint256_t a, uint256_t b)
 
 /* This is for a store that does not go through the cache, of 128 bits or of 256. */
 #define vmovntdq_avx(a) (a)
+
+/* Whether the processor runs this outside of a transaction. One without any does not know the
+   instruction. */
+static inline bool xtest(void)
+{
+    bool none = true;
+#if defined(__x86_64__) || defined(__i386__)
+    __asm__ volatile("xtest" : "=@ccz"(none));
+#endif
+    return none;
+}

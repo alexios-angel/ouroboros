@@ -141,6 +141,9 @@ class Another:
 # glibc's header says that `atoi(s)` is `(int)strtol(s, NULL, 10)`. Its `printf` that checks
 # what it is given takes a flag before that. The C says `atoi` and `printf` for both.
 ANOTHER = {"atoi": Another("strtol", fixed=(0, 10)), "__printf_chk": Another("printf", (0,))}
+# What an instruction asks the processor, and no code can know, with what comes back. The C has a
+# function for each, and to ask is as good as to call it.
+QUESTIONS = {"xtest": Kind(1)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,7 +192,7 @@ class Listing:
         """The C in source files with their headers. A function is looked at with what its own
         file knows, and no more."""
         listing = cls()
-        helpers = cls.read((place / OURS).read_text(encoding="utf-8")).helpers
+        helpers = cls.read((place / OURS).read_text(encoding="utf-8")).helpers - {*QUESTIONS}
         at_once = "\n".join(f"#define {name} __builtin_{name}" for name in AT_ONCE)
         files = (path for path in place.rglob("*") if path.is_file() and path.suffix != ".h")
         for path in sorted(files):

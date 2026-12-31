@@ -17,7 +17,7 @@ from ouroboros.core.languages import LANGUAGES
 from ouroboros.db.program import ProgramDB, Segment
 from ouroboros.loaders.elf import Elf
 
-from .listing import ANOTHER, TESTED, NotToldError
+from .listing import ANOTHER, QUESTIONS, TESTED, NotToldError
 
 PAGE = 0x1000
 # Where things are that the program does not have. It lies far below them.
@@ -133,7 +133,7 @@ class Program:
             self.stubs[stub] = slot
         # What the program has no code for and the C may call all the same.
         self.known = {self.plain_name(name) for name in self.imports}
-        self.known |= {SERVICE, *ANOTHER, *DONE_HERE}
+        self.known |= {SERVICE, *ANOTHER, *DONE_HERE, *QUESTIONS}
         self.known |= {f"{KERNEL}{name}" for name, _count in services().values()}
         self.known |= {another.plain for another in ANOTHER.values()}
         # How often in a row a function did the same though something else was passed, by who

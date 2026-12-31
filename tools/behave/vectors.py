@@ -1,4 +1,5 @@
-"""What the instructions do that the emulator does not know: those on vectors, with a VEX prefix.
+"""What the instructions do that the emulator does not know: those on vectors, with a VEX prefix,
+and those that ask the processor for something.
 
 The emulator refuses those on 256 bits. Of those on 128 it takes some for older ones that have an
 operand less, and says nothing. So none is left to it: each is taken apart here, and what it makes
@@ -27,6 +28,8 @@ VEX, EVEX = (b"\xc4", b"\xc5"), b"\x62"
 BEFORE = b"\x26\x2e\x36\x3e\x64\x65\x67"
 # How many bits the widest register has, and how many vectors a VEX prefix can name.
 WIDEST, VECTORS = 512, 16
+# The flags that say something of a number.
+STATUS = 0x8D5
 
 
 def same(number: int) -> int:
@@ -114,6 +117,22 @@ class Instruction:
     name: str
     size: int
     steps: tuple[Step, ...]
+    # Whether it is one of the `QUESTIONS`. What comes back is where the steps find `ANSWER`.
+    asks: bool = False
+
+
+def only_zero(flags: int, zero: int) -> int:
+    """The flags with that for zero as it is given, and all others that say something of a number
+    cleared."""
+    return flags & ~STATUS | zero << 6
+
+
+# Where the flags are, and what the processor answered.
+FLAGS, ANSWER = Place(32, "eflags"), Place(64, "answer")
+# Those that ask it for something.
+ASKS = {
+    b"\x0f\x01\xd6": Instruction("xtest", 3, (Step(FLAGS, (FLAGS, ANSWER), only_zero),), asks=True)
+}
 
 
 def lanes(number: int, kind: str, bits: int) -> tuple[int, ...]:
@@ -179,7 +198,7 @@ def _steps(one: Any) -> Iterator[Step]:
 def taken_apart(code: bytes, address: int) -> Instruction | None:
     """The instruction that some bytes are, or None if the emulator knows it."""
     if code.lstrip(BEFORE)[:1] not in (*VEX, EVEX):
-        return None
+        return ASKS.get(code)
     reader = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
     reader.detail = True
     one = next(reader.disasm(code, address), None)

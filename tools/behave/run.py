@@ -17,6 +17,7 @@ from unicorn import x86_const as x86  # ty: ignore[import-not-found]
 from .listing import (
     ANOTHER,
     HOLLOW,
+    QUESTIONS,
     STACKED,
     UNSET,
     WORD,
@@ -264,6 +265,8 @@ class Run:
         self.end = ""
         # What went wrong while memory was asked for. The emulator does not pass it on.
         self.wrong: Exception | None = None
+        # What the emulator has no register for.
+        self.beside: dict[str, int] = {}
         self.uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_64)
         self._watch()
         self._lay_out()
@@ -437,6 +440,8 @@ class Run:
             return
         if not one.steps:
             self._stop(f"stops: nobody says what `{one.name}` does")
+        if one.asks:
+            self._ask(one.name)
         for step in one.steps:
             numbers = [self._held(place) for place in step.takes]
             if not self.end:
@@ -446,6 +451,8 @@ class Run:
 
     def _held(self, place: Place) -> int:
         """The number that is in a register or in memory."""
+        if place.register in self.beside:
+            return self.beside[place.register]
         if place.register:
             return self.uc.reg_read(named(place.register)) & (1 << place.bits) - 1
         return int.from_bytes(self._get(self._address(place), place.bits // 8), "little")
@@ -517,6 +524,12 @@ class Run:
         if own in NEVER or len(self.calls) == self.last:
             self._stop(STAYS)
 
+    def _ask(self, question: str) -> None:
+        """The code asks the processor for something. That is a call too, but what comes back is
+        for the instruction, and not where a function would give it back."""
+        call = self._call(question, Passed((), (), ()))
+        (self.beside["answer"],) = self._made_up(call).values()
+
     def _called(self, call: Call) -> None:
         self._note(call)
         if self._goes_on(call):
@@ -528,26 +541,43 @@ class Run:
         return f"{self.start.seed} {self.setting.shown(call, shared(sites))}"
 
     def _note(self, call: Call) -> None:
+        """Keep a call, and give back what is made up for it."""
+        for kind, value in self._made_up(call).items():
+            self._give(value, kind)
+
+    def _made_up(self, call: Call) -> dict[Kind, int]:
         """Keep a call, and make up what it gives back."""
         key = self._key(call)
         self.calls.append(call)
+        if len(self.calls) == CALLS:
+            self._stop(f"makes {CALLS:,} calls")
         self.met[key] += 1
-        silent = call.who in self.setting.silent
-        for kind in () if silent else given_back(self.setting.sites_of(call.plain)):
+        found = {}
+        for kind in self._gives(call):
             dice = random.Random(f"{key} {self.met[key]} {kind.real}")
             value = made_up(dice, kind, self.start.hints)
             if kind.leads and self.start.seed % 2 and dice.random() < NOWHERE:
                 value = 0
-            is_short = call.who in self.setting.short and not kind.real
-            self._give(Kind(32).cut(value) if is_short else value, kind)
+            if call.who in QUESTIONS:
+                # The C may take it to be wider, and there is nothing more.
+                value = kind.cut(value)
+            elif call.who in self.setting.short and not kind.real:
+                value = Kind(32).cut(value)
+            found[kind] = value
+        return found
+
+    def _gives(self, call: Call) -> Sequence[Kind]:
+        """What a call gives back."""
+        if call.who in self.setting.silent:
+            return ()
+        answer = QUESTIONS.get(str(call.who))
+        return [answer] if answer else given_back(self.setting.sites_of(call.plain))
 
     def _goes_on(self, call: Call) -> bool:
         """Whether something comes after a call. What follows one that never returns is no
         code of the function."""
         back = int.from_bytes(self._get(self.uc.reg_read(RSP), 8), "little")
         inside = back == RETURN or self.code.has(back)
-        if len(self.calls) == CALLS:
-            self._stop(f"makes {CALLS:,} calls")
         if self.setting.program.never_returns(call.who) or len(self.calls) == self.last:
             inside = False
         if not inside:
