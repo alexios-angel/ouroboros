@@ -208,15 +208,41 @@ impl Look<'_> {
         self.addresses.reads(self.function)
     }
 
-    /// Where the caller's registers and the stack guard are kept.
-    fn kept(&self) -> impl Iterator<Item = i64> {
+    /// Where the caller's registers and the stack guard are kept. An argument
+    /// that nobody loads again is not kept: whoever is given the address of
+    /// what lies before it reads it there.
+    fn kept(&self) -> Result<Vec<i64>, Stop> {
         let entered = Entered {
             function: self.function,
             conventions: self.conventions,
         };
+        let loads = self.loads()?;
         let found = self.addresses.found.iter();
-        let kept = found.filter(move |(value, _)| entered.keeps(*value));
-        kept.map(|(_, offset)| *offset)
+        let kept = found.filter(|(value, offset)| {
+            let is_loaded = |size: u32| {
+                let stop = offset.saturating_add(i64::from(size));
+                loads.iter().any(|(from, to)| *from < stop && offset < to)
+            };
+            entered.keeps(*value) && self.argument_at(*value).is_none_or(is_loaded)
+        });
+        Ok(kept.map(|(_, offset)| *offset).collect())
+    }
+
+    /// How many bytes the argument of the function has that is stored at an
+    /// address, if one is.
+    fn argument_at(&self, address: ValueId) -> Option<u32> {
+        let arguments = &self.conventions.arguments;
+        let size = |value: ValueId| match &self.function[self.function.maker(value)?].kind {
+            Kind::Pcode(Pcode::Input { varnode }) if arguments.contains(varnode) => {
+                Some(varnode.size)
+            }
+            _ => None,
+        };
+        self.function.readers(address).find_map(|reader| {
+            let op = &self.function[reader.op];
+            let is_store = op.kind == Pcode::Store && reader.index == 0;
+            is_store.then(|| size(op.operands[1])).flatten()
+        })
     }
 
     /// Where each number starts and stops that is loaded from a stack address.
@@ -382,7 +408,7 @@ impl Slots {
                 taken.push(read);
             }
         }
-        slots.known.kept.extend(look.kept());
+        slots.known.kept.extend(look.kept()?);
         let used = slots.direct.iter();
         let used = used.map(|(start, size)| start.saturating_add(i64::from(*size)));
         slots.known.used.extend(used);
@@ -1134,6 +1160,32 @@ mod tests {
         assert_eq!(objects(5, 0, -1), [(-96, 80)]);
         assert_eq!(objects(5, 1, -1), [(-96, 16), (-80, 64)]);
         assert_eq!(objects(5, 1, -2), apart);
+    }
+
+    #[test]
+    fn an_argument_that_is_stored_and_never_loaded_is_in_the_object_before_it() {
+        let objects = |came_in: u64, loaded: Option<(i64, usize)>| {
+            let (mut build, block, pointer) = entered();
+            let buffer = slot(&mut build, block, pointer, -32);
+            let next = slot(&mut build, block, pointer, -24);
+            let given = input(&mut build, block, register(came_in, 8));
+            store(&mut build, block, next, given);
+            build.op(block, IntAdd, &[buffer, given], QUAD);
+            if let Some((at, width)) = loaded {
+                let from = slot(&mut build, block, pointer, at);
+                build.op(block, Pcode::Load, &[from], width);
+            }
+            ret(&mut build, block, &[]);
+            recovered(&mut build.done(), &conventions()).unwrap()
+        };
+        assert_eq!(objects(8, None), [(-32, 32)]);
+        assert_eq!(objects(8, Some((-24, QUAD))), [(-32, 8)]);
+        // Only its upper half is loaded, or only what lies beside it.
+        assert_eq!(objects(8, Some((-20, HALF))), [(-32, 8)]);
+        assert_eq!(objects(8, Some((-28, HALF))), [(-32, 32)]);
+        assert_eq!(objects(8, Some((-16, QUAD))), [(-32, 32)]);
+        // What another register held is kept for the caller.
+        assert_eq!(objects(16, None), [(-32, 8)]);
     }
 
     #[test]

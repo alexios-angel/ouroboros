@@ -64,7 +64,7 @@ fn called(name: &str, arguments: &[&str]) -> String {
 /// The addresses 96, 64 and 16 bytes down, the last of a slot that keeps a
 /// register for the caller.
 fn slots() -> String {
-    at("line", -96) + &at("other", -64) + &at("saved", -16) + &store("saved", "rdi")
+    at("line", -96) + &at("other", -64) + &at("saved", -16) + &store("saved", "rdx")
 }
 
 /// The two objects of those, and the one they are when nothing parts them.
@@ -168,7 +168,7 @@ fn walking(walk: Walk) -> String {
     let body = store("p", "rdi") + &add("next", "p", step);
     let test = format!("%more = \"pcode.{test}\"(%{asked}, %{end}) : (i64, i64) -> i1\n");
     let on = "cf.cond_br %more, ^head(%next : i64), ^done\n^done:\n";
-    slots + &store("saved", "rdi") + &head + &body + &test + on
+    slots + &store("saved", "rdx") + &head + &body + &test + on
 }
 
 /// The one operation of a kind in a function.
@@ -288,7 +288,7 @@ fn an_address_before_no_object_or_after_no_number_is_one_of_its_own() {
 /// The frame of a function that stores 40 bytes down and then on from
 /// there, a `step` at a time, with what it does `first`.
 fn filled(step: i64, first: &str, depth: i64) -> Vec<(i64, i64)> {
-    let slots = at("end", -40) + &at("saved", -32) + &store("saved", "rdi") + first;
+    let slots = at("end", -40) + &at("saved", -32) + &store("saved", "rdx") + first;
     let head = "cf.br ^head(%end : i64)\n^head(%p : i64):\n".to_owned() + &number("by", step, 64);
     let on = "%more = \"pcode.trunc\"(%rdi) : (i64) -> i1\n\
               cf.cond_br %more, ^head(%next : i64), ^done\n^done:\n";
@@ -300,7 +300,7 @@ fn filled(step: i64, first: &str, depth: i64) -> Vec<(i64, i64)> {
 fn what_a_loop_fills_from_its_end_begins_where_there_is_room() {
     // `for (p = text + 80; n; n /= 10) *--p = n % 10 + '0';`. A number is
     // kept 128 bytes down, which ends 8 bytes on.
-    let count = at("count", -128) + &store("count", "rdi");
+    let count = at("count", -128) + &store("count", "rdx");
     assert_eq!(filled(-1, &count, 0), [(-120, 88)]);
     // A loop that goes on begins where the object does.
     assert_eq!(filled(1, &count, 0), [(-40, 8)]);
