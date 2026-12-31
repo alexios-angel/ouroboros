@@ -1,6 +1,6 @@
 """Tell whether the C that `ouro` writes for a function does what its machine code does.
 
-    uv run --with unicorn -m tools.behave tests/corpus/elf-x86_64/basic.O2
+    uv run --with unicorn --with capstone -m tools.behave tests/corpus/elf-x86_64/basic.O2
 
 C that is there already, from `ouro` or from another program, is given with `--c`: a file, or a
 folder of them. It may say nothing but the functions, with what they call by the names that the
@@ -45,11 +45,13 @@ started: one function runs at a time, and what it calls never runs.
   for the processor. That choice is made here too, for one that can do nothing special.
 - Asking the system for a service is a call too: of `sys_` with its name, or of `syscall` with
   its number. The name alone is the library's function, which gives back something else.
+- The emulator does not know the instructions of AVX. What those do is worked out here
+  (`vectors.py`), and each was held against a real processor (`ask_processor.py`).
 - A start at which the original touches the lowest addresses, divides by zero, runs for more
-  than 100,000 steps, or needs more than 2 MiB says nothing, and the next one is taken. So it
-  is where the two differ but the original read something on its stack that nobody had written,
-  or where the C stepped out of an array of its own: no caller of the real program gives such a
-  start.
+  than 100,000 steps, comes to an instruction that nobody here knows, or needs more than 2 MiB
+  says nothing, and the next one is taken. So it is where the two differ but the original read
+  something on its stack that nobody had written, or where the C stepped out of an array of its
+  own: no caller of the real program gives such a start.
 
 A variable that the C never set would let the compiler leave out all that comes to where it is
 read. Here it begins with something that no code can count on: what the stack holds, if others

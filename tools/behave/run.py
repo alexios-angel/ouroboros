@@ -40,6 +40,7 @@ from .program import (
     services,
 )
 from .start import STACK, STACK_END, TOP, Start, filled, made_up, places
+from .vectors import VECTORS, WIDEST, Instruction, Place, unknown_in
 
 # How long a code may run, how many calls it may make, and how many pages it may need.
 STEPS, CALLS, ROOM = 100_000, 1000, 512
@@ -52,8 +53,8 @@ CALLED_SIZE = 0x40_0000
 RETURN = CALLED + CALLED_SIZE - PAGE
 # The calls in the C, by their number.
 SITES = CALLED + CALLED_SIZE // 2
-# What the registers held at the start, for C that asks for it.
-HELD = RETURN - PAGE
+# What the registers held at the start, for C that asks for it, and how much room each has.
+HELD, ROOMY = RETURN - PAGE, WIDEST // 8
 # How a run ends: by going back to who called, or with a call that nobody comes back from.
 RETURNS, STAYS = "returns", "ends in a call"
 # How many bytes are copied at most.
@@ -112,7 +113,12 @@ class Passed:
 def held_at(name: str) -> int | None:
     """Where the C finds what a register held at the start, or None if there is no such."""
     names = [*REGISTERS, STACKED, UNSET, HOLLOW]
-    return HELD + STRIDE * names.index(name) if name in names else None
+    return HELD + ROOMY * names.index(name) if name in names else None
+
+
+def named(register: str) -> int:
+    """What the emulator has for a register."""
+    return getattr(x86, f"UC_X86_REG_{register.upper()}")
 
 
 def same_number(number: int, kind: Kind) -> int:
@@ -289,9 +295,7 @@ class Run:
             self.uc.mem_map(start, (len(data) + PAGE) & -PAGE)
             self.uc.mem_write(start, bytes(data))
         self.uc.mem_map(CALLED, CALLED_SIZE)
-        dice = random.Random(f"registers {self.start.seed}")
-        for register in (*OTHER, *INTEGER, *REAL):
-            self.uc.reg_write(register, dice.getrandbits(64))
+        self._fill_registers()
         self.uc.reg_write(x86.UC_X86_REG_FS_BASE, THREAD)
         self.uc.reg_write(x86.UC_X86_REG_GS_BASE, THREAD)
         self.uc.reg_write(RSP, self.start.top)
@@ -300,9 +304,18 @@ class Run:
         for place, kind, number in zip(places(takes), takes, self.start.given, strict=True):
             self._give_argument(place, kind, number)
         for name, register in REGISTERS.items():
-            self.uc.mem_write(held_at(name), self.uc.reg_read(register).to_bytes(STRIDE, "little"))
+            self.uc.mem_write(held_at(name), self.uc.reg_read(register).to_bytes(ROOMY, "little"))
         for name in (STACKED, UNSET, HOLLOW):
-            self.uc.mem_write(held_at(name), self._unwritten(name) * STRIDE)
+            self.uc.mem_write(held_at(name), self._unwritten(name) * ROOMY)
+
+    def _fill_registers(self) -> None:
+        dice = random.Random(f"registers {self.start.seed}")
+        for register in (*OTHER, *INTEGER, *REAL):
+            self.uc.reg_write(register, dice.getrandbits(64))
+        for vector in range(x86.UC_X86_REG_ZMM0, x86.UC_X86_REG_ZMM0 + VECTORS):
+            # What is above the 128 bits that older code knows of.
+            more = dice.getrandbits(WIDEST) & -1 << 128
+            self.uc.reg_write(vector, self.uc.reg_read(vector) | more)
 
     def _unwritten(self, name: str) -> bytes:
         """The byte that is everywhere where nobody has written. Where a compiler puts things
@@ -333,6 +346,10 @@ class Run:
             self.uc.hook_add(unicorn.UC_HOOK_CODE, self._enters, begin=start, end=start)
             # The first piece is no way from one to another, and is told of in this way alone.
             self.uc.hook_add(unicorn.UC_HOOK_BLOCK, self._begins, begin=start, end=start)
+            for at, one in unknown_in(self.setting.program, start).items():
+                behind = at + one.size
+                self.uc.hook_add(unicorn.UC_HOOK_CODE, self._works_out, one, begin=at, end=at)
+                self.uc.hook_add(unicorn.UC_HOOK_BLOCK, self._begins, begin=behind, end=behind)
         asks = {"begin": 1, "end": 0, "aux1": x86.UC_X86_INS_SYSCALL}
         self.uc.hook_add(unicorn.UC_HOOK_INSN, self._asks, **asks)
 
@@ -410,6 +427,42 @@ class Run:
         held = {**self.start.memory, **held}
         stack = {page: data for page, data in held.items() if STACK <= page < STACK_END}
         return {page: data for page, data in held.items() if page not in stack}, stack
+
+    # What the emulator does not know
+
+    def _works_out(self, _uc: Any, address: int, _size: int, one: Instruction) -> None:
+        """Do what an instruction does, and go on behind it."""
+        if self.uc.reg_read(x86.UC_X86_REG_RIP) != address:
+            # A function starts with it, and who called that has been given its result.
+            return
+        if not one.steps:
+            self._stop(f"stops: nobody says what `{one.name}` does")
+        for step in one.steps:
+            numbers = [self._held(place) for place in step.takes]
+            if not self.end:
+                self._hold(step.to, step.made(*numbers))
+        self.seen.add((address, one.size))
+        self._go_to(address + one.size)
+
+    def _held(self, place: Place) -> int:
+        """The number that is in a register or in memory."""
+        if place.register:
+            return self.uc.reg_read(named(place.register)) & (1 << place.bits) - 1
+        return int.from_bytes(self._get(self._address(place), place.bits // 8), "little")
+
+    def _hold(self, place: Place, number: int) -> None:
+        """Put a number there."""
+        if place.register:
+            self.uc.reg_write(named(place.register), number)
+        else:
+            self._put(self._address(place), number.to_bytes(place.bits // 8, "little"))
+
+    def _address(self, place: Place) -> int:
+        parts = (self.uc.reg_read(named(one)) * times for one, times in place.parts)
+        address = sum(parts, place.number) % ALL_THERE_IS
+        if place.aligned and address % (place.bits // 8):
+            self._stop("stops: an address is not aligned")
+        return address
 
     # Calls
 
@@ -573,8 +626,14 @@ class Careful(Run):
         self.written.update(range(address, address + len(data)))
         super()._put(address, data)
 
+    def _held(self, place: Place) -> int:
+        if not place.register:
+            # It does not tell of this either.
+            self._reads(self.uc, 0, self._address(place), place.bits // 8)
+        return super()._held(place)
+
     def _reads(self, _uc: Any, _access: int, address: int, size: int, *_more: Any) -> None:
-        if address < self.passed:
+        if STACK <= address < self.passed:
             self.blind |= not self.written.issuperset(range(address, address + size))
 
     def _note(self, call: Call) -> None:

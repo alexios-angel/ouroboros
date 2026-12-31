@@ -71,9 +71,14 @@ KINDS = {
 }  # fmt: skip
 
 
+def type_of(node: Node) -> str:
+    """The type of an expression or a variable, whatever name the C has for it."""
+    return node["type"].get("desugaredQualType", node["type"]["qualType"])
+
+
 def kind_of(node: Node) -> Kind:
     """What kind of value an expression or a parameter has, by its type."""
-    name = node["type"].get("desugaredQualType", node["type"]["qualType"])
+    name = type_of(node)
     if name.endswith(("*", "*const", "*restrict", "*volatile")) or "(*" in name:
         return Kind(64, leads=True)
     plain = " ".join(word for word in name.split() if word not in ("const", "volatile"))
@@ -288,7 +293,7 @@ def _takes_wide(node: Node) -> bool:
     """Whether what stands first in a node is used as 128 bits: made so, or shifted by 64."""
     if node.get("opcode") == ">>":
         return node["inner"][1].get("value") == "64"
-    return node.get("castKind") == "IntegralCast" and kind_of(node).bits == 128
+    return node.get("castKind") == "IntegralCast" and "__int128" in type_of(node)
 
 
 @dataclass(slots=True)
@@ -355,8 +360,7 @@ class Tested:
         held at the start, one that others are told the place of as what is on the stack
         there, and any other as what no code can count on. If it had nothing, a compiler could
         leave out all that comes to where it is used."""
-        name, stop = node["name"], self._stop(node)
-        kind = node["type"].get("desugaredQualType", node["type"]["qualType"])
+        name, stop, kind = node["name"], self._stop(node), type_of(node)
         several = kind.endswith("]") or kind.startswith(("struct ", "union "))
         nobody = STACKED if node["id"] in self.shown else HOLLOW if several else UNSET
         held = f"{REGISTER}{name.removeprefix('in_') if name.startswith('in_') else nobody}"

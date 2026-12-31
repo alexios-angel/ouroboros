@@ -220,3 +220,69 @@ static inline uint128_t as_uint80(long double from)
     union { long double from; uint128_t to; } both = { from };
     return both.to;
 }
+
+/* What instructions on vectors do, by the names of those. Most make a number of each two that
+   are at the same place in `a` and `b`. What is true there has all its bits set. */
+#define ON_EACH(number, made) \
+    typedef number numbers __attribute__((vector_size(sizeof a))); \
+    union { __typeof__(a) all; numbers each; } x = { a }, y = { b }; \
+    x.each = (numbers)(made); \
+    return x.all
+
+static inline uint128_t vpandn_avx(uint128_t a, uint128_t b)
+{
+    ON_EACH(uint64_t, ~x.each & y.each);
+}
+
+static inline uint128_t vpcmpeqb_avx(uint128_t a, uint128_t b)
+{
+    ON_EACH(uint8_t, x.each == y.each);
+}
+
+static inline uint128_t vpcmpgtb_avx(uint128_t a, uint128_t b)
+{
+    ON_EACH(int8_t, x.each > y.each);
+}
+
+static inline uint256_t vpand_avx2(uint256_t a, uint256_t b)
+{
+    ON_EACH(uint64_t, x.each & y.each);
+}
+
+static inline uint256_t vpandn_avx2(uint256_t a, uint256_t b)
+{
+    ON_EACH(uint64_t, ~x.each & y.each);
+}
+
+static inline uint256_t vpor_avx2(uint256_t a, uint256_t b)
+{
+    ON_EACH(uint64_t, x.each | y.each);
+}
+
+static inline uint256_t vpcmpeqb_avx2(uint256_t a, uint256_t b)
+{
+    ON_EACH(uint8_t, x.each == y.each);
+}
+
+static inline uint256_t vpcmpeqd_avx2(uint256_t a, uint256_t b)
+{
+    ON_EACH(uint32_t, x.each == y.each);
+}
+
+static inline uint256_t vpcmpgtb_avx2(uint256_t a, uint256_t b)
+{
+    ON_EACH(int8_t, x.each > y.each);
+}
+
+static inline uint256_t vpminub_avx2(uint256_t a, uint256_t b)
+{
+    ON_EACH(uint8_t, (x.each & (numbers)(x.each < y.each)) | (y.each & (numbers)(x.each >= y.each)));
+}
+
+static inline uint256_t vpminud_avx2(uint256_t a, uint256_t b)
+{
+    ON_EACH(uint32_t, (x.each & (numbers)(x.each < y.each)) | (y.each & (numbers)(x.each >= y.each)));
+}
+
+/* This is for a store that does not go through the cache, of 128 bits or of 256. */
+#define vmovntdq_avx(a) (a)

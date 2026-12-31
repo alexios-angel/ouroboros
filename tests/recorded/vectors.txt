@@ -1,0 +1,75 @@
+973a5c98355bf2b6 vpaddb xmm0, xmm1, xmm2
+b1ac85c4ebd43e02 vpaddb xmm1, xmm1, [rsi]
+c7ad58a42e1db397 vpand xmm0, xmm1, xmm2
+9a0879da50ab014c vpand xmm1, xmm1, [rsi]
+5cfc1024c8edccf4 vpandn xmm0, xmm1, xmm2
+0f12095a377adee6 vpandn xmm1, xmm1, [rsi]
+f76758f806d04daf vpcmpeqb xmm0, xmm1, xmm2
+e15bae0f1fe6b60f vpcmpeqb xmm1, xmm1, [rsi]
+36ddad5b3340bb18 vpcmpeqd xmm0, xmm1, xmm2
+f4178ee4eaae10aa vpcmpeqd xmm1, xmm1, [rsi]
+9cdb2cdde38a36e9 vpcmpgtb xmm0, xmm1, xmm2
+54c8efbe1a7e7505 vpcmpgtb xmm1, xmm1, [rsi]
+a4967522927da974 vpminub xmm0, xmm1, xmm2
+973d7dde816777df vpminub xmm1, xmm1, [rsi]
+3a6f6eeef4448cc7 vpminud xmm0, xmm1, xmm2
+3e2c555c513eed71 vpminud xmm1, xmm1, [rsi]
+c82229e754b96859 vpor xmm0, xmm1, xmm2
+aa5127b8f912653e vpor xmm1, xmm1, [rsi]
+d21fa15ba303924a vpxor xmm0, xmm1, xmm2
+7aaf72ce602844e6 vpxor xmm1, xmm1, [rsi]
+d9f5421456279e36 vmovdqa xmm0, xmm1
+baf8d8e5a696ad9d vmovdqa xmm0, [rsi]
+9095c14dcdcf52b6 vmovdqa [rsi], xmm1
+d6f4f63480f1e4ab vmovdqu xmm0, xmm1
+214052ae61ce1f5c vmovdqu xmm0, [rsi]
+d72098fbcb35bea6 vmovdqu [rsi], xmm1
+3a2073542119fa05 vpbroadcastb xmm0, xmm1
+22cd311138562a2b vpbroadcastb xmm0, [rsi]
+d04fca15899db393 vpbroadcastd xmm0, xmm1
+808ad16e6891e86f vpbroadcastd xmm0, [rsi]
+1c1d80d6e44a1bb8 vpmovmskb eax, xmm1
+b2fde74d5dfc2e78 vmovntdq [rsi], xmm1
+4ed5e7cd8f7bb6e0 vpaddb ymm0, ymm1, ymm2
+6a646e3764d8f8bd vpaddb ymm1, ymm1, [rsi]
+ede9cb814a3b7ab3 vpand ymm0, ymm1, ymm2
+fc1c4b3a59bb8d1e vpand ymm1, ymm1, [rsi]
+419f5b97ec06c5f0 vpandn ymm0, ymm1, ymm2
+d917946ad3ec142d vpandn ymm1, ymm1, [rsi]
+32cc0ee4ee39e612 vpcmpeqb ymm0, ymm1, ymm2
+a15507b5425875e9 vpcmpeqb ymm1, ymm1, [rsi]
+fe057c61aa5f2ced vpcmpeqd ymm0, ymm1, ymm2
+c9e9a9319c972135 vpcmpeqd ymm1, ymm1, [rsi]
+89fc5ed8f5cf6ad9 vpcmpgtb ymm0, ymm1, ymm2
+8191f5b286097d5a vpcmpgtb ymm1, ymm1, [rsi]
+6249f960212585ae vpminub ymm0, ymm1, ymm2
+47391f8a022048d4 vpminub ymm1, ymm1, [rsi]
+68b4f089fe2003a7 vpminud ymm0, ymm1, ymm2
+6ffbf1cff428eb3b vpminud ymm1, ymm1, [rsi]
+9e75e93f34f91ed1 vpor ymm0, ymm1, ymm2
+9caba2d9ad57e605 vpor ymm1, ymm1, [rsi]
+de0e2d8eaf1f19f7 vpxor ymm0, ymm1, ymm2
+4c055497901420a6 vpxor ymm1, ymm1, [rsi]
+4f66fa867e09e2bd vmovdqa ymm0, ymm1
+678daf22b6c9ea0b vmovdqa ymm0, [rsi]
+22cc55640d7a0ae9 vmovdqa [rsi], ymm1
+25c99663401a9cf0 vmovdqu ymm0, ymm1
+10f42feac86c2bdf vmovdqu ymm0, [rsi]
+83940bc2cfb54143 vmovdqu [rsi], ymm1
+afa2c54d55dcf836 vpbroadcastb ymm0, xmm1
+9b903e8d2fe46c07 vpbroadcastb ymm0, [rsi]
+f3f0dfde399d50e5 vpbroadcastd ymm0, xmm1
+566e3c498a23070e vpbroadcastd ymm0, [rsi]
+bfb0b88835aabc5a vpmovmskb eax, ymm1
+315f55fb613d8e60 vmovntdq [rsi], ymm1
+f01f85c8a7162cbb vmovd xmm0, eax
+ac48ab8500a557b4 vmovd eax, xmm1
+c7f0f10cba0adb2c vmovd xmm0, [rsi]
+03e1c063c9987187 vmovd [rsi], xmm1
+cc2b67849af65e36 vmovq xmm0, rax
+f53a1102ea6fd48b vmovq rax, xmm1
+97924cca5ebc8046 vmovq xmm0, [rsi]
+ab731c635f3d00a8 vmovq [rsi], xmm1
+3845abce530bd455 vmovq xmm0, xmm1
+f535b3f4cb4de09e vzeroall
+83f52f241a394112 vzeroupper
