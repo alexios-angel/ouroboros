@@ -538,12 +538,30 @@ impl Slots {
         Ok(found)
     }
 
+    /// Where what starts is only read through its address. Somebody wrote it
+    /// who was given the address of what is before it.
+    fn read_on(&self, look: &Look<'_>) -> BTreeSet<i64> {
+        let stores = look
+            .reads()
+            .filter(|read| look.function[read.by.op].kind == Pcode::Store);
+        let stored: BTreeSet<i64> = stores.map(|read| read.offset).collect();
+        let is_read = |start: &i64| {
+            let found = look.addresses.found.iter();
+            let mut values = found.filter(|(_, offset)| offset == start);
+            stored.range(*start..self.reach(*start)).next().is_none()
+                && values.all(|(value, _)| look.function.is_only_read(*value))
+        };
+        self.escaped.iter().copied().filter(is_read).collect()
+    }
+
     /// The objects left in memory, once the function is looked through for
     /// what it says of them.
     fn frame(&self, look: &Look<'_>, calls: &mut dyn Calls) -> Result<Vec<(i64, i64)>, Stop> {
+        let mut goes_on = self.cleared_on(look)?;
+        goes_on.append(&mut self.read_on(look));
         let mut frame = self.objects(&Signs {
             written: look.written(calls)?,
-            goes_on: self.cleared_on(look)?,
+            goes_on,
             steps: look.steps()?,
         });
         for (start, size) in &mut frame {

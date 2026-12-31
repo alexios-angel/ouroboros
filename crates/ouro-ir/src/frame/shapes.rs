@@ -129,6 +129,29 @@ fn what_a_function_uses_behind_an_address_is_one_object() {
     assert_eq!(calls(8192, "%rdi, %line"), APART);
 }
 
+#[test]
+fn what_is_only_read_is_in_the_object_before_it() {
+    let begun = slots() + &called("puts", &["line"]) + &add("place", "other", "rsi");
+    let objects = |more: &str| framed(&(begun.clone() + more));
+    let read = "%got = \"pcode.load\"(%place) : (i64) -> i64\n";
+    assert_eq!(objects(read), WHOLE);
+    assert_eq!(objects(""), APART);
+    // A loop may read on from there.
+    let read_on = "cf.br ^head(%other : i64)\n^head(%p : i64):\n\
+                   %got = \"pcode.load\"(%p) : (i64) -> i64\n\
+                   %more = \"pcode.trunc\"(%got) : (i64) -> i1\n\
+                   %next = \"pcode.int_add\"(%p, %eight) : (i64, i64) -> i64\n\
+                   cf.cond_br %more, ^head(%next : i64), ^done\n^done:\n";
+    assert_eq!(objects(read_on), WHOLE);
+    // Something is stored there or further on, or somebody else is given the
+    // address.
+    let further = at("further", -56) + &store("further", "eight");
+    let told = called("puts", &["other"]);
+    for more in [store("place", "eight"), further, told] {
+        assert_eq!(objects(&(read.to_owned() + &more)), APART);
+    }
+}
+
 /// The frame of a function that stores at `line`, plus so many `by` as
 /// `how` makes of a number nothing is known of and of `past`.
 fn indexed(past: i64, by: &str, how: &str) -> Vec<(i64, i64)> {

@@ -267,6 +267,31 @@ pub(crate) fn is_walked_down(function: &Function, address: ValueId) -> Result<bo
     Ok(false)
 }
 
+impl Function {
+    /// The address that a reader makes of another one: one further on, or an
+    /// argument of a block. None where it does something else with it.
+    fn leads_on(&self, reader: Use) -> Option<ValueId> {
+        let is_sum = self[reader.op].kind == IntAdd;
+        let sum = is_sum.then(|| self.result(reader.op));
+        self.handed_on_as(reader).or(sum)
+    }
+
+    /// Whether an address, or one that is worked out from it, is loaded from,
+    /// and nothing else is done with any of them.
+    pub(crate) fn is_only_read(&self, address: ValueId) -> bool {
+        let mut ends = Vec::new();
+        let mut reached = Values::from(address);
+        while let Some(one) = reached.next() {
+            reached.add(self.readers(one).filter_map(|reader| self.leads_on(reader)));
+            let others = self
+                .readers(one)
+                .filter(|reader| self.leads_on(*reader).is_none());
+            ends.extend(others.map(|end| self[end.op].kind == Pcode::Load));
+        }
+        !ends.is_empty() && ends.into_iter().all(|is_load| is_load)
+    }
+}
+
 /// How many bytes a loop fills that moves on from `address` while another
 /// number counts down, as x86's `rep stos` does.
 pub(crate) fn filled(function: &Function, address: ValueId) -> Result<i64, Stop> {
