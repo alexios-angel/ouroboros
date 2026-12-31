@@ -72,28 +72,22 @@ impl Names {
         let mut left = vec![RegionId::TOP];
         while let Some(region) = left.pop() {
             for (index, block) in function.blocks_of(region).enumerate() {
-                names.name_block(function, block, index, &mut left);
+                names.blocks.insert(block, index);
+                names.name_values(function, block);
+                left.extend(function.ops_of(block).flat_map(|op| &function[op].regions));
             }
         }
         names
     }
 
-    /// Name a block and what is in it, and add the regions its operations
-    /// hold to `left`.
-    fn name_block(
-        &mut self,
-        function: &Function,
-        block: BlockId,
-        index: usize,
-        left: &mut Vec<RegionId>,
-    ) {
-        self.blocks.insert(block, index);
+    /// Name what a block is handed and what is made in it.
+    fn name_values(&mut self, function: &Function, block: BlockId) {
+        let is_first = self.blocks[&block] == 0;
         for argument in &function[block].args {
-            self.name_argument(*argument, index == 0);
+            self.name_argument(*argument, is_first);
         }
         for op in function.ops_of(block) {
             self.name_results(function, op);
-            left.extend(&function[op].regions);
         }
     }
 
