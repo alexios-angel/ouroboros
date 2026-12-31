@@ -39,8 +39,6 @@ use crate::function::{BlockId, Edge, Function, NewOp, OpId, RegionId, TypeId, Va
 use crate::kinds::{Cf, Kind, Scf, Upstream};
 use ouro_core::number::Number;
 
-use exits::ExitCombiner;
-
 /// What the lifting of a function keeps as it goes.
 pub(crate) struct Lifting<'a> {
     function: &'a mut Function,
@@ -52,7 +50,20 @@ pub(crate) struct Lifting<'a> {
     /// The constant of each number made so far.
     switch_values: FxHashMap<u32, ValueId>,
     dominance: Dominance,
-    combiner: ExitCombiner,
+    /// For each kind of way out of the function, the first one seen and the
+    /// block it ends now.
+    exits: Vec<(OpId, BlockId)>,
+}
+
+/// The arms of a branch.
+struct Arms {
+    /// The block the branch ends.
+    entry: BlockId,
+    /// The blocks of each arm: none where the branch leads straight on to what
+    /// comes after it.
+    blocks: Vec<Vec<BlockId>>,
+    /// All of those, and `entry`.
+    within: FxHashSet<BlockId>,
 }
 
 /// The edges by which the arms of a branch go on to what comes after it.
@@ -65,8 +76,13 @@ struct Leaving {
     none: bool,
 }
 
-/// The arms of a branch, each moved into a region of its own.
-struct ArmRegions {
+/// A branch whose arms meet again, once each is in a region of its own.
+struct Enclosed {
+    /// The block the branch ends.
+    entry: BlockId,
+    /// The block the arms go on to, each by one edge.
+    continuation: BlockId,
+    /// The region of each arm.
     regions: Vec<RegionId>,
     /// The blocks that only hand values on, and the values each hands on.
     empty_blocks: Vec<(BlockId, Vec<ValueId>)>,
@@ -77,43 +93,24 @@ struct ArmRegions {
 /// Lift the control flow of a function. Every block of it can be reached,
 /// and what leads to blocks is a branch of `cf`.
 pub(crate) fn lift(function: &mut Function) -> Result<(), Stop> {
-    let region = RegionId::TOP;
     let Some(entry) = function.entry() else {
         return Ok(());
     };
     if function[entry].next.is_none() {
         return Ok(());
     }
-
     let mut lifting = Lifting {
         function,
         entry,
         undefined: FxHashMap::default(),
         switch_values: FxHashMap::default(),
         dominance: Dominance::default(),
-        combiner: ExitCombiner::new(region),
+        exits: Vec::new(),
     };
-    // The blocks the combiner adds are met too.
-    let mut block = Some(entry);
-    while let Some(at) = block {
-        if lifting.function.successors(at).is_empty() {
-            let terminator = lifting.terminator(at)?;
-            lifting.combine(terminator)?;
-        }
-        block = lifting.function[at].next;
-    }
-    lifting.dominance.invalidate(region);
-
+    lifting.combine_exits()?;
     let mut work = vec![entry];
     while let Some(current) = work.pop() {
-        let bodies = lifting.cycles_to_loops(current)?;
-        let any = !bodies.is_empty();
-        work.extend(bodies);
-        if any {
-            let holder = lifting.region_of(current)?;
-            lifting.dominance.invalidate(holder);
-        }
-        work.extend(lifting.branches_to_structured(current)?);
+        work.extend(lifting.lift_from(current)?);
     }
     Ok(())
 }
@@ -121,8 +118,7 @@ pub(crate) fn lift(function: &mut Function) -> Result<(), Stop> {
 impl Function {
     /// Give `block` an argument more for each of `other`'s.
     fn add_arguments_from(&mut self, block: BlockId, other: BlockId) {
-        for argument in self[other].args.clone() {
-            let ty = self[argument].ty;
+        for ty in self.types_of(&self[other].args) {
             self.add_arg(block, ty);
         }
     }
@@ -146,6 +142,42 @@ impl Function {
             return Err(Stop::NotRepeated("a block in no region is emptied"));
         }
         self.detach_block(emptied);
+        Ok(())
+    }
+
+    /// The edges out of these blocks that lead to one `wanted` says yes to.
+    fn edges_to<'b>(
+        &self,
+        blocks: impl IntoIterator<Item = &'b BlockId>,
+        wanted: impl Fn(BlockId) -> bool,
+    ) -> Result<Vec<Edge>, Stop> {
+        let edges = blocks.into_iter();
+        let mut found = Vec::new();
+        for edge in edges.flat_map(|block| self.successor_edges(*block)) {
+            if wanted(self.successor(edge)?) {
+                found.push(edge);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Move blocks of one region to the end of another.
+    fn move_blocks<'b>(
+        &mut self,
+        blocks: impl IntoIterator<Item = &'b BlockId>,
+        region: RegionId,
+    ) -> Result<(), Stop> {
+        let mut from = None;
+        for block in blocks {
+            let home = self[*block].region;
+            if home.is_none() || *from.get_or_insert(home) != home {
+                return Err(Stop::NotRepeated(
+                    "a block of another region than those moved with it",
+                ));
+            }
+            self.detach_block(*block);
+            self.add_block(region, *block);
+        }
         Ok(())
     }
 }
@@ -178,6 +210,12 @@ impl Lifting<'_> {
         result
     }
 
+    /// The poison to hand on for each of these arguments.
+    fn undefined_for(&mut self, arguments: &[ValueId]) -> Vec<ValueId> {
+        let types = self.function.types_of(arguments).into_iter();
+        types.map(|ty| self.undef_value(ty)).collect()
+    }
+
     /// The 32-bit constant of a number, made when it is first asked for.
     fn switch_value(&mut self, value: u32) -> ValueId {
         if let Some(found) = self.switch_values.get(&value) {
@@ -194,6 +232,19 @@ impl Lifting<'_> {
         result
     }
 
+    /// Lift what can be reached from `current` in its region, but for what is
+    /// held by the operations made of it: gives the blocks that start a region
+    /// still to be lifted.
+    fn lift_from(&mut self, current: BlockId) -> Result<Vec<BlockId>, Stop> {
+        let mut to_lift = self.cycles_to_loops(current)?;
+        if !to_lift.is_empty() {
+            let holder = self.region_of(current)?;
+            self.dominance.invalidate(holder);
+        }
+        to_lift.extend(self.branches_to_structured(current)?);
+        Ok(to_lift)
+    }
+
     /// Turn the branch that ends `entry` into an operation of structured
     /// control flow, when its arms meet again. Gives the blocks that start a
     /// region still to be lifted.
@@ -206,8 +257,8 @@ impl Lifting<'_> {
             self.join_with(entry, only)?;
             return Ok(vec![entry]);
         }
-        let (arms, not_continuation) = self.arms_of(entry, &following)?;
-        let leaving = self.leaving(entry, &arms, &not_continuation)?;
+        let arms = self.arms_of(entry, &following)?;
+        let leaving = self.leaving(&arms)?;
         if leaving.none {
             return Ok(following.to_vec());
         }
@@ -217,10 +268,10 @@ impl Lifting<'_> {
             self.dominance.invalidate(region);
             return Ok(vec![entry]);
         }
-        let mut arms = self.arms_into_regions(entry, &arms, continuation)?;
-        self.structure_branch(entry, continuation, &arms)?;
-        arms.to_lift.push(entry);
-        Ok(arms.to_lift)
+        let mut enclosed = self.enclose_arms(&arms, continuation)?;
+        self.structure_branch(&enclosed)?;
+        enclosed.to_lift.push(entry);
+        Ok(enclosed.to_lift)
     }
 
     /// Have the operations of the one block that `entry` leads to follow its
@@ -236,67 +287,67 @@ impl Lifting<'_> {
         self.function.splice(entry, only)
     }
 
-    /// The blocks of each arm of the branch that ends `entry`: all that a
-    /// successor dominates, when only `entry` leads to it, and none
-    /// otherwise. With them, every block that is `entry` or in an arm.
-    fn arms_of(
-        &mut self,
-        entry: BlockId,
-        following: &[BlockId],
-    ) -> Result<(Vec<Vec<BlockId>>, FxHashSet<BlockId>), Stop> {
-        let mut not_continuation: FxHashSet<BlockId> = FxHashSet::default();
-        not_continuation.insert(entry);
-        let mut arms: Vec<Vec<BlockId>> = vec![Vec::new(); following.len()];
-        for (arm, successor) in arms.iter_mut().zip(following) {
-            let edges = self.function.predecessors(*successor)?;
-            if edges.len() != 1 || edges[0].source != entry {
-                continue;
-            }
-            let region = self.region_of(*successor)?;
-            let tree = self.dominance.tree(self.function, region)?;
-            *arm = tree.subtree(*successor)?;
-            not_continuation.extend(arm.iter().copied());
+    // Where the arms of a branch are, and where they go on.
+
+    /// The arms of the branch that ends `entry`, which leads to `following`.
+    fn arms_of(&mut self, entry: BlockId, following: &[BlockId]) -> Result<Arms, Stop> {
+        let mut arms = Arms {
+            entry,
+            blocks: Vec::with_capacity(following.len()),
+            within: FxHashSet::from_iter([entry]),
+        };
+        for successor in following {
+            let arm = self.arm_from(entry, *successor)?;
+            arms.within.extend(&arm);
+            arms.blocks.push(arm);
         }
-        Ok((arms, not_continuation))
+        Ok(arms)
     }
 
-    /// The edges by which the arms of the branch that ends `entry` go on to
-    /// what comes after it.
-    fn leaving(
-        &self,
-        entry: BlockId,
-        arms: &[Vec<BlockId>],
-        not_continuation: &FxHashSet<BlockId>,
-    ) -> Result<Leaving, Stop> {
+    /// The blocks of one arm: all that `successor` dominates, when only
+    /// `entry` leads to it, and none otherwise.
+    fn arm_from(&mut self, entry: BlockId, successor: BlockId) -> Result<Vec<BlockId>, Stop> {
+        let edges = self.function.predecessors(successor)?;
+        if !matches!(edges[..], [only] if only.source == entry) {
+            return Ok(Vec::new());
+        }
+        let region = self.region_of(successor)?;
+        let tree = self.dominance.tree(self.function, region)?;
+        tree.subtree(successor)
+    }
+
+    /// The edges by which the arms of a branch go on to what comes after it.
+    fn leaving(&self, arms: &Arms) -> Result<Leaving, Stop> {
         let mut leaving = Leaving {
             edges: Vec::new(),
             post_dominates: true,
             none: true,
         };
-        for (index, arm) in arms.iter().enumerate() {
+        for (index, arm) in arms.blocks.iter().enumerate() {
             if arm.is_empty() {
-                leaving.edges.push(Edge {
-                    source: entry,
-                    index,
-                });
+                let source = arms.entry;
+                leaving.edges.push(Edge { source, index });
                 leaving.none = false;
-                continue;
             }
             for block in arm {
-                if self.function.successors(*block).is_empty() {
-                    leaving.post_dominates = false;
-                    leaving.edges.extend(self.function.predecessors(*block)?);
-                    continue;
-                }
-                for edge in self.function.successor_edges(*block) {
-                    if !not_continuation.contains(&self.function.successor(edge)?) {
-                        leaving.edges.push(edge);
-                        leaving.none = false;
-                    }
-                }
+                let ends = self.function.successors(*block).is_empty();
+                let ways = self.ways_out(arms, *block)?;
+                leaving.post_dominates &= !ends;
+                leaving.none &= ends || ways.is_empty();
+                leaving.edges.extend(ways);
             }
         }
         Ok(leaving)
+    }
+
+    /// The edges by which a block of an arm goes on to what comes after the
+    /// branch, or those into it, where it ends the function.
+    fn ways_out(&self, arms: &Arms, block: BlockId) -> Result<Vec<Edge>, Stop> {
+        if self.function.successors(block).is_empty() {
+            return self.function.predecessors(block);
+        }
+        let is_outside = |target| !arms.within.contains(&target);
+        self.function.edges_to(&[block], is_outside)
     }
 
     /// The block the arms go on to: the one block every edge leads to, when
@@ -317,170 +368,121 @@ impl Lifting<'_> {
         Ok(self.single_entry_block(&leaving.edges)?.block)
     }
 
+    // The operation that holds the arms.
+
     /// Move each arm into a region of its own, with one edge left to
     /// `continuation`. An arm with no blocks gets one, which only hands on
-    /// what `entry` handed the continuation.
-    fn arms_into_regions(
-        &mut self,
-        entry: BlockId,
-        arms: &[Vec<BlockId>],
-        continuation: BlockId,
-    ) -> Result<ArmRegions, Stop> {
-        let mut to_lift = Vec::new();
-        let mut empty_blocks: Vec<(BlockId, Vec<ValueId>)> = Vec::new();
-        let regions: Vec<RegionId> = arms.iter().map(|_| self.function.new_region()).collect();
-        for (index, (arm, arm_region)) in arms.iter().zip(&regions).enumerate() {
-            let entry_edge = Edge {
-                source: entry,
-                index,
-            };
-            if arm.is_empty() {
+    /// what the branch handed the continuation.
+    fn enclose_arms(&mut self, arms: &Arms, continuation: BlockId) -> Result<Enclosed, Stop> {
+        let source = arms.entry;
+        let regions = arms.blocks.iter().map(|_| self.function.new_region());
+        let mut enclosed = Enclosed {
+            entry: source,
+            continuation,
+            regions: regions.collect(),
+            empty_blocks: Vec::new(),
+            to_lift: Vec::new(),
+        };
+        for (index, arm) in arms.blocks.iter().enumerate() {
+            let region = enclosed.regions[index];
+            let handed = self.function.edge_operands(Edge { source, index })?;
+            let Some(first) = arm.first() else {
                 let empty = self.function.new_block();
-                let handed = self.function.edge_operands(entry_edge)?;
-                empty_blocks.push((empty, handed.to_vec()));
-                self.function.add_block(*arm_region, empty);
+                self.function.add_block(region, empty);
+                enclosed.empty_blocks.push((empty, handed.to_vec()));
                 continue;
+            };
+            let exit = self.single_exit(arm, continuation)?;
+            self.function.move_blocks(arm, region)?;
+            if let Some(exit) = exit {
+                self.function.add_block(region, exit);
+                let handed = self.function[exit].args.clone();
+                enclosed.empty_blocks.push((exit, handed));
             }
-            self.single_exit_branch_region(arm, continuation, &mut empty_blocks, *arm_region)?;
-            let first = self.function[*arm_region]
-                .first_block
-                .ok_or(Stop::NotRepeated("an arm with no blocks"))?;
-            let handed = self.function.edge_operands(entry_edge)?;
-            self.function.read_instead(first, &handed);
-            for argument in self.function[first].args.clone().into_iter().rev() {
-                self.function.erase_arg(argument, true)?;
-            }
-            to_lift.push(first);
+            self.take_nothing(*first, &handed)?;
+            enclosed.to_lift.push(*first);
         }
-        Ok(ArmRegions {
-            regions,
-            empty_blocks,
-            to_lift,
-        })
+        Ok(enclosed)
     }
 
-    /// Put the operation of structured control flow where the branch that
-    /// ends `entry` is, have every arm hand its values back to it, and let
-    /// what came after the branch follow it in `entry`.
-    fn structure_branch(
+    /// Have an arm go on to `continuation` by one edge. Where it does by
+    /// several, those lead to a new block instead, which is given: all it is
+    /// for is to hand on what it takes.
+    fn single_exit(
         &mut self,
-        entry: BlockId,
+        arm: &[BlockId],
         continuation: BlockId,
-        arms: &ArmRegions,
-    ) -> Result<(), Stop> {
-        let terminator = self.terminator(entry)?;
-        let result_types: Vec<TypeId> = self.function[continuation]
-            .args
-            .iter()
-            .map(|argument| self.function[*argument].ty)
-            .collect();
-        let made = self.branch_region_op(terminator, &result_types, &arms.regions)?;
-        self.function.insert_all_before(&made, terminator)?;
-        let structured = made[made.len() - 1];
-        self.function.erase_op(terminator, true)?;
-
-        for (block, values) in &arms.empty_blocks {
-            let forward = self.function.create(NewOp::reading(Scf::Yield, values));
-            self.function.add_last(*block, forward);
-        }
-        // What led on to the continuation hands its values back instead.
-        let leading: Vec<OpId> = self
+    ) -> Result<Option<BlockId>, Stop> {
+        let edges = self
             .function
-            .branches_to(continuation)
-            .map(|branch| branch.op)
-            .collect();
-        for user in leading {
-            let source = self.function[user].block.ok_or(Stop::NotRepeated(
-                "an operation in no block leads to a block",
-            ))?;
-            let handed = self.function.edge_operands(Edge { source, index: 0 })?;
-            let forward = self.function.create(NewOp::reading(Scf::Yield, &handed));
-            self.function.insert_before(forward, user)?;
-            self.function.erase_op(user, true)?;
+            .edges_to(arm, |target| target == continuation)?;
+        if edges.len() < 2 {
+            return Ok(None);
         }
-        let results: Vec<ValueId> = self.function.results(structured).collect();
-        self.function.read_instead(continuation, &results);
-        self.function.splice(entry, continuation)
+        let exit = self.function.new_block();
+        self.function.add_arguments_from(exit, continuation);
+        for edge in edges {
+            self.function.redirect(edge, exit)?;
+        }
+        Ok(Some(exit))
     }
 
-    /// The operation of structured control flow for a branch whose arms are
-    /// `regions`, after anything it needs.
-    fn branch_region_op(
-        &mut self,
-        terminator: OpId,
-        result_types: &[TypeId],
-        regions: &[RegionId],
-    ) -> Result<SmallVec<[OpId; 2]>, Stop> {
-        let function = &mut *self.function;
-        let decides = function[terminator].operands.first().copied();
-        match (&function[terminator].kind, decides) {
-            (Kind::Cf(Cf::CondBranch { .. }), Some(condition)) => {
-                let reads = [condition];
-                let made = NewOp::reading(Scf::If, &reads)
-                    .making(result_types)
-                    .holding(regions);
-                Ok(SmallVec::from_slice(&[function.create(made)]))
-            }
-            (Kind::Cf(Cf::Switch { cases, .. }), Some(flag)) => {
-                let cases = cases.clone();
-                let index_type = function.index_type();
-                let index = function.make(Upstream::IndexCast, &[flag], index_type);
-                let reads = [function.result(index)];
-                let made = function.create(
-                    NewOp::reading(Scf::IndexSwitch { cases }, &reads)
-                        .making(result_types)
-                        .holding(regions),
-                );
-                Ok(SmallVec::from_slice(&[index, made]))
-            }
-            _ => Err(Stop::NotRepeated("not structurable: unknown-branch")),
-        }
-    }
-
-    /// Move one arm of a branch into `arm`, with one edge left to the
-    /// continuation.
-    fn single_exit_branch_region(
-        &mut self,
-        blocks: &[BlockId],
-        continuation: BlockId,
-        empty_blocks: &mut Vec<(BlockId, Vec<ValueId>)>,
-        arm: RegionId,
-    ) -> Result<(), Stop> {
-        let function = &mut *self.function;
-        let mut single_exit: Option<BlockId> = None;
-        let mut first: Option<Edge> = None;
-        let region = function[blocks[0]].region;
-        for block in blocks {
-            for edge in function.successor_edges(*block) {
-                if function.successor(edge)? != continuation {
-                    continue;
-                }
-                let Some(first_edge) = first else {
-                    first = Some(edge);
-                    continue;
-                };
-                let exit = if let Some(exit) = single_exit {
-                    exit
-                } else {
-                    let exit = function.new_block();
-                    function.add_arguments_from(exit, continuation);
-                    function.redirect(first_edge, exit)?;
-                    empty_blocks.push((exit, function[exit].args.clone()));
-                    single_exit = Some(exit);
-                    exit
-                };
-                function.redirect(edge, exit)?;
-            }
-            if region.is_none() || function[*block].region != region {
-                return Err(Stop::NotRepeated("an arm with a block of another region"));
-            }
-            function.detach_block(*block);
-            function.add_block(arm, *block);
-        }
-        if let Some(exit) = single_exit {
-            function.add_block(arm, exit);
+    /// Have the first block of an arm take nothing, and what read its
+    /// arguments read what the branch handed it.
+    fn take_nothing(&mut self, first: BlockId, handed: &[ValueId]) -> Result<(), Stop> {
+        self.function.read_instead(first, handed);
+        for argument in self.function[first].args.clone().into_iter().rev() {
+            self.function.erase_arg(argument, true)?;
         }
         Ok(())
+    }
+
+    /// Put the operation of structured control flow where the branch is, have
+    /// every arm hand its values back to it, and let what came after the
+    /// branch follow it in the same block.
+    fn structure_branch(&mut self, enclosed: &Enclosed) -> Result<(), Stop> {
+        let structured = self.structured(enclosed)?;
+        for (block, values) in &enclosed.empty_blocks {
+            let handing = self.function.create(NewOp::reading(Scf::Yield, values));
+            self.function.add_last(*block, handing);
+        }
+        // What led on to the continuation hands its values back instead.
+        for edge in self.function.predecessors(enclosed.continuation)? {
+            let branch = self.terminator(edge.source)?;
+            let handed = self.function.edge_operands(edge)?;
+            let handing = self.function.create(NewOp::reading(Scf::Yield, &handed));
+            self.function.replace_op(branch, handing)?;
+        }
+        let results: Vec<ValueId> = self.function.results(structured).collect();
+        self.function.read_instead(enclosed.continuation, &results);
+        self.function.splice(enclosed.entry, enclosed.continuation)
+    }
+
+    /// Make the operation that holds the arms, in place of the branch.
+    fn structured(&mut self, enclosed: &Enclosed) -> Result<OpId, Stop> {
+        let branch = self.terminator(enclosed.entry)?;
+        let function = &mut *self.function;
+        let decides = function.operand_of(branch, 0)?;
+        let (kind, reads) = match &function[branch].kind {
+            Kind::Cf(Cf::CondBranch { .. }) => (Scf::If, decides),
+            Kind::Cf(Cf::Switch { cases, .. }) => {
+                let cases = cases.clone();
+                let index_type = function.index_type();
+                let index = function.make(Upstream::IndexCast, &[decides], index_type);
+                function.insert_before(index, branch)?;
+                (Scf::IndexSwitch { cases }, function.result(index))
+            }
+            _ => return Err(Stop::NotRepeated("not structurable: unknown-branch")),
+        };
+        let results = function.types_of(&function[enclosed.continuation].args);
+        let made = function.create(
+            NewOp::reading(kind, &[reads])
+                .making(&results)
+                .holding(&enclosed.regions),
+        );
+        function.insert_before(made, branch)?;
+        function.erase_op(branch, true)?;
+        Ok(made)
     }
 }
 

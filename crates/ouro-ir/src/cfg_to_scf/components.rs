@@ -71,18 +71,21 @@ impl Components {
             if Some(&lowest) != self.visited.get(&block) {
                 continue;
             }
-            let mut component = Vec::new();
-            while let Some(member) = self.pending.pop() {
-                component.push(member);
-                self.visited.insert(member, GIVEN_OUT);
-                if member == block {
-                    break;
-                }
-            }
+            let component = self.give_out(block);
             let has_cycle = component.len() > 1 || function.successors(block).contains(&block);
             return Some((component, has_cycle));
         }
         None
+    }
+
+    /// Take the blocks from the last down to `block` off those that are in no
+    /// component yet. They are one.
+    fn give_out(&mut self, block: BlockId) -> Vec<BlockId> {
+        let first = self.pending.iter().rposition(|member| *member == block);
+        let component: Vec<BlockId> = self.pending.drain(first.unwrap_or(0)..).rev().collect();
+        let members = component.iter().map(|member| (*member, GIVEN_OUT));
+        self.visited.extend(members);
+        component
     }
 
     /// Read the successors of the block on top of the walk, going down into

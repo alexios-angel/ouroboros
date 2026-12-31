@@ -635,7 +635,8 @@ impl Function {
         let ops = self.operations();
         let turn = self.turns(&ops);
         for op in ops {
-            let runs = dominance::block_in(self, RegionId::TOP, self[op].block)
+            let runs = self
+                .block_in(RegionId::TOP, self[op].block)
                 .is_none_or(|block| reached[block.index()]);
             let misread = || self.misread(op, &mut dominance, &turn);
             let amiss = self.misplaced(op);
@@ -699,8 +700,8 @@ impl Function {
             return false;
         };
         let around = self[home].region;
-        let is_in_home = around
-            .is_some_and(|region| dominance::block_in(self, region, Some(block)) == Some(home));
+        let is_in_home =
+            around.is_some_and(|region| self.block_in(region, Some(block)) == Some(home));
         match self.maker(value) {
             Some(maker) if is_in_home => {
                 turn[maker.index()] < turn[op.index()] && !self.is_within(op, maker)

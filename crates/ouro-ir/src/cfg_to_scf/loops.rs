@@ -16,7 +16,6 @@ use crate::make::switch;
 type Cycle = IndexSet<BlockId, FxBuildHasher>;
 
 /// The edges of a cycle, in the order its blocks are in.
-#[derive(Default)]
 struct CycleEdges {
     /// Those into it.
     entry: Vec<Edge>,
@@ -28,27 +27,18 @@ struct CycleEdges {
 
 impl CycleEdges {
     fn of(function: &Function, cycle: &Cycle) -> Result<Self, Stop> {
-        let mut edges = Self::default();
+        let mut entry = Vec::new();
         for block in cycle {
             let into = function.predecessors(*block)?.into_iter();
-            edges
-                .entry
-                .extend(into.filter(|edge| !cycle.contains(&edge.source)));
+            entry.extend(into.filter(|edge| !cycle.contains(&edge.source)));
         }
-        let entered = edges.entry.iter().map(|edge| function.successor(*edge));
+        let entered = entry.iter().map(|edge| function.successor(*edge));
         let entered = entered.collect::<Result<FxHashSet<_>, _>>()?;
-        for edge in cycle
-            .iter()
-            .flat_map(|block| function.successor_edges(*block))
-        {
-            let target = function.successor(edge)?;
-            if !cycle.contains(&target) {
-                edges.exit.push(edge);
-            } else if entered.contains(&target) {
-                edges.back.push(edge);
-            }
-        }
-        Ok(edges)
+        Ok(Self {
+            entry,
+            exit: function.edges_to(cycle, |target| !cycle.contains(&target))?,
+            back: function.edges_to(cycle, |target| entered.contains(&target))?,
+        })
     }
 }
 
@@ -90,11 +80,9 @@ impl Latched {
     /// there holds.
     fn holds(&self, function: &Function, op: OpId) -> bool {
         let region = function[self.header].region;
-        let mut around = function[op].block;
-        while let Some(block) = around.filter(|block| function[*block].region != region) {
-            around = function.block_around(block);
-        }
-        around.is_some_and(|block| self.cycle.contains(&block))
+        region
+            .and_then(|region| function.block_in(region, function[op].block))
+            .is_some_and(|block| self.cycle.contains(&block))
     }
 }
 
@@ -181,12 +169,14 @@ impl Lifting<'_> {
         let ways: Vec<Edge> = edges.back.iter().chain(&edges.exit).copied().collect();
         let targets = ways.iter().map(|edge| self.function.successor(*edge));
         let targets = targets.collect::<Result<Vec<_>, _>>()?;
+        let multiplexer = self.multiplexer(&targets)?;
         let zero = self.switch_value(0);
         let flag_type = self.function[zero].ty;
-        let multiplexer = self.multiplexer(&targets, &[flag_type])?;
+        self.function.add_arg(multiplexer.block, flag_type);
         for (at, edge) in ways.into_iter().enumerate() {
             let repeats = self.switch_value(u32::from(at < edges.back.len()));
-            self.redirect_to(&multiplexer, edge, &[repeats])?;
+            self.redirect_to(&multiplexer, edge)?;
+            self.function.append(edge, &[repeats])?;
         }
         Ok(multiplexer)
     }
@@ -285,11 +275,11 @@ impl Lifting<'_> {
             return Ok(value);
         }
         let edges = self.function.predecessors(latch)?.into_iter();
-        let mut paths = Vec::with_capacity(edges.len());
-        for edge in edges {
+        let paths = edges.map(|edge| {
             let computed = self.dominance.dominates(self.function, home, edge.source)?;
-            paths.push((edge, computed));
-        }
+            Ok((edge, computed))
+        });
+        let paths = paths.collect::<Result<Vec<(Edge, bool)>, Stop>>()?;
         if paths.iter().all(|(_, computed)| *computed) {
             return Ok(value);
         }
@@ -312,13 +302,9 @@ impl Lifting<'_> {
         let edges = self.function.predecessors(latched.header)?.into_iter();
         for edge in edges.filter(|edge| edge.source != latched.latch) {
             let handed = self.function.edge_operands(edge)?.len();
-            let arguments = &self.function[latched.header].args;
-            let missing = arguments.get(handed..).unwrap_or_default().to_vec();
-            let undefined = missing.into_iter().map(|argument| {
-                let ty = self.function[argument].ty;
-                self.undef_value(ty)
-            });
-            let undefined: Vec<ValueId> = undefined.collect();
+            let arguments = self.function[latched.header].args.clone();
+            let missing = arguments.get(handed..).unwrap_or_default();
+            let undefined = self.undefined_for(missing);
             self.function.append(edge, &undefined)?;
         }
         Ok(())
@@ -332,7 +318,8 @@ impl Lifting<'_> {
         let parent = self.function.new_block();
         self.function.insert_block_before(parent, latched.header)?;
         self.function.add_arguments_from(parent, latched.header);
-        let body = self.body_of(latched)?;
+        let body = self.function.new_region();
+        self.function.move_blocks(&latched.cycle, body)?;
         let made = self.function.make_while(parent, body);
         self.end_body(latched)?;
         let results: Vec<ValueId> = self.function.results(made).collect();
@@ -342,20 +329,6 @@ impl Lifting<'_> {
             self.function.set_successor(op, index as usize, parent);
         }
         self.function.splice(parent, latched.leave)
-    }
-
-    /// Move the blocks of a loop into a region of their own.
-    fn body_of(&mut self, latched: &Latched) -> Result<RegionId, Stop> {
-        let region = self.region_of(latched.header)?;
-        let body = self.function.new_region();
-        for block in &latched.cycle {
-            if self.region_of(*block)? != region {
-                return Err(Stop::NotRepeated("a cycle with a block of another region"));
-            }
-            self.function.detach_block(*block);
-            self.function.add_block(body, *block);
-        }
-        Ok(body)
     }
 
     /// Have the latch say whether the loop repeats, and with what, instead of
@@ -389,9 +362,9 @@ impl Function {
         let does_nothing = self.new_region();
         self.add_block(does_nothing, after);
         let initial = self[block].args.clone();
-        let kinds: Vec<_> = initial.iter().map(|value| self[*value].ty).collect();
+        let types = self.types_of(&initial);
         let regions = [body, does_nothing];
-        let made = NewOp::reading(Scf::While, &initial).making(&kinds);
+        let made = NewOp::reading(Scf::While, &initial).making(&types);
         let made = self.create(made.holding(&regions));
         self.add_last(block, made);
         made

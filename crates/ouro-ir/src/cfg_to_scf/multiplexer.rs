@@ -1,103 +1,87 @@
 //! One block standing in front of several.
 
+use std::ops::Range;
+
 use indexmap::IndexMap;
 use rustc_hash::FxBuildHasher;
 
 use super::Lifting;
 use crate::Stop;
-use crate::function::{BlockId, Edge, OpId, TypeId, ValueId};
+use crate::function::{BlockId, Edge, OpId, ValueId};
 use crate::make::{Case, switch};
 
 /// One block standing in front of several, taking every edge that led to
 /// them. Its arguments are the arguments of each block it fronts, one after
-/// the other, then a discriminator saying which block the edge was going to,
-/// and then whatever more its maker asked for.
+/// the other, and then a discriminator saying which block the edge was going
+/// to, where there are several. Its maker may add more.
 pub(super) struct Multiplexer {
     pub block: BlockId,
-    /// Where each fronted block's arguments start among the multiplexer's.
+    /// Which of the multiplexer's arguments are those of each fronted block.
     /// The blocks keep the order they were first met in: a block's place in
     /// it is its discriminator.
-    offsets: IndexMap<BlockId, usize, FxBuildHasher>,
+    fronted: IndexMap<BlockId, Range<usize>, FxBuildHasher>,
     discriminator: Option<ValueId>,
 }
 
 impl Lifting<'_> {
-    /// A block in front of `entries`, put after the first of them, with
-    /// arguments of the types `extra` after its own.
-    pub(super) fn multiplexer(
-        &mut self,
-        entries: &[BlockId],
-        extra: &[TypeId],
-    ) -> Result<Multiplexer, Stop> {
+    /// A block in front of `entries`, put after the first of them.
+    pub(super) fn multiplexer(&mut self, entries: &[BlockId]) -> Result<Multiplexer, Stop> {
         let first = *entries
             .first()
             .ok_or(Stop::NotRepeated("a block in front of no block"))?;
         let block = self.function.new_block();
         self.function.insert_block_after(block, first)?;
-        let mut offsets = IndexMap::default();
+        let mut fronted = IndexMap::default();
         for entry in entries {
-            if !offsets.contains_key(entry) {
-                offsets.insert(*entry, self.function[block].args.len());
+            if !fronted.contains_key(entry) {
+                let start = self.function[block].args.len();
                 self.function.add_arguments_from(block, *entry);
+                fronted.insert(*entry, start..self.function[block].args.len());
             }
         }
         let mut discriminator = None;
-        if offsets.len() > 1 {
+        if fronted.len() > 1 {
             let zero = self.switch_value(0);
             let ty = self.function[zero].ty;
             discriminator = Some(self.function.add_arg(block, ty));
         }
-        for ty in extra {
-            self.function.add_arg(block, *ty);
-        }
         Ok(Multiplexer {
             block,
-            offsets,
+            fronted,
             discriminator,
         })
     }
 
-    /// Point `edge` at the multiplexer, handing on what it handed on before,
-    /// and `extra` for the arguments its maker asked for.
+    /// Point `edge` at the multiplexer, handing on what it handed on before.
+    /// For an argument that its maker added, it hands on nothing yet.
     pub(super) fn redirect_to(
         &mut self,
         multiplexer: &Multiplexer,
         edge: Edge,
-        extra: &[ValueId],
     ) -> Result<(), Stop> {
         let target = self.function.successor(edge)?;
-        let (place, _, offset) = multiplexer
-            .offsets
+        let (place, _, own) = multiplexer
+            .fronted
             .get_full(&target)
             .ok_or(Stop::NotRepeated(
                 "an edge to a block the multiplexer does not front",
             ))?;
-        let offset = *offset;
         let forwarded = self.function.edge_operands(edge)?;
+        if forwarded.len() < own.len() {
+            return Err(Stop::NotRepeated(
+                "an edge hands on less than its block takes",
+            ));
+        }
         let arguments = self.function[multiplexer.block].args.clone();
-        let taken = self.function[target].args.len();
-        let extra_begin = arguments.len().checked_sub(extra.len());
-        let discriminator_at = match multiplexer.discriminator {
-            Some(_) => extra_begin.and_then(|begin| begin.checked_sub(1)),
-            None => None,
-        };
-        let mut operands = Vec::with_capacity(arguments.len());
-        for (index, argument) in arguments.iter().enumerate() {
-            let value = if (offset..offset + taken).contains(&index) {
-                *forwarded.get(index - offset).ok_or(Stop::NotRepeated(
-                    "an edge hands on less than its block takes",
-                ))?
-            } else if Some(index) == discriminator_at {
-                self.switch_value(place as u32)
-            } else if let Some(more) = extra_begin.and_then(|begin| index.checked_sub(begin)) {
-                extra[more]
-            } else {
-                self.undef_value(self.function[*argument].ty)
-            };
-            operands.push(value);
+        let end = multiplexer.fronted.last().map_or(0, |(_, last)| last.end);
+        let mut handed = self.undefined_for(&arguments[..own.start]);
+        handed.extend_from_slice(&forwarded[..own.len()]);
+        handed.extend(self.undefined_for(&arguments[own.end..end]));
+        if multiplexer.discriminator.is_some() {
+            handed.push(self.switch_value(place as u32));
         }
         self.function.redirect(edge, multiplexer.block)?;
-        self.function.assign(edge, &operands)
+        self.function.assign(edge, &handed)
     }
 
     /// The branch from the multiplexer on to the blocks it fronts, but for
@@ -109,10 +93,9 @@ impl Lifting<'_> {
     ) -> Result<OpId, Stop> {
         let arguments = &self.function[multiplexer.block].args;
         let mut cases: Vec<Case> = Vec::new();
-        for (place, (target, offset)) in multiplexer.offsets.iter().enumerate() {
+        for (place, (target, own)) in multiplexer.fronted.iter().enumerate() {
             if Some(*target) != excluded {
-                let end = offset + self.function[*target].args.len();
-                let handed = arguments[*offset..end].to_vec();
+                let handed = arguments[own.clone()].to_vec();
                 cases.push((place as i64, *target, handed));
             }
         }
@@ -133,9 +116,9 @@ impl Lifting<'_> {
             .iter()
             .map(|edge| self.function.successor(*edge))
             .collect::<Result<Vec<_>, _>>()?;
-        let multiplexer = self.multiplexer(&entries, &[])?;
+        let multiplexer = self.multiplexer(&entries)?;
         for edge in edges {
-            self.redirect_to(&multiplexer, *edge, &[])?;
+            self.redirect_to(&multiplexer, *edge)?;
         }
         let switch = self.switch_from(&multiplexer, None)?;
         self.function.add_last(multiplexer.block, switch);

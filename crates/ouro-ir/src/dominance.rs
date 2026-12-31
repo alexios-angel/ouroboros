@@ -235,21 +235,6 @@ fn each_once(blocks: impl Iterator<Item = BlockId>) -> Vec<BlockId> {
     found
 }
 
-/// The block of `region` that holds `block`, however deeply.
-pub(crate) fn block_in(
-    function: &Function,
-    region: RegionId,
-    mut block: Option<BlockId>,
-) -> Option<BlockId> {
-    while let Some(at) = block {
-        if function[at].region == Some(region) {
-            break;
-        }
-        block = function.block_around(at);
-    }
-    block
-}
-
 /// The trees of regions, each kept until it is said to be stale, as MLIR's
 /// `DominanceInfo` keeps them. A stale tree answers for the function as it
 /// was.
@@ -294,7 +279,7 @@ impl Dominance {
         let region = function[a]
             .region
             .ok_or(Stop::NotRepeated("what a block in no region dominates"))?;
-        let Some(inner) = block_in(function, region, Some(b)) else {
+        let Some(inner) = function.block_in(region, Some(b)) else {
             return Ok(false);
         };
         if inner != b && inner == a {

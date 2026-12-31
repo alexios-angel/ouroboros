@@ -180,11 +180,6 @@ impl Function {
         }
         Ok(())
     }
-
-    /// The types of these values.
-    fn types_of(&self, values: &[ValueId]) -> Vec<TypeId> {
-        values.iter().map(|value| self[*value].ty).collect()
-    }
 }
 
 /// The values whose places are not among `dropped`.

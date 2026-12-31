@@ -75,6 +75,16 @@ impl Function {
         self[self.home(value)?].region
     }
 
+    /// The block of `region` that holds `block`, however deeply, or `block`
+    /// itself where that is in the region.
+    pub(crate) fn block_in(&self, region: RegionId, block: Option<BlockId>) -> Option<BlockId> {
+        let mut around = block;
+        while let Some(at) = around.filter(|at| self[*at].region != Some(region)) {
+            around = self.block_around(at);
+        }
+        around
+    }
+
     /// Whether an operation is `ancestor`, or anywhere in the regions it
     /// holds.
     pub(crate) fn is_within(&self, op: OpId, ancestor: OpId) -> bool {
@@ -110,6 +120,11 @@ impl Function {
         found.ok_or(Stop::NotRepeated(
             "an operation reads fewer values than is asked of it",
         ))
+    }
+
+    /// The types of these values.
+    pub(crate) fn types_of(&self, values: &[ValueId]) -> Vec<TypeId> {
+        values.iter().map(|value| self[*value].ty).collect()
     }
 
     /// Whether a value is one bit wide.
