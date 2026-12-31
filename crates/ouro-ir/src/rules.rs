@@ -384,24 +384,42 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
     Ok(None)
 }
 
+/// Two parts of a value, one right after the other, are one part of it, or all
+/// of it. A processor moves 16 bytes as four parts, and that is a plain copy.
 fn whole_of_its_parts(b: &mut Builder<'_>, op: OpId) -> Answer {
     let function = &*b.function;
     let (high, low) = two(&function[op].operands)?;
     if function.constant(high) == Some(ZERO) {
         return Ok(Some(b.op(IntZExt, &[low])));
     }
-    let (Some(top), Some(bottom)) = (
-        inputs_of(function, high, SubPiece),
-        inputs_of(function, low, SubPiece),
-    ) else {
+    let Some((whole, first)) = neighbours(function, high, low)? else {
         return Ok(None);
     };
-    let whole = at(&top, 0)?;
-    let is_the_whole = whole == at(&bottom, 0)?
-        && function.constant(at(&bottom, 1)?) == Some(ZERO)
-        && function.constant(at(&top, 1)?) == Some(Number::from(function.size_of(low)?))
-        && function.size_of(whole)? == b.size;
-    Ok(is_the_whole.then_some(whole))
+    if function.size_of(whole)? == b.size {
+        return Ok(Some(whole));
+    }
+    let first = b.constant_of(first, 4);
+    Ok(Some(b.op(SubPiece, &[whole, first])))
+}
+
+/// The value that both are parts of, and where the low one begins in it, if the
+/// high one begins where the low one ends.
+fn neighbours(
+    function: &Function,
+    high: ValueId,
+    low: ValueId,
+) -> Result<Option<(ValueId, Number)>, Stop> {
+    let parts = [high, low].map(|part| inputs_of(function, part, SubPiece));
+    let [Some(top), Some(bottom)] = parts else {
+        return Ok(None);
+    };
+    let whole = at(&bottom, 0)?;
+    let (first, next) = (at(&bottom, 1)?, at(&top, 1)?);
+    let first = function.constant(first);
+    let size = Number::from(function.size_of(low)?);
+    let end = first.and_then(|first| first.checked_add(size));
+    let are_next = at(&top, 0)? == whole && end == function.constant(next);
+    Ok(first.filter(|_| are_next).map(|first| (whole, first)))
 }
 
 fn widening_twice_widens_once(b: &mut Builder<'_>, op: OpId) -> Answer {
