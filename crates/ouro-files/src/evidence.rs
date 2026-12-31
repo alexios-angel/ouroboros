@@ -1,5 +1,8 @@
 //! All that speaks for borders between files, and against them.
 
+use ouro_program::Pointer;
+use rustc_hash::FxHashMap;
+
 use crate::data::{Data, Use, uses};
 use crate::groups::Groups;
 use crate::links::{Found, Link};
@@ -38,7 +41,7 @@ pub(crate) struct Evidence<'a> {
 
 impl<'a> Evidence<'a> {
     pub fn of(facts: &Facts<'a>, starts: &Starts<'_>, order: &Order) -> Self {
-        let callers = callers(facts, order);
+        let callers = callers(facts, starts, order);
         let pointers = Pointers::of(facts);
         let mut uses = uses(facts, order);
         let known = known(facts, order, &uses);
@@ -79,11 +82,31 @@ impl<'a> Evidence<'a> {
 }
 
 /// The places of the functions that call each function, in their order.
-fn callers(facts: &Facts<'_>, order: &Order) -> Groups<u32> {
+fn callers(facts: &Facts<'_>, starts: &Starts<'_>, order: &Order) -> Groups<u32> {
+    let behind = behind_stubs(facts, starts, order);
+    let place = |called| {
+        let own = order.place_of(called);
+        own.or_else(|| behind.get(&called).copied())
+    };
     let calls = facts.calls.iter();
-    let calls = calls
-        .filter_map(|(caller, called)| Some((order.place_of(*called)?, order.place_of(*caller)?)));
+    let calls =
+        calls.filter_map(|(caller, called)| Some((place(*called)?, order.place_of(*caller)?)));
     Groups::of(order.count, calls).sorted()
+}
+
+/// The place of the function that a stub leads to, where that is one of the
+/// program itself. A shared library calls most of its own functions by stubs,
+/// so that a program can put others in their place.
+fn behind_stubs(facts: &Facts<'_>, starts: &Starts<'_>, order: &Order) -> FxHashMap<u32, u32> {
+    let slots = facts.refers.iter();
+    let slots = slots.filter(|(stub, _)| order.place_of(*stub).is_none());
+    let behind = slots.filter_map(|(stub, slot)| {
+        let Some(Pointer::Address(target)) = facts.program.pointer_at(*slot) else {
+            return None;
+        };
+        Some((*stub, order.place_of(starts.number_at(target)?)?))
+    });
+    behind.collect()
 }
 
 /// The functions whose address another one takes.
@@ -118,7 +141,7 @@ fn ready(few: &[f32]) -> Vec<f32> {
 mod tests {
     use super::*;
     use crate::links::{CONSTANT, DISTANCES, LATER, TABLE};
-    use crate::tests::{CONSTANTS, Chance, made, starts};
+    use crate::tests::{CONSTANTS, CORPUS, Chance, made, starts};
     use ouro_program::Program;
 
     fn evidence<'a>(facts: &Facts<'a>) -> Evidence<'a> {
@@ -150,6 +173,43 @@ mod tests {
         // Those in the table are only known by pointers, and so is the one
         // whose address is taken.
         assert_eq!(evidence.costs[6..8], [COST - GAPS[1][1]; 2]);
+    }
+
+    /// Two functions of a program, the stub for `strlen`, and its slot.
+    const LENGTH: u64 = 0x11c9;
+    const STOPS: u64 = 0x123d;
+    const STUB: u64 = 0x10a0;
+    const SLOT: u64 = 0x3fb8;
+
+    /// That program, where the loader does not put `strlen` into the slot, but
+    /// a function of the program itself.
+    fn with_a_stub_to_itself() -> Vec<u8> {
+        let mut bytes = std::fs::read(format!("{CORPUS}/lib-elf-x86_64/calls.O1")).unwrap();
+        let entry = |kind, more| [SLOT, kind, more].map(u64::to_le_bytes).concat();
+        let library = entry(4 << 32 | 7, 0);
+        let at = bytes.windows(24).position(|entry| entry == library);
+        bytes[at.unwrap()..][..24].copy_from_slice(&entry(8, STOPS));
+        bytes
+    }
+
+    #[test]
+    fn a_call_by_a_stub_is_one_of_the_function_behind_it() {
+        let bytes = with_a_stub_to_itself();
+        let program = Program::read(&bytes).unwrap();
+        let sorted = program.functions().iter().map(|start| start.address);
+        let sorted: Vec<u64> = sorted.collect();
+        let starts = Starts::new(&sorted);
+        let number = |address| starts.number_at(program.base() + address).unwrap();
+        let facts = Facts {
+            program: &program,
+            starts: &sorted,
+            calls: &[(number(LENGTH), number(STUB))],
+            refers: &[(number(STUB), program.base() + SLOT)],
+        };
+        let order = Order::of(&facts, &starts);
+        let place = |address| order.place_of(number(address)).unwrap();
+        let callers = callers(&facts, &starts, &order);
+        assert_eq!(callers.at(place(STOPS) as usize), [place(LENGTH)]);
     }
 
     /// What the functions of files of 200 use: each has a constant, which one
