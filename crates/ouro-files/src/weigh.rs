@@ -14,7 +14,7 @@ pub(crate) const STEADY: f64 = 3.0;
 
 /// The class of distances up to which it counts that two functions have no
 /// link. Farther away that is nothing special.
-const NEAR: usize = 6;
+const NEAR: usize = 7;
 
 /// The most that one link says.
 const MOST: f64 = 4.0;
@@ -116,7 +116,10 @@ impl Rates {
             missing[class] += rate / (share + (1.0 - share) * apart) * (1.0 - apart);
         }
         for (distance, weight) in weights.missing.iter_mut().enumerate().skip(1) {
-            *weight = missing[DISTANCES.partition_point(|most| *most < distance)] as f32;
+            let missing = missing[DISTANCES.partition_point(|most| *most < distance)];
+            // Where most links speak for two files, to have none still does not
+            // speak for one: that would hold all together that is far apart.
+            *weight = missing.max(0.0) as f32;
         }
         weights
     }
@@ -136,7 +139,7 @@ impl Rates {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::links::{Found, TABLE};
+    use crate::links::{Found, OTHER_NAME, TABLE};
 
     const CELL: usize = TABLE * DISTANCES.len();
 
@@ -196,6 +199,18 @@ mod tests {
         assert!(told < says[0] && says[0] > says[1] && says[1] > says[2]);
         // Where all neighbours have the link, it says next to nothing.
         assert!(says[2].abs() < 0.5, "{says:?}");
+    }
+
+    #[test]
+    fn to_have_no_link_never_speaks_for_one_file() {
+        let mut found = Found::new(FUNCTIONS);
+        for place in (30..FUNCTIONS as u32).step_by(30) {
+            found.join(OTHER_NAME, place - 30, place);
+        }
+        let links = Groups::of(FUNCTIONS, found.links.iter().copied());
+        let rates = Rates::of(&links, &vec![false; FUNCTIONS]);
+        let weights = rates.weigh(&usual_pairs(FUNCTIONS));
+        assert!(weights.missing.iter().all(|weight| *weight == 0.0));
     }
 
     #[test]
