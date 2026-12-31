@@ -12,8 +12,8 @@ import code
 import dataclasses
 import json
 import sys
-from collections.abc import Sequence
-from functools import cache
+from collections.abc import Callable, Sequence
+from functools import cache, partial
 from pathlib import Path
 
 from ouroboros import __version__
@@ -562,43 +562,43 @@ def decompile_options(made: argparse.ArgumentParser) -> None:
     made.add_argument("--names", type=Path, help="a names file from `ouro suggest --export`")
 
 
-# The same for every command line, so one serves a process that runs several.
-@cache
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ouro", description=__doc__)
-    parser.add_argument("--version", action="version", version=f"ouro {__version__}")
-    commands = parser.add_subparsers(dest="command", required=True)
+type Commands = argparse._SubParsersAction[argparse.ArgumentParser]
 
-    def command(name: str, run: object, text: str) -> argparse.ArgumentParser:
-        made = commands.add_parser(name, help=text, description=text)
-        made.add_argument("target", type=Path, help="a binary, or its .ouro project file")
-        made.add_argument("--project", type=Path, help="the project file, if not beside the binary")
-        made.add_argument(
-            "-j",
-            "--jobs",
-            type=int,
-            default=1,
-            help="processes to decompile with; 0 means one for each core",
-        )
-        made.add_argument(
-            "--os-build",
-            help="the build of the system the program is for, where service numbers depend on it; "
-            "read only when the project file is made",
-        )
-        made.add_argument(
-            "--language",
-            help="the processor of a file that does not name one (raw, Intel HEX, S-record), "
-            "such as x86:LE:64:default",
-        )
-        made.add_argument(
-            "--base",
-            type=_number,
-            help="where to place a raw file or a position-independent ELF file",
-        )
-        made.add_argument("--entry", type=_number, help="where a raw file's code starts")
-        made.set_defaults(run=run)
-        return made
 
+def _command(commands: Commands, name: str, run: object, text: str) -> argparse.ArgumentParser:
+    """A command that works on one program, with the options that all of them have."""
+    made = commands.add_parser(name, help=text, description=text)
+    made.add_argument("target", type=Path, help="a binary, or its .ouro project file")
+    made.add_argument("--project", type=Path, help="the project file, if not beside the binary")
+    made.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=1,
+        help="processes to decompile with; 0 means one for each core",
+    )
+    made.add_argument(
+        "--os-build",
+        help="the build of the system the program is for, where service numbers depend on it; "
+        "read only when the project file is made",
+    )
+    made.add_argument(
+        "--language",
+        help="the processor of a file that does not name one (raw, Intel HEX, S-record), "
+        "such as x86:LE:64:default",
+    )
+    made.add_argument(
+        "--base",
+        type=_number,
+        help="where to place a raw file or a position-independent ELF file",
+    )
+    made.add_argument("--entry", type=_number, help="where a raw file's code starts")
+    made.set_defaults(run=run)
+    return made
+
+
+def _analysis_commands(command: Callable[..., argparse.ArgumentParser]) -> None:
+    """What finds out about a program and keeps it."""
     analyze = command("analyze", _analyze, "load a binary and run the analyzers over it")
     analyze.add_argument("--loader", help="the loader to use instead of the one that fits best")
     analyze.add_argument(
@@ -620,6 +620,10 @@ def build_parser() -> argparse.ArgumentParser:
     made.add_argument("--yes", action="store_true", help="allow sending code to a remote service")
     made.add_argument("--export", type=Path, help="also write every stored answer to this file")
     command("resume", _resume, "carry on with analysis and decompilation that was stopped")
+
+
+def _question_commands(command: Callable[..., argparse.ArgumentParser]) -> None:
+    """What answers a question about a program."""
     sliced = command("slice", _slice, "print the instructions a value depends on")
     sliced.add_argument("address", type=_number, help="the instruction to slice from")
     sliced.add_argument("--register", help="follow only this register's value before it")
@@ -649,6 +653,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     made.add_argument("--top", type=int, default=10, help="how many functions to print")
     command("report", _report, "print the findings: raw system calls, system structures reached")
+
+
+def _view_commands(command: Callable[..., argparse.ArgumentParser]) -> None:
+    """What runs a program, shows it or writes it out."""
     emulate.commands(command)
     command("status", _status, "print what is done, what is left and what failed")
     command("tui", _tui, "browse functions, disassembly and C in the terminal")
@@ -665,6 +673,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--record-size", type=int, default=16, help="bytes in each Intel HEX record (1 to 255)"
     )
 
+
+def _own_target_commands(commands: Commands) -> None:
+    """What takes other programs than one that may have a project file."""
     linked = commands.add_parser("link", help="find the links between several analysed programs")
     linked.add_argument("targets", type=Path, nargs="+", help="binaries or their project files")
     linked.add_argument("-o", "--output", type=Path, required=True, help="the workspace file")
@@ -676,6 +687,9 @@ def build_parser() -> argparse.ArgumentParser:
     differ.add_argument("new", type=Path, help="the program to compare it with")
     differ.set_defaults(run=_diff)
 
+
+def _listed_commands(commands: Commands) -> None:
+    """What needs no program, or reads its own command line."""
     # These four read their own command lines (`main` hands them over); they are here to
     # be listed.
     text = "import, analyse and run scripts on a project of programs, as analyzeHeadless does"
@@ -692,6 +706,20 @@ def build_parser() -> argparse.ArgumentParser:
     plugin_commands = plugins.add_subparsers(dest="plugins_command", required=True)
     listed = plugin_commands.add_parser("list", help="print every plugin as kind and name")
     listed.set_defaults(run=_plugins_list)
+
+
+# The same for every command line, so one serves a process that runs several.
+@cache
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="ouro", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"ouro {__version__}")
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = partial(_command, commands)
+    _analysis_commands(command)
+    _question_commands(command)
+    _view_commands(command)
+    _own_target_commands(commands)
+    _listed_commands(commands)
     return parser
 
 
