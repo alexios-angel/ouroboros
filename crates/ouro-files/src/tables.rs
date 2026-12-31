@@ -31,7 +31,7 @@ impl Tables {
     }
 
     /// Link the functions that follow each other in a table, the last one of a
-    /// table and the first of the next, and each to who uses the table.
+    /// table and the first of the next, and each to who uses one of its tables.
     pub fn join(&self, uses: &[Use], found: &mut Found) {
         for slots in self.slots.windows(2) {
             let ((slot, one), (next, other)) = (slots[0], slots[1]);
@@ -46,14 +46,24 @@ impl Tables {
         self.join_users(uses, found);
     }
 
+    /// Link each function to the nearest user of all tables that it is in. The
+    /// table of a class also has what the class takes over from others, so a
+    /// function can be in many. A link for each of them would say one thing
+    /// many times, and hold the files of a whole family of classes together.
     fn join_users(&self, uses: &[Use], found: &mut Found) {
         let mut tables = by_address(uses).peekable();
         let mut table: &[Use] = &[];
+        let mut nearest = vec![None; found.few.len()];
         for (slot, place) in &self.slots {
             while let Some(next) = tables.next_if(|next| next[0].0 <= *slot) {
                 table = next;
             }
-            if let Some(user) = nearest_user(table, *slot, *place) {
+            let known = &mut nearest[*place as usize];
+            let users = [*known, nearest_user(table, *slot, *place)].into_iter();
+            *known = users.flatten().min_by_key(|user| user.abs_diff(*place));
+        }
+        for (_, place) in &self.slots {
+            if let Some(user) = nearest[*place as usize].take() {
                 found.join(OWN_TABLE, user, *place);
             }
         }
@@ -79,13 +89,18 @@ mod tests {
     /// The links of a program with these words among its constants: each the
     /// start of a function, or none. These functions use the first address.
     fn links(words: &[Option<usize>], users: &[u32]) -> Vec<(u32, u32, usize)> {
+        let uses: Vec<Use> = users.iter().map(|user| (CONSTANTS, *user)).collect();
+        links_of(words, &uses)
+    }
+
+    /// The same, for functions that use any of the addresses.
+    fn links_of(words: &[Option<usize>], uses: &[Use]) -> Vec<(u32, u32, usize)> {
         let sorted = starts(100);
         let words = words.iter().map(|word| word.map_or(1, |word| sorted[word]));
         let constants: Vec<u8> = words.flat_map(u64::to_le_bytes).collect();
         let bytes = made(100, &constants);
-        let uses: Vec<Use> = users.iter().map(|user| (CONSTANTS, *user)).collect();
         let mut found = Found::new(100);
-        tables(&bytes, &sorted).join(&uses, &mut found);
+        tables(&bytes, &sorted).join(uses, &mut found);
         found.told()
     }
 
@@ -131,6 +146,15 @@ mod tests {
         let users: Vec<u32> = (10..41).collect();
         assert_eq!(links(&[Some(7)], &users[1..]), [(7, 11, OWN_TABLE)]);
         assert_eq!(links(&[Some(7)], &users), []);
+    }
+
+    #[test]
+    fn a_function_of_many_tables_is_linked_to_one_user_only() {
+        let tables = [Some(50), None, Some(50)];
+        for users in [[40, 53], [53, 40]] {
+            let uses = [(CONSTANTS, users[0]), (CONSTANTS + 16, users[1])];
+            assert_eq!(links_of(&tables, &uses), [(50, 53, OWN_TABLE)]);
+        }
     }
 
     #[test]
