@@ -229,7 +229,12 @@ impl Maker {
         let mut name = String::new();
         job.ground.function(job.entry, &mut name);
         self.text.clear();
-        ouro_print::write_function(&self.tree, &name, job.ground, Language::C, &mut self.text);
+        let printer = ouro_print::Printer {
+            tree: &self.tree,
+            names: job.ground,
+            language: Language::C,
+        };
+        printer.write(&name, &mut self.text);
         self.text.push('\n');
     }
 }

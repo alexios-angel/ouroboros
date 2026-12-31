@@ -12,7 +12,7 @@ mod run;
 use std::fmt::Write as _;
 
 use around::Around;
-use ouro_print::{Language, fitting, write_function};
+use ouro_print::{Language, Printer, fitting};
 use ouro_tree::{
     Callee, Expr, ExprId, ExprKind, Operator, StmtKind, Tree, Ty, VarId, VarName, passes,
 };
@@ -49,7 +49,12 @@ impl<'a> Case<'a> {
         let name = self.title.split(' ').next_back().unwrap_or_default();
         let name = fitting(name, Language::C);
         let mut out = String::new();
-        write_function(&self.tree, &name, &self.around, Language::C, &mut out);
+        let printer = Printer {
+            tree: &self.tree,
+            names: &self.around,
+            language: Language::C,
+        };
+        printer.write(&name, &mut out);
         out.trim_end().to_owned()
     }
 }

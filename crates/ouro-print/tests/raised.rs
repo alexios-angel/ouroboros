@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use ouro_ir::{Function, Place, Signature};
-use ouro_print::{Language, Names, fitting, write_function};
+use ouro_print::{Language, Names, Printer, fitting};
 use ouro_tree::{Around, Called, Tree, Unshaped, Widths};
 
 const RECORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/raised.txt");
@@ -112,7 +112,12 @@ fn raised(text: &str, about: &About) -> Result<Tree, Unshaped> {
 
 fn written(text: &str, name: &str, about: &About, language: Language) -> Result<String, Unshaped> {
     let mut out = String::new();
-    write_function(&raised(text, about)?, name, about, language, &mut out);
+    let printer = Printer {
+        tree: &raised(text, about)?,
+        names: about,
+        language,
+    };
+    printer.write(name, &mut out);
     Ok(out)
 }
 
@@ -174,7 +179,12 @@ fn a_tree_is_read_as_it_was_written_down() {
         let again: Tree = serde_json::from_str(&kept).unwrap();
         let read = |tree: &Tree| {
             let mut out = String::new();
-            write_function(tree, "f", &about, Language::C, &mut out);
+            let printer = Printer {
+                tree,
+                names: &about,
+                language: Language::C,
+            };
+            printer.write("f", &mut out);
             out
         };
         assert_eq!(read(&again), read(&tree));

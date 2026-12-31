@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use ouro_ir::{Function, Place, Signature};
-use ouro_print::{Language, Names, write_function};
+use ouro_print::{Language, Names, Printer};
 use ouro_tree::{
     Arm, Around, BlockId, CallId, Called, ExprId, ExprKind, Label, Operator, Prefix, StmtId,
     StmtKind, SwitchId, Tree, VarId, Widths,
@@ -517,7 +517,12 @@ fn statements_do_what_the_blocks_do() {
     let least = wrong.min_by_key(String::len);
     let Some(text) = least else { return };
     let mut c = String::new();
-    write_function(&raised(&text), "f", &Nowhere, Language::C, &mut c);
+    let printer = Printer {
+        tree: &raised(&text),
+        names: &Nowhere,
+        language: Language::C,
+    };
+    printer.write("f", &mut c);
     panic!("{text}\n{c}");
 }
 
@@ -547,7 +552,12 @@ fn a_test_that_two_sides_make_is_asked_once() {
     let text = text(&blocks);
     assert!(is_right(&blocks, &text));
     let mut c = String::new();
-    write_function(&raised(&text), "f", &Nowhere, Language::C, &mut c);
+    let printer = Printer {
+        tree: &raised(&text),
+        names: &Nowhere,
+        language: Language::C,
+    };
+    printer.write("f", &mut c);
     assert!(!c.contains("goto"), "{c}");
     assert_eq!(c.matches("if (").count(), 2, "{c}");
 }
