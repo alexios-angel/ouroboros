@@ -13,7 +13,7 @@ use smallvec::SmallVec;
 use crate::Stop;
 use crate::attribute::{Attr, Attributes, Name};
 use crate::function::{
-    BlockId, Def, Function, NewOp, Op, OpId, RegionId, TypeId, UseId, ValueId, Written,
+    BlockId, Def, Function, NewOp, Op, OpId, RegionId, TypeId, Use, UseId, ValueId, Written,
 };
 use crate::kinds::{Carried, Cf, Described, Does, Foreign, Kind, Pcode, Upstream};
 use crate::place::Place;
@@ -92,6 +92,17 @@ impl Numbers<'_> {
     }
 }
 
+/// A function while it is read.
+struct Reading<'a> {
+    numbers: Numbers<'a>,
+    function: Function,
+    /// How many blocks it has.
+    blocks: usize,
+    /// What the operations of each class do that this crate knows nothing
+    /// more of.
+    others: Vec<Does>,
+}
+
 /// Read a function as `write` of `flat.py` wrote it.
 pub(crate) fn read(numbers: &[i64]) -> Result<Function, Stop> {
     let mut numbers = Numbers { left: numbers };
@@ -104,27 +115,22 @@ pub(crate) fn read(numbers: &[i64]) -> Result<Function, Stop> {
     let others = (0..numbers.count()?)
         .map(|_| what_a_class_does(&mut numbers))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut function = Function::new(widths);
-
-    let block_count = numbers.count()?;
-    for _ in 0..block_count {
-        read_block(&mut numbers, &mut function, block_count, &others)?;
-    }
-    function.written = Written {
-        types: function.widths.len(),
-        ops: function.ops.len(),
-        values: function.values.len(),
-        blocks: function.blocks.len(),
+    let blocks = numbers.count()?;
+    let mut reading = Reading {
+        numbers,
+        function: Function::new(widths),
+        blocks,
+        others,
     };
-    for op in 0..function.ops.len() {
-        check_operands(&function, OpId::new(op))?;
-        check_what_a_branch_hands(&function, OpId::new(op))?;
+    for _ in 0..blocks {
+        reading.read_block()?;
     }
-    read_lists(&mut numbers, &mut function)?;
-    if !numbers.left.is_empty() {
+    reading.check()?;
+    reading.read_lists()?;
+    if !reading.numbers.left.is_empty() {
         return Err(Stop::Malformed("numbers are left over"));
     }
-    Ok(function)
+    Ok(reading.function)
 }
 
 fn width(number: i64) -> Result<i32, Stop> {
@@ -145,31 +151,109 @@ fn what_a_class_does(numbers: &mut Numbers<'_>) -> Result<Does, Stop> {
     })
 }
 
-fn read_block(
-    numbers: &mut Numbers<'_>,
-    function: &mut Function,
-    block_count: usize,
-    others: &[Does],
-) -> Result<(), Stop> {
-    let type_count = function.widths.len();
-    let argument_types = numbers.some_of(type_count, TypeId::new)?;
-    let block = function.append_block(&argument_types);
-    for _ in 0..numbers.count()? {
-        let (kind, at, more) = read_kind(numbers, others)?;
-        // A value may be made further on, so which values there are is only
-        // known once every block is read: `check_operands` asks then.
-        let operands: SmallVec<[ValueId; 2]> = (0..numbers.count()?)
-            .map(|_| numbers.below(u32::MAX as usize - 1).map(ValueId::new))
-            .collect::<Result<_, _>>()?;
-        let result_types = numbers.some_of(type_count, TypeId::new)?;
-        let successors = numbers.some_of(block_count, BlockId::new)?;
-        let written = NewOp::reading(kind, &operands)
-            .making(&result_types)
-            .leading_to(&successors)
-            .from(at)
-            .carrying(more);
-        check_shape(function, &written)?;
-        function.append_op(block, written);
+impl Reading<'_> {
+    fn read_block(&mut self) -> Result<(), Stop> {
+        let type_count = self.function.widths.len();
+        let argument_types = self.numbers.some_of(type_count, TypeId::new)?;
+        let block = self.function.append_block(&argument_types);
+        for _ in 0..self.numbers.count()? {
+            let (kind, at, more) = read_kind(&mut self.numbers, &self.others)?;
+            // A value may be made further on, so which values there are is
+            // only known once every block is read: `check` asks then.
+            let operands: SmallVec<[ValueId; 2]> = (0..self.numbers.count()?)
+                .map(|_| self.numbers.below(u32::MAX as usize - 1).map(ValueId::new))
+                .collect::<Result<_, _>>()?;
+            let result_types = self.numbers.some_of(type_count, TypeId::new)?;
+            let successors = self.numbers.some_of(self.blocks, BlockId::new)?;
+            let written = NewOp::reading(kind, &operands)
+                .making(&result_types)
+                .leading_to(&successors)
+                .from(at)
+                .carrying(more);
+            check_shape(&self.function, &written)?;
+            self.function.append_op(block, written);
+        }
+        Ok(())
+    }
+
+    /// Every block is read: note how much was written, and see that what the
+    /// operations read is there. A branch hands each block as many values as
+    /// the block takes: `flat.py` writes no other.
+    fn check(&mut self) -> Result<(), Stop> {
+        let function = &mut self.function;
+        function.written = Written {
+            types: function.widths.len(),
+            ops: function.ops.len(),
+            values: function.values.len(),
+            blocks: function.blocks.len(),
+        };
+        for op in (0..function.ops.len()).map(OpId::new) {
+            let mut operands = function[op].operands.iter();
+            if operands.any(|value| value.index() >= function.values.len()) {
+                return Err(Stop::Malformed("a value is read that is not there"));
+            }
+            if !function.hands_what_is_taken(op) {
+                return Err(Stop::Malformed(
+                    "a branch hands on other than its blocks take",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Read who reads each value and which branches lead to each block, and
+    /// link them in that order.
+    fn read_lists(&mut self) -> Result<(), Stop> {
+        // Each link is put in one list and no more.
+        let mut linked = vec![false; self.function.slot_count()];
+        for value in (0..self.function.values.len()).map(ValueId::new) {
+            let readers = self.read_uses(|function, op, index| {
+                let reads = function[op].operands.get(index) == Some(&value);
+                let wrong = Stop::Malformed("a reader that reads something else");
+                reads.then(|| function.operand_slot(op, index)).ok_or(wrong)
+            })?;
+            link(&mut linked, &readers)?;
+            self.function.set_readers(value, &readers);
+        }
+        for block in (0..self.blocks).map(BlockId::new) {
+            let branches = self.read_uses(|function, op, index| {
+                let leads = function[op].successors.get(index) == Some(&block);
+                let wrong = Stop::Malformed("a branch that leads somewhere else");
+                leads
+                    .then(|| function.successor_slot(op, index))
+                    .ok_or(wrong)
+            })?;
+            link(&mut linked, &branches)?;
+            self.function.set_branches(block, &branches);
+        }
+        if linked.contains(&false) {
+            return Err(Stop::Malformed("an operand or successor is in no list"));
+        }
+        Ok(())
+    }
+
+    /// Read a list of operands or successors, each as its operation and its
+    /// place there. `slot` has the link of one that belongs in the list.
+    fn read_uses(
+        &mut self,
+        slot: impl Fn(&Function, OpId, usize) -> Result<Option<UseId>, Stop>,
+    ) -> Result<Vec<UseId>, Stop> {
+        let mut found = Vec::new();
+        for _ in 0..self.numbers.count()? {
+            let op = OpId::new(self.numbers.one_of(self.function.ops.len())?);
+            let index = self.numbers.below(u32::MAX as usize)?;
+            found.extend(slot(&self.function, op, index)?);
+        }
+        Ok(found)
+    }
+}
+
+/// Note that these are in a list now. `linked` has those that were before.
+fn link(linked: &mut [bool], slots: &[UseId]) -> Result<(), Stop> {
+    for slot in slots {
+        if std::mem::replace(&mut linked[slot.index()], true) {
+            return Err(Stop::Malformed("an operand or successor is listed twice"));
+        }
     }
     Ok(())
 }
@@ -323,26 +407,23 @@ fn read_place(numbers: &mut Numbers<'_>) -> Result<Place, Stop> {
 /// `op.callee` of a computed call.
 pub(crate) fn check_shape(function: &Function, op: &NewOp<'_>) -> Result<(), Stop> {
     let (reads, makes) = (op.operands.len(), op.result_types.len());
-    let shape = Described::of(&op.kind).is_none_or(|(_, held)| held.takes(reads, makes));
-    let makes_one = !matches!(op.kind, Kind::Compute(_)) || makes == 1;
-    if !(shape && makes_one) {
+    let is_number = matches!(
+        op.kind,
+        Kind::Pcode(Pcode::Const { .. }) | Kind::Upstream(Upstream::Constant { .. })
+    );
+    let mut widths = op.result_types.iter().map(|ty| function.widths[ty.index()]);
+    let rules = [
+        Described::of(&op.kind).is_none_or(|(_, held)| held.takes(reads, makes)),
+        makes == 1 || !matches!(op.kind, Kind::Compute(_)),
+        !is_number || widths.all(|width| width >= 1),
+        leads_right(&op.kind, op.successors.len()),
+    ];
+    if rules.contains(&false) {
         return Err(Stop::NotRepeated(
             "an operation of another shape than its class has",
         ));
     }
-    let is_held = match op.kind {
-        Kind::Pcode(Pcode::Const { .. }) | Kind::Upstream(Upstream::Constant { .. }) => {
-            function.widths[op.result_types[0].index()] >= 1
-        }
-        _ => true,
-    };
-    if leads_right(&op.kind, op.successors.len()) && is_held {
-        Ok(())
-    } else {
-        Err(Stop::NotRepeated(
-            "an operation of another shape than its class has",
-        ))
-    }
+    Ok(())
 }
 
 /// Whether an operation of this kind may lead to as many blocks as `leads`.
@@ -356,207 +437,168 @@ fn leads_right(kind: &Kind, leads: usize) -> bool {
     }
 }
 
-fn check_operands(function: &Function, op: OpId) -> Result<(), Stop> {
-    let values = function.values.len();
-    if function[op]
-        .operands
-        .iter()
-        .all(|value| value.index() < values)
-    {
-        Ok(())
-    } else {
-        Err(Stop::Malformed("a value is read that is not there"))
+/// The numbers that things of one kind go by in what is written. What was
+/// written before keeps its number. The others are numbered on from there, in
+/// the order they are met.
+struct Numbering {
+    /// How many were written before.
+    written: usize,
+    /// How many others were met.
+    new: usize,
+    /// The number of each that was met.
+    numbers: Vec<Option<usize>>,
+}
+
+impl Numbering {
+    /// For `count` things, none of which is met yet.
+    fn new(count: usize, written: usize) -> Self {
+        Self {
+            written,
+            new: 0,
+            numbers: vec![None; count],
+        }
+    }
+
+    fn meet(&mut self, index: usize) {
+        let is_new = index >= self.written;
+        self.numbers[index] = Some(if is_new {
+            self.written + self.new
+        } else {
+            index
+        });
+        self.new += usize::from(is_new);
+    }
+
+    /// The number of a thing. What is told of one that was not met is `why`
+    /// the function cannot be written.
+    fn number(&self, index: usize, why: &'static str) -> Result<i64, Stop> {
+        let number = self.numbers[index].map(|number| number as i64);
+        number.ok_or(Stop::NotRepeated(why))
     }
 }
 
-/// Read who reads each value and which branches lead to each block, and link
-/// them in that order.
-fn read_lists(numbers: &mut Numbers<'_>, function: &mut Function) -> Result<(), Stop> {
-    // Each link is put in one list and no more.
-    let mut linked = vec![false; function.slot_count()];
-    let mut link = |slot: Option<UseId>| {
-        let slot = slot.ok_or(Stop::Malformed("an operand or successor that is not there"))?;
-        if std::mem::replace(&mut linked[slot.index()], true) {
-            return Err(Stop::Malformed("an operand or successor is listed twice"));
-        }
-        Ok(slot)
-    };
-    let ops = function.ops.len();
-    let mut slots: Vec<UseId> = Vec::new();
-    for value in (0..function.values.len()).map(ValueId::new) {
-        slots.clear();
-        for _ in 0..numbers.count()? {
-            let op = OpId::new(numbers.one_of(ops)?);
-            let index = numbers.below(u32::MAX as usize)?;
-            if function[op].operands.get(index) != Some(&value) {
-                return Err(Stop::Malformed("a reader that reads something else"));
-            }
-            slots.push(link(function.operand_slot(op, index))?);
-        }
-        function.set_readers(value, &slots);
-    }
-    for block in (0..function.blocks.len()).map(BlockId::new) {
-        slots.clear();
-        for _ in 0..numbers.count()? {
-            let op = OpId::new(numbers.one_of(ops)?);
-            let index = numbers.below(u32::MAX as usize)?;
-            if function[op].successors.get(index) != Some(&block) {
-                return Err(Stop::Malformed("a branch that leads somewhere else"));
-            }
-            slots.push(link(function.successor_slot(op, index))?);
-        }
-        function.set_branches(block, &slots);
-    }
-    if linked.contains(&false) {
-        return Err(Stop::Malformed("an operand or successor is in no list"));
-    }
-    Ok(())
-}
-
-/// A branch hands each block as many values as the block takes: `flat.py`
-/// writes no other.
-fn check_what_a_branch_hands(function: &Function, op: OpId) -> Result<(), Stop> {
-    if function.hands_what_is_taken(op) {
-        Ok(())
-    } else {
-        Err(Stop::Malformed(
-            "a branch hands on other than its blocks take",
-        ))
-    }
-}
-
-/// What `write` works out before it writes: which regions, blocks,
-/// operations and values are still part of the function, and the number
-/// each goes by in the answer.
-///
-/// What the Python wrote keeps its number. What was made here is numbered on
-/// from there, in the order a walk of the function meets it, and what was
-/// made and dropped again is left out. The walk goes region by region: the
-/// function's own first, and the regions an operation holds once the
-/// regions found before them are done.
-struct Kept {
+/// What is worked out of a function before it is written: which regions,
+/// blocks, operations and values are still part of it, and the number each
+/// goes by.
+struct Kept<'a> {
+    function: &'a Function,
     regions: Vec<RegionId>,
     blocks: Vec<BlockId>,
     ops: Vec<OpId>,
     values: Vec<ValueId>,
-    block_number: Vec<Option<u32>>,
-    op_number: Vec<Option<u32>>,
-    value_number: Vec<Option<u32>>,
-    new_blocks: usize,
-    new_ops: Vec<OpId>,
-    new_values: Vec<ValueId>,
+    numbered_blocks: Numbering,
+    numbered_ops: Numbering,
+    numbered_values: Numbering,
 }
 
-impl Kept {
-    fn of(function: &Function) -> Self {
-        let mut kept = Self {
-            regions: vec![RegionId::TOP],
-            blocks: Vec::new(),
-            ops: Vec::new(),
-            values: Vec::new(),
-            block_number: vec![None; function.blocks.len()],
-            op_number: vec![None; function.ops.len()],
-            value_number: vec![None; function.values.len()],
-            new_blocks: 0,
-            new_ops: Vec::new(),
-            new_values: Vec::new(),
-        };
+impl<'a> Kept<'a> {
+    /// What the function keeps, in the order a walk meets it. What was made
+    /// and dropped again is left out. The walk goes region by region: the
+    /// function's own first, and the regions an operation holds once the
+    /// regions found before them are done.
+    fn of(function: &'a Function) -> Self {
+        let mut kept = Self::nothing(function, function.written);
+        kept.regions.push(RegionId::TOP);
         let mut done = 0;
         while let Some(region) = kept.regions.get(done).copied() {
             done += 1;
             for block in function.blocks_of(region) {
-                kept.keep_block(function, block);
+                kept.keep_block(block);
             }
         }
         kept
     }
 
-    fn keep_block(&mut self, function: &Function, block: BlockId) {
-        let written = function.written;
-        let number = if block.index() < written.blocks {
-            block.0
-        } else {
-            self.new_blocks += 1;
-            (written.blocks + self.new_blocks - 1) as u32
-        };
-        self.block_number[block.index()] = Some(number);
+    /// No part of the function yet. `written` is how much of it keeps the
+    /// numbers it has.
+    fn nothing(function: &'a Function, written: Written) -> Self {
+        Self {
+            function,
+            regions: Vec::new(),
+            blocks: Vec::new(),
+            ops: Vec::new(),
+            values: Vec::new(),
+            numbered_blocks: Numbering::new(function.blocks.len(), written.blocks),
+            numbered_ops: Numbering::new(function.ops.len(), written.ops),
+            numbered_values: Numbering::new(function.values.len(), written.values),
+        }
+    }
+
+    fn keep_block(&mut self, block: BlockId) {
+        let function = self.function;
+        self.numbered_blocks.meet(block.index());
         self.blocks.push(block);
         for argument in &function[block].args {
-            self.keep_value(*argument, written.values);
+            self.keep_value(*argument);
         }
         for op in function.ops_of(block) {
-            let number = if op.index() < written.ops {
-                op.0
-            } else {
-                self.new_ops.push(op);
-                (written.ops + self.new_ops.len() - 1) as u32
-            };
-            self.op_number[op.index()] = Some(number);
+            self.numbered_ops.meet(op.index());
             self.ops.push(op);
             for result in function.results(op) {
-                self.keep_value(result, written.values);
+                self.keep_value(result);
             }
             self.regions.extend_from_slice(&function[op].regions);
         }
     }
 
-    fn keep_value(&mut self, value: ValueId, written: usize) {
-        let number = if value.index() < written {
-            value.0
-        } else {
-            self.new_values.push(value);
-            (written + self.new_values.len() - 1) as u32
-        };
-        self.value_number[value.index()] = Some(number);
+    fn keep_value(&mut self, value: ValueId) {
+        self.numbered_values.meet(value.index());
         self.values.push(value);
     }
 
     fn block(&self, block: BlockId) -> Result<i64, Stop> {
-        self.block_number[block.index()]
-            .map(i64::from)
-            .ok_or(Stop::NotRepeated("a block that is gone is still led to"))
+        let why = "a block that is gone is still led to";
+        self.numbered_blocks.number(block.index(), why)
     }
 
     fn op(&self, op: OpId) -> Result<i64, Stop> {
-        self.op_number[op.index()]
-            .map(i64::from)
-            .ok_or(Stop::NotRepeated(
-                "an operation that is gone still reads or branches",
-            ))
+        let why = "an operation that is gone still reads or branches";
+        self.numbered_ops.number(op.index(), why)
     }
 
-    /// How many read a value or lead to a block, and each as its operation
-    /// and which operand or successor of it.
-    fn write_uses(
-        &self,
-        uses: impl Iterator<Item = (OpId, u32)>,
-        out: &mut Vec<i64>,
-    ) -> Result<(), Stop> {
-        let at = out.len();
-        out.push(0);
-        for (op, index) in uses {
-            out.extend([self.op(op)?, i64::from(index)]);
-            out[at] += 1;
+    fn value(&self, value: ValueId) -> Result<i64, Stop> {
+        if value == ValueId::ERASED {
+            return Err(Stop::NotRepeated("a value that was erased is still read"));
+        }
+        let why = "a value that is gone is still read";
+        self.numbered_values.number(value.index(), why)
+    }
+
+    /// What was made here and is still there, for `rebuild.py` to make: how
+    /// many operations, and each as its class, what it carries, how many
+    /// results it has and the type of each; then how many values, and what
+    /// each is of.
+    fn write_new(&self, out: &mut Vec<i64>) -> Result<(), Stop> {
+        let function = self.function;
+        let is_new = |op: &&OpId| op.index() >= self.numbered_ops.written;
+        out.push(self.numbered_ops.new as i64);
+        for op in self.ops.iter().filter(is_new) {
+            let made = &function[*op];
+            write_kind(made, out)?;
+            out.push(i64::from(made.results));
+            let types = function.results(*op).map(|result| function[result].ty);
+            out.extend(types.map(|ty| i64::from(ty.0)));
+        }
+        let is_new = |value: &&ValueId| value.index() >= self.numbered_values.written;
+        out.push(self.numbered_values.new as i64);
+        for value in self.values.iter().filter(is_new) {
+            match function[*value].def {
+                Def::Result { op, index } => out.extend([0, self.op(op)?, i64::from(index)]),
+                Def::Argument { .. } => out.extend([1, i64::from(function[*value].ty.0)]),
+            }
         }
         Ok(())
     }
 
     /// What holds a region, then how many blocks it has and each.
-    fn write_region(
-        &self,
-        function: &Function,
-        region: RegionId,
-        out: &mut Vec<i64>,
-    ) -> Result<(), Stop> {
-        out.push(match function[region].holder {
-            Some(holder) => self.op(holder)?,
-            None => -1,
-        });
+    fn write_region(&self, region: RegionId, out: &mut Vec<i64>) -> Result<(), Stop> {
+        let holder = self.function[region].holder;
+        out.push(holder.map_or(Ok(-1), |holder| self.op(holder))?);
         let at = out.len();
         out.push(0);
-        for block in function.blocks_of(region) {
+        for block in self.function.blocks_of(region) {
             out.push(self.block(block)?);
-            self.write_block(function, block, out)?;
+            self.write_block(block, out)?;
             out[at] += 1;
         }
         Ok(())
@@ -564,55 +606,66 @@ impl Kept {
 
     /// How many arguments a block has and the value each is, then how many
     /// operations and which each is.
-    fn write_block(
-        &self,
-        function: &Function,
-        block: BlockId,
-        out: &mut Vec<i64>,
-    ) -> Result<(), Stop> {
-        let arguments = &function[block].args;
-        out.push(arguments.len() as i64);
-        for argument in arguments {
-            out.push(self.value(*argument)?);
+    fn write_block(&self, block: BlockId, out: &mut Vec<i64>) -> Result<(), Stop> {
+        let arguments = self.function[block].args.iter();
+        write_each(arguments.map(|argument| self.value(*argument)), out)?;
+        let ops: Vec<OpId> = self.function.ops_of(block).collect();
+        write_each(ops.iter().map(|op| self.op(*op)), out)
+    }
+
+    /// What an operation reads.
+    fn write_operands(&self, op: OpId, out: &mut Vec<i64>) -> Result<(), Stop> {
+        let operands = self.function[op].operands.iter();
+        write_each(operands.map(|value| self.value(*value)), out)
+    }
+
+    /// Where an operation leads. The Python has a branch hand each block as
+    /// many values as it takes.
+    fn write_successors(&self, op: OpId, out: &mut Vec<i64>) -> Result<(), Stop> {
+        let successors = self.function[op].successors.iter();
+        write_each(successors.map(|block| self.block(*block)), out)?;
+        if self.function.hands_what_is_taken(op) {
+            return Ok(());
         }
-        let at = out.len();
-        out.push(0);
-        for op in function.ops_of(block) {
-            out.push(self.op(op)?);
+        Err(Stop::NotRepeated(
+            "a branch hands on other than its blocks take",
+        ))
+    }
+
+    /// Who reads each value and what leads to each block.
+    fn write_lists(&self, out: &mut Vec<i64>) -> Result<(), Stop> {
+        for value in &self.values {
+            self.write_uses(self.function.readers(*value), out)?;
         }
-        out[at] = (out.len() - at - 1) as i64;
+        for block in &self.blocks {
+            self.write_uses(self.function.branches_to(*block), out)?;
+        }
         Ok(())
     }
 
-    /// What an operation reads and where it leads.
-    fn write_reads(&self, function: &Function, op: OpId, out: &mut Vec<i64>) -> Result<(), Stop> {
-        let held = &function[op];
-        out.push(held.operands.len() as i64);
-        for value in &held.operands {
-            out.push(self.value(*value)?);
+    /// How many read a value or lead to a block, and each as its operation
+    /// and which operand or successor of it.
+    fn write_uses(&self, uses: impl Iterator<Item = Use>, out: &mut Vec<i64>) -> Result<(), Stop> {
+        let at = out.len();
+        out.push(0);
+        for Use { op, index, .. } in uses {
+            out.extend([self.op(op)?, i64::from(index)]);
+            out[at] += 1;
         }
-        out.push(held.successors.len() as i64);
-        for successor in &held.successors {
-            out.push(self.block(*successor)?);
-        }
-        // The Python has a branch say how many values its blocks take.
-        if function.hands_what_is_taken(op) {
-            Ok(())
-        } else {
-            Err(Stop::NotRepeated(
-                "a branch hands on other than its blocks take",
-            ))
-        }
+        Ok(())
     }
+}
 
-    fn value(&self, value: ValueId) -> Result<i64, Stop> {
-        if value == ValueId::ERASED {
-            return Err(Stop::NotRepeated("a value that was erased is still read"));
-        }
-        self.value_number[value.index()]
-            .map(i64::from)
-            .ok_or(Stop::NotRepeated("a value that is gone is still read"))
+/// How many numbers there are, and each.
+fn write_each(
+    numbers: impl ExactSizeIterator<Item = Result<i64, Stop>>,
+    out: &mut Vec<i64>,
+) -> Result<(), Stop> {
+    out.push(numbers.len() as i64);
+    for number in numbers {
+        out.push(number?);
     }
+    Ok(())
 }
 
 /// Describe a function as `put` of `rebuild.py` reads it. `answered` is what
@@ -625,48 +678,18 @@ pub(crate) fn write(function: &Function, answered: i64) -> Result<Vec<i64>, Stop
     out.push(new_widths.len() as i64);
     out.extend(new_widths.iter().map(|width| i64::from(*width)));
 
-    function.write_new(&kept, &mut out)?;
-    out.push(kept.new_blocks as i64);
+    kept.write_new(&mut out)?;
+    out.push(kept.numbered_blocks.new as i64);
     out.push(kept.regions.len() as i64);
     for region in &kept.regions {
-        kept.write_region(function, *region, &mut out)?;
+        kept.write_region(*region, &mut out)?;
     }
     for op in &kept.ops {
-        kept.write_reads(function, *op, &mut out)?;
+        kept.write_operands(*op, &mut out)?;
+        kept.write_successors(*op, &mut out)?;
     }
-    for value in &kept.values {
-        let readers = function.readers(*value).map(|read| (read.op, read.index));
-        kept.write_uses(readers, &mut out)?;
-    }
-    for block in &kept.blocks {
-        let branches = function.branches_to(*block).map(|led| (led.op, led.index));
-        kept.write_uses(branches, &mut out)?;
-    }
+    kept.write_lists(&mut out)?;
     Ok(out)
-}
-
-impl Function {
-    /// What was made here and is still there, for `rebuild.py` to make: how many
-    /// operations, and each as its class, what it carries, how many results it
-    /// has and the type of each; then how many values, and what each is of.
-    fn write_new(&self, kept: &Kept, out: &mut Vec<i64>) -> Result<(), Stop> {
-        out.push(kept.new_ops.len() as i64);
-        for op in &kept.new_ops {
-            let made = &self[*op];
-            write_kind(made, out)?;
-            out.push(i64::from(made.results));
-            let types = self.results(*op).map(|result| self[result].ty);
-            out.extend(types.map(|ty| i64::from(ty.0)));
-        }
-        out.push(kept.new_values.len() as i64);
-        for value in &kept.new_values {
-            match self[*value].def {
-                Def::Result { op, index } => out.extend([0, kept.op(op)?, i64::from(index)]),
-                Def::Argument { .. } => out.extend([1, i64::from(self[*value].ty.0)]),
-            }
-        }
-        Ok(())
-    }
 }
 
 /// The class of an operation and what it carries, as [`read_kind`] reads them.
@@ -749,36 +772,11 @@ fn write_attr(attr: &Attr, out: &mut Vec<i64>) -> Result<(), Stop> {
 /// Python numbers them, so the two write one function alike.
 pub(crate) fn write_whole(function: &Function) -> Result<Vec<i64>, Stop> {
     let mut whole = Whole::of(function);
-    let mut body = vec![whole.blocks.len() as i64];
-    for block in whole.blocks.clone() {
-        let arguments = &function[block].args;
-        body.push(arguments.len() as i64);
-        for argument in arguments {
-            body.push(whole.type_number(function[*argument].ty)?);
-        }
-        let at = body.len();
-        body.push(0);
-        for op in function.ops_of(block) {
-            whole.write_op(op, &mut body)?;
-        }
-        body[at] = function.ops_of(block).count() as i64;
+    let mut body = vec![whole.kept.blocks.len() as i64];
+    for block in function.blocks_in_order() {
+        whole.write_block(block, &mut body)?;
     }
-    for value in &whole.values {
-        let at = body.len();
-        body.push(0);
-        for reader in function.readers(*value) {
-            body.extend([whole.op(reader.op)?, i64::from(reader.index)]);
-        }
-        body[at] = ((body.len() - at - 1) / 2) as i64;
-    }
-    for block in &whole.blocks {
-        let at = body.len();
-        body.push(0);
-        for branch in function.branches_to(*block) {
-            body.extend([whole.op(branch.op)?, i64::from(branch.index)]);
-        }
-        body[at] = ((body.len() - at - 1) / 2) as i64;
-    }
+    whole.kept.write_lists(&mut body)?;
 
     let mut out = vec![VERSION, whole.widths.len() as i64];
     out.extend(whole.widths.iter().map(|width| i64::from(*width)));
@@ -788,78 +786,32 @@ pub(crate) fn write_whole(function: &Function) -> Result<Vec<i64>, Stop> {
     Ok(out)
 }
 
-/// What [`write_whole`] keeps as it goes: the number each block, operation and
-/// value of the function goes by, and the types met so far.
+/// What [`write_whole`] keeps as it goes: what the function is made of, every
+/// part of it with a new number, and the types met so far.
 struct Whole<'a> {
-    function: &'a Function,
-    blocks: Vec<BlockId>,
-    /// The values, in the order they are numbered.
-    values: Vec<ValueId>,
-    block_number: Vec<Option<u32>>,
-    op_number: Vec<Option<u32>>,
-    value_number: Vec<Option<u32>>,
+    kept: Kept<'a>,
     /// The widths of the types met, in the order they were met.
     widths: Vec<i32>,
     type_number: FxHashMap<i32, i64>,
 }
 
 impl<'a> Whole<'a> {
-    /// Number what is in the function: a block's arguments, then the results
-    /// of its operations, block after block.
     fn of(function: &'a Function) -> Self {
-        let mut whole = Self {
-            function,
-            blocks: function.blocks_in_order().collect(),
-            values: Vec::new(),
-            block_number: vec![None; function.blocks.len()],
-            op_number: vec![None; function.ops.len()],
-            value_number: vec![None; function.values.len()],
+        let mut kept = Kept::nothing(function, Written::default());
+        for block in function.blocks_in_order() {
+            kept.keep_block(block);
+        }
+        Self {
+            kept,
             widths: Vec::new(),
             type_number: FxHashMap::default(),
-        };
-        let mut ops = 0;
-        for (number, block) in whole.blocks.clone().into_iter().enumerate() {
-            whole.block_number[block.index()] = Some(number as u32);
-            let results = function.ops_of(block).flat_map(|op| function.results(op));
-            let arguments = function[block].args.iter().copied();
-            for value in arguments.chain(results) {
-                whole.value_number[value.index()] = Some(whole.values.len() as u32);
-                whole.values.push(value);
-            }
-            for op in function.ops_of(block) {
-                whole.op_number[op.index()] = Some(ops);
-                ops += 1;
-            }
         }
-        whole
     }
 
-    fn op(&self, op: OpId) -> Result<i64, Stop> {
-        self.op_number[op.index()]
-            .map(i64::from)
-            .ok_or(Stop::NotRepeated(
-                "an operation that is gone still reads or branches",
-            ))
-    }
-
-    fn value(&self, value: ValueId) -> Result<i64, Stop> {
-        if value == ValueId::ERASED {
-            return Err(Stop::NotRepeated("a value that was erased is still read"));
-        }
-        self.value_number[value.index()]
-            .map(i64::from)
-            .ok_or(Stop::NotRepeated("a value that is gone is still read"))
-    }
-
-    fn block(&self, block: BlockId) -> Result<i64, Stop> {
-        self.block_number[block.index()]
-            .map(i64::from)
-            .ok_or(Stop::NotRepeated("a branch leads to a block that is gone"))
-    }
-
-    /// The number of a type, which is the next one if its width is new.
-    fn type_number(&mut self, ty: TypeId) -> Result<i64, Stop> {
-        let width = self.function.widths[ty.index()];
+    /// The number of a value's type, which is the next one if its width is new.
+    fn type_of(&mut self, value: ValueId) -> Result<i64, Stop> {
+        let function = self.kept.function;
+        let width = function.widths[function[value].ty.index()];
         if width <= 0 {
             return Err(Stop::NotRepeated("a value that is no plain integer"));
         }
@@ -871,34 +823,30 @@ impl<'a> Whole<'a> {
         Ok(number)
     }
 
+    /// How many arguments a block has and the type of each, then how many
+    /// operations and each.
+    fn write_block(&mut self, block: BlockId, out: &mut Vec<i64>) -> Result<(), Stop> {
+        let function = self.kept.function;
+        let arguments = function[block].args.iter();
+        write_each(arguments.map(|value| self.type_of(*value)), out)?;
+        out.push(function.ops_of(block).count() as i64);
+        function
+            .ops_of(block)
+            .try_for_each(|op| self.write_op(op, out))
+    }
+
     fn write_op(&mut self, op: OpId, out: &mut Vec<i64>) -> Result<(), Stop> {
-        let function = self.function;
-        let held = &function[op];
-        if held.more != 0 {
+        let function = self.kept.function;
+        if function[op].more != 0 {
             return Err(Stop::NotRepeated(
                 "an operation carries what was not written",
             ));
         }
-        write_kind(held, out)?;
-        out.push(held.operands.len() as i64);
-        for value in &held.operands {
-            out.push(self.value(*value)?);
-        }
-        out.push(i64::from(held.results));
-        for result in function.results(op) {
-            out.push(self.type_number(function[result].ty)?);
-        }
-        out.push(held.successors.len() as i64);
-        for successor in &held.successors {
-            out.push(self.block(*successor)?);
-        }
-        // The Python has a branch hand each block as many values as it takes.
-        if !function.hands_what_is_taken(op) {
-            return Err(Stop::NotRepeated(
-                "a branch hands on other than its blocks take",
-            ));
-        }
-        Ok(())
+        write_kind(&function[op], out)?;
+        self.kept.write_operands(op, out)?;
+        let results: Vec<ValueId> = function.results(op).collect();
+        write_each(results.iter().map(|value| self.type_of(*value)), out)?;
+        self.kept.write_successors(op, out)
     }
 }
 
