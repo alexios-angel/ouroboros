@@ -10,9 +10,13 @@ import tempfile
 from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
-from .jobs import Job, pool, verdicts
+from ouroboros.analysis.session import Analysis
+from ouroboros.loaders.common import load_binary
+
+from .jobs import Job, follow_code, pool, verdicts
 from .listing import Listing
 from .pair import DIFFERENT, NOT_TOLD, SAME, TRIES, Verdict
 
@@ -38,10 +42,12 @@ def job_of(program: Path, options: argparse.Namespace, scratch: Path) -> Job:
     """The C of a program that is there already, or that `ouro` writes now."""
     listing = options.c or scratch / f"{program.name}.c"
     project = options.project or scratch / f"{program.name}.ouro"
-    if not (options.c and options.project):
-        how = ["analyze"] if options.c else ["decompile", "--high", "-o", str(listing)]
-        command = [sys.executable, "-m", "ouroboros", *how, str(program)]
-        subprocess.run([*command, "--project", str(project)], check=True)
+    if not options.c:
+        how = ["decompile", "--high", "-o", str(listing), "--project", str(project)]
+        subprocess.run([sys.executable, "-m", "ouroboros", *how, str(program)], check=True)
+    elif not options.project:
+        with load_binary(program, project) as db, closing(Analysis(db)) as analysis:
+            follow_code(analysis)
     return Job(program, listing, project, options.tries).completed(scratch)
 
 

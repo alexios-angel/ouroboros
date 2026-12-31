@@ -15,12 +15,23 @@ from threading import Thread
 
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
+from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
 
 from .listing import Listing
 from .pair import TRIES, Verdict, verdict_on
 from .program import Program, address_in
 from .run import choose
+
+# The last of the steps that say where the code of each function is. Those after it tell more of
+# a program. Nobody asks that here, and on a large one it takes most of the time.
+LAST = "trampolines"
+
+
+def follow_code(analysis: Analysis) -> None:
+    """Find what each function consists of, and nothing else."""
+    later = "SELECT min(priority) > ? FROM worklist", (registry.get("analyzers", LAST).priority,)
+    Scheduler(analysis).run(stop=lambda: bool(analysis.program.execute(*later).fetchone()[0]))
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +65,7 @@ class Job:
                 db.add_function(place)
                 analysis.schedule("disassemble", place)
                 analysis.schedule("function", place)
-            Scheduler(analysis).run()
+            follow_code(analysis)
         return replace(self, project=copy)
 
 

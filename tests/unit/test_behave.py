@@ -951,11 +951,11 @@ def test_a_verdict_is_the_same_each_time(told: Told) -> None:
     assert told(text) == told(text)
 
 
-def printed(scratch: Path, text: str, *more: str) -> list[str]:
+def printed(scratch: Path, text: str, *more: str | Path) -> list[str]:
     """What the command prints of the functions in a file of C, which has to be wrong."""
     listing = scratch / "some.c"
     listing.write_text(f"{BEFORE}{text}\n", encoding="utf-8")
-    given = ["--c", listing, "--project", scratch / "small.ouro", "--jobs", "2", *more]
+    given = ["--c", listing, "--jobs", "2", *more]
     ran = subprocess.run(
         [sys.executable, "-m", "tools.behave", scratch / "small", *given],
         capture_output=True, text=True, check=False,
@@ -973,7 +973,8 @@ def test_the_command_draws_functions_by_a_seed(scratch: Path, program: Program) 
     assert program.places.keys() >= {"calls", "twice", "wide"}
 
     def drawn(seed: str) -> set[str]:
-        lines = printed(scratch, THREE, "--sample", "2", "--seed", seed)
+        given = ["--project", scratch / "small.ouro", "--sample", "2", "--seed", seed]
+        lines = printed(scratch, THREE, *given)
         return {line.split()[0] for line in lines if " at 0x" in line}
 
     assert drawn("one") == drawn("one") == {"twice", "wide"}
@@ -981,7 +982,8 @@ def test_the_command_draws_functions_by_a_seed(scratch: Path, program: Program) 
 
 
 def test_the_command_tells_of_each_function(scratch: Path, program: Program) -> None:
-    said = printed(scratch, THREE)
+    said = printed(scratch, THREE, "--project", scratch / "small.ouro")
+    assert said == printed(scratch, THREE), "it did not find the code by itself"
     twice, wide, calls = (
         f"  {name} at {program.places[name]:#x}: " for name in ("twice", "wide", "calls")
     )
