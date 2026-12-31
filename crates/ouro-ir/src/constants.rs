@@ -18,7 +18,7 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::folds::{fork_of, go_one_way};
-use crate::function::{BlockId, Function, OpId, ValueId};
+use crate::function::{BlockId, Function, OpId, Use, ValueId};
 use crate::inputs::at;
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::regions::erase_unreachable_blocks;
@@ -118,39 +118,32 @@ impl<'a> Constants<'a> {
             let from = function[branch.op].block.ok_or(Stop::NotRepeated(
                 "an operation in no block leads to a block",
             ))?;
-            if !self.taken.contains(&(from, block)) {
-                continue;
+            if self.taken.contains(&(from, block)) {
+                changed |= self.take_over(branch, arguments)?;
             }
-            // One edge is every way its block has into this one.
-            let last = function[from]
-                .last_op
-                .ok_or(Stop::NotRepeated("an edge out of an empty block"))?;
-            let Some(spans) = function.spans(last) else {
-                // A jump that hands nothing on says nothing of the arguments.
-                return Ok(changed | self.know_no_constant(arguments));
-            };
-            let held = &function[last];
-            for (index, _) in held
-                .successors
-                .iter()
-                .enumerate()
-                .filter(|way| *way.1 == block)
-            {
-                let (first, count) = *spans
-                    .get(index)
-                    .ok_or(Stop::NotRepeated("an edge its branch does not have"))?;
-                let handed = held
-                    .operands
-                    .get(first..first + count)
-                    .filter(|handed| handed.len() == arguments.len())
-                    .ok_or(Stop::NotRepeated(
-                        "a branch that hands on other than its block takes",
-                    ))?;
-                for (argument, value) in arguments.iter().zip(handed) {
-                    let given = self.seen[value.index()];
-                    changed |= self.seen[argument.index()].join(given);
-                }
-            }
+        }
+        Ok(changed)
+    }
+
+    /// Take in what a branch hands the block that has these arguments. True if
+    /// that is news of one of them.
+    fn take_over(&mut self, branch: Use, arguments: &[ValueId]) -> Result<bool, Stop> {
+        let function = self.function;
+        let Some(spans) = function.spans(branch.op) else {
+            // A jump that hands nothing on says nothing of the arguments.
+            return Ok(self.know_no_constant(arguments));
+        };
+        let span = spans.get(branch.index as usize);
+        let handed = span
+            .and_then(|(first, count)| function[branch.op].operands.get(*first..first + count))
+            .filter(|handed| handed.len() == arguments.len())
+            .ok_or(Stop::NotRepeated(
+                "a branch that hands on other than its block takes",
+            ))?;
+        let mut changed = false;
+        for (argument, value) in arguments.iter().zip(handed) {
+            let given = self.seen[value.index()];
+            changed |= self.seen[argument.index()].join(given);
         }
         Ok(changed)
     }
@@ -203,7 +196,7 @@ impl<'a> Constants<'a> {
             // read has not changed while it is still one number.
             return Ok(false);
         } else {
-            made_of(function, op, &numbers)?
+            function.made_of(op, &numbers)?
         };
         Ok(match folded {
             Some(number) => self.seen[results[0].index()].join(Seen::One(number)),
@@ -257,34 +250,26 @@ impl<'a> Constants<'a> {
     }
 }
 
-/// What an operation makes of the numbers it reads, when it is one that is
-/// worked out from them alone.
-pub(crate) fn made_of(
-    function: &Function,
-    op: OpId,
-    numbers: &[Number],
-) -> Result<Option<Number>, Stop> {
-    let held = &function[op];
-    Ok(match held.kind {
-        Kind::Pcode(Pcode::Const { value }) => Some(value),
-        Kind::Pcode(Pcode::Bool) => {
-            let flag = numbers
-                .first()
-                .ok_or(Stop::NotRepeated("a flag of nothing"))?;
-            Some(if *flag == ZERO { ZERO } else { ONE })
-        }
-        Kind::Compute(opcode) => {
-            let sizes = held.operands.iter().map(|value| function.size_of(*value));
-            let sizes = sizes.collect::<Result<SmallVec<[u32; 2]>, Stop>>()?;
-            evaluate(
-                opcode,
-                numbers,
-                &sizes,
-                function.size_of(function.result(op))?,
-            )
-        }
-        _ => None,
-    })
+impl Function {
+    /// What an operation makes of the numbers it reads, when it is one that is
+    /// worked out from them alone.
+    pub(crate) fn made_of(&self, op: OpId, numbers: &[Number]) -> Result<Option<Number>, Stop> {
+        let held = &self[op];
+        Ok(match held.kind {
+            Kind::Pcode(Pcode::Const { value }) => Some(value),
+            Kind::Pcode(Pcode::Bool) => {
+                let flag = numbers.first();
+                let flag = flag.ok_or(Stop::NotRepeated("a flag of nothing"))?;
+                Some(if *flag == ZERO { ZERO } else { ONE })
+            }
+            Kind::Compute(opcode) => {
+                let sizes = held.operands.iter().map(|value| self.size_of(*value));
+                let sizes = sizes.collect::<Result<SmallVec<[u32; 2]>, Stop>>()?;
+                evaluate(opcode, numbers, &sizes, self.size_of(self.result(op))?)
+            }
+            _ => None,
+        })
+    }
 }
 
 /// Write a constant in the place of every value that is one number, have each

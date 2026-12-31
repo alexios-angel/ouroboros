@@ -13,7 +13,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::Stop;
-use crate::constants::made_of;
 use crate::folds::{Memory, stored, tested};
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
 use crate::inputs::{apart, at, inputs_of, sides};
@@ -426,7 +425,7 @@ impl Trial<'_, '_> {
             return Ok(None);
         };
         if held.kind != Pcode::Load {
-            return made_of(self.function, step, &numbers);
+            return self.function.made_of(step, &numbers);
         }
         let size = self.function.size_of(self.function.result(step))?;
         let address = numbers.first();
