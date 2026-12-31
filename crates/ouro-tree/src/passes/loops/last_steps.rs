@@ -4,6 +4,8 @@
 //! stands before it. The test then asks what it did of the value the step
 //! gives, and where `x` is read after the loop the step is undone there.
 
+use smallvec::SmallVec;
+
 use super::Loops;
 use super::ways_out::Way;
 use crate::editor::Editor;
@@ -11,19 +13,68 @@ use crate::exprs::lowest_bits;
 use crate::tree::{BlockId, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree, VarId};
 use crate::ty::{Ty, Type};
 use crate::uses::Above;
-use crate::walk::Parts;
 
-/// A variable that one of the last statements of a loop sets, and what does.
-type Set = (VarId, ExprId);
+/// One of the last statements of a loop, which sets a variable.
+#[derive(Clone, Copy)]
+struct Set {
+    /// The loop.
+    around: StmtId,
+    var: VarId,
+    /// What sets the variable.
+    made: ExprId,
+}
+
+/// How a loop ends: a way out, and what the statements after it set, from the
+/// last to the first.
+struct End {
+    way: Way,
+    sets: Vec<Set>,
+}
+
+/// Where a last test asks for a variable that is set next.
+#[derive(Clone, Copy)]
+struct Asked {
+    read: ExprId,
+    set: Set,
+}
+
+/// A value that a variable is set to.
+#[derive(Clone, Copy)]
+struct Given {
+    var: VarId,
+    value: ExprId,
+}
 
 /// The `y = x + 4;` before a last `x = y;` of a loop.
 #[derive(Clone, Copy)]
 struct Carrier {
     /// The statement that sets `y`.
     stmt: StmtId,
-    x: VarId,
     y: VarId,
-    value: ExprId,
+    /// What `x` is set to by way of `y`.
+    given: Given,
+    /// What sets `x`.
+    made: ExprId,
+}
+
+/// A variable that is read after a loop, and how much the last statements of
+/// the loop add to it.
+struct Late {
+    var: VarId,
+    by: i128,
+}
+
+impl Late {
+    /// What to take away or to add to undo it, whichever is less, in a number of
+    /// so many bits. The first is whether it is taken away.
+    fn undone_by(&self, wide: u32) -> (bool, u64) {
+        let down = lowest_bits(self.by, wide);
+        if down < 1 << (wide - 1) {
+            (true, down)
+        } else {
+            (false, lowest_bits(-self.by, wide))
+        }
+    }
 }
 
 impl Loops<'_> {
@@ -34,29 +85,37 @@ impl Loops<'_> {
         let Some(way) = self.way_before_last(stmt) else {
             return;
         };
-        let guard = self.edit.tree[way.body][way.at];
-        let Some(made) = self.set_last(&way) else {
+        let Some(sets) = self.set_last(stmt, &way) else {
             return;
         };
-        let Some(late) = self.read_late(stmt, &way, &made) else {
+        let end = End { way, sets };
+        let Some(late) = self.read_late(&end) else {
             return;
         };
-        if !self.asks_ahead(stmt, &way, &made) {
+        if !self.asks_ahead(&end) {
             return;
         }
+        self.test_last(&end.way);
+        self.undo_after(stmt, &late);
+        for set in &end.sets {
+            self.uncarried(set, end.way.test);
+        }
+    }
+
+    /// Put a way out of a loop after all else that the loop does.
+    fn test_last(&mut self, way: &Way) {
         let body = &mut self.edit.tree[way.body];
-        body.retain(|each| *each != guard);
+        let guard = body.remove(way.at);
         body.push(guard);
+    }
+
+    /// Take from some variables after a loop what its last statements added.
+    fn undo_after(&mut self, stmt: StmtId, late: &[Late]) {
         let late = late.iter();
-        let undone: Vec<_> = late
-            .map(|(var, by)| undoing(self.edit.tree, *var, *by))
-            .collect();
+        let undone: Vec<_> = late.map(|late| undoing(self.edit.tree, late)).collect();
         self.put_after(stmt, &undone);
         for each in undone {
             self.edit.uses.add_made(self.edit.tree, each);
-        }
-        for (_, made) in made {
-            self.uncarried(stmt, made, way.test);
         }
     }
 
@@ -88,164 +147,189 @@ impl Loops<'_> {
         matches!(last, Some(StmtKind::Return(_)))
     }
 
-    /// The variables that the statements after a way out set, and what sets
-    /// each, from the last to the first. None where one can't be set earlier
-    /// for what it does, or is set twice.
-    fn set_last(&self, way: &Way) -> Option<Vec<Set>> {
+    /// What the statements after a way out of a loop set, from the last to the
+    /// first. None where one can't be set earlier for what it does, or is set
+    /// twice.
+    fn set_last(&self, around: StmtId, way: &Way) -> Option<Vec<Set>> {
         let (tree, after) = (&*self.edit.tree, self.after.as_ref()?);
-        let mut made: Vec<Set> = Vec::new();
+        let mut sets: Vec<Set> = Vec::new();
         for each in tree[way.body][way.at + 1..].iter().rev() {
-            let (place, set) = set_at(tree, *each)?;
+            let (place, made) = set_at(tree, *each)?;
             let var = tree.var_of(place).filter(|var| after.follows(*var))?;
-            let is_twice = made.iter().any(|(other, _)| *other == var);
-            let mut parts = tree.parts(set).into_iter();
+            let is_twice = sets.iter().any(|other| other.var == var);
+            let mut parts = tree.parts(made).into_iter();
             if is_twice || !parts.all(|part| tree.always_works(part)) {
                 return None;
             }
-            made.push((var, set));
+            sets.push(Set { around, var, made });
         }
-        tree.is_idle(way.test).then_some(made)
+        tree.is_idle(way.test).then_some(sets)
     }
 
-    /// Those of some variables that are read after a loop, and how much its
-    /// last statements add to each. None where one of them is not only added
-    /// to, or something else leaves the loop.
-    fn read_late(&self, stmt: StmtId, way: &Way, made: &[Set]) -> Option<Vec<(VarId, i128)>> {
+    /// Those of the variables set last that are read after the loop. None
+    /// where one of them is not only added to, or something else leaves the
+    /// loop.
+    fn read_late(&self, end: &End) -> Option<Vec<Late>> {
         let after = self.after.as_ref()?;
-        let late = made.iter().filter(|(var, _)| after.reads(stmt, *var));
-        let steps = late.map(|(var, set)| Some((*var, self.added(stmt, *var, *set)?)));
-        let steps: Vec<_> = steps.collect::<Option<_>>()?;
-        let leaving = self.edit.tree[way.then][0];
-        (steps.is_empty() || self.is_only_break(way.body, leaving)).then_some(steps)
+        let late = end.sets.iter();
+        let late = late.filter(|set| after.reads(set.around, set.var));
+        let late = late.map(|set| {
+            let (var, by) = (set.var, self.added(set)?);
+            Some(Late { var, by })
+        });
+        let late: Vec<_> = late.collect::<Option<_>>()?;
+        let leaving = self.edit.tree[end.way.then][0];
+        (late.is_empty() || self.is_only_break(end.way.body, leaving)).then_some(late)
     }
 
     /// Whether a test asks what it does of no variable that is set next, or can
     /// ask it of one after that.
-    fn asks_ahead(&mut self, stmt: StmtId, way: &Way, made: &[Set]) -> bool {
-        let tree = &*self.edit.tree;
-        let mut asked = Parts::new();
-        tree.each_under(way.test, &mut |part| {
-            let is_read = matches!(tree[part].kind, ExprKind::Read(_));
-            let read = tree.var_of(part).filter(|_| is_read);
-            let set = made.iter().find(|(var, _)| Some(*var) == read);
-            asked.extend(set.map(|(_, set)| (part, *set)));
-        });
-        match asked[..] {
+    fn asks_ahead(&mut self, end: &End) -> bool {
+        match self.asked_of(end)[..] {
             [] => true,
-            [(read, set)] => {
-                self.asks_of_next(stmt, read, set)
-                    || self.asks_of_sum(read, set)
-                    || self.steps_in(way, read, set)
+            [asked] => {
+                self.asks_of_next(asked)
+                    || self.asks_of_sum(asked)
+                    || self.steps_in(&end.way, asked)
             }
             _ => false,
         }
     }
 
+    /// Where the test of a way out asks for variables that are set after it.
+    fn asked_of(&self, end: &End) -> SmallVec<[Asked; 2]> {
+        let tree = &*self.edit.tree;
+        let mut asked = SmallVec::new();
+        tree.each_under(end.way.test, &mut |read| {
+            let is_read = matches!(tree[read].kind, ExprKind::Read(_));
+            let var = tree.var_of(read).filter(|_| is_read);
+            let set = end.sets.iter().find(|set| Some(set.var) == var);
+            asked.extend(set.map(|set| Asked { read, set: *set }));
+        });
+        asked
+    }
+
     /// The `y = x + 4;` before a last `x = y;` of a loop, where both hold the
     /// same and nothing else sets either, or reads `y` if that is to be `alone`.
-    fn carrier(&self, stmt: StmtId, made: ExprId, alone: bool) -> Option<Carrier> {
+    fn carrier(&self, set: &Set, alone: bool) -> Option<Carrier> {
         let Editor { tree, uses } = &self.edit;
-        let ExprKind::Assign(None, place, read) = tree[made].kind else {
+        let ExprKind::Assign(None, place, read) = tree[set.made].kind else {
             return None;
         };
         let (x, y) = (tree.var_of(place)?, self.edit.own_read(read)?);
-        let [found] = self.edit.sets_in(y, stmt)[..] else {
+        let [found] = self.edit.sets_in(y, set.around)[..] else {
             return None;
         };
-        let holder = uses.stmt_of(found)?;
-        let (_, value) = tree.assignment(holder)?;
+        let stmt = uses.stmt_of(found)?;
+        let (_, value) = tree.assignment(stmt)?;
         let is_carrier = tree[x].ty == tree[y].ty
-            && self.edit.sets_in(x, stmt)[..] == [made]
+            && self.edit.sets_in(x, set.around)[..] == [set.made]
             && (!alone || self.edit.count_uses(y) == 2)
-            && uses.block_of(holder) == uses.block_of(uses.stmt_of(made)?);
+            && uses.block_of(stmt) == uses.block_of(uses.stmt_of(set.made)?);
         is_carrier.then_some(Carrier {
-            stmt: holder,
-            x,
+            stmt,
             y,
-            value,
+            given: Given { var: x, value },
+            made: set.made,
         })
     }
 
-    /// How much more a place holds after `x++`, `x -= 4`, or `x = value` where
-    /// that is `x + 4`, in its lowest `wide` bits.
-    fn more(&self, made: ExprId, value: Option<ExprId>, wide: u32) -> Option<i128> {
+    /// How much more a place holds after `x++`, `x -= 4` or `x = x + 4`, in its
+    /// lowest `wide` bits.
+    fn more(&self, made: ExprId, wide: u32) -> Option<i128> {
         let tree = &*self.edit.tree;
-        let (op, by) = match tree[made].kind {
-            ExprKind::Step { down, .. } => return Some(if down { -1 } else { 1 }),
-            ExprKind::Assign(Some(op), _, by) => (op, by),
-            ExprKind::Assign(None, place, set) => {
-                let sum = tree.lowest(value.unwrap_or(set), wide);
-                let ExprKind::Binary(op, left, by) = tree[sum].kind else {
-                    return None;
-                };
-                let read = tree.lowest(left, wide);
-                let is_read = matches!(tree[read].kind, ExprKind::Read(_));
-                if !is_read || tree.var_of(read) != Some(tree.var_of(place)?) {
-                    return None;
-                }
-                (op, by)
+        match tree[made].kind {
+            ExprKind::Step { down, .. } => Some(if down { -1 } else { 1 }),
+            ExprKind::Assign(Some(op), _, by) => tree.added_by(op, by),
+            ExprKind::Assign(None, place, value) => {
+                let var = tree.var_of(place)?;
+                self.more_of(Given { var, value }, wide)
             }
-            _ => return None,
-        };
-        let by = tree.number_of(by)?;
-        match op {
-            Operator::Add => Some(by),
-            Operator::Sub => Some(-by),
             _ => None,
         }
     }
 
+    /// How much more a variable holds after it is set to a value that is `x +
+    /// 4` of itself, in its lowest `wide` bits.
+    fn more_of(&self, given: Given, wide: u32) -> Option<i128> {
+        let tree = &*self.edit.tree;
+        let sum = tree.lowest(given.value, wide);
+        let ExprKind::Binary(op, left, by) = tree[sum].kind else {
+            return None;
+        };
+        let read = tree.lowest(left, wide);
+        let is_read = matches!(tree[read].kind, ExprKind::Read(_));
+        let is_own = is_read && tree.var_of(read) == Some(given.var);
+        is_own.then(|| tree.added_by(op, by))?
+    }
+
     /// How much a last `x += 4;` of a loop adds, or a last `x = y;` where `y`
     /// is `x + 4`.
-    fn added(&self, stmt: StmtId, var: VarId, made: ExprId) -> Option<i128> {
+    fn added(&self, set: &Set) -> Option<i128> {
         // What is added to a pointer counts its items: a sum of bytes is cast
-        // to one, which `more` takes for no sum.
-        let wide = bits_of_steps(self.edit.tree, var)?;
-        let carrier = self.carrier(stmt, made, false);
-        self.more(made, carrier.map(|carrier| carrier.value), wide)
+        // to one, which `more_of` takes for no sum.
+        let wide = bits_of_steps(self.edit.tree, set.var)?;
+        match self.carrier(set, false) {
+            Some(carrier) => self.more_of(carrier.given, wide),
+            None => self.more(set.made, wide),
+        }
     }
 
     /// Whether a test only asks `x == e` of an `x` that is about to be 4 more,
     /// say, or `x != e`: it then asks `x == e + 4` instead, of the new value.
-    fn asks_of_next(&mut self, stmt: StmtId, read: ExprId, made: ExprId) -> bool {
+    fn asks_of_next(&mut self, asked: Asked) -> bool {
+        let Some((test, wide)) = self.asks_only_of(asked.read) else {
+            return false;
+        };
+        let carrier = self.carrier(&asked.set, true);
+        let by = match carrier {
+            Some(carrier) => self.more_of(carrier.given, wide),
+            None => self.more(asked.set.made, wide),
+        };
+        let Some(by) = by else {
+            return false;
+        };
+        self.move_on(test, by);
+        if let Some(carrier) = carrier {
+            self.at_once(carrier);
+        }
+        true
+    }
+
+    /// The `x == e` or `x != e` that a read of `x` stands in, and how many bits
+    /// it asks of `x`, where that is all that `x` has.
+    fn asks_only_of(&self, read: ExprId) -> Option<(ExprId, u32)> {
         let tree = &*self.edit.tree;
         let mut value = read;
         while let Some(cast) = self.edit.cast_of(value) {
             value = cast;
         }
         let Above::Expr(test) = self.edit.uses.above(value) else {
-            return false;
+            return None;
         };
         let ExprKind::Binary(Operator::Equal | Operator::NotEqual, left, right) = tree[test].kind
         else {
-            return false;
+            return None;
         };
         let wide = tree.whole_bits(value);
         let keeps_all = wide != 0 && tree.lowest(value, wide) == read;
-        if left != value || tree[value].ty != tree[right].ty || !keeps_all {
-            return false;
-        }
-        let carrier = self.carrier(stmt, made, true);
-        let Some(by) = self.more(made, carrier.map(|carrier| carrier.value), wide) else {
-            return false;
-        };
-        self.move_on(test, right, by);
-        if let Some(carrier) = carrier {
-            self.at_once(carrier, made);
-        }
-        true
+        let is_all = left == value && tree[value].ty == tree[right].ty && keeps_all;
+        is_all.then_some((test, wide))
     }
 
-    /// Have `test` ask for `by` more than the `last` on its right.
-    fn move_on(&mut self, test: ExprId, last: ExprId, by: i128) {
+    /// Have a comparison ask for `by` more on its right.
+    fn move_on(&mut self, test: ExprId, by: i128) {
         let tree = &mut *self.edit.tree;
-        let (last, by) = match tree[last].kind {
+        let ExprKind::Binary(_, _, right) = tree[test].kind else {
+            return;
+        };
+        let (last, by) = match tree[right].kind {
             ExprKind::Binary(op @ (Operator::Add | Operator::Sub), _, number)
                 if tree.number_of(number).is_some() =>
             {
                 (number, if op == Operator::Add { by } else { -by })
             }
-            _ => (last, by),
+            _ => (right, by),
         };
         let (known, wide) = (tree.number_of(last), tree.whole_bits(last));
         let number = lowest_bits(known.unwrap_or(0) + by, wide);
@@ -266,10 +350,11 @@ impl Loops<'_> {
 
     /// Write `y = x + 4; ...; x = y;`, where nothing else reads `y`, as `...; x
     /// += 4;`.
-    fn at_once(&mut self, carrier: Carrier, made: ExprId) {
+    fn at_once(&mut self, carrier: Carrier) {
+        let made = carrier.made;
         if let ExprKind::Assign(None, _, read) = self.edit.tree[made].kind {
             self.edit.take_out(&[carrier.stmt]);
-            self.edit.write_at(carrier.value, read);
+            self.edit.write_at(carrier.given.value, read);
             self.edit.compound(made);
             self.edit.step(made);
         }
@@ -277,31 +362,26 @@ impl Loops<'_> {
 
     /// Write `y = x + 4; ...; x = y;` before a last test that alone reads `y`
     /// besides as `...; x += 4;`, with the test asking for `x`.
-    fn uncarried(&mut self, stmt: StmtId, made: ExprId, test: ExprId) {
-        let Some(carrier) = self.carrier(stmt, made, false) else {
+    fn uncarried(&mut self, set: &Set, test: ExprId) {
+        let Some(carrier) = self.carrier(set, false) else {
             return;
         };
-        if self.added(stmt, carrier.x, made).is_none() {
+        if self.added(set).is_none() {
             return;
         }
-        if let Some(asks) = self.asks_of_carrier(&carrier, made, test) {
+        if let Some(asks) = self.asks_of_carrier(&carrier, test) {
             for ask in asks {
-                self.edit.use_instead(ask, carrier.x);
+                self.edit.use_instead(ask, carrier.given.var);
             }
-            self.at_once(carrier, made);
+            self.at_once(carrier);
         }
     }
 
     /// Where a last test asks for the `y` of a [`Carrier`]. None where
-    /// something else does besides the last `x = y;`, which is `made`.
-    fn asks_of_carrier(
-        &self,
-        carrier: &Carrier,
-        made: ExprId,
-        test: ExprId,
-    ) -> Option<Vec<ExprId>> {
+    /// something else does besides the last `x = y;`.
+    fn asks_of_carrier(&self, carrier: &Carrier, test: ExprId) -> Option<Vec<ExprId>> {
         let uses = &self.edit.uses;
-        let own = [uses.stmt_of(made), Some(carrier.stmt)];
+        let own = [uses.stmt_of(carrier.made), Some(carrier.stmt)];
         let asks = uses.of_var(carrier.y).iter().filter(|place| {
             let stands_in = uses.stmt_of(**place);
             stands_in.is_some() && !own.contains(&stands_in)
@@ -317,10 +397,10 @@ impl Loops<'_> {
 
     /// Whether a test asks for `x + 1` or `x * 6 + 6` of an `x` that is about
     /// to be 1 more: it then asks for `x` or `x * 6` instead, of the new value.
-    fn asks_of_sum(&mut self, read: ExprId, made: ExprId) -> bool {
+    fn asks_of_sum(&mut self, asked: Asked) -> bool {
         let tree = &*self.edit.tree;
-        let (mut value, mut wide) = (read, tree.whole_bits(read));
-        let Some(mut by) = self.more(made, None, wide) else {
+        let (mut value, mut wide) = (asked.read, tree.whole_bits(asked.read));
+        let Some(mut by) = self.more(asked.set.made, wide) else {
             return false;
         };
         loop {
@@ -338,17 +418,18 @@ impl Loops<'_> {
                     Some(number) => by *= number,
                     None => return false,
                 },
-                ExprKind::Binary(Operator::Add, left, number) => {
-                    return self.take_from(outer, left, number, by);
-                }
+                ExprKind::Binary(Operator::Add, ..) => return self.take_from(outer, by),
                 _ => return false,
             }
         }
     }
 
-    /// Take `by` from the number that is added to `left` in a sum, where that
-    /// is as much or more. Gives whether it is.
-    fn take_from(&mut self, sum: ExprId, left: ExprId, number: ExprId, by: i128) -> bool {
+    /// Take `by` from the number that is added in a sum, where that is as much
+    /// or more. Gives whether it is.
+    fn take_from(&mut self, sum: ExprId, by: i128) -> bool {
+        let ExprKind::Binary(_, left, number) = self.edit.tree[sum].kind else {
+            return false;
+        };
         let known = self.edit.tree.number_of(number);
         let Some(more) = known.filter(|known| *known >= by).map(|known| known - by) else {
             return false;
@@ -362,7 +443,8 @@ impl Loops<'_> {
 
     /// Whether a test that asks for an `x` which is about to be 1 more can step
     /// it itself, as in `*x++ == 7`; it then does.
-    fn steps_in(&mut self, way: &Way, read: ExprId, made: ExprId) -> bool {
+    fn steps_in(&mut self, way: &Way, asked: Asked) -> bool {
+        let (read, made) = (asked.read, asked.set.made);
         let (edit, tree) = (&self.edit, &*self.edit.tree);
         let ExprKind::Step { place, .. } = tree[made].kind else {
             return false;
@@ -378,6 +460,18 @@ impl Loops<'_> {
         }
         self.edit.set_at(stmt, made, read);
         true
+    }
+}
+
+impl Tree {
+    /// How much `+= by` or `-= by` adds, where that is a number.
+    fn added_by(&self, op: Operator, by: ExprId) -> Option<i128> {
+        let by = self.number_of(by)?;
+        match op {
+            Operator::Add => Some(by),
+            Operator::Sub => Some(-by),
+            _ => None,
+        }
     }
 }
 
@@ -404,29 +498,21 @@ fn bits_of_steps(tree: &Tree, var: VarId) -> Option<u32> {
 }
 
 /// The statement `x -= 4;` that undoes `x += 4;`.
-fn undoing(tree: &mut Tree, var: VarId, by: i128) -> StmtId {
-    let ty = tree[var].ty;
-    let wide = bits_of_steps(tree, var).unwrap_or(64);
-    let (down, up) = (lowest_bits(by, wide), lowest_bits(-by, wide));
-    let is_down = down < 1 << (wide - 1);
-    let by = if is_down { down } else { up };
-    let place = tree.var(var);
+fn undoing(tree: &mut Tree, late: &Late) -> StmtId {
+    let ty = tree[late.var].ty;
+    let wide = bits_of_steps(tree, late.var).unwrap_or(64);
+    let (down, by) = late.undone_by(wide);
+    let place = tree.var(late.var);
     let kind = if by == 1 {
         ExprKind::Step {
             place,
-            down: is_down,
+            down,
             after: true,
         }
     } else {
-        let counts = match tree.types.get(ty) {
-            Type::Pointer(_) => Ty::unsigned(wide),
-            _ => ty,
-        };
-        let op = if is_down {
-            Operator::Sub
-        } else {
-            Operator::Add
-        };
+        let is_pointer = matches!(tree.types.get(ty), Type::Pointer(_));
+        let counts = if is_pointer { Ty::unsigned(wide) } else { ty };
+        let op = [Operator::Add, Operator::Sub][usize::from(down)];
         ExprKind::Assign(Some(op), place, tree.number(by, counts))
     };
     let undone = tree.expr(kind, ty);

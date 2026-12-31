@@ -7,13 +7,28 @@ use crate::editor::Editor;
 use crate::tree::{ExprId, ExprKind, Prefix, Tree};
 use crate::uses::Above;
 
+/// A place where a variable is set.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Write {
+    pub var: usize,
+    /// The variable it is set to a copy of, where that is followed too.
+    pub copied: Option<usize>,
+}
+
+impl Write {
+    /// One that sets a variable to something else than a copy.
+    pub const fn other(var: usize) -> Self {
+        Self { var, copied: None }
+    }
+}
+
 /// One thing that is done with the variables that are followed.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Does {
     /// One is read.
     Reads(usize),
-    /// One is set, to a copy of another where that is followed too.
-    Sets { var: usize, copied: Option<usize> },
+    /// One is set.
+    Sets(Write),
     /// An operator is worked out that decides which of its parts are.
     Decides(ExprId),
 }
@@ -104,7 +119,7 @@ fn done_at(edit: &Editor<'_>, followed: &Followed, place: ExprId) -> Option<Does
     }
     let copied = edit.tree.copied(user);
     let copied = copied.and_then(|copied| followed.number(copied));
-    Some(Does::Sets { var, copied })
+    Some(Does::Sets(Write { var, copied }))
 }
 
 /// Whether an operator decides which of its parts are worked out, or turns

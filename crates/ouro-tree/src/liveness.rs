@@ -20,7 +20,7 @@ use crate::tree::{
     BlockId, ExprId, ExprKind, Label, Operator, Prefix, StmtId, StmtKind, SwitchId, Tree, VarId,
 };
 use crate::uses::Above;
-use doings::{Does, Doings};
+use doings::{Does, Doings, Write};
 
 /// Some of the variables that are followed, one bit for each.
 #[derive(Debug)]
@@ -170,9 +170,8 @@ pub(crate) trait Notes {
     /// place.
     fn clear(&mut self) {}
 
-    /// A variable is set, to a copy of another or to something else, and
-    /// `read` is read after that.
-    fn set(&mut self, _var: usize, _copied: Option<usize>, _read: &Set) {}
+    /// A variable is set, and `read` is read after that.
+    fn set(&mut self, _write: Write, _read: &Set) {}
 
     /// `read` is read after a statement that holds others.
     fn pass(&mut self, _stmt: StmtId, _read: &Set) {}
@@ -203,7 +202,7 @@ impl Lives {
         // A parameter is set where the function starts.
         for param in &edit.tree.params {
             if let Some(number) = followed.number(*param) {
-                lives.set(number, None, &read);
+                lives.set(Write::other(number), &read);
             }
         }
         Some(lives)
@@ -226,9 +225,11 @@ impl Notes for Lives {
         self.0.iter_mut().for_each(SmallVec::clear);
     }
 
-    fn set(&mut self, var: usize, copied: Option<usize>, read: &Set) {
-        let read = read.clone();
-        self.0[var].push(Later { copied, read });
+    fn set(&mut self, write: Write, read: &Set) {
+        self.0[write.var].push(Later {
+            copied: write.copied,
+            read: read.clone(),
+        });
     }
 }
 
@@ -323,6 +324,14 @@ impl Labels {
             read.clear();
         }
     }
+}
+
+/// What is read at a place in a loop.
+struct Turn<'a> {
+    /// What is read after the loop.
+    after: Set,
+    /// What is read from the place on, as far as the walk is.
+    read: &'a mut Set,
 }
 
 /// A walk back over the statements. Each part of the function is given what is
@@ -460,32 +469,33 @@ impl<'a, N: Notes> Walk<'a, N> {
         self.pass(stmt, read);
         let after = read.clone();
         read.clear();
+        let mut turn = Turn { after, read };
         if self.is_sure {
             self.is_sure = false;
-            self.turn(stmt, &after, read);
+            self.turn(stmt, &mut turn);
             self.is_sure = true;
         }
-        self.turn(stmt, &after, read);
+        self.turn(stmt, &mut turn);
         self.begun(stmt, read);
     }
 
-    /// One turn of a loop, `after` being read after the loop.
-    fn turn(&mut self, stmt: StmtId, after: &Set, read: &mut Set) {
+    /// One turn of a loop.
+    fn turn(&mut self, stmt: StmtId, turn: &mut Turn<'_>) {
         match self.tree[stmt].kind {
             StmtKind::Do(body, test) => {
-                self.way_on(Some(test), after, read);
-                self.body(body, after, read);
+                self.way_on(Some(test), turn);
+                self.body(body, turn);
             }
             StmtKind::While(test, body) => {
-                self.body(body, after, read);
-                self.way_on(Some(test), after, read);
+                self.body(body, turn);
+                self.way_on(Some(test), turn);
             }
             StmtKind::For {
                 test, step, body, ..
             } => {
-                self.given(step, read);
-                self.body(body, after, read);
-                self.way_on(test, after, read);
+                self.given(step, turn.read);
+                self.body(body, turn);
+                self.way_on(test, turn);
             }
             _ => {}
         }
@@ -500,25 +510,24 @@ impl<'a, N: Notes> Walk<'a, N> {
         }
     }
 
-    /// Whether to go round again, `after` being read after the loop. One
-    /// without a test, or whose test is a number other than 0, is left by
-    /// `break` alone.
-    fn way_on(&mut self, test: Option<ExprId>, after: &Set, read: &mut Set) {
+    /// Whether to go round again. A loop without a test, or whose test is a
+    /// number other than 0, is left by `break` alone.
+    fn way_on(&mut self, test: Option<ExprId>, turn: &mut Turn<'_>) {
         if let Some(test) = test
             && matches!(self.tree.number_of(test), None | Some(0))
         {
-            self.test(test, read, after.clone());
+            self.test(test, turn.read, turn.after.clone());
         }
     }
 
     /// The statements of a loop.
-    fn body(&mut self, body: BlockId, after: &Set, read: &mut Set) {
+    fn body(&mut self, body: BlockId, turn: &mut Turn<'_>) {
         let jumps = Jumps {
-            out: Some(after.clone()),
-            again: Some(read.clone()),
+            out: Some(turn.after.clone()),
+            again: Some(turn.read.clone()),
         };
         let outer = std::mem::replace(&mut self.jumps, jumps);
-        self.block(body, read);
+        self.block(body, turn.read);
         self.jumps = outer;
     }
 
@@ -574,11 +583,11 @@ impl<'a, N: Notes> Walk<'a, N> {
     fn done(&mut self, does: Does, read: &mut Set) {
         match does {
             Does::Reads(var) => read.insert(var),
-            Does::Sets { var, copied } => {
+            Does::Sets(write) => {
                 if self.is_sure {
-                    self.notes.set(var, copied, read);
+                    self.notes.set(write, read);
                 }
-                read.remove(var);
+                read.remove(write.var);
             }
             Does::Decides(operator) => {
                 let fails = read.clone();
