@@ -29,22 +29,24 @@ pub(crate) const UP_TABLE: usize = 27;
 pub(crate) const DOWN_TABLE: usize = 28;
 /// One uses the table that the other is in.
 pub(crate) const OWN_TABLE: usize = 29;
+/// They follow each other in the program, but not in one table.
+pub(crate) const OTHER_TABLE: usize = 30;
 /// One calls the other, which comes later. By how many call that one.
-pub(crate) const LATER: usize = 30;
+pub(crate) const LATER: usize = 31;
 /// One calls the other, which comes earlier.
-pub(crate) const EARLIER: usize = 35;
+pub(crate) const EARLIER: usize = 36;
 /// Both call the same function, and none between them does.
-pub(crate) const BOTH: usize = 40;
+pub(crate) const BOTH: usize = 41;
 /// Both say the name of the same source file, and none between them says one.
-pub(crate) const SAME_NAME: usize = 45;
+pub(crate) const SAME_NAME: usize = 46;
 /// They say the names of two source files.
-pub(crate) const OTHER_NAME: usize = 46;
+pub(crate) const OTHER_NAME: usize = 47;
 /// Both are of the same source file for sure. What is between them is too.
-pub(crate) const SAME_SOURCE: usize = 47;
+pub(crate) const SAME_SOURCE: usize = 48;
 /// They are of two source files for sure.
-pub(crate) const OTHER_SOURCE: usize = 48;
+pub(crate) const OTHER_SOURCE: usize = 49;
 /// How many rows there are.
-pub(crate) const ROWS: usize = 49;
+pub(crate) const ROWS: usize = 50;
 
 /// The class of each distance, from one on.
 const CLASSES: [u8; FAR] = {
