@@ -172,7 +172,10 @@ impl Making {
                 self.build
                     .split(self.block, asked, (to, &handed), (or, &also))
             }
-            _ => self.build.other(self.block, &handed, &[]),
+            _ => {
+                let leave = NewOp::reading(Pcode::RETURN, &handed);
+                self.build.append(self.block, leave)
+            }
         };
     }
 }

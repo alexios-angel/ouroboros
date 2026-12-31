@@ -141,7 +141,10 @@ proptest! {
         for turn in 0..2 {
             let ended = simplify(&mut function, &mut apply);
             prop_assert_eq!(&ended, &simplify_forgetting(&mut forgetful, groups));
-            prop_assert_eq!(write_whole(&function), write_whole(&forgetful));
+            let [ours, theirs] = [&function, &forgetful].map(write_whole);
+            // A change can lead past the block that makes a value still read.
+            prop_assert!(turn == 1 || ours.is_ok());
+            prop_assert_eq!(ours, theirs);
             prop_assert!(ended != Ok(true) || !any_fits(&mut function, groups).unwrap());
             for one in changes.iter().filter(|_| turn == 0) {
                 change(&mut function, *one);
