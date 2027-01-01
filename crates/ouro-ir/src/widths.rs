@@ -3,17 +3,19 @@
 //! A function that takes or gives an `int` finds or leaves it in the low half
 //! of a register, and whatever is in the other half means nothing.
 
-use ouro_core::Opcode::{self, IntSExt, IntZExt, SubPiece};
+use ouro_core::Opcode::{self, IntSExt, IntZExt, Piece, SubPiece};
 use ouro_core::evaluate;
-use ouro_core::number::{ZERO, mask};
+use ouro_core::number::{Number, ZERO, mask};
 
 use crate::Stop;
-use crate::function::{Function, NewOp, OpId, ValueId};
+use crate::function::{Function, NewOp, OpId, Use, ValueId};
+use crate::inputs::{inputs_of, sides};
 use crate::kinds::{High, Kind, Pcode};
 use crate::known::Known;
 use crate::make::{Before, int_type};
 use crate::place::Place;
 use crate::prototype::Signature;
+use crate::results::{given_back, sources};
 use crate::types::Naming;
 use crate::worklist::Walk;
 
@@ -23,6 +25,34 @@ const INT: u32 = 4;
 /// How many bytes a result has, and how it is made as wide as its register.
 pub(crate) type Widened = (u32, Opcode);
 
+/// What a value that is given back says of how wide the result is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Shows {
+    /// Fewer bytes were made as wide as the register.
+    Widened(Widened),
+    /// So many of the lowest bytes were set, and those above are as something
+    /// else left them.
+    Low(u32),
+    /// Nothing: all of it may be meant.
+    Whole,
+}
+
+impl Shows {
+    /// What two of them say together. Where one way out sets only the lowest
+    /// bytes, nobody can read more, whatever the others give.
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Low(one), Self::Low(other)) => Self::Low(one.min(other)),
+            (low @ Self::Low(_), _) | (_, low @ Self::Low(_)) => low,
+            (Self::Widened((one, IntZExt)), Self::Widened((other, IntZExt))) => {
+                Self::Widened((one.max(other), IntZExt))
+            }
+            _ if self == other => self,
+            _ => Self::Whole,
+        }
+    }
+}
+
 /// What a call takes and gives, where that is known.
 pub(crate) fn signature_of<'a>(known: &'a dyn Known, call: &Kind) -> Option<&'a Signature> {
     match call {
@@ -30,6 +60,14 @@ pub(crate) fn signature_of<'a>(known: &'a dyn Known, call: &Kind) -> Option<&'a 
         Kind::Pcode(Pcode::Call { target, .. }) => known.signature_at(*target),
         _ => None,
     }
+}
+
+/// Whether a reader of a value gives it back, or only hands it on.
+fn is_way_out(function: &Function, reader: Use) -> bool {
+    matches!(
+        function[reader.op].kind,
+        Kind::Pcode(Pcode::Return { .. }) | Kind::Cf(_) | Kind::Compute(IntZExt | IntSExt)
+    )
 }
 
 impl Naming<'_, '_> {
@@ -200,48 +238,59 @@ impl Narrowing<'_> {
         Ok(changed)
     }
 
-    /// How a value is widened, and from how many bytes.
-    fn widened(&self, value: ValueId) -> Result<Option<Widened>, Stop> {
+    /// Whether what was cut from the upper part of `from` is only what a
+    /// register held before its lowest bytes were set: nobody has set it, or
+    /// it was made for something else. A parameter with new lowest bytes is a
+    /// new number.
+    fn is_left_over(&self, from: ValueId) -> Result<bool, Stop> {
         let function = &*self.function;
-        let Some(maker) = function.maker(value).map(|maker| &function[maker]) else {
+        let makers = sources(function, vec![from])?.into_iter();
+        let mut makers = makers.filter_map(|value| function.maker(value));
+        Ok(makers.all(|maker| match &function[maker].kind {
+            Kind::Pcode(Pcode::Undef) => true,
+            Kind::Pcode(Pcode::Input { varnode }) => {
+                let mut registers = self.signature.registers.iter();
+                !registers.any(|register| register.holds(*varnode))
+            }
+            kind if kind.is_call() => true,
+            _ => function.readers(function.result(maker)).nth(1).is_some(),
+        }))
+    }
+
+    /// How many of its lowest bytes were set last, where a value is a register
+    /// of which the rest is left over, and is only given back.
+    fn set_last(&self, value: ValueId) -> Result<Option<u32>, Stop> {
+        let function = &*self.function;
+        let Some((high, low)) = sides(function, value, Piece)? else {
             return Ok(None);
         };
-        match maker.kind {
-            Kind::Compute(way @ (IntZExt | IntSExt)) => {
-                Ok(Some((function.size_of(maker.operands[0])?, way)))
-            }
-            _ => Ok(None),
-        }
-    }
-
-    /// How all of `given` are widened that are no constants, when it is one
-    /// way.
-    fn one_way(&self, given: &[ValueId]) -> Result<Option<Widened>, Stop> {
-        let function = &*self.function;
-        let mut worked_out = given
-            .iter()
-            .filter(|value| function.constant(**value).is_none());
-        let Some(first) = worked_out.next() else {
-            // Only constants. One of them may be an `int` below zero.
-            let is_negative = |value| {
-                function
-                    .constant(value)
-                    .is_some_and(|one| one >> 31 != ZERO)
-            };
-            let is_int = given.iter().any(|value| is_negative(*value));
-            return Ok(is_int.then_some((INT, IntZExt)));
+        let size = function.size_of(low)?;
+        let Some((from, skipped)) = sides(function, high, SubPiece)? else {
+            return Ok(None);
         };
-        let way = self.widened(*first)?;
-        for other in worked_out {
-            if self.widened(*other)? != way {
-                return Ok(None);
-            }
-        }
-        Ok(way)
+        let is_above = size < INT && function.constant(skipped) == Some(Number::from(size));
+        let is_given = function
+            .readers(value)
+            .all(|reader| is_way_out(function, reader));
+        Ok((is_above && is_given && self.is_left_over(from)?).then_some(size))
     }
 
-    /// Whether a value, when it is a constant, is what its low bytes are
-    /// widened to.
+    /// What a value that is given back says of how wide the result is.
+    fn shows(&self, value: ValueId) -> Result<Shows, Stop> {
+        let function = &*self.function;
+        let maker = function.maker(value).map(|maker| &function[maker]);
+        let (inner, way) = match maker.map(|maker| (&maker.kind, &maker.operands[..])) {
+            Some((Kind::Compute(way @ (IntZExt | IntSExt)), [inner])) => (*inner, Some(*way)),
+            _ => (value, None),
+        };
+        if let Some(low) = self.set_last(inner)? {
+            return Ok(Shows::Low(low));
+        }
+        let width = function.size_of(inner)?;
+        Ok(way.map_or(Shows::Whole, |way| Shows::Widened((width, way))))
+    }
+
+    /// Whether a number is what its low bytes are widened to.
     fn is_widened(&self, value: ValueId, (width, way): Widened) -> Result<bool, Stop> {
         let Some(number) = self.function.constant(value) else {
             return Ok(true);
@@ -251,64 +300,66 @@ impl Narrowing<'_> {
         Ok(evaluate(way, &[low], &[width], size) == Some(number))
     }
 
-    /// Hand back the low `width` bytes of what is handed back now, which is
-    /// those widened.
-    fn give_low(&mut self, exit: OpId, width: u32) -> Result<(), Stop> {
-        let function = &mut *self.function;
-        let value = function[exit].operands[0];
-        let low = match (function.constant(value), function.maker(value)) {
-            (Some(number), _) => Before { function, op: exit }.constant(number, width)?,
-            (None, Some(maker)) => function[maker].operands[0],
-            (None, None) => value,
+    /// How the function makes its result as wide as the register, where all
+    /// that it may give back shows one way. A caller may read what a negative
+    /// number is widened to.
+    fn one_way(&self, given: &[ValueId]) -> Result<Option<Widened>, Stop> {
+        let function = &*self.function;
+        let (numbers, worked_out): (Vec<ValueId>, Vec<_>) = given
+            .iter()
+            .partition(|value| function.constant(**value).is_some());
+        let shown = worked_out.into_iter().map(|value| self.shows(value));
+        let shown = shown.collect::<Result<Vec<_>, _>>()?;
+        // One of the numbers may be an `int` below zero.
+        let is_negative = |value: &ValueId| {
+            function
+                .constant(*value)
+                .is_some_and(|one| one >> 31 != ZERO)
         };
-        self.function.set_operand(exit, 0, low);
-        Ok(())
+        let way = match shown.into_iter().reduce(Shows::and) {
+            Some(Shows::Low(width)) => return Ok(Some((width, IntZExt))),
+            Some(Shows::Widened(way)) => way,
+            None if numbers.iter().any(is_negative) => (INT, IntZExt),
+            _ => return Ok(None),
+        };
+        for value in numbers {
+            if !self.is_widened(value, way)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(way))
     }
 
-    /// Hand back the narrow value when every way out widens one of the same
-    /// width, and all in the same way: a caller may read what a negative
-    /// number is widened to.
+    /// Whether all that the function may give back is a number, or what a call
+    /// gives that has a sign.
+    fn gives_a_signed_result(&self, given: &[ValueId]) -> bool {
+        let function = &*self.function;
+        given.iter().all(|value| {
+            let inner = inputs_of(function, *value, IntZExt).map_or(*value, |inputs| inputs[0]);
+            let maker = function.maker(inner).map(|maker| &function[maker].kind);
+            let callee = maker.and_then(|maker| signature_of(self.known, maker));
+            function.constant(*value).is_some() || callee.is_some_and(|callee| callee.gives_signed)
+        })
+    }
+
+    /// Give back only as many bytes as the ways out show to be the result.
     fn narrow_returns(&mut self) -> Result<bool, Stop> {
-        let mut exits = self.function.exits();
-        exits.retain(|exit| !self.function[*exit].operands.is_empty());
-        let given = exits.iter().map(|exit| self.function[*exit].operands[0]);
-        let given: Vec<_> = given.collect();
+        let mut given = given_back(self.function)?;
+        given.retain(|value| self.function.maker(*value).is_some());
         let Some(way) = self.one_way(&given)? else {
             return Ok(false);
         };
-        for value in &given {
-            if !self.is_widened(*value, way)? {
-                return Ok(false);
-            }
-        }
-        for exit in exits {
-            self.give_low(exit, way.0)?;
-        }
-        let is_constant = given
-            .iter()
-            .all(|value| self.function.constant(*value).is_some());
-        self.signature.gives_signed =
-            is_constant || way.1 == IntSExt || self.gives_a_signed_result();
+        self.signature.gives_signed = way.1 == IntSExt || self.gives_a_signed_result(&given);
         self.signature.widened = Some(way);
+        for exit in self.function.exits() {
+            let Some(value) = self.function[exit].operands.first().copied() else {
+                continue;
+            };
+            let function = &mut *self.function;
+            let low = Before { function, op: exit }.part(value, 0..way.0)?;
+            self.function.set_operand(exit, 0, low);
+        }
         Ok(true)
-    }
-
-    /// Whether every way out hands back a constant, or the result of a call that
-    /// gives a number with a sign.
-    fn gives_a_signed_result(&self) -> bool {
-        let function = &*self.function;
-        let is_signed = |maker: OpId| {
-            let signature = signature_of(self.known, &function[maker].kind);
-            signature.is_some_and(|signature| signature.gives_signed)
-        };
-        let mut given = function.exits().into_iter();
-        given.all(|exit| {
-            let given = function[exit].operands.first();
-            given.is_none_or(|value| {
-                let maker = function.maker(*value);
-                function.constant(*value).is_some() || maker.is_some_and(is_signed)
-            })
-        })
     }
 
     /// Give the parameters and the result the widths that are used. Says
@@ -330,8 +381,8 @@ mod tests {
     use crate::Signature;
     use crate::testing::{back, x86_function};
     use crate::told::{
-        TABLE, assert_named, call, call_at, carried_by_call, cut, name_in, named, number, program,
-        store, untold,
+        TABLE, assert_named, call, call_at, carried_by_call, cut, load, name_in, named, number,
+        program, store, untold,
     };
 
     /// `%name`: so many of the low bits of a value.
@@ -452,6 +503,65 @@ mod tests {
         // No `int` is widened to that, and an `unsigned` is in another way.
         assert_eq!(or(number("n", 1 << 32, 64), &["n"]), (None, false));
         assert_eq!(or(widen("n", "zext", "a"), &["n"]), (None, false));
+    }
+
+    /// `%r`: a register with a new lowest byte, `%b`.
+    fn with_low_byte(register: &str) -> String {
+        below_all_from(1, register)
+    }
+
+    /// `%r`: what a register holds from one of its bytes on, with `%b` below.
+    fn below_all_from(first: u64, register: &str) -> String {
+        [
+            low("b", "rsi", 8),
+            number("one", first, 32),
+            cut("u", [register, "one"], 56),
+            "%r = \"pcode.piece\"(%u, %b) : (i56, i8) -> i64\n".into(),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_way_out_that_sets_only_the_lowest_byte_gives_no_more() {
+        let byte = Some((1, IntZExt));
+        let gives = |lines: &[String]| given_back(lines).0;
+        let end = back(&["r"]);
+        assert_eq!(gives(&[with_low_byte("rax"), end.clone()]), byte);
+        // A parameter with a new lowest byte is a new number.
+        assert_eq!(gives(&[with_low_byte("rdi"), end.clone()]), None);
+        // So is what was moved up to make room for the byte.
+        assert_eq!(gives(&[below_all_from(0, "rax"), end.clone()]), None);
+        // So is what was read for nothing else, but not an address.
+        let read = [load("p", "rdi", 64), with_low_byte("p")].concat();
+        assert_eq!(gives(&[read.clone(), end.clone()]), None);
+        let used = [read, store("p", "b", 8)].concat();
+        assert_eq!(gives(&[used, end.clone()]), byte);
+        // What somebody else reads as well is all meant.
+        let kept = [with_low_byte("rax"), store("rdi", "r", 64), end];
+        assert_eq!(gives(&kept), None);
+    }
+
+    /// `return rdi ? r : n;`, where the two meet before they are given back.
+    fn either(lines: &[String]) -> Option<Widened> {
+        let fork = "%t = \"pcode.bool\"(%rdi) : (i64) -> i1\n\
+                    cf.cond_br %t, ^one(%r : i64), ^one(%n : i64)\n^one(%g: i64):\n";
+        given_back(&[&lines.concat(), fork, &back(&["g"])].map(String::from)).0
+    }
+
+    #[test]
+    fn what_is_given_back_is_seen_where_it_comes_from() {
+        let narrow = low("a", "rsi", 32) + &widen("r", "zext", "a");
+        let byte = low("b", "rsi", 8) + "%n = \"pcode.int_zext\"(%b) : (i8) -> i64\n";
+        let int = Some((4, IntZExt));
+        assert_eq!(either(&[narrow.clone(), number("n", 5, 64)]), int);
+        assert_eq!(either(&[narrow.clone(), number("n", 1 << 32, 64)]), None);
+        assert_eq!(either(&[narrow.clone(), byte]), int);
+        assert_eq!(either(&[narrow, load("n", "rsi", 64)]), None);
+        // Nobody can read more than the byte that one way sets.
+        let set = with_low_byte("rax");
+        for other in [number("n", 1 << 32, 64), load("n", "rsi", 64)] {
+            assert_eq!(either(&[set.clone(), other]), Some((1, IntZExt)));
+        }
     }
 
     /// Check what a call of `f`, of which this is known, becomes. All of its

@@ -49,7 +49,7 @@ fn read_results(function: &Function, known: &dyn Known) -> BTreeSet<u64> {
 
 /// `values`, and what may arrive as one of them: for an argument of a block,
 /// what the branches to it hand on.
-fn sources(function: &Function, mut values: Vec<ValueId>) -> Result<Vec<ValueId>, Stop> {
+pub(crate) fn sources(function: &Function, mut values: Vec<ValueId>) -> Result<Vec<ValueId>, Stop> {
     let mut seen: FxHashSet<_> = values.iter().copied().collect();
     let mut at = 0;
     while let Some(value) = values.get(at).copied() {
@@ -70,7 +70,7 @@ fn is_partly_set(function: &Function, value: ValueId) -> Result<bool, Stop> {
 }
 
 /// What the ways out of a function may give back.
-fn given_back(function: &Function) -> Result<Vec<ValueId>, Stop> {
+pub(crate) fn given_back(function: &Function) -> Result<Vec<ValueId>, Stop> {
     let exits = function.exits().into_iter();
     let given = exits.filter_map(|exit| function[exit].operands.first().copied());
     sources(function, given.collect())
