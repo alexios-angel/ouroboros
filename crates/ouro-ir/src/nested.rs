@@ -196,6 +196,11 @@ pub(crate) fn arith_flag(function: &Function, value: ValueId) -> Option<Flag> {
 /// Whether an operation neither ends a block nor does anything besides making
 /// its results. One that holds regions does what the operations in them do.
 pub(crate) fn only_computes(function: &Function, op: OpId) -> bool {
+    let kind = &function[op].kind;
+    if !matches!(kind, Kind::Scf(_)) {
+        // Nearly all operations hold no others, and then no list is needed.
+        return kind.does() == Does::Computes;
+    }
     let mut waiting: SmallVec<[OpId; 8]> = smallvec![op];
     while let Some(next) = waiting.pop() {
         match &function[next].kind {
