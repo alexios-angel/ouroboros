@@ -331,10 +331,10 @@ fn whole_of(places: &[(u32, Runs)], part: Place) -> Result<Place, Stop> {
         .iter()
         .find(|(space, _)| *space == part.space)
         .ok_or(Stop::NotRepeated("a place in a space nothing touches"))?;
-    let (start, stop) = runs
-        .iter()
-        .find(|run| run.0 <= part.offset && part.offset < run.1)
-        .ok_or(Stop::NotRepeated("a place of no bytes"))?;
+    // They are in order, and apart from one another.
+    let at = runs.partition_point(|run| run.1 <= part.offset);
+    let run = runs.get(at).filter(|run| run.0 <= part.offset);
+    let (start, stop) = run.ok_or(Stop::NotRepeated("a place of no bytes"))?;
     let size = u32::try_from(stop - start);
     Ok(Place {
         space: part.space,
