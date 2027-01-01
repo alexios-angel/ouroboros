@@ -141,12 +141,16 @@ impl Row {
 #[derive(Default)]
 pub(crate) struct Kept {
     rows: FxHashMap<ValueId, Row>,
+    /// What is known of each value that was followed back with no end, by the
+    /// value's number.
+    with_no_end: Vec<Option<Bits>>,
 }
 
 impl Kept {
     /// Forget everything: the function is another now.
     pub(crate) fn clear(&mut self) {
         self.rows.clear();
+        self.with_no_end.clear();
     }
 
     /// Forget what is known of a value, and with it all that was worked out from
@@ -154,12 +158,26 @@ impl Kept {
     pub(crate) fn forget(&mut self, function: &Function, value: ValueId) {
         let mut waiting: SmallVec<[ValueId; 16]> = smallvec![value];
         while let Some(value) = waiting.pop() {
-            // Whatever was worked out from it has a row only while it has one.
-            if self.rows.remove(&value).is_some() {
+            let bits = self.with_no_end.get_mut(value.index());
+            let was_followed = bits.is_some_and(|bits| bits.take().is_some());
+            // Whatever was worked out from it is kept only while it is.
+            if self.rows.remove(&value).is_some() || was_followed {
                 let readers = function.readers(value);
                 waiting.extend(readers.flat_map(|reader| function.results(reader.op)));
             }
         }
+    }
+
+    /// What is known of a value that was followed back with no end, if it was.
+    fn with_no_end(&self, value: ValueId) -> Option<&Bits> {
+        self.with_no_end.get(value.index())?.as_ref()
+    }
+
+    fn keep(&mut self, value: ValueId, bits: Bits) {
+        if self.with_no_end.len() <= value.index() {
+            self.with_no_end.resize(value.index() + 1, None);
+        }
+        self.with_no_end[value.index()] = Some(bits);
     }
 
     /// What is known of a computation's input at a depth. An input it does not have
@@ -240,6 +258,25 @@ fn known_bits(b: &mut Builder<'_>, value: ValueId) -> Result<Bits, Stop> {
     Ok(kept.rows[&value].at(DEPTH))
 }
 
+/// The same where `says` holds of them, and None where it does not.
+///
+/// It has to be something that stays true when more is known. For it is asked
+/// of what is known with no end to how far the value is followed back before it
+/// is asked of the bits themselves. That is as much at least and takes much less
+/// to find, and nearly always it says no already.
+fn known_if(
+    b: &mut Builder<'_>,
+    value: ValueId,
+    says: impl Fn(&Bits) -> bool,
+) -> Result<Option<Bits>, Stop> {
+    let kept = &mut b.kept.bits;
+    let function = &*b.function;
+    if !says(&Search { function, kept }.with_no_end(value)?) {
+        return Ok(None);
+    }
+    Ok(Some(known_bits(b, value)?).filter(says))
+}
+
 /// Whether no bit may be set in both of two values. Then `|` and `^` add them up.
 pub(crate) fn share_no_bit(b: &mut Builder<'_>, x: ValueId, y: ValueId) -> Result<bool, Stop> {
     let clear = known_bits(b, x)?.zeros | known_bits(b, y)?.zeros;
@@ -253,6 +290,43 @@ struct Search<'f> {
 }
 
 impl Search<'_> {
+    /// What is known of a value that is followed back with no end. Each value is
+    /// worked out once from its inputs, which are looked at before it.
+    fn with_no_end(&mut self, value: ValueId) -> Result<Bits, Stop> {
+        if let Some(bits) = self.kept.with_no_end(value) {
+            return Ok(*bits);
+        }
+        let mut waiting: SmallVec<[ValueId; 8]> = smallvec![value];
+        while let Some(next) = waiting.last().copied() {
+            let maker = self.function.maker(next);
+            let followed = maker.map_or(Ok(None), |maker| Followed::of(self.function, maker))?;
+            let inputs = followed.as_ref().map_or(&[][..], |one| one.inputs);
+            let is_missing = |input: &ValueId| self.kept.with_no_end(*input).is_none();
+            let before = waiting.len();
+            waiting.extend(inputs.iter().copied().filter(is_missing));
+            if waiting.len() > before {
+                // Code that never runs may work out a value from itself, and then
+                // nothing is known of it meanwhile.
+                self.kept.keep(next, NOTHING);
+                continue;
+            }
+            waiting.pop();
+            let bits = match &followed {
+                Some(followed) => followed.result(self.input(inputs, 0), self.input(inputs, 1))?,
+                None => self.row(next, 1)?.at(1),
+            };
+            self.kept.keep(next, bits);
+        }
+        Ok(self.input(&[value], 0))
+    }
+
+    /// What is known of one of some values that were followed back with no end.
+    fn input(&self, inputs: &[ValueId], index: usize) -> Bits {
+        let input = inputs.get(index);
+        let known = input.and_then(|input| self.kept.with_no_end(*input));
+        *known.unwrap_or(&NOTHING)
+    }
+
     /// See to it that the row kept for `value` says what is known of it at each
     /// depth from none to `depth`.
     ///
@@ -468,12 +542,9 @@ impl<'f> Followed<'f> {
 }
 
 fn every_bit_is_known(b: &mut Builder<'_>, op: OpId) -> Answer {
-    let result = b.function.result(op);
-    let known = known_bits(b, result)?;
-    if Some(known.zeros | known.ones) != mask(b.size) {
-        return Ok(None);
-    }
-    Ok(Some(b.constant(known.ones)))
+    let (result, all) = (b.function.result(op), mask(b.size));
+    let known = known_if(b, result, |known| Some(known.known()) == all)?;
+    Ok(known.map(|known| b.constant(known.ones)))
 }
 
 fn mask_that_clears_nothing(b: &mut Builder<'_>, op: OpId) -> Answer {
@@ -482,8 +553,9 @@ fn mask_that_clears_nothing(b: &mut Builder<'_>, op: OpId) -> Answer {
     let Some(kept) = b.function.constant(y) else {
         return Ok(None);
     };
-    let known = known_bits(b, x)?;
-    Ok((Some(kept | known.zeros) == mask(b.size)).then_some(x))
+    let all = mask(b.size);
+    let known = known_if(b, x, |known| Some(kept | known.zeros) == all)?;
+    Ok(known.map(|_| x))
 }
 
 fn equal_to_what_it_cannot_be(b: &mut Builder<'_>, op: OpId) -> Answer {
@@ -492,13 +564,12 @@ fn equal_to_what_it_cannot_be(b: &mut Builder<'_>, op: OpId) -> Answer {
     let Some(wanted) = b.function.constant(y) else {
         return Ok(None);
     };
-    let known = known_bits(b, x)?;
     // A bit wanted set that is known clear, or wanted clear that is known set.
-    if (wanted & known.zeros).is_zero() && (!wanted & known.ones).is_zero() {
-        return Ok(None);
-    }
+    let known = known_if(b, x, |known| {
+        !(wanted & known.zeros | !wanted & known.ones).is_zero()
+    })?;
     let differs = b.opcode == IntNotEqual;
-    Ok(Some(b.constant(Number::from(differs))))
+    Ok(known.map(|_| b.constant(Number::from(differs))))
 }
 
 #[cfg(test)]
@@ -715,9 +786,12 @@ mod tests {
                 let mut alone = Kept::default();
                 search(&function, &mut alone).by_depth(value, depth).unwrap();
                 prop_assert_eq!(found, alone.rows[&value].at(depth));
+                let most = search(&function, &mut kept).with_no_end(value).unwrap();
+                prop_assert_eq!(found.zeros & most.zeros, found.zeros);
+                prop_assert_eq!(found.ones & most.ones, found.ones);
                 if let Some(worth) = worth {
-                    prop_assert_eq!(worth & found.zeros, ZERO);
-                    prop_assert_eq!(worth & found.ones, found.ones);
+                    prop_assert_eq!(worth & most.zeros, ZERO);
+                    prop_assert_eq!(worth & most.ones, most.ones);
                 }
             }
         }
@@ -732,23 +806,85 @@ mod tests {
         ) {
             let (mut function, values) = computed([1, 2], &made);
             let values: Vec<ValueId> = values.into_iter().map(|(value, _)| value).collect();
-            let mut kept = Kept::default();
+            let [mut kept, mut with_no_end] = [Kept::default(), Kept::default()];
             for (place, other) in changes {
                 for value in &values {
                     search(&function, &mut kept).by_depth(*value, DEPTH).unwrap();
+                    search(&function, &mut with_no_end).with_no_end(*value).unwrap();
                 }
                 // Whoever reads one of them reads one that comes before it.
                 let place = 1 + place % (values.len() - 1);
                 kept.forget(&function, values[place]);
+                with_no_end.forget(&function, values[place]);
                 function.replace_all_uses_with(values[place], values[other % place]);
-                prop_assert!(values[..place].iter().all(|value| kept.rows.contains_key(value)));
+                for value in &values[..place] {
+                    prop_assert!(kept.rows.contains_key(value));
+                    prop_assert!(with_no_end.with_no_end(*value).is_some());
+                }
                 for (value, row) in &kept.rows {
                     let mut alone = Kept::default();
                     search(&function, &mut alone).by_depth(*value, DEPTH).unwrap();
                     prop_assert_eq!(row, &alone.rows[value]);
                 }
+                for value in &values {
+                    let found = search(&function, &mut Kept::default()).with_no_end(*value);
+                    prop_assert_eq!(search(&function, &mut with_no_end).with_no_end(*value), found);
+                }
             }
         }
+    }
+
+    /// A byte made wider and copied so many times, and a mask that clears nothing
+    /// of it.
+    fn masked_after(copies: usize) -> Function {
+        let mut build = Build::new(&[32, 8]);
+        let entry = build.block(&[1]);
+        let mut value = build.op(entry, IntZExt, &[build.argument(entry, 0)], 0);
+        for _ in 0..copies {
+            value = build.op(entry, Copy, &[value], 0);
+        }
+        let low = build.constant(entry, 0xff, 0);
+        let masked = build.op(entry, IntAnd, &[value, low], 0);
+        build.other(entry, &[masked], &[]);
+        build.done()
+    }
+
+    #[test]
+    fn a_rule_goes_by_what_is_known_so_many_computations_back_and_no_more() {
+        assert_eq!(settle(&mut masked_after(DEPTH - 1)), Ok(true));
+        assert_eq!(settle(&mut masked_after(DEPTH)), Ok(false));
+    }
+
+    #[test]
+    fn a_value_is_followed_back_with_no_end_however_far_that_is() {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0]);
+        let low = build.constant(entry, 0xff, 0);
+        let mut copy = build.op(entry, IntAnd, &[build.argument(entry, 0), low], 0);
+        for _ in 0..100_000 {
+            copy = build.op(entry, Copy, &[copy], 0);
+        }
+        build.other(entry, &[copy], &[]);
+        let function = build.done();
+
+        let found = search(&function, &mut Kept::default()).with_no_end(copy);
+        assert_eq!(found, Ok(bits(0xffff_ff00, 0)));
+    }
+
+    #[test]
+    fn nothing_is_known_of_a_value_that_is_worked_out_from_itself() {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0]);
+        let x = build.argument(entry, 0);
+        let first = build.op(entry, Copy, &[x], 0);
+        let second = build.op(entry, Copy, &[first], 0);
+        build.other(entry, &[second], &[]);
+        let mut function = build.done();
+        // Only in code that never runs is there such a circle.
+        function.replace_all_uses_with(x, second);
+
+        let found = search(&function, &mut Kept::default()).with_no_end(second);
+        assert_eq!(found, Ok(NOTHING));
     }
 
     /// What one computation of two inputs makes known, the first input being
@@ -950,6 +1086,25 @@ mod tests {
                  v10 = const 1; v6 = const 8; v7 = INT_EQUAL(v2, v6); v8 = INT_SLESS(v0, v1); \
                  other0(v9, v10, v7, v8)"
             ]
+        );
+    }
+
+    #[test]
+    fn a_value_with_a_bit_set_is_never_equal_to_a_number_without_it() {
+        let mut build = Build::new(&[32, 8]);
+        let entry = build.block(&[0]);
+        let x = build.argument(entry, 0);
+        let one = build.constant(entry, 1, 0);
+        let odd = build.op(entry, IntOr, &[x, one], 0);
+        let four = build.constant(entry, 4, 0);
+        let is_four = build.op(entry, IntEqual, &[odd, four], 1);
+        build.other(entry, &[is_four], &[]);
+        let mut function = build.done();
+
+        assert_eq!(settle(&mut function), Ok(true));
+        assert_eq!(
+            text(&function),
+            ["^0(v0): v1 = const 1; v2 = INT_OR(v0, v1); v3 = const 4; v5 = const 0; other0(v5)"]
         );
     }
 
