@@ -172,37 +172,19 @@ impl Apply {
         Ok(None)
     }
 
-    /// Put an operation that was just made last in a block, or what the rules
-    /// make of it. Gives the value it comes to.
-    ///
-    /// Nobody reads it yet, so this takes much less than to put it there and
-    /// have [`run_rules`] find it.
-    pub(crate) fn add_last(
+    /// The answer of the rules for an operation that was just made, and what was made for
+    /// it. If there is none, that is noted.
+    pub(crate) fn answer_when_made(
         &mut self,
         function: &mut Function,
-        block: BlockId,
         op: OpId,
-    ) -> Result<ValueId, Stop> {
+    ) -> Result<Option<(Made, ValueId)>, Stop> {
         // From now on it matters what is given something else to read.
         function.changed.get_or_insert_default();
-        let result = function.result(op);
-        let Some(opcode) = self.asks_of(function, op) else {
-            function.add_last(block, op);
-            return Ok(result);
-        };
-        let Some((made, mut answer)) = self.answer_for(function, (op, opcode))? else {
-            function.add_last(block, op);
-            self.had_no_answer(function, op);
-            return Ok(result);
-        };
-        // Only others that were made for the same answer may read it.
-        function.replace_all_uses_with(result, answer);
-        function.erase_op(op, true)?;
-        for new in made {
-            let comes_to = self.add_last(function, block, new)?;
-            if function.result(new) == answer {
-                answer = comes_to;
-            }
+        let asked = self.asks_of(function, op).map(|opcode| (op, opcode));
+        let answer = asked.map_or(Ok(None), |asked| self.answer_for(function, asked))?;
+        if answer.is_none() {
+            function[op].quiet = self.quiet() & NEAR;
         }
         Ok(answer)
     }
@@ -394,8 +376,9 @@ mod tests {
         let mut apply = Apply::new(&[Group::Simplify]);
         let ty = function[x].ty;
         let sum = function.make(IntAdd, &[x, y], ty);
-        let made = apply.add_last(&mut function, block, sum).unwrap();
-        assert_eq!(made, function.result(sum));
+        let answer = apply.answer_when_made(&mut function, sum).unwrap();
+        assert!(answer.is_none());
+        function.add_last(block, sum);
         // Nothing but x comes of it now.
         function.set_operand(sum, 1, zero);
         assert_eq!(run_rules(&mut function, &mut apply), Ok(true));

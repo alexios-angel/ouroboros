@@ -107,14 +107,14 @@ pub(crate) struct Searched {
 }
 
 impl Searched {
-    fn nothing_yet(function: &Function, entry: BlockId) -> Result<Self, Stop> {
-        Ok(Self {
+    fn nothing_yet(function: &Function, entry: BlockId, tree: DominatorTree) -> Self {
+        Self {
             entry,
             ways: function.all_ways().collect(),
-            tree: DominatorTree::of(function, entry)?,
+            tree,
             constants: ByHash::new(),
             new: Vec::new(),
-        })
+        }
     }
 
     /// Whether every block still leads where it did.
@@ -144,39 +144,38 @@ impl Searched {
     }
 }
 
-/// A search through all of a function.
-struct Whole<'a> {
-    function: &'a mut Function,
-    searched: &'a mut Searched,
-    /// The last computation of each kind that the walk came to.
-    met: ByHash,
+/// The computations that a walk over the tree of dominators has come to, a block before
+/// the blocks it dominates.
+pub(crate) struct Met {
+    pub searched: Searched,
+    /// The last of each kind.
+    last: ByHash,
 }
 
-impl Whole<'_> {
-    /// Look at every computation, a block before the blocks it dominates.
-    fn run(mut self) -> Result<bool, Stop> {
-        let mut changed = false;
-        let mut pending = vec![self.searched.entry];
-        while let Some(block) = pending.pop() {
-            // The last child is looked at first, as it is the last put on.
-            pending.extend(self.searched.tree.children(block));
-            let mut at = self.function[block].first_op;
-            while let Some(op) = at {
-                at = self.function[op].next;
-                changed |= self.look_at(block, op)?;
-            }
+impl Met {
+    /// None so far, in a function that is entered by a block and has this tree.
+    pub(crate) fn none_yet(function: &Function, entry: BlockId, tree: DominatorTree) -> Self {
+        Self {
+            searched: Searched::nothing_yet(function, entry, tree),
+            last: ByHash::new(),
         }
-        Ok(changed)
     }
 
-    /// Look at an operation of a block, after all that comes before it.
-    fn look_at(&mut self, block: BlockId, op: OpId) -> Result<bool, Stop> {
-        let function = &mut *self.function;
-        let Some(hash) = hash_of(function, op) else {
-            return Ok(false);
-        };
+    /// The blocks that a block dominates and no other between them.
+    pub(crate) fn under(&self, block: BlockId) -> &[BlockId] {
+        self.searched.tree.children(block)
+    }
+
+    /// Come to an operation of a block. Gives the one before it that it repeats. If there
+    /// is none, those after it may repeat this one.
+    pub(crate) fn first_of(
+        &mut self,
+        function: &Function,
+        (block, op): (BlockId, OpId),
+    ) -> Option<OpId> {
+        let hash = hash_of(function, op)?;
         let same = |held: &(u64, OpId)| held.0 == hash && function.is_repeat(held.1, op);
-        match self.met.entry(hash, same, |held| held.0) {
+        match self.last.entry(hash, same, |held| held.0) {
             Entry::Vacant(free) => {
                 free.insert((hash, op));
             }
@@ -185,15 +184,48 @@ impl Whole<'_> {
                 let tree = &self.searched.tree;
                 let reaches = |from| from == block || tree.properly_dominates(from, block);
                 if function[first].block.is_some_and(reaches) {
-                    function.merge_into(op, first)?;
-                    return Ok(true);
+                    return Some(first);
                 }
                 // The walk has left all that the one before is in reach of.
                 held.get_mut().1 = op;
             }
         }
         self.searched.keep(function, op);
-        Ok(false)
+        None
+    }
+}
+
+/// A search through all of a function.
+struct Whole<'a> {
+    function: &'a mut Function,
+    met: &'a mut Met,
+}
+
+impl Whole<'_> {
+    /// Look at every computation, a block before the blocks it dominates.
+    fn run(mut self) -> Result<bool, Stop> {
+        let mut changed = false;
+        let mut pending = vec![self.met.searched.entry];
+        while let Some(block) = pending.pop() {
+            // The last child is looked at first, as it is the last put on.
+            pending.extend(self.met.under(block));
+            changed |= self.look_at(block)?;
+        }
+        Ok(changed)
+    }
+
+    /// Take out of a block what was computed before. True if there was anything.
+    fn look_at(&mut self, block: BlockId) -> Result<bool, Stop> {
+        let mut changed = false;
+        let mut at = self.function[block].first_op;
+        while let Some(op) = at {
+            at = self.function[op].next;
+            if let Some(first) = self.met.first_of(self.function, (block, op)) {
+                self.function.merge_into(op, first)?;
+                changed = true;
+            }
+        }
+        Ok(changed)
     }
 }
 
@@ -277,28 +309,22 @@ pub(crate) fn merge_repeats(function: &mut Function) -> Result<bool, Stop> {
     let leads_anew = take(&mut function.due.repeats);
     let before = function.searched.take();
     let before = before.filter(|before| !leads_anew || before.holds_for(function));
-    let is_first = before.is_none();
-    let mut searched = match before {
-        Some(before) => before,
-        None => Searched::nothing_yet(function, entry)?,
-    };
-    let changed = if is_first {
-        let met = ByHash::new();
-        Whole {
+    let Some(mut searched) = before else {
+        let mut met = Met::none_yet(function, entry, DominatorTree::of(function, entry)?);
+        let changed = Whole {
             function,
-            searched: &mut searched,
-            met,
+            met: &mut met,
         }
-        .run()?
-    } else {
-        let due = BinaryHeap::new();
-        Again {
-            function,
-            searched: &mut searched,
-            due,
-        }
-        .run()?
+        .run()?;
+        function.searched = Some(met.searched);
+        return Ok(changed);
     };
+    let changed = Again {
+        function,
+        searched: &mut searched,
+        due: BinaryHeap::new(),
+    }
+    .run()?;
     function.searched = Some(searched);
     Ok(changed)
 }
@@ -401,6 +427,30 @@ mod tests {
         let mut function = build.done();
 
         assert_eq!(merge_repeats(&mut function), Ok(false));
+    }
+
+    #[test]
+    fn on_each_of_two_sides_a_repeat_gives_way_to_the_first_there() {
+        let mut build = Build::new(&[32, 8]);
+        let entry = build.block(&[0, 1]);
+        let (x, flag) = (build.argument(entry, 0), build.argument(entry, 1));
+        let [left, right] = [(); 2].map(|()| build.block(&[]));
+        build.split(entry, flag, (left, &[]), (right, &[]));
+        for side in [left, right] {
+            let sums = [(); 2].map(|()| build.op(side, IntAdd, &[x, x], 0));
+            build.other(side, &sums, &[]);
+        }
+        let mut function = build.done();
+
+        assert_eq!(merge_repeats(&mut function), Ok(true));
+        assert_eq!(
+            text(&function),
+            [
+                "^0(v0, v1): cond_br(v1) -> ^1 ^2",
+                "^1(): v2 = INT_ADD(v0, v0); other0(v2, v2)",
+                "^2(): v4 = INT_ADD(v0, v0); other0(v4, v4)",
+            ]
+        );
     }
 
     #[test]

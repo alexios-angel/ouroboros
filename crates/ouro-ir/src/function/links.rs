@@ -45,6 +45,32 @@ impl Function {
         Slots { first, count }
     }
 
+    /// Have an operation be the newest reader of each of these values, the first first.
+    /// Gives the links for that: none as long as nobody notes them.
+    pub(super) fn read_all(&mut self, op: OpId, values: &[ValueId]) -> Slots {
+        if !self.knows_readers {
+            return Slots::default();
+        }
+        let slots = self.new_uses(op, values.len());
+        for (value, slot) in values.iter().zip(slots.iter()) {
+            self.read(*value, slot);
+        }
+        slots
+    }
+
+    /// Note who reads each value, where that was not done so far: of these operations
+    /// those that are in a block, each as the newest reader.
+    pub(crate) fn note_readers(&mut self, ops: impl Iterator<Item = OpId>) {
+        self.knows_readers = true;
+        for op in ops {
+            if self.is_in_a_block(op) {
+                let operands = std::mem::take(&mut self[op].operands);
+                self[op].operand_uses = self.read_all(op, &operands);
+                self[op].operands = operands;
+            }
+        }
+    }
+
     /// `value.add_use(use)`.
     pub(super) fn read(&mut self, value: ValueId, slot: UseId) {
         if value == ValueId::ERASED {

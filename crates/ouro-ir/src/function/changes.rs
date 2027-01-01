@@ -42,16 +42,11 @@ impl Function {
     /// `op.set_operands(new)`: every old operand stops reading, the first
     /// first, and then every new one starts, the first first.
     pub(crate) fn set_operands(&mut self, op: OpId, new: &[ValueId]) {
-        let fresh = self.new_uses(op, new.len());
-        let old = std::mem::take(&mut self[op].operands);
+        let old = std::mem::replace(&mut self[op].operands, SmallVec::from_slice(new));
         for (value, slot) in old.iter().zip(self[op].operand_uses.iter()) {
             self.unread(*value, slot);
         }
-        for (value, slot) in new.iter().zip(fresh.iter()) {
-            self.read(*value, slot);
-        }
-        self[op].operands = SmallVec::from_slice(new);
-        self[op].operand_uses = fresh;
+        self[op].operand_uses = self.read_all(op, new);
         self.reads_anew(op);
     }
 

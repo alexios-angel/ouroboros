@@ -48,6 +48,9 @@ pub struct Function {
     pub(crate) values: Vec<Value>,
     pub(crate) blocks: Vec<Block>,
     uses: Vec<Use>,
+    /// Whether it is noted who reads each value. It is not while `direct` makes the
+    /// function, and then [`Function::note_readers`] does it for all at once.
+    pub(crate) knows_readers: bool,
     /// Its regions. The first is the function's own: [`RegionId::TOP`].
     pub(crate) regions: Vec<Region>,
     pub(crate) written: Written,

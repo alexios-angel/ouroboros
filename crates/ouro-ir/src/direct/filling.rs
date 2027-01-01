@@ -6,11 +6,11 @@ use super::needed::Needed;
 use super::used::Used;
 use super::values::Values;
 use crate::Stop;
-use crate::dominance::DominatorTree;
 use crate::flow::{Does, Step};
-use crate::function::{BlockId, OpId, Operands};
+use crate::function::{BlockId, Function, OpId, Operands};
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::lift::{At, Making};
+use crate::liveness::drop_unwanted;
 use crate::make::int_type;
 use crate::ssa::known_or;
 
@@ -21,6 +21,10 @@ pub(super) struct Filling<'a> {
     pub needed: Needed,
     /// The variables each block takes an argument for, by its number.
     pub takes: Vec<FixedBitSet>,
+    /// How many operations there were when the walk began, and after each block.
+    pub made: Vec<usize>,
+    /// What ends each block, in the order of the walk.
+    pub ends: Vec<OpId>,
 }
 
 impl Filling<'_> {
@@ -32,14 +36,15 @@ impl Filling<'_> {
             let input = Pcode::Input { varnode };
             let function = &mut self.making.function;
             let made = known_or(function, (varnode, input), &self.used.conventions.entered)?;
-            function.add_first(first, made);
-            self.making.registers.set(variable, function.result(made));
+            let registers = &mut self.making.registers;
+            let held = registers.keep_first(function, made);
+            registers.set(variable, held);
         }
         Ok(())
     }
 
     /// Fill each block after the one that dominates it.
-    pub(super) fn walk(&mut self, tree: &DominatorTree, first: BlockId) -> Result<(), Stop> {
+    pub(super) fn walk(&mut self, first: BlockId) -> Result<(), Stop> {
         // With each block goes what the variables held at the end of the one
         // above it. The last child is gone to first.
         let mut waiting = vec![(first, self.making.registers.count())];
@@ -47,7 +52,8 @@ impl Filling<'_> {
             self.making.registers.go_back(count);
             self.block(block)?;
             let count = self.making.registers.count();
-            waiting.extend(tree.children(block).iter().map(|child| (*child, count)));
+            let under = self.making.registers.met.under(block).iter();
+            waiting.extend(under.map(|child| (*child, count)));
         }
         Ok(())
     }
@@ -73,7 +79,23 @@ impl Filling<'_> {
         } = &mut self.making;
         function.add_last(block, end);
         registers.rules.is_done_with(function, block);
+        self.made.push(function.ops.len());
+        self.ends.push(end);
         Ok(())
+    }
+
+    /// The function without what nothing with an effect depends on. Who reads what is
+    /// left is noted in the order in which it came to read it.
+    pub(super) fn done(self) -> Result<Function, Stop> {
+        let mut function = self.making.function;
+        function.searched = Some(self.making.registers.met.searched);
+        drop_unwanted(&mut function)?;
+        let blocks = self.made.windows(2).zip(self.ends);
+        function.note_readers(blocks.flat_map(|(made, end)| {
+            let made = (made[0]..made[1]).map(OpId::new);
+            made.chain([end])
+        }));
+        Ok(function)
     }
 
     /// Make a step, when it matters.
@@ -119,8 +141,8 @@ impl Filling<'_> {
             let function = &mut self.making.function;
             let bit = function.type_of_width(1);
             let flag = function.make(Pcode::Bool, &reads, bit);
-            function.add_last(step.block, flag);
-            reads[0] = function.result(flag);
+            let registers = &mut self.making.registers;
+            reads[0] = registers.add_last(function, step.block, flag)?;
         }
         Ok(reads)
     }

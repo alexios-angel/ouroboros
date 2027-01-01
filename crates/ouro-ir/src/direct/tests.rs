@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::hash::BuildHasher;
 
 use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
@@ -7,13 +8,14 @@ use super::*;
 use crate::Group;
 use crate::calls::trim_calls;
 use crate::conventions::StackArguments;
-use crate::function::OpId;
 use crate::function::testing::text;
+use crate::function::{BlockId, OpId, ValueId};
 use crate::heritage::{apply, simplify_once};
-use crate::kinds::{Kind, Pcode};
+use crate::kinds::{Kind, Pcode, is_commutative};
 use crate::lift::decoded;
 use crate::lift::testing::{FLAG, RAM, REGISTER, Scripted, UNIQUE, machine, memory, number, op};
 use crate::liveness::{Liveness, delete_dead};
+use crate::repeats::merge_repeats;
 use crate::rewrite::any_fits;
 use crate::stack_parameters::LONG;
 use crate::testing::runs::difference;
@@ -22,22 +24,30 @@ use crate::{Called, Count, Gives, Place, flow, wire};
 use ouro_core::Opcode;
 use ouro_core::number::Number;
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 /// Where the functions of these tests start.
 const ENTRY: u64 = 0x1000;
 
-/// Take out what nothing depends on. True if there was anything. A read of
-/// memory is made a computation first, as it does no more than one.
-fn tidied(function: &mut Function) -> bool {
-    for op in function.ops_in_order() {
-        if function[op].kind == Pcode::Load {
-            function[op].kind = Opcode::IntNegative.into();
-        }
-    }
+/// Take out what nothing with an effect depends on. True if there was anything.
+fn rid_of_the_dead(function: &mut Function) -> bool {
     let live = Liveness::of(function).unwrap();
     let deleted = delete_dead(function, &live).unwrap();
     deleted.erased || deleted.dropped
+}
+
+/// The same, where a read of memory is a computation, as it does no more than one.
+fn tidied(function: &mut Function) -> bool {
+    let mut loads = function.ops_in_order();
+    loads.retain(|op| function[*op].kind == Pcode::Load);
+    for op in &loads {
+        function[*op].kind = Opcode::IntNegative.into();
+    }
+    let found = rid_of_the_dead(function);
+    for op in loads {
+        function[op].kind = Pcode::Load.into();
+    }
+    found
 }
 
 /// What an operation without operands makes.
@@ -66,6 +76,14 @@ fn gather_constants(function: &mut Function) {
     }
 }
 
+/// Have what is computed twice be computed once. True if there was anything. The
+/// long way makes a computation anew wherever it is read.
+fn merged(function: &mut Function) -> bool {
+    gather_constants(function);
+    function.searched = None;
+    merge_repeats(function).unwrap()
+}
+
 /// The text of a function. The long way puts what registers hold on entry in
 /// the order they are first read in, which means nothing: here they are in one
 /// order whoever made the function.
@@ -82,6 +100,68 @@ fn told(function: &mut Function) -> Vec<String> {
     }
     let numbers = wire::write_whole(function).unwrap();
     text(&wire::read(&numbers).unwrap())
+}
+
+/// The operations of a block that do more than to give a value, wherever they stand.
+fn acts(function: &Function, block: BlockId) -> Vec<OpId> {
+    let is_plain = |op: &OpId| {
+        let kind = &function[*op].kind;
+        matches!(
+            kind,
+            Kind::Compute(_) | Kind::Pcode(Pcode::Const { .. } | Pcode::Bool | Pcode::Input { .. })
+        )
+    };
+    function.ops_of(block).filter(|op| !is_plain(op)).collect()
+}
+
+/// A number for each value that is not computed, which goes by where it is given.
+fn given(function: &Function, blocks: &[BlockId]) -> FxHashMap<ValueId, u64> {
+    let mut numbers = FxHashMap::default();
+    for (at, block) in blocks.iter().enumerate() {
+        let arguments = function[*block].args.iter().copied();
+        let results = acts(function, *block).into_iter();
+        let results = results.flat_map(|op| function.results(op));
+        for (index, value) in arguments.chain(results).enumerate() {
+            let size = function.size_of(value).unwrap();
+            numbers.insert(value, FxBuildHasher.hash_one((at, index, size)));
+        }
+    }
+    numbers
+}
+
+/// A number for any value, which goes by all that it is computed from.
+fn number_of(function: &Function, value: ValueId, numbers: &mut FxHashMap<ValueId, u64>) -> u64 {
+    if let Some(number) = numbers.get(&value) {
+        return *number;
+    }
+    let maker = function.maker(value).unwrap();
+    let reads = function[maker].operands.iter();
+    let reads = reads.map(|read| number_of(function, *read, numbers));
+    let mut reads: Vec<u64> = reads.collect();
+    if function[maker].kind.opcode().is_some_and(is_commutative) {
+        reads.sort_unstable();
+    }
+    let number = FxBuildHasher.hash_one((makes(function, maker), reads));
+    numbers.insert(value, number);
+    number
+}
+
+/// What a function does, and with what: as its text, but that nothing is said of where
+/// and how often something is computed.
+fn deeds(function: &Function) -> Vec<String> {
+    let blocks: Vec<BlockId> = function.blocks_in_order().collect();
+    let mut numbers = given(function, &blocks);
+    let tell = |op: OpId| {
+        let held = &function[op];
+        let reads = held.operands.iter();
+        let reads = reads.map(|read| number_of(function, *read, &mut numbers));
+        let reads: Vec<u64> = reads.collect();
+        let place = |to: &BlockId| blocks.iter().position(|block| block == to);
+        let ways: Vec<_> = held.successors.iter().map(place).collect();
+        format!("{:?} {reads:x?} to {ways:?}", held.kind)
+    };
+    let acts = blocks.iter().flat_map(|block| acts(function, *block));
+    acts.map(tell).collect()
 }
 
 /// The registers and temporaries of made-up functions: some are parts of
@@ -328,8 +408,9 @@ proptest! {
 
         prop_assert_eq!(short.changes.get(&ENTRY).cloned().flatten(), long.overwrites);
         let (mut long, mut short) = (long.function, short.function);
-        prop_assert!(!tidied(&mut short));
+        prop_assert!(!merged(&mut short) && !tidied(&mut short));
         tidied(&mut long);
+        merged(&mut long);
         prop_assert_eq!(told(&mut short), told(&mut long));
     }
 }
@@ -398,8 +479,8 @@ proptest! {
         chances in prop::collection::vec(any::<[u8; 6]>(), 1..40),
         known in any::<[[u8; 4]; 4]>(),
         by_place in any::<bool>(),
-        is_known in any::<bool>(),
-        stops in any::<bool>(),
+        [is_known, stops] in any::<[bool; 2]>(),
+        seed in any::<u64>(),
     ) {
         let (mut program, spans) = program(&chances);
         if stops {
@@ -416,14 +497,19 @@ proptest! {
         let conventions = passing(by_place, is_known);
         let around = (&conventions, ENTRY);
         let long = Begun::decoded(decoded(&flow).unwrap());
-        let long = apply(long, around, Upto::Promote, &mut calls).unwrap().function;
+        let mut long = apply(long, around, Upto::Promote, &mut calls).unwrap().function;
+        let repeats = merged(&mut long);
         let short = asking(&[], &flow, (around, &mut calls)).unwrap().unwrap();
-        let [ours, theirs] = [short.function, long].map(|mut function| {
+        let [mut ours, mut theirs] = [short.function, long].map(|mut function| {
             trim_calls(&mut function, (&conventions, &short.changes), &mut calls).unwrap();
             tidied(&mut function);
-            told(&mut function)
+            function
         });
-        prop_assert_eq!(ours, theirs);
+        prop_assert_eq!(difference([&ours, &theirs], seed), None);
+        prop_assert_eq!(deeds(&ours), deeds(&theirs));
+        // What is computed twice stands where it was first, and the calls of the long way
+        // read more, so that may be somewhere else.
+        prop_assert!(repeats || told(&mut ours) == told(&mut theirs));
     }
 }
 
@@ -439,12 +525,9 @@ fn left_both_ways(chances: &[[u8; 6]]) -> [Function; 2] {
     let around = (&conventions, ENTRY);
     [&[Group::Simplify][..], &[]].map(|groups| {
         let made = asking(groups, &flow, (around, &mut callees()));
-        let done = apply(
-            made.unwrap().unwrap(),
-            around,
-            Upto::Simplify,
-            &mut callees(),
-        );
+        let mut made = made.unwrap().unwrap();
+        assert!(!rid_of_the_dead(&mut made.function));
+        let done = apply(made, around, Upto::Simplify, &mut callees());
         let mut left = done.unwrap().function;
         // Once is not always enough: an argument that nobody reads goes without counting
         // as a change.
@@ -457,17 +540,22 @@ fn left_both_ways(chances: &[[u8; 6]]) -> [Function; 2] {
 #[test]
 fn asked_as_they_are_made_or_later_the_rules_leave_the_same() {
     let mut runner = TestRunner::default();
-    let look_different = Cell::new(0);
+    let (do_different, look_different) = (Cell::new(0), Cell::new(0));
+    let count = |of: &Cell<u32>, differs: bool| of.set(of.get() + u32::from(differs));
     let chances = (prop::collection::vec(any::<[u8; 6]>(), 1..40), any::<u64>());
     let ran = runner.run(&chances, |(chances, seed)| {
         let [mut early, mut late] = left_both_ways(&chances);
         prop_assert_eq!(difference([&early, &late], seed), None);
-        let differs = told(&mut early) != told(&mut late);
-        look_different.set(look_different.get() + u32::from(differs));
+        count(&do_different, deeds(&early) != deeds(&late));
+        count(&look_different, told(&mut early) != told(&mut late));
         Ok(())
     });
     ran.unwrap();
+    let cases = runner.config().cases;
     // Where a part of a value is read, the rules come to one of two forms by what they
-    // are asked of first. That is seen in one function of 30,000.
-    assert!(look_different.get() <= 2 + runner.config().cases / 1_000);
+    // are asked of first. That is seen in one function of 20,000.
+    assert!(do_different.get() <= 2 + cases / 1_000);
+    // In a few of 1,000 something is computed in another block. Asked later, they find it
+    // above the block that needs it, where it was for an argument that is gone by now.
+    assert!(look_different.get() <= 6 + cases / 100);
 }

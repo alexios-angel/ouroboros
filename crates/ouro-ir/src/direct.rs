@@ -30,6 +30,7 @@ use crate::heritage::{Begun, Upto};
 use crate::kinds::{Cf, NO_PCODE};
 use crate::lift::Making;
 use crate::regions::erase_unreachable_blocks;
+use crate::repeats::Met;
 use crate::rewrite::Apply;
 use crate::ssa::{Changes, Overwriting, through_blocks_of_their_own};
 use crate::{Group, Stop};
@@ -115,27 +116,32 @@ fn overwritten(
 /// The function that some steps come to. `rules` are asked of each computation.
 fn filled(used: &Used, rules: Apply) -> Result<Function, Stop> {
     let first = used.flow.order[0];
-    let function = outline(used)?;
+    let mut function = outline(used)?;
+    // Most of what is made now is thrown away again before anybody asks who reads it.
+    function.knows_readers = false;
     let tree = DominatorTree::of(&function, first)?;
     let needed = Needed::of(&function, used);
     let mut takes = joins::joins(&function, &tree, used);
     for (taken, read) in takes.iter_mut().zip(&needed.entering) {
         taken.intersect_with(read);
     }
+    let met = Met::none_yet(&function, first, tree);
     let making = Making {
         flow: used.flow,
         function,
-        registers: Values::of(&used.variables, first, rules),
+        registers: Values::of(&used.variables, first, (rules, met)),
     };
     let mut filling = Filling {
+        made: vec![making.function.ops.len()],
+        ends: Vec::new(),
         making,
         used,
         needed,
         takes,
     };
     filling.enter(first)?;
-    filling.walk(&tree, first)?;
-    Ok(filling.making.function)
+    filling.walk(first)?;
+    filling.done()
 }
 
 /// The blocks that can be reached, each with nothing in it but the operation

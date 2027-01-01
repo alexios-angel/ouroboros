@@ -6,8 +6,10 @@ use rustc_hash::FxHashMap;
 use super::variables::Variables;
 use crate::Stop;
 use crate::function::{BlockId, Function, OpId, ValueId};
+use crate::kinds::{Kind, Pcode};
 use crate::lift::{At, Registers};
 use crate::make::constant_of;
+use crate::repeats::Met;
 use crate::rewrite::Apply;
 use crate::ssa::{Parts, read_part, write_part};
 
@@ -21,20 +23,22 @@ pub(super) struct Values<'a> {
     before: Vec<(usize, Option<ValueId>)>,
     /// Asked of each computation as it is made.
     pub rules: Apply,
-    /// The constants made so far, by their number and size. Each is made
-    /// once, so that a variable set to one on all ways holds one value.
+    /// The computations made so far, so that none is made twice.
+    pub met: Met,
+    /// The constants asked for so far, by their number and size.
     numbers: FxHashMap<(u64, u32), ValueId>,
-    /// The block they are in, which comes before all others.
+    /// The block all constants are in, which comes before the others.
     head: BlockId,
 }
 
 impl<'a> Values<'a> {
-    pub(super) fn of(variables: &'a Variables, head: BlockId, rules: Apply) -> Self {
+    pub(super) fn of(variables: &'a Variables, head: BlockId, (rules, met): (Apply, Met)) -> Self {
         Self {
             variables,
             now: vec![None; variables.whole.len()],
             before: Vec::new(),
             rules,
+            met,
             numbers: FxHashMap::default(),
             head,
         }
@@ -73,11 +77,62 @@ impl<'a> Values<'a> {
             return Ok(*made);
         }
         let made = constant_of(function, Number::from(number), size)?;
-        function.add_first(self.head, made);
-        let made = function.result(made);
+        let made = self.add_last(function, self.head, made)?;
         self.numbers.insert((number, size), made);
         Ok(made)
     }
+
+    /// Put an operation that was just made last in a block. Gives the value it comes to:
+    /// the rules may make something else of it, and one before it may do the same.
+    ///
+    /// Nobody reads it yet but others that were made for the same answer.
+    pub(super) fn add_last(
+        &mut self,
+        function: &mut Function,
+        block: BlockId,
+        op: OpId,
+    ) -> Result<ValueId, Stop> {
+        let Some((mut made, mut answer)) = self.rules.answer_when_made(function, op)? else {
+            return Ok(self.keep(function, block, op));
+        };
+        made.reverse();
+        while let Some(new) = made.pop() {
+            let value = function.result(new);
+            let comes_to = self.add_last(function, block, new)?;
+            for later in &made {
+                exchange(&mut function[*later].operands, value, comes_to);
+            }
+            exchange(std::slice::from_mut(&mut answer), value, comes_to);
+        }
+        Ok(answer)
+    }
+
+    /// The same for one that no rule has an answer for.
+    fn keep(&mut self, function: &mut Function, block: BlockId, op: OpId) -> ValueId {
+        if matches!(function[op].kind, Kind::Pcode(Pcode::Const { .. })) {
+            return self.keep_first(function, op);
+        }
+        let first = self.met.first_of(function, (block, op));
+        if first.is_none() {
+            function.add_last(block, op);
+        }
+        function.result(first.unwrap_or(op))
+    }
+
+    /// The same for one that reads nothing and goes first of all.
+    pub(super) fn keep_first(&mut self, function: &mut Function, op: OpId) -> ValueId {
+        let first = self.met.first_of(function, (self.head, op));
+        if first.is_none() {
+            function.add_first(self.head, op);
+        }
+        function.result(first.unwrap_or(op))
+    }
+}
+
+/// Have another value stand wherever this one does.
+fn exchange(values: &mut [ValueId], this: ValueId, other: ValueId) {
+    let stand = values.iter_mut().filter(|value| **value == this);
+    stand.for_each(|value| *value = other);
 }
 
 /// What takes or puts a part of a variable goes last in a block.
@@ -92,7 +147,7 @@ impl Parts for Last<'_, '_> {
     }
 
     fn put(&mut self, function: &mut Function, made: OpId) -> Result<ValueId, Stop> {
-        self.values.rules.add_last(function, self.block, made)
+        self.values.add_last(function, self.block, made)
     }
 }
 
@@ -102,7 +157,7 @@ impl Registers for Values<'_> {
         function: &mut Function,
         (block, made): (BlockId, OpId),
     ) -> Result<ValueId, Stop> {
-        self.rules.add_last(function, block, made)
+        self.add_last(function, block, made)
     }
 
     fn read(&mut self, function: &mut Function, at: At) -> Result<ValueId, Stop> {

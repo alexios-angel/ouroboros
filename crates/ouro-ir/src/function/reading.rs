@@ -107,6 +107,7 @@ impl Function {
             values,
             blocks,
             uses,
+            knows_readers: true,
             regions: vec![Region::default()],
             written: Written::default(),
             erased_reads: 0,

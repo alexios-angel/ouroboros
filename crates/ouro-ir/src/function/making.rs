@@ -142,10 +142,7 @@ impl Function {
             let index = index as u32;
             self.new_value(*ty, Def::Result { op, index });
         }
-        let operand_uses = self.new_uses(op, new.operands.len());
-        for (value, slot) in new.operands.iter().zip(operand_uses.iter()) {
-            self.read(*value, slot);
-        }
+        let operand_uses = self.read_all(op, new.operands);
         let successor_uses = self.new_uses(op, new.successors.len());
         for (block, slot) in new.successors.iter().zip(successor_uses.iter()) {
             add_use(

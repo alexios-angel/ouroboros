@@ -7,7 +7,7 @@ use crate::Stop;
 use crate::flow::Step;
 use crate::function::{NewOp, OpId, TypeId, ValueId};
 use crate::kinds::{Kind, Pcode};
-use crate::lift::{At, Registers};
+use crate::lift::At;
 use crate::make::{compute, constant_of, int_type};
 use crate::place::Place;
 use crate::ssa::known_or;
@@ -55,8 +55,9 @@ impl Filling<'_> {
             let function = &mut self.making.function;
             let entered = &self.used.conventions.entered;
             let made = known_or(function, (place, Pcode::Undef), entered)?;
-            function.add_last(step.block, made);
-            self.making.registers.set(variable, function.result(made));
+            let registers = &mut self.making.registers;
+            let held = registers.add_last(function, step.block, made)?;
+            registers.set(variable, held);
         }
         Ok(())
     }
@@ -95,11 +96,11 @@ impl Filling<'_> {
         let conventions = self.used.conventions;
         let size = conventions.pointer.size;
         let function = &mut self.making.function;
+        let registers = &mut self.making.registers;
         let bytes = constant_of(function, as_bits(conventions.extra_pop), size)?;
-        function.add_last(at.block, bytes);
-        let inputs = [old, function.result(bytes)];
-        let moved = compute(function, IntAdd, &inputs, u64::from(size))?;
-        let moved = self.making.registers.put(function, (at.block, moved))?;
+        let bytes = registers.add_last(function, at.block, bytes)?;
+        let moved = compute(function, IntAdd, &[old, bytes], u64::from(size))?;
+        let moved = registers.add_last(function, at.block, moved)?;
         self.making.write(at, moved)
     }
 }
