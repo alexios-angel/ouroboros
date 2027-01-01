@@ -143,7 +143,7 @@ class Elf:
 
     def held(self, section: Section) -> int:
         """How many bytes of a section the file has, which may be fewer than it says."""
-        return len(self.buf.read(section.offset, section.size))
+        return self.buf.held(section.offset, section.size)
 
     def string(self, table: Section | tuple[int | str, ...], at: int) -> str:
         offset = table.offset if isinstance(table, Section) else int(table[4])

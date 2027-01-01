@@ -304,6 +304,8 @@ class ProgramDB:
         file, and `file_offset` and `file_size` are not used."""
         if data is not None:
             file_offset, file_size = 0, len(data)
+        elif file_size:
+            file_size = self.buffer.held(file_offset, min(file_size, size))
         added = self._db.execute(
             "INSERT INTO segments (name, start, size, file_offset, file_size, readable,"
             " writable, executable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -435,6 +437,15 @@ class ProgramDB:
             ).fetchone()
             is not None
         )
+
+    def has_bytes(self, address: int) -> bool:
+        """Whether anything was put at `address`: by the file, or later."""
+        segment = self.segment_at(address)
+        if segment is not None and address < segment.start + segment.file_size:
+            return True
+        starts = self._starts_of_patches()
+        first = bisect_right(starts, address - LONGEST_PATCH)
+        return (first < len(starts) and starts[first] <= address) or self.is_recovered(address)
 
     def _starts_of_patches(self) -> list[int]:
         if self._patch_starts is None:

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from ouroboros.analysis.scheduler import Scheduler
+from ouroboros.analysis.session import Analysis
 from ouroboros.core.events import FUNCTION_CREATED
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.db.program import LIBRARY, ProgramDB
@@ -355,6 +357,45 @@ def test_a_section_has_no_more_entries_than_the_file_has_bytes(name: str, tmp_pa
         program = load_binary(file, tmp_path / "p.ouro")
     with program:
         assert len(list(program.entries())) + len(reads) < file.stat().st_size // 4
+
+
+def program_of(tmp_path: Path, *parts: tuple[int, int]) -> Path:
+    """A small program of parts that each are the whole file, and a terabyte in memory. Of
+    each: what may be done with it, and how many bytes of it the file says that it has."""
+    numbers = (2, 62, 1, 0x400040, 64, 0, 0, 64, 56, len(parts), 64, 0, 0)
+    held = b"\x7fELF\2\1\1" + bytes(9) + struct.pack("<HHIQQQIHHHHHH", *numbers)
+    for index, (rights, says) in enumerate(parts):
+        address = 0x400000 + (index << 40)
+        held += struct.pack("<IIQQQQQQ", 1, rights, 0, address, 0, says, 1 << 40, 1)
+    (tmp_path / "small").write_bytes(held)
+    return tmp_path / "small"
+
+
+@pytest.mark.parametrize("rights", [5, 6], ids=["code", "data"])
+@pytest.mark.parametrize("says", [1 << 40, 120], ids=["damaged", "zeros after it"])
+def test_what_only_memory_has_is_not_looked_through(
+    rights: int, says: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = ProgramDB.read
+
+    def near(program: ProgramDB, address: int, size: int) -> bytes:
+        assert address + size < 0x400100, "nothing is there"
+        return read(program, address, size)
+
+    with load_binary(program_of(tmp_path, (rights, says)), tmp_path / "p.ouro") as program:
+        (segment,) = program.segments()
+        assert (segment.size, segment.file_size) == (1 << 40, 120)
+        assert program.read(segment.stop - 4, 8) == bytes(4), "memory is as large as it says"
+        monkeypatch.setattr(ProgramDB, "read", near)
+        Scheduler(Analysis(program)).run()
+
+
+def test_a_program_of_the_same_bytes_again_and_again_is_refused(tmp_path: Path) -> None:
+    few = program_of(tmp_path, *[(6, 1 << 40)] * 20)
+    load_binary(few, tmp_path / "few.ouro").close()
+    many = program_of(tmp_path, *[(6, 1 << 40)] * 200)
+    with pytest.raises(LoaderError, match="again and again"):
+        load_binary(many, tmp_path / "many.ouro")
 
 
 def test_a_file_that_says_the_same_again_and_again_is_refused(tmp_path: Path) -> None:

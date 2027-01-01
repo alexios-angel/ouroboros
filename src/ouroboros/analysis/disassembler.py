@@ -140,6 +140,20 @@ class Disassembler:
             analysis.schedule(self.name, address)
             analysis.schedule("function", address)
 
+    def _may_be_code(self, analysis: Analysis, address: int) -> bool:
+        program = analysis.program
+        segment = program.segment_at(address)
+        # Memory into which nothing was put is zeros, and there may be terabytes of it.
+        if segment is None or not program.has_bytes(address):
+            return False
+        # Code the program unpacked into a data segment runs though the
+        # segment is not executable; disassemble it where it was stored.
+        return (
+            segment.executable
+            or program.is_recovered(address)
+            or (analysis.scripted and address < segment.start + segment.file_size)
+        )
+
     def run(self, analysis: Analysis, address: int) -> None:
         program = analysis.program
         ram = analysis.language.default_space.index
@@ -155,14 +169,7 @@ class Disassembler:
                     "SELECT min(address) FROM instructions WHERE address > ?", (address,)
                 ).fetchone()
                 known = NOWHERE if after is None else after
-            segment = program.segment_at(address)
-            # Code the program unpacked into a data segment runs though the
-            # segment is not executable; disassemble it where it was stored.
-            if segment is None or not (
-                segment.executable
-                or program.is_recovered(address)
-                or (analysis.scripted and address < segment.start + segment.file_size)
-            ):
+            if not self._may_be_code(analysis, address):
                 return
             try:
                 decoded = analysis.decode(address)

@@ -95,6 +95,13 @@ class BinaryBuffer:
             self.work.take(len(data))
         return data
 
+    def held(self, offset: int, size: int) -> int:
+        """How many of these bytes the file has: a damaged one may say that it has more."""
+        size = max(min(size, len(self) - offset), 0)
+        if self.work is not None:
+            self.work.take(size)
+        return size
+
     def unpack_from(self, fmt: str | struct.Struct, offset: int) -> tuple[Any, ...]:
         if self.work is not None:
             self.work.take(fmt.size if isinstance(fmt, struct.Struct) else struct.calcsize(fmt))
