@@ -247,6 +247,22 @@ fn a_number_is_made_once_for_all_who_read_it() {
     assert_eq!(function.readers(function.result(ops[0])).count(), 2);
 }
 
+#[test]
+fn a_function_knows_its_stack_pointer() {
+    let pointer = conventions().pointer;
+    let read = Varnode {
+        space: pointer.space,
+        size: pointer.size,
+        offset: pointer.offset,
+    };
+    let store = op(Opcode::Store, None, &[IN_RAM, read, varnode(4)]);
+    let function = function(vec![vec![store, op(Opcode::Return, None, &[varnode(4)])]]);
+    let mut ops = function.ops_in_order().into_iter();
+    let store = ops.find(|op| function[*op].kind == Pcode::Store).unwrap();
+    let is_pointer = |index: usize| function.is_stack_pointer(function[store].operands[index]);
+    assert_eq!([0, 1].map(is_pointer), [true, false]);
+}
+
 proptest! {
     #[test]
     fn it_comes_to_what_the_long_way_leaves_without_what_nothing_depends_on(
