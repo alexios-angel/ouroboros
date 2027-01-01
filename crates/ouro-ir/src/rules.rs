@@ -23,6 +23,10 @@ use ouro_core::Opcode::{
 use ouro_core::evaluate;
 use ouro_core::number::{Number, ONE, ZERO, mask};
 
+/// How many differences from zero an equality is looked for behind. Code that never
+/// runs may work out a value from itself, and then there is no last one.
+const DEEPEST: usize = 16;
+
 /// The rules for `==` and `!=`, in the order they are asked.
 const EQUALITY: &[Rule] = &[
     fold_constants,
@@ -140,8 +144,9 @@ impl Function {
 
     /// Whether the two of `pair` are equal just where `x` and `y` are. They
     /// are the same two, or what the rules make of an equality where one is a
-    /// sum or a difference and the other a constant.
-    fn is_equality(&self, pair: Sides, (x, y): Sides) -> Result<bool, Stop> {
+    /// sum or a difference and the other a constant. Of differences from zero
+    /// in one another it looks through `most`.
+    fn is_equality(&self, pair: Sides, (x, y): Sides, most: usize) -> Result<bool, Stop> {
         if self.are_the_same(pair, (x, y))? || self.are_the_same(pair, (y, x))? {
             return Ok(true);
         }
@@ -149,8 +154,8 @@ impl Function {
             if self.is_moved(pair, turned)? {
                 return Ok(true);
             }
-            if let Some(parts) = self.alike_at_zero(turned)? {
-                return self.is_equality(pair, parts);
+            if let Some(parts) = self.alike_at_zero(turned)?.filter(|_| most > 0) {
+                return self.is_equality(pair, parts, most - 1);
             }
         }
         Ok(false)
@@ -649,7 +654,7 @@ fn compared_and_equal(b: &mut Builder<'_>, (equal, other): Sides) -> Answer {
     };
     for (asked, both) in pairs {
         if let Some((x, y)) = sides(function, other, asked)?
-            && function.is_equality(equal, (x, y))?
+            && function.is_equality(equal, (x, y), DEEPEST)?
         {
             return Ok(Some(b.op(both, &[x, y])));
         }
@@ -716,5 +721,24 @@ mod tests {
         assert_eq!(less(ZERO, ONE, 64), Some(Number::MAX));
         assert_eq!(less(ONE, ZERO, 65), Some(ONE));
         assert_eq!(less(ZERO, ONE, 65), None);
+    }
+
+    #[test]
+    fn what_is_worked_out_from_itself_is_no_equality() {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0, 0]);
+        let [x, y] = [0, 1].map(|index| build.argument(entry, index));
+        let zero = build.constant(entry, 0, 0);
+        let [one, other] = [IntXor, IntSub].map(|opcode| build.op(entry, opcode, &[x, zero], 0));
+        build.other(entry, &[one, other], &[]);
+        let mut function = build.done();
+        // Each is made of the other. Only in code that never runs is there such a circle.
+        for (value, read) in [(one, other), (other, one)] {
+            function.set_operand(function.maker(value).unwrap(), 0, read);
+        }
+        assert_eq!(
+            function.is_equality((x, y), (one, zero), DEEPEST),
+            Ok(false)
+        );
     }
 }
