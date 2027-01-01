@@ -1,0 +1,730 @@
+{
+ "library": "libstdc++",
+ "headers": [
+  "stddef.h"
+ ],
+ "functions": {
+  "_ZdaPv": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdaPvRKSt9nothrow_t": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdaPvSt11align_val_t": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdaPvSt11align_val_tRKSt9nothrow_t": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdaPvj": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdaPvjSt11align_val_t": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdaPvm": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdaPvmSt11align_val_t": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdlPv": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdlPvRKSt9nothrow_t": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdlPvSt11align_val_t": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdlPvSt11align_val_tRKSt9nothrow_t": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdlPvj": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdlPvjSt11align_val_t": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdlPvm": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZdlPvmSt11align_val_t": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "ptr"
+    ],
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_Znaj": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnajRKSt9nothrow_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnajSt11align_val_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnajSt11align_val_tRKSt9nothrow_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_Znam": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnamRKSt9nothrow_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnamSt11align_val_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnamSt11align_val_tRKSt9nothrow_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_Znwj": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnwjRKSt9nothrow_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnwjSt11align_val_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnwjSt11align_val_tRKSt9nothrow_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_Znwm": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnwmRKSt9nothrow_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnwmSt11align_val_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "_ZnwmSt11align_val_tRKSt9nothrow_t": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ],
+    [
+     "size_t",
+     "alignment"
+    ],
+    [
+     "const void *",
+     "nothrow"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_allocate_exception": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "size_t",
+     "size"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_atexit": {
+   "returns": "int",
+   "parameters": [
+    [
+     "void (*)(void *)",
+     "destructor"
+    ],
+    [
+     "void *",
+     "object"
+    ],
+    [
+     "void *",
+     "library"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_bad_cast": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_bad_typeid": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_begin_catch": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "void *",
+     "header"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_deleted_virtual": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_demangle": {
+   "returns": "char *",
+   "parameters": [
+    [
+     "const char *",
+     "name"
+    ],
+    [
+     "char *",
+     "buffer"
+    ],
+    [
+     "size_t *",
+     "length"
+    ],
+    [
+     "int *",
+     "status"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_end_catch": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_free_exception": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "exception"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_get_exception_ptr": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "void *",
+     "header"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_guard_abort": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uint64_t *",
+     "guard"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_guard_acquire": {
+   "returns": "int",
+   "parameters": [
+    [
+     "uint64_t *",
+     "guard"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_guard_release": {
+   "returns": "void",
+   "parameters": [
+    [
+     "uint64_t *",
+     "guard"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_pure_virtual": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_rethrow": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_thread_atexit": {
+   "returns": "int",
+   "parameters": [
+    [
+     "void (*)(void *)",
+     "destructor"
+    ],
+    [
+     "void *",
+     "object"
+    ],
+    [
+     "void *",
+     "library"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_throw": {
+   "returns": "void",
+   "parameters": [
+    [
+     "void *",
+     "exception"
+    ],
+    [
+     "void *",
+     "type"
+    ],
+    [
+     "void (*)(void *)",
+     "destructor"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__cxa_throw_bad_array_new_length": {
+   "returns": "void",
+   "parameters": [],
+   "variadic": false,
+   "needs": "checked"
+  },
+  "__dynamic_cast": {
+   "returns": "void *",
+   "parameters": [
+    [
+     "const void *",
+     "object"
+    ],
+    [
+     "const void *",
+     "from"
+    ],
+    [
+     "const void *",
+     "to"
+    ],
+    [
+     "ptrdiff_t",
+     "offset"
+    ]
+   ],
+   "variadic": false,
+   "needs": "checked"
+  }
+ },
+ "constants": {},
+ "parameters": {},
+ "types": {},
+ "profiles": {}
+}

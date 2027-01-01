@@ -10,9 +10,11 @@ use cpp_demangle::{BorrowedSymbol, DemangleOptions, ParseOptions};
 const BY_SYMBOL: &[&str] = &[
     "ExitProcess", "ExitThread", "FatalExit", "RaiseFailFastException", "TerminateProcess",
     "_CxxThrowException", "_Exit", "_Unwind_Resume", "__assert_fail", "__assert_rtn",
-    "__chk_fail", "__cxa_rethrow", "__cxa_throw", "__fastfail", "__fortify_fail", "__libc_fatal",
-    "__libc_start_main", "__longjmp_chk", "__stack_chk_fail", "_exit", "_invoke_watson", "abort",
-    "err", "errx", "exit", "longjmp", "pthread_exit", "quick_exit", "siglongjmp", "verr", "verrx",
+    "__chk_fail", "__cxa_bad_cast", "__cxa_bad_typeid", "__cxa_deleted_virtual",
+    "__cxa_pure_virtual", "__cxa_rethrow", "__cxa_throw", "__cxa_throw_bad_array_new_length",
+    "__fastfail", "__fortify_fail", "__libc_fatal", "__libc_start_main", "__longjmp_chk",
+    "__stack_chk_fail", "_exit", "_invoke_watson", "abort", "err", "errx", "exit", "longjmp",
+    "pthread_exit", "quick_exit", "siglongjmp", "verr", "verrx",
 ];
 
 /// Functions of the libraries of C++ and Rust, by the names their sources have,
@@ -31,6 +33,7 @@ const BY_NAME: &[&str] = &[
     "core::result::unwrap_failed", "core::slice::index::slice_end_index_len_fail",
     "core::slice::index::slice_index_fail", "core::slice::index::slice_index_order_fail",
     "core::slice::index::slice_start_index_len_fail", "core::str::slice_error_fail",
+    "std::__1::__libcpp_verbose_abort", "std::__glibcxx_assert_fail",
     "std::panicking::begin_panic", "std::panicking::begin_panic_handler",
     "std::panicking::rust_panic_with_hook", "std::process::abort", "std::process::exit",
     "std::rethrow_exception", "std::rt::begin_panic", "std::sys::pal::unix::abort_internal",
@@ -132,6 +135,9 @@ mod tests {
             "_ZSt17__throw_bad_allocv@GLIBCXX_3.4",
             "_ZNSt3__120__throw_length_errorB8ne180100EPKc",
             "_ZNSt3__120__throw_system_errorB9nie220108ENS_10error_codeEPKc",
+            "_ZNSt3__122__libcpp_verbose_abortEPKcz",
+            "_ZSt21__glibcxx_assert_failPKciS0_S0_",
+            "__cxa_throw_bad_array_new_length",
             "_ZN4core9panicking5panic17h0123456789abcdefE",
             "_RINvNtCs1234_4core9panicking13assert_failedjjE",
             "?rethrow_exception@std@@YAXVexception_ptr@1@@Z",

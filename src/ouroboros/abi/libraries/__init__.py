@@ -4,7 +4,9 @@ Each JSON file beside this one describes one library: what every exported
 function takes and gives back, the named constants its parameters accept, and a
 profile of each of its functions as one build compiled it. The files are
 written by `tools/abi/harvest.py` from the library's own headers; nobody types
-a prototype in by hand.
+a prototype in by hand. Only `cxx.json` is typed in: what compilers of C++ call
+by names that no header in C has, as the ABI of Itanium C++ and g++'s own headers
+say it.
 
 A call of a function named here can be printed with its real argument count
 and with constants by name, and a function with no name whose code has a

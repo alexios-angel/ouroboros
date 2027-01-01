@@ -116,6 +116,9 @@ mod tests {
         assert_eq!(said("__assert_fail"), (exactly(4), true));
         // Nobody says what this one takes: `std::terminate`.
         assert_eq!(said("_ZSt9terminatev"), (None, true));
+        // `operator delete`, and what `new int[-1]` leads to.
+        assert_eq!(said("_ZdlPvm"), (exactly(2), false));
+        assert_eq!(said("__cxa_throw_bad_array_new_length"), (exactly(0), true));
     }
 
     #[test]

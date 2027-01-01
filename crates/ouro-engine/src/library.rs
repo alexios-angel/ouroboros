@@ -175,7 +175,9 @@ mod tests {
             format: 1,
         };
         assert_eq!(count("fprintf"), formatted);
-        assert_eq!(Header::of("free").called.gives, Gives::Nothing);
+        for name in ["free", "_ZdlPvm"] {
+            assert_eq!(Header::of(name).called.gives, Gives::Nothing);
+        }
         assert_eq!(Header::of("ldiv").called.gives, Gives::Pair);
         assert!(!Header::of("abort").returns && Header::of("free").returns);
     }
