@@ -95,6 +95,54 @@ fn changed(numbers: &[(u32, u32)]) -> Program<'static> {
     Program::read(data.leak()).unwrap()
 }
 
+/// Where the small library has 36 kB for a debugger, in the file and in memory.
+/// Below they are a list and a name of 5,000 letters, with how long all names
+/// are before it, as behind a list of 900 symbols.
+const HELD: usize = 0x3600;
+const LIST: u32 = 0xd000;
+const NAME: u32 = 900 * 18 + 4;
+
+/// The small library with so many entries in that list, and with some numbers
+/// of the file changed.
+fn listing(entry: &[u8], count: usize, numbers: &[(usize, u32)]) -> Vec<u8> {
+    let mut data = bytes_of("emu-pe-x86_64/ordwin.O1.dll");
+    let held = &mut data[HELD..HELD + 0x8c00];
+    held.fill(0);
+    held[..count * entry.len()].copy_from_slice(&entry.repeat(count));
+    let name = NAME as usize;
+    held[name - 4..name].copy_from_slice(&0x4000_u32.to_le_bytes());
+    held[name..name + 5000].fill(b'a');
+    for (at, number) in numbers {
+        data[*at..at + 4].copy_from_slice(&number.to_le_bytes());
+    }
+    data
+}
+
+fn bytes(numbers: &[u32]) -> Vec<u8> {
+    numbers.iter().flat_map(|n| n.to_le_bytes()).collect()
+}
+
+#[test]
+fn a_long_name_that_is_said_again_and_again_is_refused() {
+    let name = LIST + NAME;
+    let given = [(0x2618, 0xffff), (0x2620, LIST), (0x2624, LIST)];
+    let symbol = [bytes(&[0, 4, 0, 0]), vec![0; 2]].concat();
+    // An entry of each list, and where the file says where the list is.
+    for (entry, numbers) in [
+        // What is taken from a library, and libraries that have nothing.
+        (bytes(&[name - 2, 0]), &[(0x2800, LIST)][..]),
+        (bytes(&[name + 5000, 0, 0, name, 1]), &[(0x110, LIST)]),
+        // What is given to others, and symbols.
+        (bytes(&[name]), &given),
+        (symbol, &[(0x8c, HELD as u32), (0x90, 900)]),
+    ] {
+        assert!(Program::read(&listing(&entry, 20, numbers)).is_ok());
+        let error = Program::read(&listing(&entry, 800, numbers)).unwrap_err();
+        let again = "it says the same again and again";
+        assert_eq!(error, Unreadable::Damaged(again.into()), "{numbers:x?}");
+    }
+}
+
 /// How many functions are said to start by one of the sources.
 fn said_by(program: &Program<'_>, source: Sources) -> usize {
     let starts = program.functions().iter();

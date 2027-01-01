@@ -26,7 +26,7 @@ impl<Pe: ImageNtHeaders> Reader<'_, Pe> {
 
     /// What the program takes from one library.
     fn imports_of(&mut self, list: &ImageImportDescriptor) -> Result<(), Unreadable> {
-        let library = self.name_at(list.name.get(LE));
+        let library = self.name_at(list.name.get(LE))?;
         let slots = self.at(list.first_thunk.get(LE));
         // An old linker gives only the slots. They say the names as well, until
         // the loader fills them.
@@ -44,7 +44,7 @@ impl<Pe: ImageNtHeaders> Reader<'_, Pe> {
                 format!("{library:.260}_Ordinal_{}", entry.ordinal()).into()
             } else {
                 // Before the name is a guess where the library has it.
-                self.name_at(entry.address() + 2).into()
+                self.name_at(entry.address() + 2)?.into()
             };
             let library = Some(library.into());
             self.program.imports.push(Import {

@@ -9,15 +9,15 @@ mod starts;
 #[cfg(test)]
 mod tests;
 
-use object::LittleEndian as LE;
-use object::pe::{self, ImageSectionHeader, Machine};
+use object::pe::{self, ImageFileHeader, ImageSectionHeader, ImageSymbol, Machine};
 use object::pod::{self, Pod};
-use object::read::ReadRef;
 use object::read::pe::{
-    DataDirectories, ImageNtHeaders, ImageOptionalHeader, ImageThunkData, SectionTable, SymbolTable,
+    DataDirectories, ImageNtHeaders, ImageOptionalHeader, ImageThunkData, SectionTable,
 };
+use object::read::{ReadRef, StringTable};
+use object::{LittleEndian as LE, U32};
 
-use crate::fill::{Unread, name_in};
+use crate::fill::{Unread, name_in, names_of, text};
 use crate::{Format, Program, Segment, Unreadable};
 
 /// One file, as it is read into a [`Program`].
@@ -26,6 +26,8 @@ struct Reader<'data, Pe> {
     header: &'data Pe,
     tables: DataDirectories<'data>,
     sections: SectionTable<'data>,
+    /// What the symbols are called, and the sections with a long name.
+    names: StringTable<'data>,
     unread: Unread,
     program: Program<'data>,
 }
@@ -35,12 +37,12 @@ pub(crate) fn read<Pe: ImageNtHeaders>(data: &[u8]) -> Result<Program<'_>, Unrea
     // Linkers for other systems leave their symbols in the file. Windows never
     // reads them, so a program runs with broken ones.
     let symbols = reader.header.symbols(data).unwrap_or_default();
-    reader.memory(&symbols)?;
+    reader.memory()?;
     reader.imports()?;
     reader.relocations();
     reader.seal();
-    reader.exports();
-    reader.symbols(&symbols);
+    reader.exports()?;
+    reader.symbols(&symbols)?;
     reader.starters();
     reader.unwind();
     Ok(reader.program)
@@ -54,6 +56,17 @@ fn language(machine: Machine, wide: bool) -> Option<&'static str> {
         (pe::IMAGE_FILE_MACHINE_ARM64, true) => Some("AARCH64:LE:64:v8A"),
         _ => None,
     }
+}
+
+/// The names behind the symbols, if the file has any. They begin with how many
+/// bytes they take.
+fn names_in<'data>(header: &ImageFileHeader, data: &'data [u8]) -> Option<&'data [u8]> {
+    let symbols = u64::from(header.pointer_to_symbol_table.get(LE));
+    let count = u64::from(header.number_of_symbols.get(LE));
+    let start = symbols + count * size_of::<ImageSymbol>() as u64;
+    let size = data.read_at::<U32<LE>>(start).ok()?.get(LE);
+    let names = data.read_bytes_at(start, size.into());
+    names.ok().filter(|_| symbols > 0)
 }
 
 /// How many bytes of memory a section has. An old linker leaves that out, and
@@ -79,6 +92,7 @@ impl<'data, Pe: ImageNtHeaders> Reader<'data, Pe> {
             header,
             tables,
             sections: header.sections(data, at)?,
+            names: names_of(names_in(header.file_header(), data).unwrap_or_default()),
             unread: Unread::of(data),
             program,
         })
@@ -103,17 +117,18 @@ impl<'data, Pe: ImageNtHeaders> Reader<'data, Pe> {
         number.map_or(0, |number| number.raw())
     }
 
-    fn name_at(&self, place: u32) -> &'data str {
-        name_in(self.program.bytes_at(self.at(place)))
+    fn name_at(&mut self, place: u32) -> Result<&'data str, Unreadable> {
+        let name = name_in(self.program.bytes_at(self.at(place)));
+        Ok(text(self.unread.name(name)?))
     }
 
     /// The memory of the program, and where it starts.
-    fn memory(&mut self, symbols: &SymbolTable<'data>) -> Result<(), Unreadable> {
+    fn memory(&mut self) -> Result<(), Unreadable> {
         let sections = self
             .sections
             .iter()
             .filter(|section| memory_of(section) > 0);
-        let segments: Result<_, _> = sections.map(|s| self.segment(s, symbols)).collect();
+        let segments: Result<_, _> = sections.map(|section| self.segment(section)).collect();
         self.program.set_segments(segments?, &mut self.unread)?;
         let entry = self.header.optional_header().address_of_entry_point();
         if entry != 0 {
@@ -122,20 +137,16 @@ impl<'data, Pe: ImageNtHeaders> Reader<'data, Pe> {
         Ok(())
     }
 
-    fn segment(
-        &self,
-        section: &'data ImageSectionHeader,
-        symbols: &SymbolTable<'data>,
-    ) -> Result<Segment<'data>, Unreadable> {
+    fn segment(&self, section: &'data ImageSectionHeader) -> Result<Segment<'data>, Unreadable> {
         let size = memory_of(section);
         let held = size.min(section.size_of_raw_data.get(LE));
         let start = section.pointer_to_raw_data.get(LE);
         let bytes = self.data.read_bytes_at(start.into(), held.into());
         let bytes = bytes.map_err(|()| Unreadable::Damaged("a section is cut off".into()))?;
-        let name = section.name(symbols.strings());
+        let name = section.name(self.names);
         let flags = section.characteristics.get(LE);
         Ok(Segment {
-            name: name_in(name.unwrap_or(section.raw_name())).into(),
+            name: text(name_in(name.unwrap_or(section.raw_name()))).into(),
             start: self.at(section.virtual_address.get(LE)),
             size: size.into(),
             bytes,

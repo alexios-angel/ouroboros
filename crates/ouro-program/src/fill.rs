@@ -16,9 +16,9 @@ pub(crate) fn text(name: &[u8]) -> &str {
 }
 
 /// The name at the front of some bytes. A zero ends it.
-pub(crate) fn name_in(bytes: &[u8]) -> &str {
+pub(crate) fn name_in(bytes: &[u8]) -> &[u8] {
     let bytes = &bytes[..bytes.len().min(LONGEST)];
-    text(bytes.split(|byte| *byte == 0).next().unwrap_or_default())
+    bytes.split(|byte| *byte == 0).next().unwrap_or_default()
 }
 
 /// The number that some bytes are. None of them are zero.
