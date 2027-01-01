@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import struct
 from bisect import bisect_left
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -233,6 +234,10 @@ class Follower(Run):
         calls = [*takewhile(lambda call: call is not one, self.old.calls), one]
         words = [word for call in calls for word in call.passed.whole]
         words += [one.passed.value(place, WORD) for place in said if place[0] == "above"]
+        # What is passed may lead to memory that leads there. Nothing leads to what is only
+        # passed on the stack.
+        pages = [*one.stack.values(), *one.memory.values()]
+        words += [word for page in pages for (word,) in struct.iter_unpack("<Q", page)]
         return min((word for word in words if one.top < word < STACK_END), default=STACK_END)
 
 

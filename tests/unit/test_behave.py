@@ -204,11 +204,17 @@ uint32_t front(uint32_t), back(uint32_t), runs_on(uint32_t), behind(uint32_t), k
 uint32_t leaps(uint32_t);
 uint64_t doubles(uint64_t), doubles_large(uint64_t);
 /* These pass a seventh argument on the stack, and right behind it have a number of their own
-   that they give the address of: one in a register, one in that argument. */
-uint32_t in_a_register(uint32_t), in_an_argument(uint32_t);
+   that they give the address of: one in a register, one in that argument. The last passes
+   nothing there. It has its number in that place, and what it passes leads to that. */
+CALLED uint32_t looks(const uint32_t *const *at) { return last = **at; }
+uint32_t in_a_register(uint32_t), in_an_argument(uint32_t), in_an_object(uint32_t);
 __asm__(
-    ".globl in_a_register, in_an_argument\\n"
+    ".globl in_a_register, in_an_argument, in_an_object\\n"
     ".type in_a_register, @function\\n .type in_an_argument, @function\\n"
+    ".type in_an_object, @function\\n"
+    "in_an_object: sub $40, %rsp\\n mov %edi, (%rsp)\\n mov %rsp, 16(%rsp)\\n"
+    "lea 16(%rsp), %rdi\\n call looks\\n add $40, %rsp\\n ret\\n"
+    ".size in_an_object, . - in_an_object\\n"
     "in_a_register: sub $40, %rsp\\n mov %edi, 12(%rsp)\\n lea 12(%rsp), %r9\\n"
     "movq $last, (%rsp)\\n call sum\\n add $40, %rsp\\n ret\\n"
     ".size in_a_register, . - in_a_register\\n"
@@ -283,7 +289,7 @@ __asm__(
 void _start(void)
 {
     front(1); back(1); runs_on(1); behind(1); keeps(1); doubles(1); doubles_large(1); leaps(1);
-    in_a_register(1); in_an_argument(1);
+    in_a_register(1); in_an_argument(1); in_an_object(1);
 }
 """
 
@@ -719,6 +725,11 @@ BARE_RIGHT |= {
         "{\n    uint32_t frame_28;\n\n    frame_28 = param_1;\n"
         "    return FUN_{sum}(param_1, 0, 0, 0, 0, 0x{last}, &frame_28);\n}"
     ),
+    "a number where an argument would be, shown by what is passed": (
+        "uint32_t FUN_{in_an_object}(uint32_t param_1)\n"
+        "{\n    uint32_t frame_28;\n    uint32_t *frame_18;\n\n    frame_28 = param_1;\n"
+        "    frame_18 = &frame_28;\n    return FUN_{looks}(&frame_18);\n}"
+    ),
     "half of a result that was there before": (
         "uint128_t FUN_{squares}(uint32_t param_1)\n"
         "{\n    return (uint128_t)FUN_{square}(param_1 + 1);\n}"
@@ -797,6 +808,12 @@ BARE_RIGHT |= {
     "a piece that has where to go back to above it": piece("goes_back_above", "return in_R15"),
 }
 BARE_WRONG = {
+    "an argument on the stack that is left out, and leads behind itself": (
+        "uint32_t FUN_{in_an_argument}(uint32_t param_1)\n"
+        "{\n    uint32_t frame_28;\n\n    frame_28 = param_1;\n"
+        "    return FUN_{sum}(param_1, 0, 0, 0, 0, 0x{last});\n}",
+        "call 1: the original has sum(",
+    ),
     "an argument that is read": (
         "uint64_t FUN_{calls}(uint32_t param_1)\n{\n    return FUN_{note}(param_1 + 2, 7);\n}",
         ", and the C note(2, 7)",
