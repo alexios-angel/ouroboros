@@ -712,6 +712,32 @@ void f(struct s_00001000_1 *param_1)
 }
 
 #[test]
+fn what_a_header_declares_needs_no_cast_to_its_own_type() {
+    let text = typed(|tree, _| {
+        let closed = [("stdin", "FILE"), ("nobody", "DIR")].map(|(name, of)| {
+            let of = tree.texts.add(of);
+            let of = tree.types.add(Type::Named(of, Ty::VOID));
+            let (pointer, text) = (tree.types.pointer(of), tree.texts.add("FILE *"));
+            let ty = tree.types.add(Type::Named(text, pointer));
+            let name = tree.texts.add(name);
+            let place = tree.expr(ExprKind::Outside(name), ty);
+            let read = tree.read(place);
+            let number = tree.cast(Ty::unsigned(64), read);
+            call_of(tree, "fclose", &[number])
+        });
+        closed.to_vec()
+    });
+    let wanted = "\
+void f(uint64_t param_1)
+{
+    fclose(stdin);
+    fclose((FILE *)nobody);
+}
+";
+    assert_eq!(text, wanted);
+}
+
+#[test]
 fn what_is_narrower_than_an_address_is_none() {
     let (word, half) = (Ty::unsigned(64), Ty::unsigned(32));
     let text = typed(|tree, param| {

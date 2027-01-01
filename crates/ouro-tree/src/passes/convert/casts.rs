@@ -83,6 +83,12 @@ impl Convert<'_> {
         let is_address = |ty| self.is_address(ty);
         let inner = self.tree.before_cast(value);
         let address = inner.filter(|inner| is_address(ty) && is_address(self.given(*inner).ty));
+        // Nor does it need one where it is of that type.
+        if let Some(same) = address.filter(|address| self.tree[*address].ty == ty) {
+            self.tree.put(value, same);
+            self.given[value.index()] = self.given(same);
+            return self.given(value);
+        }
         let inner = address.unwrap_or_else(|| {
             let (Expr { kind, ty }, given) = (self.tree[value], self.given(value));
             self.given.push(given);

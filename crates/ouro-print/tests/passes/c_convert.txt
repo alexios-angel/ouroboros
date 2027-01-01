@@ -672,7 +672,7 @@ uint64_t _init(void)
 --- after
 uint64_t _init(void)
 {
-    uint64_t local_1 = ((uint64_t *)(uint64_t *)&completed_0)[-5];
+    uint64_t local_1 = ((uint64_t *)&completed_0)[-5];
     return (int8_t)local_1 == 256 ? local_1 : __gmon_start__();
 }
 === c_convert twist 0 mt-elf-x86_64/locked.O1 main
