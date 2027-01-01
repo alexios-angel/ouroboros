@@ -21,11 +21,10 @@ use crate::ty::Ty;
 
 /// Write the expressions of a function by the operators that say more.
 pub fn operators(tree: &mut Tree) {
-    let mut edit = Editor::new(tree);
+    let mut edit = Editor::go_on(tree);
     // Each comes after its parts, so what was made of those counts for it. Only
     // assignments are asked where they stand, and by then none was moved.
-    for at in 0..edit.uses.exprs().len() {
-        let expr = edit.uses.exprs()[at];
+    for expr in edit.all_exprs() {
         match edit.tree[expr].kind {
             ExprKind::Assign(..) => {
                 edit.compound(expr);

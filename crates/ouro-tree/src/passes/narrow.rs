@@ -25,6 +25,7 @@ pub fn narrow(tree: &mut Tree) {
             pass.make_flag(var);
         }
     }
+    pass.0.keep();
 }
 
 struct Narrow<'t>(Editor<'t>);
