@@ -98,6 +98,13 @@ impl Addresses {
         Ok(())
     }
 
+    /// Whether there is a sum with one of them that is none of them. Only in such a one
+    /// may constants stand apart.
+    fn are_in_longer_sums(&self, function: &Function) -> bool {
+        let mut sums = self.reads(function).map(|read| read.by.op);
+        sums.any(|op| function[op].kind == IntAdd && !self.is_made_by(function, op))
+    }
+
     /// Everything that reads one of them.
     fn reads(&self, function: &Function) -> impl Iterator<Item = Read> {
         self.found.iter().flat_map(|(value, offset)| {
@@ -699,12 +706,15 @@ impl Slots {
 /// Have what loads the address that the function returns to ask for that by
 /// name: it lies in the frame of nobody. Where the function writes there, it
 /// may be another one later.
-fn name_return_address(function: &mut Function, conventions: &Conventions) -> Result<(), Stop> {
+fn name_return_address(
+    function: &mut Function,
+    conventions: &Conventions,
+    addresses: &Addresses,
+) -> Result<(), Stop> {
     let size = conventions.pointer.size;
     if conventions.extra_pop != i64::from(size) {
         return Ok(());
     }
-    let addresses = stack_addresses(function, conventions)?;
     let reads = addresses.reads(function).filter(|read| read.offset == 0);
     let mut loads = Vec::new();
     for Read { by, .. } in reads {
@@ -1016,18 +1026,17 @@ fn with_variables(
     function: &mut Function,
     conventions: &Conventions,
     calls: &dyn Calls,
-    known: Known,
-) -> Result<(Addresses, Slots), Stop> {
-    let addresses = stack_addresses(function, conventions)?;
+    (addresses, known): (&Addresses, Known),
+) -> Result<Slots, Stop> {
     let look = Look {
         function,
         conventions,
-        addresses: &addresses,
+        addresses,
     };
     let slots = Slots::of(&look, known, calls)?;
     let mut naming = Naming {
         function,
-        addresses: &addresses,
+        addresses,
     };
     let variables = naming.name_variables(&slots)?;
     let places = if variables.iter().any(|one| one.has_parts) {
@@ -1038,7 +1047,7 @@ fn with_variables(
     if !places.is_empty() {
         promote(function, conventions, &places)?;
     }
-    Ok((addresses, slots))
+    Ok(slots)
 }
 
 /// Whether a register carries nothing as a function is entered: it is for
@@ -1082,17 +1091,21 @@ pub(crate) fn recover_frame(
     simplify: &mut dyn FnMut(&mut Function) -> Result<bool, Stop>,
 ) -> Result<Vec<(i64, i64)>, Stop> {
     forget_empty_stores(function, conventions)?;
-    name_return_address(function, conventions)?;
-    if gather_constants(function, conventions)? {
+    let mut addresses = stack_addresses(function, conventions)?;
+    name_return_address(function, conventions, &addresses)?;
+    if addresses.are_in_longer_sums(function) && gather_constants(function, conventions)? {
         simplify(function)?;
+        addresses = stack_addresses(function, conventions)?;
     }
-    let (mut addresses, mut slots) =
-        with_variables(function, conventions, calls, Known::default())?;
+    let known = Known::default();
+    let mut slots = with_variables(function, conventions, calls, (&addresses, known))?;
     // An address may have been kept in such a slot before the last was added
     // to it.
-    if gather_constants(function, conventions)? {
+    if addresses.are_in_longer_sums(function) && gather_constants(function, conventions)? {
         simplify(function)?;
-        (addresses, slots) = with_variables(function, conventions, calls, slots.known)?;
+        addresses = stack_addresses(function, conventions)?;
+        let known = slots.known;
+        slots = with_variables(function, conventions, calls, (&addresses, known))?;
     }
     let look = Look {
         function,

@@ -473,8 +473,14 @@ fn an_address_put_by_in_a_slot_is_worked_out_whole() {
         + "%times = \"pcode.int_mult\"(%rsi, %eight) : (i64, i64) -> i64\n"
         + &add("n", "times", "rsi")
         + &add("row", "base", "n");
+    let at_once = add("at", "row", "back") + &store("at", "rdi");
+    assert_eq!(framed(&(table.clone() + &at_once)), [(-120, 120)]);
+
     let kept = number("far", -200, 64) + &add("slot", "rsp", "far") + &store("slot", "row");
     let again = "%again = \"pcode.load\"(%slot) : (i64) -> i64\n".to_owned();
     let used = again + &add("at", "again", "back") + &store("at", "rdi");
-    assert_eq!(framed(&(table + &kept + &used)), [(-120, 120)]);
+    let put_by = table + &kept + &used;
+    assert_eq!(framed(&put_by), [(-120, 120)]);
+    // Where a register was kept is known still when the slots are looked at again.
+    assert_eq!(framed(&(saved(-32) + &put_by)), [(-120, 88)]);
 }

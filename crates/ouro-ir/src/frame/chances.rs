@@ -186,10 +186,21 @@ proptest! {
     fn what_nobody_loads_is_gone_as_if_it_had_been_a_variable(chances in chances()) {
         let conventions = &conventions();
         let (mut function, mut other) = (made_up(&chances), made_up(&chances));
-        let known = Known::default();
+        let addresses = stack_addresses(&function, conventions).unwrap();
+        let known = (&addresses, Known::default());
         with_variables(&mut function, conventions, &Callees::default(), known).unwrap();
         name_all(&mut other, conventions).unwrap();
         prop_assert_eq!(text(&function), text(&other));
         prop_assert_eq!(readers(&function), readers(&other));
+    }
+
+    #[test]
+    fn constants_stand_apart_only_in_longer_sums(chances in chances()) {
+        let conventions = &conventions();
+        let mut function = made_up(&chances);
+        let addresses = stack_addresses(&function, conventions).unwrap();
+        let are_longer = addresses.are_in_longer_sums(&function);
+        let is_gathered = gather_constants(&mut function, conventions).unwrap();
+        prop_assert!(are_longer || !is_gathered);
     }
 }
