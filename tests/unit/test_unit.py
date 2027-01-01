@@ -16,6 +16,7 @@ import pytest
 from ouroboros.analysis.session import Analysis
 from ouroboros.codegen.unit import Unit
 from ouroboros.core.languages import Target
+from ouroboros.core.text import Length
 from ouroboros.db.program import LIBRARY, ProgramDB
 from ouroboros.passes.pcode.shared import Global
 
@@ -78,6 +79,18 @@ def accepted(text: str, language: str, folder: Path) -> bool:
     file.write_text(text)
     command = [compiler, f"-std={version}", "-x", language, "-fsyntax-only", "-Wall", "-Werror"]
     return subprocess.run([*command, file], check=False).returncode == 0
+
+
+def test_a_table_that_says_one_long_name_again_and_again_has_an_end(
+    program: ProgramDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program.add_function(0x1000, "f" * 4000)
+    add_object(program, "calls", 0x3000, struct.pack("<Q", 0x1000) * 32)
+    text = "uint64_t one(void)\n{\n    return ((uint64_t *)calls)[1];\n}\n"
+    assert written(program, text).count("f" * 4000) >= 32
+    monkeypatch.setattr(Length, "SPARE", 0)
+    with pytest.raises(ValueError, match="longer than 32,768 letters"):
+        written(program, text)
 
 
 PAIR = "struct pair {\n    uint32_t low;\n    uint32_t high;\n};\n\n"

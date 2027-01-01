@@ -37,6 +37,7 @@ from ouroboros.codegen.spelling import (
 )
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import PluginError
+from ouroboros.core.text import Length
 from ouroboros.dialects import clike, cs
 
 SELECT = LOGIC_OR + 1
@@ -67,6 +68,7 @@ class TreeWriter(ABC):
         # Why the function has a `goto`, where it has one.
         self.unstructured = unstructured or "a jump leaves several loops or passes what comes next"
         self.lines: list[str] = []
+        self.length = Length()
         self.depth = 1
 
     # What each language says for itself
@@ -224,7 +226,7 @@ class TreeWriter(ABC):
     # Statements
 
     def line(self, text: str) -> None:
-        self.lines.append(INDENT * self.depth + text)
+        self.lines.append(self.length.of(INDENT * self.depth + text))
 
     def statement(self, op: Operation) -> None:
         self.method("s", op)(op)

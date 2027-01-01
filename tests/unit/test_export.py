@@ -28,6 +28,7 @@ from ouroboros.api.export import (
     write,
 )
 from ouroboros.codegen.names import Naming
+from ouroboros.core.text import Length
 from ouroboros.db.program import ProgramDB
 
 BASIC = CORPUS / "elf-x86_64" / "basic.O0"
@@ -373,3 +374,31 @@ def test_start_up_code_is_left_out_of_every_c_listing_unless_asked_for(
         assert text.startswith(first + "\n") and text.endswith("\nint main(void) { }\n")
         assert ("_init(void)" in text) == (emitter == "rust")
         assert listing(analysis, emitter, only="_init") == "int _init(void) { }\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "how"),
+    [
+        ("elf-x86_64/basic.O0", []),
+        ("elf-x86_64/basic.O0", ["--high"]),
+        ("bytecode/shapes.pyc", ["--to", "python"]),
+    ],
+)
+def test_a_function_whose_text_has_no_end_says_so(
+    name: str, how: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, out = tmp_path / Path(name).name, tmp_path / "out"
+    shutil.copy(CORPUS / name, target)
+    monkeypatch.setattr(Length, "SPARE", 40)
+    assert main(["decompile", str(target), "-o", str(out), *how]) == 0
+    assert "gcd: not decompiled: ValueError: its text would be longer than 40 letters" in (
+        out.read_text()
+    )
+
+
+def test_all_texts_together_have_an_end(
+    basic: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(Length, "SPARE", 100 - 64 * BASIC.stat().st_size)
+    assert main(["export", str(basic), "--format", "c"]) == 1
+    assert "longer than 100 letters" in capsys.readouterr().err

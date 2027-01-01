@@ -39,6 +39,24 @@ def as_name(text: str) -> str:
     return f"{name[: LONGEST_NAME - len(summed) - 1]}_{summed}"
 
 
+class Length:
+    """How long the text may be that is made of a file with `size` bytes: far longer than that of
+    any real program that was seen."""
+
+    SPARE = 128 << 20
+
+    def __init__(self, size: int = 0) -> None:
+        self.most = self.SPARE + 64 * size
+        self.left = self.most
+
+    def of(self, text: str) -> str:
+        """The text, once it is counted."""
+        self.left -= len(text)
+        if self.left < 0:
+            raise ValueError(f"its text would be longer than {self.most:,} letters")
+        return text
+
+
 def in_comment(text: str) -> str:
     """`one_line`, for a comment that neither ends in the text nor begins again in it."""
     return one_line(text).replace("*/", "* /").replace("/*", "/ *")

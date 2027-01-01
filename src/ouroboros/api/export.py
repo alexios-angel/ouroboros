@@ -36,7 +36,7 @@ from ouroboros.codegen import names
 from ouroboros.codegen.unit import Unit
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import registry
-from ouroboros.core.text import in_comment, one_line
+from ouroboros.core.text import Length, in_comment, one_line
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.passes.pcode.shared import report_unguarded
 from ouroboros.passes.pipeline import PassPipeline
@@ -110,7 +110,7 @@ def function_texts(analysis: Analysis, emitter: str, thunks: bool = False) -> di
     failures = dict(
         program.execute("SELECT function, error FROM decompile_state WHERE error IS NOT NULL")
     )
-    texts = {}
+    texts, length = {}, Length(program.binary_size)
     for function in program.functions():
         if function.thunk:
             if thunks:
@@ -123,7 +123,7 @@ def function_texts(analysis: Analysis, emitter: str, thunks: bool = False) -> di
             python = emitter == "python"
             text = f"# {one_line(said)}\n" if python else f"/* {in_comment(said)} */\n"
         if text is not None:
-            texts[function.entry] = text.rstrip("\n") + "\n"
+            texts[function.entry] = length.of(text.rstrip("\n") + "\n")
     return texts
 
 

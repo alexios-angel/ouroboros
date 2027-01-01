@@ -281,6 +281,11 @@ class ProgramDB:
         return self.path.parent / self.meta("binary")
 
     @property
+    def binary_size(self) -> int:
+        """How many bytes the binary has, or 0 where there is none."""
+        return self.binary_path.stat().st_size if self.meta("binary") else 0
+
+    @property
     def buffer(self) -> BinaryBuffer:
         """The binary itself, opened on first use."""
         if self._buffer is None:

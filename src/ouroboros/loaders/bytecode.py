@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
 from ouroboros.core.io import BinaryBuffer
+from ouroboros.core.text import Length
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import LoaderError
 
@@ -86,6 +87,15 @@ def placed(units: Iterable[Unit]) -> Iterator[tuple[int, str, Unit]]:
         address += -address % ALIGN
 
 
+def counted(units: Iterable[Unit], length: Length) -> Iterator[Unit]:
+    """The same units. Their instructions are counted: a few bytes can name a long text, each
+    time anew."""
+    for unit in units:
+        for one in unit.instructions:
+            length.of(one.text)
+        yield unit
+
+
 def blocks(instructions: tuple[Instruction, ...]) -> Iterator[tuple[int, int]]:
     """Where each basic block of a unit starts and stops, as offsets."""
     if not instructions:
@@ -108,7 +118,7 @@ def load_units(program: ProgramDB, frontend: str, kind: str, buf: BinaryBuffer) 
     references and text constants are all written here.
     """
     end = BASE
-    laid = list(placed(READERS[frontend](buf)))
+    laid = list(placed(counted(READERS[frontend](buf), Length(len(buf)))))
     where = {unit.key: address for address, _, unit in laid}
     for address, name, unit in laid:
         for at in range(0, len(unit.code), PATCH):

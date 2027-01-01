@@ -18,6 +18,7 @@ from typing import Any, NamedTuple
 
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
+from ouroboros.core.text import Length
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.bytecode import READERS, Instruction, Unit, load_units
 from ouroboros.loaders.common import LoaderError, made_by
@@ -268,9 +269,14 @@ def _spaced(parts: Iterable[object]) -> str:
     return " ".join(map(str, parts))
 
 
+def _told(name: str, calls: str | None) -> str | None:
+    """What an instruction does with threads or locks, where it does."""
+    return MONITORS.get(name) or (calls and STARTS.get(calls.split(":")[0])) or None
+
+
 def decoded(code: bytes, pool: Pool, owner: str) -> Iterator[Instruction]:
     """The instructions of one method. `owner` is its class, for calls within the file."""
-    at = 0
+    at, length = 0, Length()
     while at < len(code):
         start, name = at, _mnemonic(code, at)
         argument, at, targets, string = _operands(name, code, start, pool)
@@ -279,9 +285,10 @@ def decoded(code: bytes, pool: Pool, owner: str) -> Iterator[Instruction]:
         # `wide ret 300` goes where `ret` goes.
         flow, falls = FLOWS.get(argument.split()[0] if name == "wide" else name, ("", True))
         calls = argument if name in INVOKES else None
-        told = MONITORS.get(name) or (calls and STARTS.get(calls.split(":")[0])) or None
-        text = f"{name} {argument}".strip()
-        yield Instruction(start, at - start, text, flow, falls, targets, calls, string, told)
+        text = length.of(f"{name} {argument}".strip())
+        yield Instruction(
+            start, at - start, text, flow, falls, targets, calls, string, _told(name, calls)
+        )
 
 
 def switch_cases(code: bytes, start: int) -> tuple[list[tuple[int, int]], int]:

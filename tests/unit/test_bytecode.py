@@ -21,8 +21,9 @@ from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import registry
+from ouroboros.core.text import Length
 from ouroboros.loaders import javaclass, pyc
-from ouroboros.loaders.bytecode import BASE, READERS, Instruction, blocks
+from ouroboros.loaders.bytecode import BASE, READERS, Instruction, Unit, blocks
 from ouroboros.loaders.common import LoaderError, load_binary
 
 FIXTURES = CORPUS / "bytecode"
@@ -265,6 +266,30 @@ def test_a_constant_is_not_written_out_without_an_end(monkeypatch: pytest.Monkey
     monkeypatch.setattr(pyc, "LARGEST", 1000)
     with pytest.raises(LoaderError, match="too long"):
         list(pyc.decoded(code))
+
+
+def test_a_method_is_not_written_out_without_an_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = javaclass.Pool([(0, None), (1, "a" * 100), (8, 1)])
+    code = bytes([javaclass.NAMES.index("ldc"), 2]) * 50
+    assert len(list(javaclass.decoded(code, pool, "A"))) == 50
+    monkeypatch.setattr(Length, "SPARE", 1000)
+    with pytest.raises(ValueError, match="longer than 1,000 letters"):
+        list(javaclass.decoded(code, pool, "A"))
+
+
+def test_all_that_a_file_of_bytecode_says_has_an_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def says(*letters: int) -> None:
+        texts = ((Instruction(0, 1, "a" * count, "r", False),) for count in letters)
+        monkeypatch.setitem(READERS, "jvm", lambda _: (Unit("a", "a", b"a", one) for one in texts))
+        load_binary(CLASS, tmp_path / f"{letters[0]}.ouro").close()
+
+    monkeypatch.setattr(Length, "SPARE", 0)
+    most = 64 * CLASS.stat().st_size
+    says(most - 1, 1)
+    with pytest.raises(LoaderError, match=f"longer than {most:,} letters"):
+        says(most, 1)
 
 
 def loaded(tmp_path: Path, path: Path) -> Analysis:

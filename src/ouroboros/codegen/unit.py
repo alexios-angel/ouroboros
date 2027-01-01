@@ -29,7 +29,7 @@ from ouroboros.codegen.helpers import REALS, helpers, is_defined
 from ouroboros.codegen.names import defined_name, functions, rename, tokens
 from ouroboros.codegen.spelling import INDENT, decimal, quote
 from ouroboros.core.languages import LANGUAGES, Target
-from ouroboros.core.text import in_comment
+from ouroboros.core.text import Length, in_comment
 from ouroboros.db.program import LIBRARY
 from ouroboros.passes.pcode.shared import ATOMIC, THREAD, Global, shared_globals
 from ouroboros.passes.pcode.statements import SCALARS
@@ -91,6 +91,10 @@ class Unit:
     # The addresses each holds when the program starts, as C writes them, by how far into the
     # object they are.
     held: dict[str, dict[int, str]] = field(default_factory=dict)
+    length: Length = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.length = Length(self.analysis.program.binary_size)
 
     def write(self) -> tuple[list[str], dict[int, str]]:
         """What comes before the functions, part by part, and the functions' texts with the
@@ -251,7 +255,7 @@ class Unit:
             elif not moves or program.is_patched(place):
                 written = self.pointer_to(self.number(data[at : at + word]), places)
             if written is not None:
-                yield at, f"(uint{8 * word}_t){written}"
+                yield at, self.length.of(f"(uint{8 * word}_t){written}")
 
     def pointer_to(self, target: int, places: list[int]) -> str | None:
         """What is at an address, as C writes it: a function, a text or a place in an object;

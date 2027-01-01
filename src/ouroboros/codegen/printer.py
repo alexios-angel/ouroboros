@@ -22,6 +22,7 @@ from xdsl.ir import Block, Operation, Region, SSAValue
 
 from ouroboros.codegen.expression_printer import ExpressionPrinter, Pointer, is_poison
 from ouroboros.codegen.spelling import INDENT, LOOSEST, UNARY, UNDEFINED
+from ouroboros.core.text import Length
 from ouroboros.dialects.pcode import BranchIndOp, ReturnOp, StoreOp, constant, fits
 from ouroboros.passes.context import FunctionContext, ops_of
 from ouroboros.passes.graph.edges import bits_of, identity_loop
@@ -91,12 +92,13 @@ class Printer(ExpressionPrinter):
         super().__init__(module, context)
         self.labels: dict[Block, str] = {}
         self.lines: list[str] = []
+        self.length = Length()
         self.depth = 1
 
     # Statements
 
     def line(self, text: str) -> None:
-        self.lines.append(INDENT * self.depth + text)
+        self.lines.append(self.length.of(INDENT * self.depth + text))
 
     def assign(self, name: str, text: str) -> None:
         """Write `name = text;`, as `name += x;` or `name++;` where that is what it is."""

@@ -25,6 +25,7 @@ from xdsl.ir import Block, SSAValue
 
 from ouroboros.core.interfaces import CodeEmitter
 from ouroboros.core.registry import PluginError, register_emitter
+from ouroboros.core.text import Length
 from ouroboros.dialects.bytecode import StackFlow, StackInstruction
 from ouroboros.passes.bytecode.stack_values import KEEP, KEPT, Unvalued, to_values
 from ouroboros.passes.context import FunctionContext, body_of
@@ -107,13 +108,14 @@ class Values:
 
     def __init__(self) -> None:
         self.lines: list[str] = []
+        self.length = Length()
         self.depth = 1
         self.held: dict[SSAValue, Held] = {}
         self.named = 0
         self.notes: list[str] = []
 
     def line(self, text: str) -> None:
-        self.lines.append(INDENT * self.depth + text)
+        self.lines.append(self.length.of(INDENT * self.depth + text))
 
     def take(self, value: SSAValue, tight: bool = False) -> str:
         """The text of `value` for the use being written now."""
