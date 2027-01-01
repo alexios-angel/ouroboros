@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from ouroboros.abi.profiles import Conventions
 from ouroboros.analysis.disassembler import flow_of
 from ouroboros.analysis.session import WINDOW, Analysis
+from ouroboros.db.program import ProgramDB
 from ouroboros.sleigh.decoder import DecodeError, Decoder
 from ouroboros.sleigh.language import Language
 from ouroboros.sleigh.types import (
@@ -905,6 +906,54 @@ def _source_before(
     return S_SLOT, where, offset
 
 
+@dataclass(slots=True)
+class _Tally:
+    """What a run found, and the seconds that it took."""
+
+    offsets: int = 0
+    fresh: int = 0
+    struck: int = 0
+    regions: int = 0
+    judged: int = 0
+    doubtful: int = 0
+    decoding: float = 0.0
+    thinking: float = 0.0
+
+    def report(self, say: Callable[[str], None]) -> None:
+        say(
+            f"superset: {self.offsets} offsets, {self.struck} struck out,"
+            f" {self.regions} data regions,"
+            f" {self.doubtful} of {self.judged} function starts doubtful"
+        )
+        decoding = "0 s per megabyte (every window was stored)"
+        if self.fresh:
+            seconds = self.decoding / self.fresh * (1 << 20)
+            decoding = f"{seconds:.0f} s per megabyte ({self.fresh} offsets now)"
+        thinking = self.thinking / (max(self.offsets, 1) / (1 << 20))
+        say(f"superset: decoding {decoding}, analysis {thinking:.0f} s per megabyte")
+
+
+def _judge(program: ProgramDB, facts: Facts, span: range, tally: _Tally) -> None:
+    """Record the data between the code of a span, and its functions that do not stand as
+    function starts."""
+    tally.struck += sum(facts.struck)
+    for address, length in facts.data_regions():
+        tally.regions += 1
+        program.add_finding(
+            address, "data among code", f"{length} bytes that no instruction path survives"
+        )
+    for function in program.functions():
+        if function.entry not in span:
+            continue
+        tally.judged += 1
+        verdict = facts.score(function.entry)
+        if not verdict.passes:
+            tally.doubtful += 1
+            reasons = "; ".join(verdict.reasons)
+            program.add_finding(function.entry, "doubtful function start", reasons)
+    program.commit()
+
+
 def run(analysis: Analysis, k: int = K, say: Callable[[str], None] = print) -> None:
     """Analyse every executable segment and record what was found.
 
@@ -914,55 +963,21 @@ def run(analysis: Analysis, k: int = K, say: Callable[[str], None] = print) -> N
     if analysis.frontend != "machine":
         say("superset: only machine code has bytes to decode")
         return
-    program = analysis.program
     registers = Registers(analysis.language, analysis.conventions)
-    offsets = 0
-    fresh = 0
-    struck = 0
-    regions = 0
-    doubtful = 0
-    judged = 0
-    spent = 0.0
-    thought = 0.0
-    for segment in program.segments():
+    tally = _Tally()
+    for segment in analysis.program.segments():
         if not segment.executable:
             continue
         for start in range(segment.start, segment.stop, SPAN):
-            stop = min(start + SPAN, segment.stop)
+            span = range(start, min(start + SPAN, segment.stop))
             began = time.perf_counter()
-            record, decoded = scan(analysis, registers, start, stop)
+            record, decoded = scan(analysis, registers, span.start, span.stop)
             if decoded:
-                spent += time.perf_counter() - began
-                fresh += decoded
+                tally.decoding += time.perf_counter() - began
+                tally.fresh += decoded
             began = time.perf_counter()
             facts = Facts(record, registers, k)
-            thought += time.perf_counter() - began
-            offsets += len(record)
-            struck += sum(facts.struck)
-            for address, length in facts.data_regions():
-                regions += 1
-                program.add_finding(
-                    address, "data among code", f"{length} bytes that no instruction path survives"
-                )
-            for function in program.functions():
-                if not start <= function.entry < stop:
-                    continue
-                judged += 1
-                verdict = facts.score(function.entry)
-                if not verdict.passes:
-                    doubtful += 1
-                    program.add_finding(
-                        function.entry, "doubtful function start", "; ".join(verdict.reasons)
-                    )
-            program.commit()
-    say(
-        f"superset: {offsets} offsets, {struck} struck out, {regions} data regions, "
-        f"{doubtful} of {judged} function starts doubtful"
-    )
-    megabytes = max(offsets, 1) / (1 << 20)
-    decoding = (
-        f"decoding {spent / fresh * (1 << 20):.0f} s per megabyte ({fresh} offsets now)"
-        if fresh
-        else "decoding 0 s per megabyte (every window was stored)"
-    )
-    say(f"superset: {decoding}, analysis {thought / megabytes:.0f} s per megabyte")
+            tally.thinking += time.perf_counter() - began
+            tally.offsets += len(record)
+            _judge(analysis.program, facts, span, tally)
+    tally.report(say)
