@@ -7,7 +7,6 @@ use ouro_ir::{Context, Done, Function, Group, Layout, Reach, Signature, Upto};
 use ouro_print::{Language, Names};
 use ouro_tree::{Prototype, Tree, passes};
 
-use crate::acts::Fields;
 use crate::around::{Decoded, Here, Others};
 use crate::body::{Body, Refers};
 use crate::ground::{Found, Ground, Job, Jumps};
@@ -70,8 +69,6 @@ pub(crate) struct Look {
     pub named_arguments: Option<u32>,
     /// Where its code is: see [`Body::pieces`].
     pub pieces: Vec<Range<u64>>,
-    /// What it does with the addresses that it gets.
-    pub fields: Fields,
 }
 
 /// Have the tree of a function say the same as people write it.
@@ -117,7 +114,6 @@ impl Maker {
         let Followed { jumps, unguarded } = switches::follow(entry, ground, &mut self.body);
         let job = ground.job(entry, &jumps);
         self.body.look_beyond(job);
-        let fields = Fields::found(&self.body, job);
         let (named_arguments, mut passed) = (
             named_arguments(&self.body, job),
             Passed::of(&self.body, job),
@@ -134,7 +130,6 @@ impl Maker {
             ends: !self.body.comes_back() || !ground.returns_from_stub(entry),
             chosen: self.body.chosen(ground.program),
             pieces: self.body.pieces(ground.program),
-            fields,
         }
     }
 

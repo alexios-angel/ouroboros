@@ -10,7 +10,6 @@ use ouro_sleigh::pcode::{Op, Varnode};
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
-use crate::holders::Holders;
 use crate::kernel::Kernel;
 use crate::passing::Passing;
 
@@ -23,8 +22,6 @@ pub struct Target {
     pub(crate) conventions: Conventions,
     /// The registers in which functions hand values to one another.
     pub(crate) passing: Passing,
-    /// Those that can hold an address.
-    pub(crate) holders: Holders,
     /// What each register is called.
     pub(crate) registers: FxHashMap<Place, String>,
     /// What the language calls the operations that only it knows, by their
@@ -123,7 +120,6 @@ impl Target {
                 pointer_size: told.pointer_size,
             },
             passing: Passing::of(&conventions),
-            holders: Holders::of(&conventions, told.ram),
             conventions,
             registers: told.registers(),
             userops: names(&told.userops),

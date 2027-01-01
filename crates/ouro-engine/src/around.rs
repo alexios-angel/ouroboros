@@ -11,7 +11,7 @@ use ouro_library::scanf;
 use ouro_print::Names;
 use ouro_program::Format;
 use ouro_sleigh::pcode::{Op, Ops, Pcode, Varnode};
-use ouro_tree::{Around, Prototype, Structure, There, Widths};
+use ouro_tree::{Around, Prototype, Widths};
 
 use crate::body::Body;
 use crate::code::Code;
@@ -350,15 +350,6 @@ impl Around for Here<'_> {
         let at = |place: &Place| (place.space, place.offset);
         let index = registers.iter().position(|place| at(place) == at(&held))?;
         index.checked_sub(named)
-    }
-
-    fn structure(&self, number: u32) -> Option<&Structure> {
-        self.ground.structures.get(number)
-    }
-
-    fn takes(&self, entry: u64, index: u32) -> Option<There> {
-        let function = self.ground.functions.index_of(entry)?;
-        self.ground.structures.taken(function, index)
     }
 
     fn widths(&self) -> Widths {

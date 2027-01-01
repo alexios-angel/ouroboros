@@ -18,7 +18,6 @@ use crate::body::Body;
 use crate::ground::{Functions, Ground, Jumps};
 use crate::library::Library;
 use crate::names::Renamed;
-use crate::structures::Structures;
 use crate::target::Target;
 
 /// Where the function starts.
@@ -116,7 +115,6 @@ fn ground_of(file: Vec<u8>) -> Ground<'static> {
         named: Vec::new(),
         choices: FxHashMap::default(),
         varying: FxHashMap::default(),
-        structures: Structures::default(),
     }
 }
 

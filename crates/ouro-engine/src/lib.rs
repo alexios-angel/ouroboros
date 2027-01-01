@@ -14,10 +14,6 @@
 //! | `kernel`   | the services that a program asks the kernel for           |
 //! | `passing`  | the registers in which functions hand over values         |
 //! | `reach`    | what one function does with those registers               |
-//! | `holders`  | the registers that can hold an address                    |
-//! | `acts`     | the things that can be done with an address               |
-//! | `fields`   | what one function does with those that it gets            |
-//! | `structures`| what those are the addresses of, as all functions tell   |
 //! | `varying`  | the functions that take any number of arguments           |
 //! | `calls`    | whom each function calls, and what goes to and fro        |
 //! | `results`  | whose results are read                                    |
@@ -31,16 +27,13 @@
 //! | `project`  | a folder of source files with their headers               |
 //! | `limits`   | how much memory and storage a run may take                |
 
-mod acts;
 mod arguments;
 mod around;
 mod body;
 mod calls;
 mod code;
-mod fields;
 mod flow;
 mod ground;
-mod holders;
 mod kernel;
 mod known;
 mod library;
@@ -53,7 +46,6 @@ mod project;
 mod reach;
 mod results;
 mod slice;
-mod structures;
 mod survey;
 mod switches;
 mod tables;

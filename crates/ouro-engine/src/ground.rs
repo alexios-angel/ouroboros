@@ -12,7 +12,6 @@ use crate::body::{add_names, joined};
 use crate::library::{Header, Library};
 use crate::maker::Look;
 use crate::names::Renamed;
-use crate::structures::Structures;
 use crate::target::Target;
 
 mod functions;
@@ -43,8 +42,6 @@ pub(crate) struct Ground<'a> {
     /// The functions that take any number of arguments, each with how many it
     /// takes by name.
     pub varying: FxHashMap<u64, u32>,
-    /// What the addresses that functions get are addresses of.
-    pub structures: Structures,
 }
 
 impl<'a> Ground<'a> {
