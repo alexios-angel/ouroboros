@@ -54,7 +54,7 @@ impl Returning<'_, '_> {
         };
         let is_first = match [then, other].map(|side| self.goes_away(side)) {
             [false, false] => return,
-            [true, true] => self.rank(then) <= self.rank(other),
+            [true, true] => self.may_lead(then, other),
             [is_first, _] => is_first,
         };
         let Some((block, at)) = self.edit.place_of(branch) else {
@@ -68,12 +68,19 @@ impl Returning<'_, '_> {
         self.edit.insert(block, at + 1, &rest);
     }
 
-    /// What tells which of two sides that go elsewhere is to be the first: the
-    /// lower.
-    fn rank(&self, side: BlockId) -> (bool, usize) {
+    /// Whether the first of two sides that go elsewhere is the one to be first:
+    /// only it ends in a call that never comes back, or it is no longer.
+    fn may_lead(&self, then: BlockId, other: BlockId) -> bool {
         let tree = &*self.edit.tree;
-        let last = tree[side].last().and_then(|last| tree.expr_of(*last));
-        (last.is_none(), tree.size(side))
+        let ends_in_call = |side: BlockId| {
+            let last = tree[side].last().and_then(|last| tree.expr_of(*last));
+            last.is_some()
+        };
+        match [then, other].map(ends_in_call) {
+            [true, false] => true,
+            [false, true] => false,
+            _ => tree.is_no_larger(then, other),
+        }
     }
 
     /// Take out the `return;` that ends the function.

@@ -256,12 +256,44 @@ impl Tree {
         }
     }
 
-    /// How many operations a block holds, variables not counted.
-    pub(crate) fn size(&self, block: BlockId) -> usize {
-        let stmts = self.stmts_under(block);
-        let exprs = stmts.iter().flat_map(|stmt| self.exprs_of(*stmt));
-        let sizes = exprs.map(|expr| 1 + self.size_of(expr));
-        stmts.len() + sizes.sum::<usize>()
+    /// Whether a block holds no more operations than another one, variables not
+    /// counted. Of the larger one it counts only some, as the sides of an `if`
+    /// may hold many more that ask the same.
+    pub(crate) fn is_no_larger(&self, one: BlockId, other: BlockId) -> bool {
+        let mut most = 64;
+        loop {
+            let [size, beside] = [one, other].map(|block| self.size_within(block, most));
+            if size.min(beside) < most {
+                return size <= beside;
+            }
+            most *= 4;
+        }
+    }
+
+    /// How many operations a block holds, variables not counted. Where it holds
+    /// `most` or more, some number that is no less.
+    fn size_within(&self, block: BlockId, most: usize) -> usize {
+        let mut size = 0;
+        for stmt in &self[block] {
+            if size >= most {
+                break;
+            }
+            size += self.stmt_size(*stmt, most - size);
+        }
+        size
+    }
+
+    /// The same for a statement.
+    fn stmt_size(&self, stmt: StmtId, most: usize) -> usize {
+        let mut size = 1;
+        self.each_below(stmt, |below| {
+            size += match below {
+                Below::Expr(expr) => 1 + self.size_of(expr),
+                Below::First(first) => self.stmt_size(first, most),
+                Below::Block(inner) => self.size_within(inner, most.saturating_sub(size)),
+            };
+        });
+        size
     }
 
     /// How many operations an expression is, variables not counted.
@@ -355,6 +387,28 @@ mod tests {
         let chosen = StmtKind::Switch(small.read(2), ways);
         small.run([looped, chosen]);
         assert_eq!(used(&small), [0, 1, 2, 3, 4]);
+    }
+
+    /// A block of so many statements that only read a variable.
+    fn so_many(small: &mut Small, count: usize) -> BlockId {
+        let reads = (0..count).map(|_| StmtKind::Expr(small.read(0)));
+        let reads: Vec<_> = reads.collect();
+        small.block(reads)
+    }
+
+    #[test]
+    fn a_block_that_holds_less_is_told_from_one_that_holds_more() {
+        let mut small = Small::new(1);
+        let [few, some, many] = [3, 300, 301].map(|count| so_many(&mut small, count));
+        // One of them inside of something else counts as much and more.
+        let around = StmtKind::If(small.read(0), some, few);
+        let around = small.block([around]);
+        let order = [few, some, many, around];
+        for (at, one) in order.iter().enumerate() {
+            for (beside, other) in order.iter().enumerate() {
+                assert_eq!(small.tree.is_no_larger(*one, *other), at <= beside);
+            }
+        }
     }
 
     #[test]
