@@ -10,7 +10,7 @@
 //! address may reach that far. What stays in memory is named by a `high.var`,
 //! and an address further into such an object is that and an offset.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 
 use rustc_hash::FxHashMap;
@@ -228,12 +228,12 @@ impl Look<'_> {
         self.addresses.reads(self.function)
     }
 
-    /// Where the caller's registers and the stack guard are kept, and the
-    /// arguments that the function keeps for itself. One that nobody loads
+    /// Where the caller's registers and the stack guard are kept, and where the
+    /// arguments are that the function keeps for itself. One that nobody loads
     /// again is not such a one: whoever is given the address of what lies
     /// before it reads it there. Neither is one that is sure to be a part of
     /// that.
-    fn kept(&self, calls: &dyn Calls) -> Result<Vec<i64>, Stop> {
+    fn kept(&self, calls: &dyn Calls) -> Result<[Vec<i64>; 2], Stop> {
         let entered = Entered {
             function: self.function,
             conventions: self.conventions,
@@ -243,17 +243,18 @@ impl Look<'_> {
             let stop = start.saturating_add(i64::from(size));
             loads.iter().any(|(from, to)| *from < stop && start < *to)
         };
-        let mut kept = Vec::new();
+        let (mut saved, mut arguments) = (Vec::new(), Vec::new());
         for (value, offset) in &self.addresses.found {
-            let is_own = match self.argument_at(*value) {
-                Some(size) => is_loaded(*offset, size) && !self.is_inside(*offset, calls)?,
-                None => entered.keeps(*value),
-            };
-            if is_own {
-                kept.push(*offset);
+            let size = self.argument_at(*value);
+            if size.is_none() && entered.keeps(*value) {
+                saved.push(*offset);
+            }
+            let size = size.filter(|size| is_loaded(*offset, *size));
+            if size.is_some() && !self.is_inside(*offset, calls)? {
+                arguments.push(*offset);
             }
         }
-        Ok(kept)
+        Ok([saved, arguments])
     }
 
     /// Whether a place is sure to be in an object that begins before it: a loop
@@ -442,11 +443,11 @@ impl Look<'_> {
 }
 
 /// A reader of a stack address that is counted from another object than the one
-/// that begins there: it says where a loop over the object before it ends, or an
-/// index is added to it that leads into the object after it.
+/// that begins there: it says where a loop over the object before it ends, or that
+/// object does, or an index is added to it that leads into the object after it.
 struct End {
     read: Read,
-    /// Where the loop began, or the object after it does.
+    /// Where the loop or the object before it began, or the object after it does.
     began: i64,
 }
 
@@ -454,6 +455,8 @@ struct End {
 #[derive(Default)]
 struct Known {
     /// Where the caller's registers and the stack guard are kept.
+    saved: BTreeSet<i64>,
+    /// Those, and where the arguments are that the function keeps for itself.
     kept: BTreeSet<i64>,
     /// Where each slot ends that is loaded from or stored to directly, or was.
     used: BTreeSet<i64>,
@@ -508,7 +511,9 @@ impl Slots {
             // Nobody gets an address, so there is nothing that could be an object.
             return Ok(slots);
         }
-        slots.known.kept.extend(look.kept(calls)?);
+        let [saved, arguments] = look.kept(calls)?;
+        slots.known.kept.extend(saved.iter().chain(&arguments));
+        slots.known.saved.extend(saved);
         let used = slots.direct.iter();
         let used = used.map(|(start, size)| start.saturating_add(i64::from(*size)));
         slots.known.used.extend(used);
@@ -541,6 +546,7 @@ impl Slots {
     /// and not of the one it lies in.
     fn escape(&mut self, look: &Look<'_>, taken: Vec<Read>) -> Result<(), Stop> {
         let taken = self.indexed_ahead(look, taken)?;
+        let taken = self.without_ends(taken);
         self.escaped.extend(taken.iter().map(|read| read.offset));
         let numbers = look.loads()?;
         let offsets = self.escaped.iter().copied();
@@ -576,6 +582,30 @@ impl Slots {
             }
         }
         Ok(others)
+    }
+
+    /// Those of the readers of addresses where an object begins. None does where
+    /// something is kept for the caller: that is where the object before it ends.
+    fn without_ends(&mut self, taken: Vec<Read>) -> Vec<Read> {
+        let mut places = BTreeMap::<i64, Vec<Read>>::new();
+        for read in taken {
+            places.entry(read.offset).or_default().push(read);
+        }
+        let stops = self.known.kept.iter().chain(self.walked.values());
+        let stops = stops.copied().collect();
+        let (mut others, mut before) = (Vec::new(), None);
+        for (offset, reads) in places {
+            let began = before.filter(|began| next_of(&stops, *began) >= offset);
+            let is_none = self.known.saved.contains(&offset);
+            let Some(began) = began.filter(|_| is_none) else {
+                before = Some(offset);
+                others.extend(reads);
+                continue;
+            };
+            let ends = reads.into_iter().map(|read| End { read, began });
+            self.ends.extend(ends);
+        }
+        others
     }
 
     /// Whether an object begins right after an address, and that lies in a
@@ -683,9 +713,11 @@ impl Slots {
         let mut spans = Vec::with_capacity(objects.len());
         for (start, size) in objects {
             let stop = start.saturating_add(size);
-            // There is room in it for no more than one step of a loop that goes back.
+            // There is room in it for no more than one step of a loop that goes back
+            // from there, or from where it ends and no other begins.
             let is_short = |(begun, step): &(i64, i64)| {
                 let room = begun.saturating_sub(start);
+                let size = size + i64::from(!self.escaped.contains(begun));
                 (0..size).contains(&room) && room <= *step
             };
             if walked_down.iter().any(is_short) {
@@ -1037,10 +1069,9 @@ impl Naming<'_> {
         if is_there {
             let new = self.inside(object, end.read.offset, past)?;
             self.function.set_operand(op, index as usize, new);
-        } else if end.began > end.read.offset && self.function.is_read(past) {
-            // It kept the address right before an object in a slot, and that
-            // is a variable now: what loaded the address from there reads it
-            // itself.
+        } else if self.function.is_read(past) {
+            // It kept the address in a slot, and that is a variable now: what
+            // loaded the address from there reads it itself.
             let new = self.inside(object, end.read.offset, past)?;
             let addresses = self.addresses;
             self.function

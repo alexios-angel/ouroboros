@@ -401,6 +401,44 @@ fn an_address_no_loop_goes_on_to_is_an_object() {
     assert_eq!(framed(&either), [(-96, 16), (-80, 16), (-64, 48)]);
 }
 
+/// What the address is counted from that the last call is given, and the frame.
+fn given_last(body: &str) -> ((i64, Number), Vec<(i64, i64)>) {
+    let (function, frame) = recovered(body, &conventions(), 0);
+    let mut ops = function.ops_in_order().into_iter().rev();
+    let last = ops.find(|op| function[*op].kind.is_call()).unwrap();
+    (counted_from(&function, function[last].operands[0]), frame)
+}
+
+#[test]
+fn where_something_is_kept_for_the_caller_ends_what_is_before_it() {
+    let begun = slots() + &called("puts", &["line"]) + &called("puts", &["other"]);
+    let end = ((-64, Number::from(48u64)), APART.to_vec());
+    let used = called("puts", &["saved"]);
+    assert_eq!(given_last(&(begun.clone() + &used)), end);
+    // The address is kept in a slot for a while.
+    let slot = at("slot", -120) + &store("slot", "saved");
+    let again = "%again = \"pcode.load\"(%slot) : (i64) -> i64\n".to_owned();
+    let later = begun.clone() + &slot + &again + &called("puts", &["again"]);
+    assert_eq!(given_last(&later), end);
+    // The frame is looked at once more, when nobody sees any more what is kept:
+    // the address of a row was put by in a slot, before the last was added to it.
+    let row = at("base", -24) + &add("row", "base", "rsi") + &at("slot", -200);
+    let row = row + &store("slot", "row") + &again + &number("back", -104, 64);
+    let twice = begun + &row + &add("item", "again", "back") + &store("item", "rdi");
+    let three = vec![(-128, 32), (-96, 32), (-64, 48)];
+    assert_eq!(given_last(&(twice + &used)), (end.0, three));
+    // Nothing is before it.
+    assert_eq!(framed(&(saved(-16) + &used)), [(-16, 16)]);
+}
+
+#[test]
+fn the_address_of_an_argument_that_the_function_keeps_is_its_own() {
+    let own = at("own", -56) + &store("own", "rdi") + &called("puts", &["own"]);
+    let again = "%again = \"pcode.load\"(%own) : (i64) -> i64\n";
+    let body = slots() + &called("puts", &["line"]) + &own + again;
+    assert_eq!(framed(&body), [(-96, 40), (-56, 40)]);
+}
+
 /// Which object an address is counted from to which a function adds `index` to
 /// store eight bytes there, and all of them. It hands on the addresses 96 and 64
 /// bytes down as well.
@@ -516,6 +554,9 @@ fn what_a_loop_fills_from_its_end_begins_where_there_is_room() {
     assert_eq!(filled(-1, &count, 0), [(-120, 88)]);
     // A loop that goes on begins where the object does.
     assert_eq!(filled(1, &count, 0), [(-40, 8)]);
+    // A register is kept right after the text, and somebody gets its last digit.
+    let last = store("end", "rbx") + &at("last", -41) + &called("puts", &["last"]);
+    assert_eq!(filled(-1, &(count.clone() + &last), 0), [(-120, 80)]);
     // Another object ends there.
     let used = count + &at("line", -80) + &called("puts", &["line"]);
     assert_eq!(filled(-1, &used, 0), [(-80, 48)]);
