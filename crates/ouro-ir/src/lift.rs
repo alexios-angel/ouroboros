@@ -140,7 +140,7 @@ impl<R: Registers> Making<'_, R> {
     /// The operation of a step that reads `inputs`, in no block yet.
     fn operation(&mut self, step: &Step, inputs: &[ValueId]) -> Result<OpId, Stop> {
         let ty = step.output.map(|output| self.type_of(output)).transpose()?;
-        let kind = step.does.decoded();
+        let kind = self.flow.decoded(step);
         // Where a computation or a load came from is not kept.
         let at = step
             .at
@@ -148,7 +148,7 @@ impl<R: Registers> Making<'_, R> {
         Ok(self.function.create(
             NewOp::reading(kind, inputs)
                 .making(ty.as_slice())
-                .leading_to(step.does.leads_to())
+                .leading_to(self.flow.leads_to(step))
                 .from(at),
         ))
     }

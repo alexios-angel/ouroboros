@@ -17,7 +17,7 @@ use std::slice;
 
 use ouro_core::Opcode;
 use ouro_sleigh::pcode::{self, CONST_SPACE, Op, Ops, Varnode};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::Stop;
 use crate::attribute::Name;
@@ -38,7 +38,7 @@ pub(crate) enum Spot {
 }
 
 /// What a step does.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Does {
     /// It works its output out of its inputs.
     Compute(Opcode),
@@ -49,56 +49,24 @@ pub(crate) enum Does {
     /// It calls the function at an address, or with none what its input is the
     /// address of.
     Call(Option<u64>),
-    /// Something the processor does that p-code has no operation for.
-    Other(Name),
+    /// Something the processor does that p-code has no operation for. Its name
+    /// has this place in [`Flow::names`].
+    Other(u32),
     /// It goes to a block.
     Jump(BlockId),
     /// It goes to the first of two blocks when its input is set, or else to
     /// the second.
     Split([BlockId; 2]),
-    /// It goes to one of some blocks, each of which stands at an address.
-    Through(Box<Ways>),
+    /// It goes to one of some blocks, by their place in [`Flow::ways`].
+    Through(u32),
     /// It leaves the function.
     Leave,
 }
 
-impl Does {
-    /// The blocks it may lead to.
-    pub(crate) fn leads_to(&self) -> &[BlockId] {
-        match self {
-            Self::Jump(block) => slice::from_ref(block),
-            Self::Split(ways) => ways,
-            Self::Through(ways) => &ways.blocks,
-            _ => &[],
-        }
-    }
-
-    /// What the operation is that it is decoded to.
-    pub(crate) fn decoded(&self) -> Kind {
-        match self {
-            Self::Compute(opcode) => return (*opcode).into(),
-            Self::Load => Pcode::Load,
-            Self::Store => Pcode::Store,
-            Self::Call(target) => target.map_or_else(Pcode::computed_call, Pcode::call),
-            Self::Other(name) => Pcode::CallOther {
-                userop: name.clone(),
-            },
-            Self::Jump(_) => Pcode::Branch,
-            Self::Split(_) => Pcode::CBranch,
-            Self::Through(ways) => Pcode::BranchInd {
-                targets: ways.targets.clone(),
-            },
-            Self::Leave => Pcode::RETURN,
-        }
-        .into()
-    }
-}
-
 /// Where a computed jump leads: each block, and the address it stands at.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) struct Ways {
-    pub targets: Vec<u64>,
-    pub blocks: Vec<BlockId>,
+struct Ways {
+    targets: Vec<u64>,
+    blocks: Vec<BlockId>,
 }
 
 /// One thing a block does.
@@ -137,6 +105,9 @@ pub(crate) struct Flow {
     /// block are in their order.
     pub steps: Vec<Step>,
     inputs: Vec<Spot>,
+    /// What the processor does that p-code has no operation for.
+    pub names: Vec<Name>,
+    ways: Vec<Ways>,
     /// Each register and temporary that is read or written, once.
     pub places: Vec<Place>,
     /// The blocks in the order they stand in. The first leads to the one the
@@ -145,6 +116,36 @@ pub(crate) struct Flow {
 }
 
 impl Flow {
+    /// The blocks that a step may lead to.
+    pub(crate) fn leads_to<'a>(&'a self, step: &'a Step) -> &'a [BlockId] {
+        match &step.does {
+            Does::Jump(block) => slice::from_ref(block),
+            Does::Split(ways) => ways,
+            Does::Through(ways) => &self.ways[*ways as usize].blocks,
+            _ => &[],
+        }
+    }
+
+    /// What the operation is that a step is decoded to.
+    pub(crate) fn decoded(&self, step: &Step) -> Kind {
+        match step.does {
+            Does::Compute(opcode) => return opcode.into(),
+            Does::Load => Pcode::Load,
+            Does::Store => Pcode::Store,
+            Does::Call(target) => target.map_or_else(Pcode::computed_call, Pcode::call),
+            Does::Other(name) => Pcode::CallOther {
+                userop: self.names[name as usize].clone(),
+            },
+            Does::Jump(_) => Pcode::Branch,
+            Does::Split(_) => Pcode::CBranch,
+            Does::Through(ways) => Pcode::BranchInd {
+                targets: self.ways[ways as usize].targets.clone(),
+            },
+            Does::Leave => Pcode::RETURN,
+        }
+        .into()
+    }
+
     /// What a step reads, in order.
     pub(crate) fn inputs(&self, step: &Step) -> &[Spot] {
         &self.inputs[step.reads.start as usize..step.reads.end as usize]
@@ -202,14 +203,17 @@ pub(crate) fn of(
     machine: &Machine,
     (entry, spans): (u64, &[(u64, u64)]),
 ) -> Result<Flow, Stop> {
+    let room = room(spans);
     let mut reader = Reader {
         program,
         machine,
         flow: Flow {
             pointer_size: machine.pointer_size,
+            steps: Vec::with_capacity(room),
+            inputs: Vec::with_capacity(2 * room),
             ..Flow::default()
         },
-        numbers: FxHashMap::default(),
+        numbers: FxHashMap::with_capacity_and_hasher(PLACES, FxBuildHasher),
         blocks: FxHashMap::default(),
         filled: Vec::new(),
         current: None,
@@ -223,6 +227,17 @@ pub(crate) fn of(
         reader.span((number, *span), &mut ops)?;
     }
     reader.finish(entry)
+}
+
+/// How many registers and temporaries there is room for from the start. Most
+/// functions use fewer.
+const PLACES: usize = 100;
+
+/// How many steps to make room for. Most instructions do no more than one thing
+/// for each of their bytes. What is larger than most functions may grow.
+fn room(spans: &[(u64, u64)]) -> usize {
+    let lengths = spans.iter().map(|span| span.1.saturating_sub(span.0));
+    lengths.fold(0, u64::saturating_add).min(1 << 16) as usize
 }
 
 /// A block's name while the function is read: an address, and how many
@@ -300,9 +315,13 @@ fn output(op: Op<'_>) -> Result<&Varnode, Stop> {
 /// The operations of an instruction that a branch inside it lands on, or that
 /// follow one: they start blocks.
 fn leaders(ops: Ops<'_>) -> Result<Vec<i128>, Stop> {
+    let branches = |opcode| matches!(opcode, Opcode::Branch | Opcode::CBranch);
     let mut found = Vec::new();
+    if !ops.opcodes().any(branches) {
+        return Ok(found);
+    }
     for (index, op) in ops.iter().enumerate() {
-        if !matches!(op.opcode, Opcode::Branch | Opcode::CBranch) {
+        if !branches(op.opcode) {
             continue;
         }
         let target = input(op, 0)?;
@@ -351,11 +370,11 @@ impl Reader<'_> {
     }
 
     /// Add a step to the block control is in. It reads what was taken since
-    /// the last one.
-    // Written where it goes at once, and not copied there: a function has more
-    // of these than of anything else.
-    #[inline]
-    fn step(&mut self, does: Does) -> Result<&mut Step, Stop> {
+    /// the last one, and leaves the function until its maker says what it does.
+    // That is written into the step and not handed on to here. The processor
+    // waits for each value that is written in parts and then copied as a whole,
+    // and a function has more steps than anything else.
+    fn step(&mut self) -> Result<&mut Step, Stop> {
         let block = self.current.ok_or(Stop::NotRepeated(
             "an operation is added where control does not get",
         ))?;
@@ -365,7 +384,7 @@ impl Reader<'_> {
         let number = steps.len();
         steps.push(Step {
             block,
-            does,
+            does: Does::Leave,
             at: Some(self.address),
             reads: from..self.flow.inputs.len() as u32,
             output: None,
@@ -373,13 +392,20 @@ impl Reader<'_> {
         Ok(&mut steps[number])
     }
 
+    /// The same for a step that puts what it makes into `output`.
+    fn step_to(&mut self, output: &Varnode) -> Result<&mut Step, Stop> {
+        let output = self.put(output)?;
+        let step = self.step()?;
+        step.output = Some(output);
+        Ok(step)
+    }
+
     /// Add the step that ends the block. What follows in the instruction is
     /// not reached.
-    fn end(&mut self, does: Does) -> Result<&mut Step, Stop> {
-        let number = self.flow.steps.len();
-        self.step(does)?;
+    fn end(&mut self, does: Does) -> Result<(), Stop> {
+        self.step()?.does = does;
         self.current = None;
-        Ok(&mut self.flow.steps[number])
+        Ok(())
     }
 
     /// Carry on in the block for `label`, falling into it if control
@@ -390,13 +416,18 @@ impl Reader<'_> {
             return Ok(());
         }
         if self.current.is_some() {
-            self.step(Does::Jump(block))?.at = None;
+            let step = self.step()?;
+            step.does = Does::Jump(block);
+            step.at = None;
         }
         self.current = (!self.filled[block.index()]).then_some(block);
         Ok(())
     }
 
     /// The place a varnode names, in a space the language has.
+    // A call of its own, so that only its number is handed back. A whole spot
+    // would be one more value to wait for.
+    #[inline(never)]
     fn place(&mut self, varnode: &Varnode) -> Result<u32, Stop> {
         if varnode.space >= self.machine.spaces {
             return Err(Stop::NotRepeated(
@@ -418,6 +449,7 @@ impl Reader<'_> {
     }
 
     /// Where a step puts what it makes.
+    #[inline]
     fn put(&mut self, varnode: &Varnode) -> Result<Spot, Stop> {
         if varnode.space == self.machine.ram {
             return Ok(Spot::Memory(varnode.offset, varnode.size));
@@ -463,10 +495,10 @@ impl Reader<'_> {
             Does::Jump(block)
         } else {
             let call = self.call(target)?;
-            self.step(call)?;
+            self.step()?.does = call;
             Does::Leave
         };
-        self.end(last).map(drop)
+        self.end(last)
     }
 
     /// `BRANCH`: to another operation of the instruction, or to an address.
@@ -476,7 +508,7 @@ impl Reader<'_> {
             return self.leave_to(target.offset);
         }
         let to = self.block(here.ahead(moves(target)?));
-        self.end(Does::Jump(to)).map(drop)
+        self.end(Does::Jump(to))
     }
 
     /// `CBRANCH`: one way where its condition holds, and on to the next
@@ -492,7 +524,7 @@ impl Reader<'_> {
         };
         let otherwise = self.block(here.ahead(1));
         self.take(input(op, 1)?)?;
-        self.end(Does::Split([taken, otherwise])).map(drop)
+        self.end(Does::Split([taken, otherwise]))
     }
 
     /// A conditional jump out of the function: a call in a block of its own,
@@ -520,11 +552,12 @@ impl Reader<'_> {
         self.take(input(op, 0)?)?;
         if targets.is_empty() {
             // A jump through a pointer nobody resolved leaves the function.
-            self.step(Does::Call(None))?;
-            return self.end(Does::Leave).map(drop);
+            self.step()?.does = Does::Call(None);
+            return self.end(Does::Leave);
         }
-        let ways = Box::new(Ways { targets, blocks });
-        self.end(Does::Through(ways)).map(drop)
+        let ways = self.flow.ways.len() as u32;
+        self.flow.ways.push(Ways { targets, blocks });
+        self.end(Does::Through(ways))
     }
 
     /// `CALL` and `CALLIND`: the call, and the way out after one that never
@@ -538,7 +571,7 @@ impl Reader<'_> {
             self.take(target)?;
             Does::Call(None)
         };
-        self.step(does)?;
+        self.step()?.does = does;
         if self.program.no_return(self.address, direct)? {
             self.end(Does::Leave)?;
         }
@@ -577,7 +610,11 @@ impl Reader<'_> {
     /// says.
     fn other(&mut self, name: Name, output: Option<&Varnode>) -> Result<(), Stop> {
         let output = output.map(|output| self.put(output)).transpose()?;
-        self.step(Does::Other(name))?.output = output;
+        let number = self.flow.names.len() as u32;
+        self.flow.names.push(name);
+        let step = self.step()?;
+        step.does = Does::Other(number);
+        step.output = output;
         Ok(())
     }
 
@@ -588,8 +625,7 @@ impl Reader<'_> {
             return self.number(address, output);
         }
         self.take(address)?;
-        let output = self.put(output)?;
-        self.step(Does::Load)?.output = Some(output);
+        self.step_to(output)?.does = Does::Load;
         Ok(())
     }
 
@@ -604,8 +640,7 @@ impl Reader<'_> {
                 Opcode::SubPiece
             }
         };
-        let output = self.put(output)?;
-        self.step(Does::Compute(opcode))?.output = Some(output);
+        self.step_to(output)?.does = Does::Compute(opcode);
         Ok(())
     }
 
@@ -621,7 +656,8 @@ impl Reader<'_> {
         }
         self.take(address)?;
         self.take(value)?;
-        self.step(Does::Store).map(drop)
+        self.step()?.does = Does::Store;
+        Ok(())
     }
 
     /// Any other operation: a computation, put where the output says.
@@ -633,8 +669,7 @@ impl Reader<'_> {
             ));
         }
         self.take_all(op.inputs)?;
-        let output = self.put(output)?;
-        self.step(Does::Compute(op.opcode))?.output = Some(output);
+        self.step_to(output)?.does = Does::Compute(op.opcode);
         Ok(())
     }
 
@@ -645,7 +680,7 @@ impl Reader<'_> {
             Opcode::CBranch => self.branch_if(here, op),
             Opcode::BranchInd => self.branch_through(op),
             Opcode::Call | Opcode::CallInd => self.call_from(op),
-            Opcode::Return => self.end(Does::Leave).map(drop),
+            Opcode::Return => self.end(Does::Leave),
             Opcode::Unimplemented => self.other(NO_PCODE.into(), None),
             Opcode::Load => self.load(op),
             Opcode::Store => self.store(here, op),
@@ -730,7 +765,7 @@ impl Reader<'_> {
         if self.current.is_none() || self.current == next {
             return Ok(());
         }
-        self.end(next.map_or(Does::Leave, Does::Jump)).map(drop)
+        self.end(next.map_or(Does::Leave, Does::Jump))
     }
 
     /// Put the blocks in order, after one that leads to the block the function
@@ -744,7 +779,7 @@ impl Reader<'_> {
         for (_, block) in &made {
             if !self.filled[block.index()] {
                 self.current = Some(*block);
-                self.end(Does::Leave)?.at = None;
+                self.step()?.at = None;
             }
         }
         let entry = self.block_at(entry).ok_or(Stop::NotRepeated(
@@ -753,7 +788,9 @@ impl Reader<'_> {
         let first = BlockId::new(self.filled.len());
         self.filled.push(false);
         self.current = Some(first);
-        self.end(Does::Jump(entry))?.at = None;
+        let step = self.step()?;
+        step.does = Does::Jump(entry);
+        step.at = None;
         self.flow.order.push(first);
         self.flow.order.extend(made.iter().map(|(_, block)| block));
         Ok(self.flow)

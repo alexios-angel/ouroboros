@@ -29,7 +29,7 @@ impl Filling<'_> {
     /// The call that a step makes. It has a result for each register that one
     /// comes back in.
     fn with_registers(&mut self, step: &Step, reads: &[ValueId]) -> Result<OpId, Stop> {
-        let Kind::Pcode(kind) = step.does.decoded() else {
+        let Kind::Pcode(kind) = self.used.flow.decoded(step) else {
             return Err(Stop::NotRepeated("a call that is none"));
         };
         let conventions = self.used.conventions;

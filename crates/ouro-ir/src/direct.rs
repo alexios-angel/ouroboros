@@ -87,10 +87,10 @@ fn overwritten(
 ) -> Result<Changes, Stop> {
     let mut written = vec![false; flow.places.len()];
     for step in &flow.steps {
-        match &step.does {
-            Does::Call(Some(target)) => found.call(*target, calls)?,
+        match step.does {
+            Does::Call(Some(target)) => found.call(target, calls)?,
             Does::Call(None) => found.whole = false,
-            Does::Other(name) => found.whole &= &**name != NO_PCODE,
+            Does::Other(name) => found.whole &= &*flow.names[name as usize] != NO_PCODE,
             _ => {}
         }
         if let Some(Spot::Place(place)) = step.output {
@@ -145,20 +145,20 @@ fn outline(used: &Used) -> Result<Function, Stop> {
     for block in &used.flow.order {
         let last = used.steps.of(*block).last();
         let last = last.ok_or(Stop::NotRepeated("a block with nothing in it"))?;
-        end(&mut function, &used.flow.steps[*last])?;
+        end(&mut function, used.flow, &used.flow.steps[*last])?;
     }
     erase_unreachable_blocks(&mut function)?;
     Ok(function)
 }
 
 /// Have a block end as its last step says.
-fn end(function: &mut Function, step: &Step) -> Result<(), Stop> {
+fn end(function: &mut Function, flow: &Flow, step: &Step) -> Result<(), Stop> {
     let kind = match step.does {
         Does::Jump(_) => Cf::Branch.into(),
         Does::Split(_) => Cf::CondBranch { handed: [0, 0] }.into(),
-        _ => step.does.decoded(),
+        _ => flow.decoded(step),
     };
-    let end = NewOp::reading(kind, &[]).leading_to(step.does.leads_to());
+    let end = NewOp::reading(kind, &[]).leading_to(flow.leads_to(step));
     let end = function.create(end.from(step.at));
     function.add_last(step.block, end);
     if matches!(step.does, Does::Through(_)) {
