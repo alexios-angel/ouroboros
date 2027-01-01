@@ -13,8 +13,9 @@ import tempfile
 from pathlib import Path
 
 from ouroboros import _ouro
-from ouroboros.analysis.session import Analysis
+from ouroboros.analysis.session import FOR_A_PROCESSOR, Analysis
 from ouroboros.api.command import opened, say
+from ouroboros.loaders.common import LoaderError
 from ouroboros.passes.pcode.heritage import told_of
 from ouroboros.sleigh import image
 
@@ -44,7 +45,14 @@ def processor(path: Path, program: bytes) -> tuple[bytes, str]:
             path.write_bytes(stand_in(program))
         given = argparse.Namespace(target=path, project=Path(scratch) / "small.ouro")
         with opened(given) as analysis:
-            return image.flat(analysis.language), json.dumps(description(analysis))
+            return told(analysis)
+
+
+def told(analysis: Analysis) -> tuple[bytes, str]:
+    """What the engine needs to know for an opened program."""
+    if analysis.frontend not in FOR_A_PROCESSOR:
+        raise LoaderError("this is for no processor: `ouro decompile` gives its source")
+    return image.flat(analysis.language), json.dumps(description(analysis))
 
 
 def stand_in(program: bytes) -> bytes:

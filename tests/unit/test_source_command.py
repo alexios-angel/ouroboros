@@ -94,6 +94,15 @@ def test_a_size_that_is_none_is_an_error(
     assert "much" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("name", ["bytecode/Choice.class", "bytecode/shapes.pyc", "js/plain.js"])
+def test_what_is_for_no_processor_is_an_error(
+    name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["source", str(CORPUS / name), "-o", str(tmp_path / "out")]) == 1
+    assert "`ouro decompile`" in capsys.readouterr().err
+    assert files(tmp_path) == {}
+
+
 @pytest.mark.parametrize("size", [4, 20, 60])
 def test_a_program_that_is_cut_off_in_its_header_is_an_error(
     size: int, tmp_path: Path, capsys: pytest.CaptureFixture[str]
