@@ -6,10 +6,8 @@
 //!
 //! [`OpId`]: crate::function::OpId
 
-use smallvec::SmallVec;
-
 use crate::function::{Block, BlockId, Function, Op, OpId, ValueId};
-use crate::kinds::Kind;
+use crate::kinds::{Cf, Kind};
 use crate::rewrite::Apply;
 use crate::{Group, Memory, Stop, folds, rewrite, simplify, switches, wire};
 
@@ -89,16 +87,21 @@ impl Function {
 
     /// Where control goes on from an operation that ends a block, and what it
     /// hands to each block. Only a branch of `cf` hands on anything.
-    #[must_use]
-    pub fn ways(&self, op: OpId) -> SmallVec<[(BlockId, &[ValueId]); 2]> {
+    pub fn ways(&self, op: OpId) -> impl Iterator<Item = (BlockId, &[ValueId])> {
         let held = &self[op];
-        let spans = self.spans(op).unwrap_or_default();
-        let handed = |at: usize| match spans.get(at) {
-            Some((first, count)) => &held.operands[*first..first + count],
-            None => &[],
+        let (mut left, counts) = match &held.kind {
+            Kind::Cf(Cf::Branch) => (&held.operands[..], None),
+            // The first operand is what the branch goes by.
+            Kind::Cf(Cf::CondBranch { handed }) => (&held.operands[1..], Some(&handed[..])),
+            Kind::Cf(Cf::Switch { handed, .. }) => (&held.operands[1..], Some(&handed[..])),
+            _ => (&[][..], None),
         };
-        let ways = held.successors.iter().enumerate();
-        ways.map(|(at, block)| (*block, handed(at))).collect()
+        held.successors.iter().enumerate().map(move |(at, block)| {
+            let count = counts.map_or(left.len(), |counts| counts[at] as usize);
+            let (handed, others) = left.split_at(count);
+            left = others;
+            (*block, handed)
+        })
     }
 }
 

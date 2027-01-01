@@ -111,7 +111,6 @@ impl<'a> Node<'a> {
         if let Some(last) = function[block].last() {
             node.exits = function
                 .ways(last)
-                .into_iter()
                 .map(|(to, values)| Edge {
                     to: at[to.index()],
                     values,
