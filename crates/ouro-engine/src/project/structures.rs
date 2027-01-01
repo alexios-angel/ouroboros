@@ -5,20 +5,28 @@
 //! its own, `structures.h`. Any other stands in the file of its function: in the
 //! header where another file uses it, and else before the functions.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::hash::Hash;
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasher, Hash};
+use std::iter::once;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use hashbrown::HashTable;
 use ouro_files::Files;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
+use super::Kept;
 use super::needs::{Headers, words};
 use super::source::{START, Writer, put_block, put_structures};
-use super::{Kept, packed};
 use crate::ground::Ground;
 
 /// The header with the structures that several files have.
 pub(crate) const COMMON: &str = "structures.h";
+
+/// Into how many parts the structures of a program are divided where each is
+/// looked for among the others.
+const PARTS: u64 = 16;
 
 /// What stands before the first of those.
 const HEADING: &str = "
@@ -35,22 +43,43 @@ pub(crate) struct Shared {
     pub others: BTreeMap<usize, BTreeSet<Box<str>>>,
 }
 
-/// What structures are called instead.
-type Names = HashMap<Box<str>, Box<str>>;
+/// What structures are called instead in the C of a function: each name, and
+/// the other one after it.
+#[derive(Default)]
+pub(super) struct Names(Box<str>);
 
 /// A structure that a function has.
 struct Own<'a> {
-    /// The file of the function.
+    /// The number of the function.
+    function: usize,
+    /// The file of that.
     file: u32,
     name: &'a str,
     /// What is after the name.
     parts: &'a str,
 }
 
+/// The structures of all functions, in the order of those.
+struct All<'a> {
+    own: Vec<Own<'a>>,
+    /// Where those of each function begin there. The last number is where all
+    /// of them end.
+    starts: Vec<usize>,
+    /// Where the functions start, the lowest first.
+    entries: &'a [u64],
+}
+
+/// The same, where each goes by the name of the first that has the same in it.
+struct Joined<'a> {
+    all: All<'a>,
+    /// For each structure that first one.
+    first: Vec<usize>,
+}
+
 /// Leave one structure of all that have the same in them: that of the first
 /// function. Gives those that have to stand in a header.
 pub(crate) fn share(kept: &mut [Option<Kept>], files: &Files, ground: &Ground<'_>) -> Shared {
-    let common = join(kept, files);
+    let common = join(kept, files, ground.functions.starts());
     let each = kept.par_iter().zip(&files.of);
     let each = each.flat_map_iter(|(kept, user)| {
         let names = kept.iter().flat_map(|kept| &kept.mentions.types);
@@ -68,63 +97,164 @@ pub(crate) fn share(kept: &mut [Option<Kept>], files: &Files, ground: &Ground<'_
 
 /// Call all structures that have the same in them what the first is called.
 /// Gives those that functions of several files have.
-fn join(kept: &mut [Option<Kept>], files: &Files) -> FxHashSet<Box<str>> {
-    let all = kept.iter().zip(&files.of).flat_map(|(kept, file)| {
-        let own = kept.iter().flat_map(|kept| each(&kept.structures));
-        own.map(|(name, parts)| Own {
-            file: *file,
-            name,
-            parts,
-        })
+fn join(kept: &mut [Option<Kept>], files: &Files, entries: &[u64]) -> FxHashSet<Box<str>> {
+    let texts = kept.par_iter_mut().map(|kept| {
+        let text = kept.as_mut().map(|kept| &mut kept.structures);
+        text.map(std::mem::take).unwrap_or_default()
     });
-    let all: Vec<_> = all.collect();
-    let first = first_alike(&all).into_iter().map(|first| &all[first]);
-    let pairs = all.iter().zip(first);
-    let pairs = pairs.filter(|(own, first)| own.name != first.name);
-    let common = pairs.clone().filter(|(own, first)| own.file != first.file);
-    let common = common.map(|(_, first)| first.name.into()).collect();
-    let names = pairs.map(|(own, first)| (own.name.into(), first.name.into()));
-    let names: Names = names.collect();
-    let kept = kept.par_iter_mut().flatten();
-    kept.for_each(|kept| rename(kept, &names));
-    common
+    let texts: Vec<Box<str>> = texts.collect();
+    let all = All::of(&texts, files, entries);
+    let first = first_alike(&all);
+    let joined = Joined { all, first };
+    let kept = kept.par_iter_mut().enumerate();
+    kept.for_each(|(function, kept)| {
+        if let Some(kept) = kept {
+            joined.rename(function, kept);
+        }
+    });
+    joined.common()
+}
+
+impl<'a> All<'a> {
+    /// Those in the texts that functions have, which start at `entries`.
+    fn of(texts: &'a [Box<str>], files: &Files, entries: &'a [u64]) -> Self {
+        let texts = texts.par_iter().zip(&files.of).enumerate();
+        let own = texts.flat_map_iter(|(function, (text, file))| {
+            each(text).map(move |(name, parts)| Own {
+                function,
+                file: *file,
+                name,
+                parts,
+            })
+        });
+        let own: Vec<Own<'_>> = own.collect();
+        let mut starts = vec![0; files.of.len() + 1];
+        for own in &own {
+            starts[own.function + 1] += 1;
+        }
+        for at in 1..starts.len() {
+            starts[at] += starts[at - 1];
+        }
+        Self {
+            own,
+            starts,
+            entries,
+        }
+    }
+
+    /// The place of the structure with a name. None for what any other type is
+    /// called.
+    fn place_of(&self, name: &str) -> Option<usize> {
+        let function = self.entries.binary_search(&start_in(name)?).ok()?;
+        let mut own = self.starts[function]..self.starts[function + 1];
+        own.find(|at| self.own[*at].name == name)
+    }
+}
+
+impl Joined<'_> {
+    /// What a type is called from here on.
+    fn called<'n>(&'n self, name: &'n str) -> &'n str {
+        let place = self.all.place_of(name);
+        place.map_or(name, |at| self.all.own[self.first[at]].name)
+    }
+
+    /// Call structures by their new names in all that there is of a function,
+    /// and leave it only those that are the first.
+    fn rename(&self, function: usize, kept: &mut Kept) {
+        let renamed = |text: &str| renamed(text, |name| self.called(name));
+        let own = self.all.starts[function]..self.all.starts[function + 1];
+        let own = own.filter(|at| self.first[*at] == *at);
+        let own = own.map(|at| &self.all.own[at]);
+        let own = own.map(|own| format!("struct {} {}\n\n", own.name, renamed(own.parts)));
+        kept.structures = own.collect::<String>().into();
+        let types = kept.mentions.types.iter();
+        let types = types.map(|ty| [&**ty, self.called(ty)]);
+        let names: Vec<&str> = types.filter(|[old, new]| old != new).flatten().collect();
+        if names.is_empty() {
+            return;
+        }
+        kept.names = Names(names.join(" ").into());
+        kept.heading = renamed(&kept.heading).into();
+        let types = kept.mentions.types.iter();
+        let types: BTreeSet<&str> = types.map(|ty| self.called(ty)).collect();
+        kept.mentions.types = types.into_iter().map(Box::from).collect();
+    }
+
+    /// The names of those that functions of several files have.
+    fn common(&self) -> FxHashSet<Box<str>> {
+        let own = &self.all.own;
+        let pairs = self.first.par_iter().zip(own);
+        let others = pairs.filter(|(first, one)| own[**first].file != one.file);
+        let mut common: Vec<usize> = others.map(|(first, _)| *first).collect();
+        common.par_sort_unstable();
+        common.dedup();
+        common.into_iter().map(|at| own[at].name.into()).collect()
+    }
+}
+
+impl Names {
+    /// A text of C in which structures are called so.
+    pub fn put_into(&self, text: String) -> String {
+        let mut names = self.0.split(' ');
+        let pairs = std::iter::from_fn(|| Some((names.next()?, names.next()?)));
+        let pairs: FxHashMap<&str, &str> = pairs.collect();
+        if pairs.is_empty() {
+            return text;
+        }
+        renamed(&text, |name| pairs.get(name).unwrap_or(&name))
+    }
 }
 
 /// For each structure the first one that has the same in it. Where that is the
 /// address of another one, those have to be the same as well.
-fn first_alike(all: &[Own<'_>]) -> Vec<usize> {
-    let numbers = all.iter().enumerate().map(|(at, own)| (own.name, at));
-    let numbers: FxHashMap<&str, usize> = numbers.collect();
-    let each = all.par_iter().map(|own| {
+fn first_alike(all: &All<'_>) -> Vec<usize> {
+    let each = all.own.par_iter().map(|own| {
         let mut others = Vec::new();
         let bare = renamed(own.parts, |name| {
-            let other = numbers.get(name);
+            let other = all.place_of(name);
             others.extend(other);
             other.map_or(name, |_| "")
         });
         (bare, others)
     });
     let (bare, others): (Vec<_>, Vec<Vec<usize>>) = each.unzip();
-    let mut first = firsts(bare.iter());
+    let mut first = firsts(&bare);
+    // Nothing changes for one that leads to no other.
+    let leading = (0..others.len()).filter(|at| !others[*at].is_empty());
+    let leading: Vec<usize> = leading.collect();
     loop {
-        let led = others.iter().map(|others| {
-            let others = others.iter().map(|other| first[*other]);
-            others.collect::<Vec<_>>()
+        let led = leading.par_iter().map(|at| {
+            let others = others[*at].iter().map(|other| first[*other]);
+            once(first[*at]).chain(others).collect()
         });
-        let next = firsts(first.iter().zip(led));
-        if next == first {
+        let led: Vec<SmallVec<[usize; 4]>> = led.collect();
+        let mut is_changed = false;
+        for (at, next) in leading.iter().zip(firsts(&led)) {
+            is_changed |= first[*at] != leading[next];
+            first[*at] = leading[next];
+        }
+        if !is_changed {
             return first;
         }
-        first = next;
     }
 }
 
 /// For each of these the first one that equals it.
-fn firsts<T: Eq + Hash>(all: impl IntoIterator<Item = T>) -> Vec<usize> {
-    let mut known = FxHashMap::default();
-    let all = all.into_iter().enumerate();
-    all.map(|(at, one)| *known.entry(one).or_insert(at))
-        .collect()
+fn firsts<T: Eq + Hash + Sync>(all: &[T]) -> Vec<usize> {
+    let hashes = all.par_iter().map(|one| FxBuildHasher.hash_one(one));
+    let hashes: Vec<u64> = hashes.collect();
+    let first = hashes.par_iter().map(|_| AtomicUsize::new(0));
+    let first: Vec<AtomicUsize> = first.collect();
+    (0..PARTS).into_par_iter().for_each(|part| {
+        let mut known = HashTable::new();
+        let own = hashes.iter().enumerate();
+        for (at, hash) in own.filter(|(_, hash)| **hash % PARTS == part) {
+            let is_same = |other: &usize| all[*other] == all[at];
+            let found = known.entry(*hash, is_same, |other| hashes[*other]);
+            first[at].store(*found.or_insert(at).get(), Ordering::Relaxed);
+        }
+    });
+    first.into_iter().map(AtomicUsize::into_inner).collect()
 }
 
 /// The structures in a text, each as its name and what is after that.
@@ -144,28 +274,6 @@ fn defined<'a>(
         .collect()
 }
 
-/// Call structures by other names in all that there is of a function.
-fn rename(kept: &mut Kept, names: &Names) {
-    let types = &kept.mentions.types;
-    if !types.iter().any(|ty| names.contains_key(ty)) {
-        return;
-    }
-    let types = types.iter().map(|ty| names.get(ty).unwrap_or(ty).clone());
-    let types: BTreeSet<Box<str>> = types.collect();
-    kept.mentions.types = types.into_iter().collect();
-    let own = each(&kept.structures).filter(|(name, _)| !names.contains_key(*name));
-    let own = own.map(|(name, parts)| format!("struct {name} {parts}\n\n"));
-    let renamed = |text: &str| renamed(text, |name| called(name, names));
-    kept.structures = renamed(&own.collect::<String>()).into();
-    kept.heading = renamed(&kept.heading).into();
-    kept.packed = packed(&renamed(&kept.text()));
-}
-
-/// What a structure is called in the end.
-fn called<'a>(name: &'a str, names: &'a Names) -> &'a str {
-    names.get(name).map_or(name, |name| name)
-}
-
 /// A text of C with other names for its structures.
 // ponytail: this does not ask whether the name is in a string of the program.
 // No program but one with its own C in it would have that.
@@ -181,11 +289,16 @@ fn renamed<'a>(text: &'a str, mut call: impl FnMut(&'a str) -> &'a str) -> Strin
     out
 }
 
+/// Where the function starts that a structure is called after. None for what any
+/// other type is called.
+fn start_in(name: &str) -> Option<u64> {
+    let start = name.strip_prefix("s_")?.split('_').next()?;
+    u64::from_str_radix(start, 16).ok()
+}
+
 /// The file that has a structure. None for what any other type is called.
 fn home(name: &str, files: &Files, ground: &Ground<'_>) -> Option<usize> {
-    let start = name.strip_prefix("s_")?.split('_').next()?;
-    let start = u64::from_str_radix(start, 16).ok()?;
-    let function = ground.functions.index_of(start)?;
+    let function = ground.functions.index_of(start_in(name)?)?;
     Some(files.of[function] as usize)
 }
 
@@ -197,7 +310,9 @@ impl Writer<'_> {
         if common.is_empty() {
             return String::new();
         }
-        let all = defined(self.kept.iter().flatten(), |name| common.contains(name));
+        let kept = self.kept.par_iter().flatten();
+        let all = kept.flat_map_iter(|kept| defined(once(kept), |name| common.contains(name)));
+        let all: Vec<_> = all.collect();
         let mut headers = Headers::default();
         let named = all.iter();
         named.for_each(|(kept, text)| headers.add_named(text, kept));
@@ -252,31 +367,57 @@ impl Writer<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::mentions::Mentions;
+    use super::super::packed;
     use super::*;
+
+    /// Functions that are of these files.
+    fn files(of: &[u32]) -> Files {
+        Files {
+            of: of.to_vec(),
+            names: Vec::new(),
+        }
+    }
 
     #[test]
     fn a_name_that_another_starts_with_is_not_changed_in_that() {
-        let names = Names::from([("s_1_1".into(), "s_0_2".into())]);
+        let names = Names("s_1_1 s_0_2".into());
         let text = "int f(struct s_1_1 *a, struct s_1_10 *b)\n{\n    struct s_1_1 c;\n}\n";
         let wanted = "int f(struct s_0_2 *a, struct s_1_10 *b)\n{\n    struct s_0_2 c;\n}\n";
-        assert_eq!(renamed(text, |name| called(name, &names)), wanted);
+        assert_eq!(names.put_into(text.to_owned()), wanted);
+    }
+
+    fn list(name: &str, next: &str) -> String {
+        format!("struct {name} {{\n    struct {next} *field_0;\n    uint32_t field_8;\n}};\n\n")
+    }
+
+    fn pair(name: &str) -> String {
+        format!("struct {name} {{\n    uint64_t field_0;\n    uint32_t field_8;\n}};\n\n")
     }
 
     #[test]
     fn structures_are_the_same_only_where_those_they_lead_to_are() {
-        let list = |name| format!("{{\n    struct {name} *field_0;\n    uint32_t field_8;\n}};");
-        let pair = "{\n    uint64_t field_0;\n    uint32_t field_8;\n};";
-        let [first, second, other] = ["s_1_1", "s_2_1", "s_3_2"].map(list);
-        let all = [
-            (0, "s_1_1", &first[..]),
-            (0, "s_2_1", &second),
-            (0, "s_3_1", &other),
-            (0, "s_3_2", pair),
-            (0, "s_4_1", pair),
-            (1, "s_5_1", pair),
+        let texts = [
+            list("s_1_1", "s_1_1"),
+            list("s_2_1", "s_2_1"),
+            list("s_3_1", "s_3_2") + &pair("s_3_2"),
+            pair("s_4_1"),
+            pair("s_5_1"),
         ];
-        let all = all.map(|(file, name, parts)| Own { file, name, parts });
+        let texts = texts.map(Box::from);
+        let all = All::of(&texts, &files(&[0; 5]), &[1, 2, 3, 4, 5]);
         assert_eq!(first_alike(&all), [0, 0, 2, 3, 3, 3]);
+    }
+
+    #[test]
+    fn structures_differ_where_those_they_lead_to_lead_elsewhere() {
+        let other = pair("s_2_3").replace("uint64_t", "double");
+        let texts = [
+            list("s_1_1", "s_1_2") + &list("s_1_2", "s_1_3") + &pair("s_1_3"),
+            list("s_2_1", "s_2_2") + &list("s_2_2", "s_2_3") + &other,
+        ];
+        let texts = texts.map(Box::from);
+        let all = All::of(&texts, &files(&[0; 2]), &[1, 2]);
+        assert_eq!(first_alike(&all), [0, 1, 2, 3, 4, 5]);
     }
 
     /// What there is of a function that takes the address of this structure.
@@ -286,6 +427,7 @@ mod tests {
             structures: format!("struct {name} {{\n    int b;\n}};\n\n").into(),
             packed: packed(&format!("{heading}\n{{\n    a->b = 1;\n}}\n")),
             heading: heading.into(),
+            names: Names::default(),
             mentions: Mentions {
                 types: [name.into()].into(),
                 ..Mentions::default()
@@ -296,12 +438,8 @@ mod tests {
     #[test]
     fn a_function_has_the_structure_of_the_first_wherever_it_names_it() {
         let mut kept = ["s_1_1", "s_2_1"].map(|name| Some(taking(name)));
-        let files = |of: [u32; 2]| Files {
-            of: of.to_vec(),
-            names: Vec::new(),
-        };
         // Two files have it.
-        assert!(join(&mut kept, &files([0, 1])).contains("s_1_1"));
+        assert!(join(&mut kept, &files(&[0, 1]), &[1, 2]).contains("s_1_1"));
         let [Some(first), Some(second)] = kept else {
             panic!("nothing is left out");
         };
@@ -311,6 +449,20 @@ mod tests {
         // Only the first defines it.
         assert!(second.structures.is_empty() && !first.structures.is_empty());
         let mut kept = ["s_1_1", "s_2_1"].map(|name| Some(taking(name)));
-        assert!(join(&mut kept, &files([0, 0])).is_empty());
+        assert!(join(&mut kept, &files(&[0, 0]), &[1, 2]).is_empty());
+    }
+
+    #[test]
+    fn a_structure_leads_to_the_first_that_is_like_the_one_it_led_to() {
+        let own = [pair("s_1_1"), list("s_2_1", "s_2_2") + &pair("s_2_2")];
+        let mut kept = own.map(|own| {
+            Some(Kept {
+                structures: own.into(),
+                ..taking("s_2_1")
+            })
+        });
+        join(&mut kept, &files(&[0, 0]), &[1, 2]);
+        let second = kept[1].as_ref().expect("nothing is left out");
+        assert_eq!(*second.structures, list("s_2_1", "s_1_1"));
     }
 }

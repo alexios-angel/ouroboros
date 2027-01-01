@@ -554,6 +554,7 @@ version = "0.1.0"
 dependencies = [
  "bytesize",
  "clap",
+ "hashbrown 0.17.2",
  "lz4_flex",
  "memory-stats",
  "mimalloc",

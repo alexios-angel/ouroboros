@@ -40,7 +40,7 @@ pub(crate) use draft::discard;
 use mentions::Mentions;
 use plan::Plan;
 use source::Writer;
-use structures::COMMON;
+use structures::{COMMON, Names};
 
 /// What every file includes: what the C uses that C itself does not have.
 pub(crate) const OURO: &str = include_str!("project/ouro.h");
@@ -78,6 +78,8 @@ pub(crate) struct Kept {
     structures: Box<str>,
     /// Its C, packed: that of a large program is more than memory should hold.
     packed: Box<[u8]>,
+    /// What structures are called instead in that.
+    names: Names,
     /// What stands before its body. Empty for a function that has no C.
     heading: Box<str>,
     mentions: Mentions,
@@ -131,12 +133,14 @@ impl<'a> Project<'a> {
             Ok(text) => Kept {
                 structures: made.structures.into(),
                 packed: packed(text),
+                names: Names::default(),
                 heading: text.split("\n{\n").next().unwrap_or_default().into(),
                 mentions: Mentions::of(made.tree, made.entry, self.ground),
             },
             Err(refused) => Kept {
                 structures: Box::default(),
                 packed: packed(&refused.instead_of(made.entry)),
+                names: Names::default(),
                 heading: Box::default(),
                 mentions: Mentions::default(),
             },
@@ -189,7 +193,8 @@ impl Kept {
     /// Its C.
     fn text(&self) -> String {
         let text = decompress_size_prepended(&self.packed).expect("it was packed here");
-        String::from_utf8(text).expect("it is C")
+        let text = String::from_utf8(text).expect("it is C");
+        self.names.put_into(text)
     }
 
     /// Whether it has C. One that has none has a comment that says why.
