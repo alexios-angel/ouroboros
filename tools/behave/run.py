@@ -34,6 +34,7 @@ from .program import (
     DONE_HERE,
     KERNEL,
     NEVER,
+    NEW,
     PAGE,
     SERVICE,
     STRIDE,
@@ -186,6 +187,10 @@ class Code:
 
     def has(self, address: int) -> bool:
         return any(start <= address < stop for start, stop in self.own)
+
+    def brings(self, address: int, size: int) -> bool:
+        """Whether it has the memory there with it."""
+        return any(one <= address <= one + len(data) - size for one, data in self.parts.items())
 
 
 @dataclass(slots=True)
@@ -397,11 +402,14 @@ class Run:
         return self._is_there(address, size)
 
     def _is_there(self, address: int, size: int) -> bool:
-        """See to it that there is memory at an address. The lowest and highest have none."""
+        """See to it that there is memory at an address. The lowest and highest have none, and
+        where the new code is, only that has some."""
+        if NEW <= address < CALLED:
+            return self.code.brings(address, size)
         if not LOWEST <= address <= ALL_THERE_IS - PAGE - size:
             return False
         try:
-            for page in {address & -PAGE, address + size - 1 & -PAGE}:
+            for page in range(address & -PAGE, address + size, PAGE):
                 self._bring(page)
         except Exception as wrong:
             self.wrong = wrong
@@ -432,8 +440,6 @@ class Run:
         if not self._is_there(address, size):
             self._stop("stops: it copies from where no memory is")
             return b""
-        for page in range(address & -PAGE, address + size, PAGE):
-            self._bring(page)
         return bytes(self.uc.mem_read(address, size))
 
     def _word(self, address: int) -> int:

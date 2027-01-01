@@ -125,6 +125,8 @@ void strides(uint8_t *to) { for (int i = 0; i < 600; i++) to[4096 * i] = 1; }
 uint32_t highest(void) { return *(volatile uint32_t *)-8; }
 __attribute__((aligned(16))) uint8_t kept[16];
 void keeps_text(void) { *(const char **)(kept + 5) = "a text to keep"; }
+void *memcpy(void *to, const void *from, uint64_t size);
+void keeps_part(uint64_t size) { memcpy(kept, "a text to keep", size % 15); }
 uint32_t where(void) { volatile uint32_t a = 1; return (uint32_t)(uintptr_t)&a ^ 0x1234; }
 uint32_t aligned(void)
 {
@@ -161,6 +163,8 @@ uint32_t leads_to_spills(uint32_t a) { spills(a + 1); return a; }
 /* What these do hangs on where the stack is. */
 void tells_where(void) { volatile uint32_t a = 1; hook((uint32_t)(uintptr_t)&a ^ 0x1234); }
 void writes_far(void) { volatile char of[16]; of[0x8fffffffe] = 0; }
+/* The tool has the new code there. */
+uint32_t strays(void) { return *(volatile uint32_t *)0x600000000000; }
 uint32_t ends_before(uint64_t a, uint64_t b) { return a + (b | 0xffffffff00000000) < a; }
 uint64_t picked(const uint64_t *from, uint64_t a)
 {
@@ -544,6 +548,10 @@ NOT_TOLD = {
         "void tells_where(void)\n{\n    ((by_number *)hook)(0);\n}",
         "mostly the original does something else when its stack is elsewhere",
     ),
+    "a function that reads where the tool has the new code": (
+        "uint32_t strays(void)\n{\n    return *(uint32_t *)0x600000000000;\n}",
+        "mostly the original stops: Invalid memory read",
+    ),
     "a function that needs much memory": (
         "void strides(uint8_t *to)\n{\n    to[0] = 1;\n}",
         "mostly the original needs more than 2 MiB of memory",
@@ -729,6 +737,10 @@ BARE_RIGHT |= {
         "{\n    uint8_t frame_58[64];\n\n"
         "    return (uint64_t)__memcpy_chk(frame_58, param_1, (uint64_t)param_2, 64)"
         " + param_2 - (uint64_t)frame_58;\n}"
+    ),
+    "a copy of a text that the C has itself": (
+        "void FUN_{keeps_part}(uint64_t param_1)\n"
+        '{\n    memcpy(0x{kept}, "a text to keep", param_1 % 15);\n}'
     ),
     "a copy that is too large for the frame from some starts": (
         "uint64_t FUN_{fills}(uint64_t *param_1, uint32_t param_2)\n"
