@@ -74,6 +74,9 @@ pub struct Reference {
     pub is_taken: bool,
     /// Whether some instruction only reads or writes the data there.
     pub is_reached: bool,
+    /// How many bytes an instruction writes there, the most if several do. 0 if
+    /// none does.
+    pub written: u32,
 }
 
 /// What the objects of a program are laid out by. Each list is in the order

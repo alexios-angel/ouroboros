@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use ouro_core::number::Number;
+use ouro_core::number::{Number, ZERO};
 use ouro_ir::objects::Reference;
 use ouro_program::{Format, Pointer, Program, Sources};
 use rayon::prelude::*;
@@ -97,9 +97,37 @@ impl<'a> Ground<'a> {
 
     /// The number of `size` bytes that memory holds at an address for good.
     pub fn constant(&self, address: u64, size: u32) -> Option<Number> {
-        if !self.program.segment_at(address)?.is_constant() {
+        let segment = self.program.segment_at(address)?;
+        if !segment.is_constant() {
             return None;
         }
+        let held = self.held(address, size)?;
+        // Without a loader the program itself fills in what it seals then: where
+        // it writes, and where the file has nothing yet.
+        let is_told = !segment.writable
+            || !self.program.imports().is_empty()
+            || held != ZERO && !self.is_written(address, size);
+        is_told.then_some(held)
+    }
+
+    /// Whether an instruction that names where it writes does so to any of
+    /// these bytes.
+    fn is_written(&self, address: u64, size: u32) -> bool {
+        // None writes more than 64 bytes at once.
+        let near = address.saturating_sub(63)..address.saturating_add(size.into());
+        let first = self
+            .named
+            .partition_point(|named| named.address < near.start);
+        let near = self.named[first..]
+            .iter()
+            .take_while(|named| named.address < near.end);
+        near.filter(|named| named.written != 0)
+            .any(|named| named.address.saturating_add(named.written.into()) > address)
+    }
+
+    /// The number of `size` bytes that the file or the loader puts at an
+    /// address.
+    fn held(&self, address: u64, size: u32) -> Option<Number> {
         let word = u64::from(self.target.machine.pointer_size);
         let is_whole = address.is_multiple_of(word) && u64::from(size) == word;
         match self.program.pointer_at(address - address % word) {
@@ -216,7 +244,7 @@ impl Job<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{CODE, ground, named};
+    use crate::testing::{CODE, corpus, ground, named, unseen};
 
     #[test]
     fn a_table_is_cut_by_what_begins_in_it() {
@@ -227,6 +255,35 @@ mod tests {
         assert_eq!(next_named(&ground.named, 48), None);
         assert!(ground.is_cut(&(16..33)) && ground.is_cut(&(8..17)));
         assert!(!ground.is_cut(&(16..32)) && !ground.is_cut(&(49..64)));
+    }
+
+    #[test]
+    fn what_a_program_seals_itself_is_constant_where_it_does_not_write() {
+        let bytes = corpus("basic.static");
+        let program = Program::read(&bytes).unwrap();
+        let mut ground = unseen(&program);
+        // What may be done with the stack, and a random number that the kernel
+        // gives when the program starts.
+        let (stack, random) = (0x4A_7A10, 0x4A_9008);
+        let mut is_constant = |address, written| {
+            ground.named = vec![Reference {
+                written,
+                ..named(address)
+            }];
+            ground.constant(stack, 4) == Some(Number::from(0x100_0000))
+        };
+        assert!(is_constant(stack, 0) && is_constant(stack + 2, 0) && is_constant(stack + 4, 4));
+        assert!(is_constant(stack - 8, 8) && !is_constant(stack - 8, 9));
+        assert!(!is_constant(stack, 4) && !is_constant(stack - 60, 64));
+        assert_eq!(ground.constant(random, 8), None);
+    }
+
+    #[test]
+    fn what_a_loader_seals_is_constant_although_it_is_zero() {
+        let bytes = corpus("basic.O2");
+        let program = Program::read(&bytes).unwrap();
+        // The end of what the loader is told.
+        assert_eq!(unseen(&program).constant(0x10_3FA8, 8), Some(ZERO));
     }
 
     #[test]

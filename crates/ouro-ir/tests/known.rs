@@ -92,6 +92,7 @@ impl Memory {
             address: one.0,
             is_taken: one.1,
             is_reached: one.2,
+            written: 0,
         });
         then(Objects::new(Facts {
             segments: &segments.collect::<Vec<_>>(),

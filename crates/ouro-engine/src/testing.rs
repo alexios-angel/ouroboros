@@ -106,6 +106,7 @@ pub(crate) const fn named(address: u64) -> Reference {
         address,
         is_taken: false,
         is_reached: false,
+        written: 0,
     }
 }
 

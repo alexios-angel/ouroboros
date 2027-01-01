@@ -21,7 +21,8 @@ pub struct Segment<'data> {
     /// Whether the program may write to it.
     pub writable: bool,
     /// Whether the loader writes there and then forbids it, before the program
-    /// starts. That can be so although it is `writable`.
+    /// starts. That can be so although it is `writable`. A program that needs no
+    /// loader does both itself, as the first thing.
     pub sealed: bool,
     /// Whether the program may run it.
     pub executable: bool,

@@ -238,6 +238,7 @@ mod tests {
                 address,
                 is_taken,
                 is_reached: !is_taken,
+                written: 0,
             });
         let symbols = &[symbol(TEXTS + 9, 9, "next")];
         // Elsewhere an instruction may only have a part of the address.

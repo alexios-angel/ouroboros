@@ -693,6 +693,7 @@ static FILE *f(void)
             address,
             is_taken,
             is_reached,
+            written: 0,
         };
         let look = Look {
             passed: Passed {

@@ -415,6 +415,7 @@ mod tests {
                 address: TABLE - 8,
                 is_taken: false,
                 is_reached: true,
+                written: 0,
             }],
             ..FACTS
         };

@@ -108,18 +108,20 @@ fn named_by(op: Op<'_>, ground: &Ground<'_>) -> impl Iterator<Item = Reference> 
     let goes = matches!(op.opcode, Opcode::Branch | Opcode::CBranch | Opcode::Call);
     // A number of one or two bytes is no address.
     let may_be_one = !only_counts(op.opcode);
-    let held = op.inputs.iter().chain(op.output);
-    let held = held.filter(move |held| {
+    let read = op.inputs.iter().map(|held| (held, 0));
+    let held = read.chain(op.output.map(|held| (held, held.size)));
+    let held = held.filter(move |(held, _)| {
         held.space == ram || may_be_one && held.space == CONST_SPACE && held.size > 2
     });
-    let held = held.filter(|held| ground.program.segment_at(held.offset).is_some());
-    held.map(move |held| {
+    let held = held.filter(|(held, _)| ground.program.segment_at(held.offset).is_some());
+    held.map(move |(held, written)| {
         let is_reached = held.space == ram;
         let is_taken = !is_reached && held.size == word && held.offset > SMALL;
         Reference {
             address: held.offset,
             is_taken: is_taken && !goes,
             is_reached: is_reached && !goes,
+            written,
         }
     })
 }
@@ -144,6 +146,7 @@ pub(crate) fn join_same(names: &mut Vec<Reference>) {
         if is_same {
             first.is_taken |= later.is_taken;
             first.is_reached |= later.is_reached;
+            first.written = first.written.max(later.written);
         }
         is_same
     });
@@ -178,17 +181,18 @@ mod tests {
             op(Return, "", "r0:8"),
         ];
         let body = body(&ground, &jumps, &[&code]);
-        let named = |address, is_taken, is_reached| Reference {
+        let named = |address, is_taken, is_reached, written| Reference {
             address,
             is_taken,
             is_reached,
+            written,
         };
         let names = [
-            named(0x1900, false, false),
-            named(CONSTANTS + 0x10, true, true),
-            named(CONSTANTS + 0x20, false, true),
+            named(0x1900, false, false, 0),
+            named(CONSTANTS + 0x10, true, true, 8),
+            named(CONSTANTS + 0x20, false, true, 4),
             // It is no whole address, but where a table may end.
-            named(CONSTANTS + 0x30, false, false),
+            named(CONSTANTS + 0x30, false, false, 0),
         ];
         assert_eq!(body.names(&ground), names);
     }

@@ -375,6 +375,7 @@ mod tests {
             address,
             is_taken: true,
             is_reached: false,
+            written: 0,
         }
     }
 
@@ -384,6 +385,7 @@ mod tests {
             address,
             is_taken: false,
             is_reached: true,
+            written: 0,
         }
     }
 
