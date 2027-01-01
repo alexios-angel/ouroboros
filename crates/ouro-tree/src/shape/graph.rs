@@ -73,7 +73,8 @@ pub(super) struct Node<'a> {
     pub block: ir::BlockId,
     /// How many statements its block is written as, but for how it goes on.
     pub work: usize,
-    /// How many it is with what it is handed set before it.
+    /// How many it is with what it is handed set before it, and, on a short way
+    /// out of the function, with what follows.
     size: usize,
     pub exits: SmallVec<[Edge<'a>; 2]>,
     pub test: Option<Test>,
@@ -131,7 +132,6 @@ impl<'a> Node<'a> {
         let arguments = function[block].args().iter();
         let handed = arguments.filter(|value| function.is_read(**value)).count();
         node.size += handed;
-        node.is_short = node.exits.is_empty() && node.size <= SHORT;
         node
     }
 
@@ -320,6 +320,7 @@ impl<'a> Graph<'a> {
         }
         join_tests(&mut nodes, &postorder);
         let mut graph = Self::new(nodes);
+        graph.find_ends();
         if copy_passed(&mut graph) {
             graph = Self::new(graph.nodes);
         }
@@ -344,6 +345,20 @@ impl<'a> Graph<'a> {
         graph.walk_gates();
         graph.find_loops(&before);
         graph
+    }
+
+    /// Find the short ways out of the function, the last blocks first.
+    fn find_ends(&mut self) {
+        for at in (0..self.nodes.len()).rev() {
+            let after = match &self.nodes[at].exits[..] {
+                [] => 0,
+                [only] if self.nodes[only.to].is_short => self.nodes[only.to].size,
+                _ => continue,
+            };
+            let node = &mut self.nodes[at];
+            node.size += after;
+            node.is_short = node.size <= SHORT;
+        }
     }
 
     fn walk_gates(&mut self) {

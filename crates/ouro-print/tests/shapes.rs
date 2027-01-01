@@ -96,7 +96,8 @@ impl Block {
         let is_switch = ways > 2 || random.below(6) == 0;
         let goes_by = [Some(Before::IsZero), Some(Before::IsNot), None][random.place(3)];
         let before = goes_by.filter(|_| ways == 2 && !is_switch);
-        let asks = before.is_none() || random.below(2) == 0;
+        // One that goes by an answer of its own has to ask for it.
+        let asks = (before.is_none() && ways > 1) || random.below(3) > 0;
         let handed = if asks { Hands::Answer } else { Hands::Handed };
         let way = |_| Way {
             to: onto.start + random.place(onto.len()),
@@ -637,6 +638,36 @@ fn what_only_a_way_from_elsewhere_goes_past_stands_once() {
     ]);
     assert!(!c.contains("goto"), "{c}");
     assert_eq!(c.matches("ask(4").count(), 1, "{c}");
+}
+
+#[test]
+fn a_short_block_before_the_end_is_written_with_it() {
+    // Both 1 and 2 go on to 3 or 4, and those go out of the function.
+    let c = right_c(&[
+        block(&[1, 2], None, true),
+        block(&[3, 4], None, true),
+        block(&[3, 4], None, true),
+        block(&[5], None, true),
+        block(&[5], None, true),
+        block(&[], None, false),
+    ]);
+    assert!(!c.contains("goto"), "{c}");
+    // One of the two comes next anyway.
+    let written = ["ask(3", "ask(4"].map(|asked| c.matches(asked).count());
+    assert_eq!(written.iter().sum::<usize>(), 3, "{c}");
+}
+
+#[test]
+fn an_end_that_one_way_leads_to_goes_on_to_what_comes_next() {
+    // `if (a) { ask(1); } else { ask(2); } return;`, with one `return`.
+    let c = right_c(&[
+        block(&[1, 2], None, true),
+        block(&[3], None, true),
+        block(&[3], None, true),
+        block(&[], None, true),
+    ]);
+    assert!(!c.contains("goto"), "{c}");
+    assert_eq!(c.matches("ask(3").count(), 1, "{c}");
 }
 
 /// Blocks with a loop that begins with 4. The ways out of it go through 1, which

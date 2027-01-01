@@ -187,7 +187,8 @@ impl<'g, 'a> Shaper<'g, 'a> {
     fn follow(&mut self, edge: &Edge<'a>, place: Where) -> Done {
         let to = edge.to;
         let (is_next, is_stop) = (place.next == Some(to), place.stop == Some(to));
-        if self.graph.nodes[to].is_short && !is_next && !is_stop {
+        let is_shared = self.graph.entering[to] > 1;
+        if self.graph.nodes[to].is_short && is_shared && !is_next && !is_stop {
             return self.again(edge);
         }
         if self.graph.nodes[to].is_copy {
@@ -253,6 +254,9 @@ impl<'g, 'a> Shaper<'g, 'a> {
         let kept = self.set_apart(edge);
         self.hand_on(edge)?;
         self.work(block)?;
+        if let [onward] = &self.graph.nodes[edge.to].exits[..] {
+            self.again(onward)?;
+        }
         self.raiser.put_back(kept);
         Ok(())
     }
