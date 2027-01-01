@@ -89,12 +89,16 @@ impl Texts {
     pub fn get(&self, text: Text) -> &str {
         spelled(&self.letters, &self.ends, text)
     }
+
+    /// The letters of every text.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        (0..self.ends.len()).map(|at| self.get(Text(at as u32)))
+    }
 }
 
 impl From<Texts> for Vec<String> {
     fn from(texts: Texts) -> Self {
-        let all = (0..texts.ends.len()).map(|at| texts.get(Text(at as u32)).to_owned());
-        all.collect()
+        texts.iter().map(str::to_owned).collect()
     }
 }
 

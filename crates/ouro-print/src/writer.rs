@@ -184,6 +184,10 @@ impl Writer<'_> {
     /// when it was entered and is no parameter, each once.
     fn left_over(&mut self) {
         let tree = self.how.tree;
+        // Few functions name one, and a walk takes long.
+        if !tree.texts.iter().any(is_unset) {
+            return;
+        }
         let mut found = Vec::new();
         for expr in tree.all_exprs() {
             let (ExprKind::Name(name) | ExprKind::Outside(name)) = tree[expr].kind else {
