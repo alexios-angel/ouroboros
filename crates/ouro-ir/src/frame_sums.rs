@@ -307,10 +307,17 @@ fn number_of(function: &Function, value: ValueId) -> i64 {
 }
 
 /// How many bytes from an address on an object goes at the least that is
-/// indexed from it: `line[i + 80]` is past the first 80 of `line`.
-pub(crate) fn begun(function: &Function, address: ValueId) -> Result<i64, Stop> {
+/// indexed from it: `line[i + 80]` is past the first 80 of `line`. What
+/// `is_known` to be an address by itself says nothing of that.
+pub(crate) fn begun(
+    function: &Function,
+    address: ValueId,
+    is_known: impl Fn(ValueId) -> bool,
+) -> Result<i64, Stop> {
+    let mut totals = sums_with(function, address);
+    totals.retain(|total| !is_known(*total));
     let mut found = 0;
-    for total in sums_with(function, address) {
+    for total in totals {
         let past = function.weights(total, address)?.remove(&None);
         found = past.map_or(0, |past| past.saturating_add(1)).max(found);
     }

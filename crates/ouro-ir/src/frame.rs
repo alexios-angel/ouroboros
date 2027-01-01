@@ -81,6 +81,21 @@ impl Addresses {
         self.at.get(&value).map(|at| self.found[*at].1)
     }
 
+    /// Add a pointer, and every value that is a constant more.
+    fn add(&mut self, function: &Function, pointer: ValueId) -> Result<(), Stop> {
+        self.set(pointer, 0);
+        let size = function.size_of(pointer)?;
+        let is_sum = |reader: &Use| function[reader.op].kind == IntAdd;
+        for sum in function.readers(pointer).filter(is_sum) {
+            let total = function.result(sum.op);
+            let (base, step) = apart(function, total)?;
+            if base == pointer {
+                self.set(total, signed(step, size)?);
+            }
+        }
+        Ok(())
+    }
+
     /// Everything that reads one of them.
     fn reads(&self, function: &Function) -> impl Iterator<Item = Read> {
         self.found.iter().flat_map(|(value, offset)| {
@@ -102,16 +117,8 @@ pub(crate) fn signed(step: Number, size: u32) -> Result<i64, Stop> {
 /// constant.
 fn stack_addresses(function: &Function, conventions: &Conventions) -> Result<Addresses, Stop> {
     let mut addresses = Addresses::default();
-    let is_sum = |reader: &Use| function[reader.op].kind == IntAdd;
     for pointer in pointers(function, conventions) {
-        addresses.set(pointer, 0);
-        for sum in function.readers(pointer).filter(is_sum) {
-            let total = function.result(sum.op);
-            let (base, step) = apart(function, total)?;
-            if base == pointer {
-                addresses.set(total, signed(step, conventions.pointer.size)?);
-            }
-        }
+        addresses.add(function, pointer)?;
     }
     Ok(addresses)
 }
@@ -294,28 +301,33 @@ impl Look<'_> {
     }
 
     /// How many bytes from each offset on the calls that an address there is
-    /// given to say they may write, or a loop does, or an index begins past.
-    fn written(&self) -> Result<FxHashMap<i64, i64>, Stop> {
+    /// given to say they may use, or a loop does, or an index begins past.
+    fn written(&self, calls: &dyn Calls) -> Result<FxHashMap<i64, i64>, Stop> {
         let mut found = FxHashMap::default();
         for (value, offset) in &self.addresses.found {
             let most = found.entry(*offset).or_insert(0);
             *most = filled(self.function, *value)?.max(*most);
-            *most = begun(self.function, *value)?.max(*most);
+            let is_known = |total| self.addresses.holds(total);
+            *most = begun(self.function, *value, is_known)?.max(*most);
         }
         for read in self.reads() {
-            let size = self.written_by(read.by).unwrap_or(0);
+            let size = self.written_by(read.by, calls).unwrap_or(0);
             let most = found.entry(read.offset).or_insert(0);
             *most = size.max(*most);
         }
         Ok(found)
     }
 
-    /// How many bytes a call says it may write to the address it is given.
-    /// None for one that says nothing of that, and for what is no call.
-    fn written_by(&self, reader: Use) -> Option<i64> {
+    /// How many bytes a call says it may use from the address on that it is
+    /// given. None for one that says nothing of that, and for what is no call.
+    fn written_by(&self, reader: Use, calls: &dyn Calls) -> Option<i64> {
         let op = &self.function[reader.op];
-        let Kind::High(High::Call { callee, .. }) = &op.kind else {
-            return None;
+        let callee = match &op.kind {
+            Kind::High(High::Call { callee, .. }) => callee,
+            Kind::Pcode(Pcode::Call { target, .. }) => {
+                return calls.reaches(*target, reader.index).map(i64::from);
+            }
+            _ => return None,
         };
         let mut writes = self.conventions.writes.iter();
         let (_, address, size) = writes.find(|one| one.0 == *callee)?;
@@ -530,7 +542,7 @@ impl Slots {
     /// what it says of them.
     fn frame(&self, look: &Look<'_>, calls: &mut dyn Calls) -> Result<Vec<(i64, i64)>, Stop> {
         let mut frame = self.objects(&Signs {
-            written: look.written()?,
+            written: look.written(calls)?,
             goes_on: self.cleared_on(look)?,
             steps: look.steps()?,
         });
@@ -952,6 +964,7 @@ pub(crate) fn recover_frame(
     Ok(frame)
 }
 
+pub(crate) mod reaches;
 #[cfg(test)]
 mod shapes;
 #[cfg(test)]

@@ -223,6 +223,11 @@ impl Calls for Others<'_> {
         reports.any(|report| **report == *name)
     }
 
+    fn reaches(&self, target: u64, index: u32) -> Option<u32> {
+        let reaches = self.found(target)?.reaches.as_ref()?;
+        Some(reaches.get(index as usize).copied().unwrap_or(0))
+    }
+
     fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {
         Ok(self
             .found(target)
@@ -514,5 +519,32 @@ mod tests {
         // last is the function itself, which is made a second time.
         let is_known = |address| here.found(address).is_some();
         assert_eq!([16, 32, 48, 64].map(is_known), [true, false, false, true]);
+    }
+
+    #[test]
+    fn a_function_knows_how_far_those_reach_that_it_calls() {
+        let mut ground = ground(b"");
+        ground.functions = Functions::new(vec![16, 32, 48]);
+        let reaches = Some(vec![4, 0]);
+        let told = Found {
+            reaches,
+            ..Found::default()
+        };
+        ground.functions.tell(0, told);
+        ground.functions.tell(1, Found::default());
+        let (memory, jumps) = (Memory::of(&ground), Jumps::default());
+        let calls = crate::calls::Calls::of(&ground, &[None, None, None]);
+        let mut body = Body::default();
+        body.calls.extend([16, 32]);
+        let others = Others {
+            job: ground.job(48, &jumps),
+            body: &body,
+            known: &Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists)),
+        };
+        // More may be passed than it takes. Of the second nothing was found,
+        // and the last is not called.
+        let reach = |(target, index)| others.reaches(target, index);
+        let found = [(16, 0), (16, 1), (16, 2), (32, 0), (64, 0)].map(reach);
+        assert_eq!(found, [Some(4), Some(0), Some(0), None, None]);
     }
 }

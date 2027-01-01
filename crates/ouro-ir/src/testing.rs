@@ -101,6 +101,8 @@ pub(crate) struct Callees {
     pub handed: Option<(usize, usize)>,
     pub named: Option<usize>,
     pub jumps_out: Vec<u64>,
+    /// How far a function reaches behind each argument.
+    pub reaches: FxHashMap<u64, Vec<u32>>,
     /// The function that reports an overwritten stack guard.
     pub report: Option<u64>,
     pub asked: Vec<Question>,
@@ -124,6 +126,10 @@ impl Calls for Callees {
 
     fn reports_the_guard(&self, target: u64) -> bool {
         self.report == Some(target)
+    }
+
+    fn reaches(&self, target: u64, index: u32) -> Option<u32> {
+        self.reaches.get(&target)?.get(index as usize).copied()
     }
 
     fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {

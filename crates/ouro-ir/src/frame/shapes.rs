@@ -25,6 +25,7 @@ fn recovered(body: &str, conventions: &Conventions, depth: i64) -> (Function, Ve
     let mut function = x86_function(&(body.to_owned() + &back(&["rax"])));
     let mut calls = Callees {
         depth,
+        reaches: [(4096, vec![0, 40])].into_iter().collect(),
         ..Callees::default()
     };
     let frame = recover_frame(&mut function, conventions, &mut calls, &mut |_| Ok(false));
@@ -109,6 +110,23 @@ fn which_argument_says_how_much_a_call_writes_depends_on_what_is_called() {
         framed(&(far + &called("fgets", &["line", "much", "rax"]))),
         WHOLE
     );
+}
+
+#[test]
+fn what_a_function_uses_behind_an_address_is_one_object() {
+    let others = slots() + &store("rdi", "other");
+    let calls = |target: u64, given: &str| {
+        let call = format!(
+            "\"pcode.call\"({given}) <{{target = {target} : ui64, inputs = []}}> : \
+             (i64, i64) -> ()\n"
+        );
+        framed(&(others.clone() + &call))
+    };
+    assert_eq!(calls(4096, "%rdi, %line"), WHOLE);
+    // It uses nothing behind its first argument, and of another function
+    // nothing is known.
+    assert_eq!(calls(4096, "%line, %rdi"), APART);
+    assert_eq!(calls(8192, "%rdi, %line"), APART);
 }
 
 /// The frame of a function that stores at `line`, plus so many `by` as

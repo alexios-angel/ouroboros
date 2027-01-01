@@ -221,6 +221,9 @@ pub(crate) struct Found {
     pub prototype: Option<Prototype>,
     /// Which registers a call of it may leave changed, where that is known.
     pub overwrites: Option<Runs>,
+    /// How many bytes from where each parameter leads it may read or write,
+    /// where that is known.
+    pub reaches: Option<Vec<u32>>,
 }
 
 /// The functions of a program, and what is found of each.

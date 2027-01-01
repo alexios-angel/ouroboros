@@ -152,6 +152,12 @@ pub trait Calls {
         false
     }
 
+    /// How many bytes from where argument `index` leads the function at
+    /// `target` may read or write. `None` where that is not known.
+    fn reaches(&self, _target: u64, _index: u32) -> Option<u32> {
+        None
+    }
+
     /// Which registers a call of the function at `target` may leave changed.
     /// `None` where that is not known.
     ///

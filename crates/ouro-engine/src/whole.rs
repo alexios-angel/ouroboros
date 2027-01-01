@@ -487,6 +487,27 @@ uint64_t FUN_00001800(uint64_t param_1, uint64_t param_2)
     }
 
     #[test]
+    fn what_a_callee_reaches_into_is_one_object() {
+        // It passes the addresses of two places in its frame, 8 bytes apart:
+        // the first call leaves the stack pointer that much higher.
+        let place = vec![op(IntAdd, "r38:8", "r20:8 #ffffffffffffffe0:8")];
+        let call = vec![op(Call, "", "@1800:8")];
+        let first = [place.clone(), call.clone(), place, call, back()];
+        let objects = |read: &str| {
+            let second = [
+                vec![op(IntAdd, "u0:8", "r38:8 #8:8")],
+                vec![op(Load, "r0:8", read)],
+                back(),
+            ];
+            let text = decompiled(b"", &first, &second);
+            let declared = |line: &&str| line.contains(" frame_") && !line.contains('(');
+            text.lines().filter(declared).count()
+        };
+        assert_eq!(objects("#3:4 u0:8"), 1);
+        assert_eq!(objects("#3:4 r38:8"), 2);
+    }
+
+    #[test]
     fn an_address_is_written_as_what_is_there() {
         let first = [
             vec![op(Copy, "r38:8", "#2000:8")],

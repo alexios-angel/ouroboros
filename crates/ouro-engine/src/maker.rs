@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use ouro_ir::objects::Reference;
-use ouro_ir::{Context, Done, Function, Group, Layout, Signature, Upto};
+use ouro_ir::{Context, Done, Function, Group, Layout, Reach, Signature, Upto};
 use ouro_print::{Language, Names};
 use ouro_tree::{Prototype, Tree, passes};
 
@@ -160,6 +160,15 @@ impl Maker {
         let mut done = self.lift(job, known)?;
         found.overwrites = done.overwrites;
         let signature = found.signature.insert(done.signature.unwrap_or_default());
+        let reach = Reach {
+            conventions: &job.ground.target.conventions,
+            calls: &Others {
+                job,
+                body: &self.body,
+                known,
+            },
+        };
+        found.reaches = Some(reach.of(&done.function, signature)?);
         self.name(job, known, &mut done.function, signature)?;
         self.tree.clear();
         let here = Here {
