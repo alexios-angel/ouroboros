@@ -107,11 +107,12 @@ impl<'a> Surveyed<'a> {
             most: Vec::new(),
             needed: calls.needed(order),
         };
-        known.pairs = calls.pairs(&known.needed, ground.target.passing.second());
-        known.most = calls.most_arguments(order, &known.pairs, &ground.target.passing);
         let starts = ground.functions.starts();
         let is_seen = |index: usize| calls.is_whole() && known.is_only_called(starts[index]);
         known.read = calls.read(|index| !is_seen(index));
+        let second = ground.target.passing.second();
+        known.pairs = calls.pairs(&known.read, &known.needed, second);
+        known.most = calls.most_arguments(order, &known.pairs, &ground.target.passing);
         known
     }
 

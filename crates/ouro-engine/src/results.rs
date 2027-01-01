@@ -9,6 +9,9 @@
 //! Some of them seem to read what is only left over, where the program copies
 //! something it has not set. Such a read says little: many callers have to do
 //! it before the function counts as one that gives a result.
+//!
+//! A wide result takes two registers. So one that gives no result gives no upper
+//! half of one, and who is sure to read the upper half reads the result.
 
 use crate::calls::Calls;
 use crate::reach::{FIRST, SECOND};
@@ -25,6 +28,8 @@ struct Search<'a> {
     calls: &'a Calls,
     /// Which result it is about.
     which: u8,
+    /// The functions that it may be one of.
+    among: Vec<bool>,
     /// How many functions call each.
     callers: Vec<u32>,
     /// How many of them may read its result.
@@ -36,11 +41,12 @@ struct Search<'a> {
 }
 
 impl<'a> Search<'a> {
-    fn of(calls: &'a Calls, which: u8) -> Self {
+    fn of(calls: &'a Calls, which: u8, among: Vec<bool>) -> Self {
         let count = calls.lists.len();
         let mut search = Self {
             calls,
             which,
+            among,
             callers: vec![0; count],
             may: vec![0; count],
             read: vec![false; count],
@@ -55,7 +61,7 @@ impl<'a> Search<'a> {
     }
 
     fn is_read(&mut self, index: usize) {
-        if !std::mem::replace(&mut self.read[index], true) {
+        if self.among[index] && !std::mem::replace(&mut self.read[index], true) {
             self.work.push(index);
         }
     }
@@ -82,7 +88,8 @@ impl<'a> Search<'a> {
     fn begin(&mut self) {
         for index in 0..self.read.len() {
             for (callee, made) in self.calls.of_one(index) {
-                self.note(callee, made.reads, made.may_read);
+                let whole = if made.reads & SECOND == 0 { 0 } else { FIRST };
+                self.note(callee, made.reads | whole, made.may_read);
             }
         }
     }
@@ -101,7 +108,7 @@ impl Calls {
     /// For each function, whether somebody reads its result.
     /// `is_called_unseen` says of whom not all callers are seen.
     pub fn read(&self, is_called_unseen: impl Fn(usize) -> bool) -> Vec<bool> {
-        let mut search = Search::of(self, FIRST);
+        let mut search = Search::of(self, FIRST, vec![true; self.lists.len()]);
         let unseen = (0..self.lists.len()).filter(|index| is_called_unseen(*index));
         unseen.for_each(|index| search.is_read(index));
         search.begin();
@@ -110,10 +117,11 @@ impl Calls {
     }
 
     /// For each function, whether somebody reads the upper half of its result
-    /// in a register of its own. `second` is that register, if it is one for
-    /// arguments too, and `needed` says which of these each function needs.
-    pub fn pairs(&self, needed: &[u8], second: u8) -> Vec<bool> {
-        let mut search = Search::of(self, SECOND);
+    /// in a register of its own. `read` are those that give a result at all,
+    /// `second` is that register, if it is one for arguments too, and `needed`
+    /// says which of these each function needs.
+    pub fn pairs(&self, read: &[bool], needed: &[u8], second: u8) -> Vec<bool> {
+        let mut search = Search::of(self, SECOND, read.to_vec());
         search.begin();
         let relays = self
             .relays
@@ -158,6 +166,15 @@ mod tests {
         (0..holds.len()).filter(|index| holds[*index]).collect()
     }
 
+    /// The functions that give a result, and those that give a wide one. Not all
+    /// who call the first few are seen.
+    fn given(calls: &Calls, unseen: usize, second: u8) -> [Vec<usize>; 2] {
+        let read = calls.read(|index| index < unseen);
+        let needed = calls.needed(&Order::of(&calls.lists));
+        let pairs = calls.pairs(&read, &needed, second);
+        [read, pairs].map(|holds| numbers(&holds))
+    }
+
     #[test]
     fn what_is_handed_on_is_followed() {
         let seen = Use {
@@ -180,11 +197,28 @@ mod tests {
             calling(&[]),
             calling(&[]),
         ]);
-        // Not all who call the first two are seen.
-        let read = calls.read(|index| index < 2);
-        assert_eq!(numbers(&read), [0, 1, 2, 5, 6, 8]);
-        let order = Order::of(&calls.lists);
-        assert_eq!(numbers(&calls.pairs(&calls.needed(&order), 0)), [4, 7]);
+        let read = vec![0, 1, 2, 4, 5, 6, 7, 8];
+        assert_eq!(given(&calls, 2, 0), [read, vec![4, 7]]);
+    }
+
+    #[test]
+    fn who_gives_no_result_gives_no_upper_half_of_one() {
+        // One of the two who call the third seems to read the upper half, and
+        // the third hands on what the last one left there.
+        let may = Use {
+            may_read: SECOND,
+            ..NOTHING
+        };
+        let found = |other| {
+            let calls = [&[(2, may)], &[(2, other)], &[(3, ON)], &[][..]].map(calling);
+            given(&Calls::by(calls.into()), 2, 0)
+        };
+        assert_eq!(found(NOTHING), [vec![0, 1], vec![]]);
+        let first = Use {
+            reads: FIRST,
+            ..NOTHING
+        };
+        assert_eq!(found(first), [vec![0, 1, 2, 3], vec![2, 3]]);
     }
 
     /// The results of the last function that are read, where so many others
@@ -193,12 +227,9 @@ mod tests {
         let mut all = vec![calling(&[(callers, NOTHING)]); callers as usize];
         all[0] = calling(&[(callers, made)]);
         all.push(calling(&[]));
-        let calls = Calls::by(all);
-        let order = Order::of(&calls.lists);
-        let last = callers as usize;
-        let first = calls.read(|index| index == 0)[last];
-        let second = calls.pairs(&calls.needed(&order), 0)[last];
-        (u8::from(first) * FIRST) | (u8::from(second) * SECOND)
+        let found = given(&Calls::by(all), 1, 0);
+        let [first, second] = found.map(|all| u8::from(all.contains(&(callers as usize))));
+        (first * FIRST) | (second * SECOND)
     }
 
     #[test]
@@ -228,9 +259,13 @@ mod tests {
 
     #[test]
     fn the_upper_half_is_read_by_a_call_that_needs_it() {
+        let first = Use {
+            reads: FIRST,
+            ..NOTHING
+        };
         let relaying = |to| Passed {
             relays: vec![(2, to)],
-            ..calling(&[(2, NOTHING), (to, NOTHING)])
+            ..calling(&[(2, first), (to, NOTHING)])
         };
         let needing = |reads| Passed {
             reads,
@@ -238,9 +273,8 @@ mod tests {
         };
         let pairs = |reads, second| {
             let all = vec![relaying(1), needing(reads), needing(0)];
-            let calls = Calls::by(all);
-            let needed = calls.needed(&Order::of(&calls.lists));
-            numbers(&calls.pairs(&needed, second))
+            let [_, pairs] = given(&Calls::by(all), 0, second);
+            pairs
         };
         assert_eq!(pairs(2, 2), [2]);
         assert!(pairs(1, 2).is_empty());
