@@ -4,13 +4,14 @@ use std::ops::Range;
 use std::slice;
 
 use ouro_core::Opcode;
-use ouro_sleigh::decoder::{ALL_FLAGS, Found};
+use ouro_sleigh::decoder::{ALL_FLAGS, Flags, Found};
 use ouro_sleigh::pcode::{Op, Pcode, Varnode};
 
 use super::marks::{LED_TO, TAKEN};
 use super::{Body, Row};
 use crate::flow::Flow;
 use crate::ground::Job;
+use crate::way::address_of;
 
 /// How many bytes the decoder is shown: more than the longest instruction of
 /// any processor has.
@@ -165,24 +166,25 @@ impl<'a> Walk<'a> {
     }
 
     /// Make the p-code that waits, now that it is known what follows each instruction.
-    /// Most of them set all flags, and another one sets these again before anybody has read
-    /// them. Of such flags nothing is made.
+    /// Most of them set all flags, and others set these again before anybody has read them.
+    /// Of such flags nothing is made.
     pub fn fill(&self, rows: &mut [Row], ops: &mut Pcode) {
         let forms = &self.job.ground.target.forms;
-        let (mut next, mut wanted) = (None, ALL_FLAGS);
-        for row in rows.iter_mut().rev() {
-            if next != Some(row.end()) {
-                wanted = ALL_FLAGS;
-            }
-            next = Some(row.address);
-            let Some(form) = row.form.take() else {
-                wanted = ALL_FLAGS;
+        // The flags that are wanted before each instruction.
+        let mut before = vec![ALL_FLAGS; rows.len()];
+        for index in (0..rows.len()).rev() {
+            let row = rows[index];
+            let Some(form) = row.form else {
                 continue;
             };
-            let (place, from) = ((self.window(row.address), row.address), ops.count());
-            wanted = forms.fill((form, wanted), place, ops).unwrap_or(ALL_FLAGS);
-            row.from = from as u32;
-            row.count = (ops.count() - from) as u16;
+            let wanted = wanted_after(&rows[index..], &before[index..], ops);
+            before[index] = forms.wanted_before(form, wanted);
+            if row.count == 0 {
+                let from = ops.count();
+                forms.fill((form, wanted), (self.window(row.address), row.address), ops);
+                rows[index].from = from as u32;
+                rows[index].count = (ops.count() - from) as u16;
+            }
         }
     }
 
@@ -271,9 +273,68 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// The flags that are wanted after the first of some instructions, by those that are
+/// wanted `before` each. Where it jumps to none of these, as one that jumps back does,
+/// nobody has looked yet, and all may be wanted.
+fn wanted_after(rows: &[Row], before: &[Flags], ops: &Pcode) -> Flags {
+    let Some((row, further)) = rows.split_first() else {
+        return ALL_FLAGS;
+    };
+    let next = further.first().filter(|next| next.address == row.end());
+    let next = next.map_or(ALL_FLAGS, |_| before[1]);
+    let jumps = ops.ops(row.ops()).iter().filter_map(address_of);
+    let there = jumps.map(|target| {
+        let found = rows.binary_search_by_key(&target, |row| row.address);
+        found.map_or(ALL_FLAGS, |found| before[found])
+    });
+    there.fold(if row.falls { next } else { 0 }, |all, wanted| all | wanted)
+}
+
 /// Whether an operation only makes a temporary, which is in the space
 /// `unique`. No other instruction sees that.
 fn is_forgotten(op: Op<'_>, unique: Option<u32>) -> bool {
     let made = op.output.map(|made| made.space);
     made.is_some() && made == unique && op.opcode != Opcode::CallOther
+}
+
+#[cfg(test)]
+mod tests {
+    use ouro_core::Opcode::{Branch, CBranch};
+
+    use super::*;
+    use crate::testing::{CODE, op};
+
+    /// An instruction with one operation: the one of this index.
+    const fn row(address: u64, from: u32, falls: bool) -> Row {
+        Row {
+            address,
+            length: 4,
+            count: 1,
+            from,
+            form: None,
+            falls,
+            jumps: true,
+            is_last: true,
+        }
+    }
+
+    #[test]
+    fn after_a_jump_the_flags_are_wanted_that_either_way_reads() {
+        let ops = [
+            op(CBranch, "", "@100c:8 r38:1"),
+            op(Branch, "", "@100c:8"),
+            op(Branch, "", "@1000:8"),
+        ];
+        let ops: Pcode = ops.iter().collect();
+        let rows = [(0, 0, true), (4, 1, false), (8, 2, false), (12, 2, false)];
+        let rows = rows.map(|(away, from, falls)| row(CODE + away, from, falls));
+        let before = [0, 0b001, 0b010, 0b100];
+        let after = |index: usize| wanted_after(&rows[index..], &before[index..], &ops);
+        assert_eq!((after(0), after(1)), (0b101, 0b100));
+        // Nobody has looked yet at what is further up.
+        assert_eq!(after(2), ALL_FLAGS);
+        // What is next in the list is not what comes next.
+        let apart = [rows[0], rows[3]];
+        assert_eq!(wanted_after(&apart, &[0, 0], &ops), ALL_FLAGS);
+    }
 }

@@ -63,7 +63,7 @@ pub struct ConstructorId(u32);
 
 /// Where a symbol lies in the image.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct SymbolId(u32);
+pub struct SymbolId(pub(crate) u32);
 
 /// Where a pattern expression lies in the image.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

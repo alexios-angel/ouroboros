@@ -47,12 +47,12 @@ pub struct Forms {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct FormId(u16);
 
-/// What is found of an instruction before its p-code is made.
+/// What is found of an instruction.
 #[derive(Clone, Copy, Debug)]
 pub struct Found {
     /// How many bytes it takes.
     pub length: u32,
-    /// The form that its p-code is still to be made from. None if that is made already.
+    /// Its form, if it has one. When no operation was added, they are still to be made.
     pub form: Option<FormId>,
 }
 
@@ -185,7 +185,7 @@ impl Forms {
         if let Some((id, form)) = self.form_of(place) {
             let (length, can_wait) = (form.length, form.needs.can_wait());
             if can_wait || self.add((form, ALL_FLAGS), place, ops).is_some() {
-                let form = can_wait.then_some(id);
+                let form = Some(id);
                 return Ok(Found { length, form });
             }
         }
@@ -194,23 +194,30 @@ impl Forms {
     }
 
     /// Add the p-code of an instruction that waits for it, without what is only there for
-    /// flags that are not `wanted` after it. Gives the flags that are wanted before it.
-    pub fn fill(
-        &self,
-        (form, wanted): (FormId, Flags),
-        place: (&[u8], u64),
-        ops: &mut Pcode,
-    ) -> Option<Flags> {
-        let form = self.table.at(form.0)?.as_ref()?;
-        self.add((form, wanted), place, ops)?;
-        Some(form.needs.before(wanted))
+    /// flags that are not `wanted` after it.
+    pub fn fill(&self, (form, wanted): (FormId, Flags), place: (&[u8], u64), ops: &mut Pcode) {
+        if let Some(form) = self.kept(form) {
+            let made = self.add((form, wanted), place, ops);
+            debug_assert!(made.is_some(), "steps always lead to a number");
+        }
+    }
+
+    /// The flags that are wanted before an instruction of a form, if these are after it.
+    #[must_use]
+    pub fn wanted_before(&self, form: FormId, after: Flags) -> Flags {
+        let form = self.kept(form);
+        form.map_or(ALL_FLAGS, |form| form.needs.before(after))
     }
 
     /// The operations of the instructions of a form, with nothing in place of what differs.
     #[must_use]
     pub fn outline(&self, form: FormId) -> Pcode {
-        let form = self.table.at(form.0).and_then(Option::as_ref);
+        let form = self.kept(form);
         form.map(Form::outline).unwrap_or_default()
+    }
+
+    fn kept(&self, form: FormId) -> Option<&Form> {
+        self.table.at(form.0)?.as_ref()
     }
 
     /// How many bytes of memory the forms take now. The language is not counted.
@@ -309,14 +316,15 @@ impl Forms {
 
     /// What the instructions of a form have to do with the flags.
     fn needs_of(&self, form: &Form) -> Needs {
-        // What takes steps can turn out to be no instruction after all. And where a table has
-        // the place of a flag, nobody can tell which flag an instruction reads.
+        // Where a table has the place of a flag, nobody can tell which flag is read. What a
+        // step looks up is not known here.
         let is_flag = |entry: &u16| self.flags.iter().any(|flag| flag.offset == (*entry).into());
-        if !form.steps.is_empty() || form.fields.entries.iter().any(is_flag) {
+        let is_lookup = |step: &Step| matches!(step, Step::Entry(_));
+        if form.fields.entries.iter().any(is_flag) || form.steps.iter().any(is_lookup) {
             return Needs::everything();
         }
-        let unique = self.image.unique_space();
-        Needs::of(form.outline().all(), &self.flags, unique)
+        let outline = form.outline();
+        Needs::of(outline.all(), &self.flags, self.image.unique_space())
     }
 }
 

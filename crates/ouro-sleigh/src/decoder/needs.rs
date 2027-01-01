@@ -28,7 +28,7 @@ pub(super) const MOST_FLAGS: usize = 31;
 #[derive(PartialEq, Eq, Debug)]
 pub(super) struct Needs {
     /// For each of its operations the flags that it helps to make, as they are after the
-    /// instruction. Without any when nothing is known.
+    /// instruction. Without any when it is always made as a whole.
     pub of_ops: SmallVec<[Flags; 8]>,
     /// Those that it sets, whatever they were.
     sets: Flags,
@@ -88,10 +88,19 @@ impl Ahead<'_> {
     }
 }
 
-/// Whether an operation may have anything read every flag: control goes elsewhere, or only
-/// the language knows what is done.
-fn may_read_all(opcode: Opcode) -> bool {
-    !opcode.is_computation() && !matches!(opcode, Opcode::Load | Opcode::Store)
+/// Whether an operation goes on to the next one for sure, and says all that it does.
+const fn is_plain(opcode: Opcode) -> bool {
+    opcode.is_computation() || matches!(opcode, Opcode::Load | Opcode::Store)
+}
+
+/// Whether an operation may have anything read every flag: control leaves the function or
+/// goes where nobody follows it here, or only the language knows what is done.
+///
+/// A call does not. No function is handed a flag, and the flags that are wanted after a call
+/// are wanted before it too, for the callee may leave them as they are.
+const fn may_read_all(opcode: Opcode) -> bool {
+    use Opcode::{Branch, CBranch, Call, CallInd};
+    !is_plain(opcode) && !matches!(opcode, Branch | CBranch | Call | CallInd)
 }
 
 impl Needs {
@@ -104,11 +113,27 @@ impl Needs {
         }
     }
 
-    /// Those of the instruction with these operations. `flags` are the registers that are
-    /// flags, and temporaries are in the space `unique`.
-    pub fn of(ops: Ops<'_>, flags: &[Varnode], unique: i64) -> Self {
+    /// Those of an instruction that is always made as a whole, with these operations. `flags`
+    /// are the registers that are flags.
+    fn whole(ops: Ops<'_>, flags: &[Varnode]) -> Self {
         if ops.opcodes().any(may_read_all) {
             return Self::everything();
+        }
+        let is_read = |flag: &Varnode| {
+            let mut inputs = ops.iter().flat_map(|op| op.inputs);
+            inputs.any(|input| input.overlaps(flag))
+        };
+        let read = flags.iter().enumerate().filter(|(_, flag)| is_read(flag));
+        Self {
+            reads: read.fold(0, |all, (flag, _)| all | 1 << flag),
+            ..Self::everything()
+        }
+    }
+
+    /// Those of an instruction with these operations. Temporaries are in the space `unique`.
+    pub fn of(ops: Ops<'_>, flags: &[Varnode], unique: i64) -> Self {
+        if !ops.opcodes().all(is_plain) {
+            return Self::whole(ops, flags);
         }
         let mut ahead = Ahead {
             flags,
@@ -125,10 +150,10 @@ impl Needs {
         }
     }
 
-    /// Whether the instruction goes on to the next one for sure, so that its p-code can wait
-    /// until it is known which flags are wanted after it.
-    pub const fn can_wait(&self) -> bool {
-        self.reads != ALL_FLAGS
+    /// Whether the p-code of the instruction can wait until it is known which flags are wanted
+    /// after it.
+    pub fn can_wait(&self) -> bool {
+        !self.of_ops.is_empty()
     }
 
     /// The flags that are wanted before the instruction, if these are wanted after it.
@@ -236,12 +261,31 @@ mod tests {
     }
 
     #[test]
-    fn where_control_may_go_elsewhere_everything_is_needed() {
+    fn a_jump_is_made_as_a_whole_and_reads_what_it_depends_on() {
         let jump = needs(&[
-            op(Copy, Some(CARRY), &[ZERO]),
-            op(Opcode::CBranch, None, &[SUM, CARRY]),
+            op(Copy, Some(varnode(2, 0, 1)), &[ZERO]),
+            op(Opcode::CBranch, None, &[SUM, varnode(2, 0, 1)]),
         ]);
-        assert_eq!(jump, Needs::everything());
-        assert!(jump.are_all_needed(0) && jump.before(0) == ALL_FLAGS);
+        assert!(!jump.can_wait() && jump.are_all_needed(0));
+        assert_eq!((jump.before(0), jump.before(0b101)), (0b10, 0b111));
+    }
+
+    #[test]
+    fn a_call_reads_no_flag_and_may_leave_them_all() {
+        let call = needs(&[
+            op(Store, None, &[SUM, OTHER]),
+            op(Opcode::Call, None, &[OTHER]),
+        ]);
+        assert!(!call.can_wait());
+        assert_eq!((call.before(0), call.before(0b10)), (0, 0b10));
+    }
+
+    #[test]
+    fn where_nobody_follows_every_flag_is_read() {
+        for opcode in [Opcode::Return, Opcode::CallOther, Opcode::BranchInd] {
+            let goes = needs(&[op(Copy, Some(CARRY), &[ZERO]), op(opcode, None, &[SUM])]);
+            assert_eq!(goes, Needs::everything());
+            assert!(!goes.can_wait() && goes.before(0) == ALL_FLAGS);
+        }
     }
 }

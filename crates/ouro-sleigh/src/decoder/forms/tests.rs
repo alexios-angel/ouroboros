@@ -18,6 +18,7 @@ use std::thread;
 use ouro_core::Opcode;
 
 use super::*;
+use crate::image::SymbolId;
 use crate::image::testing::{header, image};
 use crate::pcode::PcodeOp;
 
@@ -289,10 +290,8 @@ fn with_forms(forms: &Forms, data: &[u8], address: u64) -> Decoded {
 fn needed_for(wanted: Flags, forms: &Forms, place: (&[u8], u64)) -> Decoded {
     let mut ops = Pcode::default();
     let found = forms.read(place.0, place.1, &mut ops)?;
-    if let Some(form) = found.form {
-        assert_eq!(ops.count(), 0, "it waits");
-        let before = forms.fill((form, wanted), place, &mut ops);
-        assert!(before.is_some());
+    if let Some(form) = found.form.filter(|_| ops.count() == 0) {
+        forms.fill((form, wanted), place, &mut ops);
     }
     Ok((found.length, ops.all().iter().map(PcodeOp::from).collect()))
 }
@@ -305,17 +304,33 @@ fn without(forms: &Forms, data: &[u8], address: u64) -> Decoded {
 
 #[test]
 fn what_makes_a_flag_that_nobody_reads_is_left_out() {
-    let (sum, jump) = (([0x0A, 1], 0x40), ([0xC8, 1], 0x40));
-    let count = |forms: &Forms, (data, address): ([u8; 2], u64), wanted| {
-        let made = needed_for(wanted, forms, (&data, address));
-        made.map_or(0, |(_, ops)| ops.len())
+    // How many operations are made of an instruction, and which flags are wanted before it.
+    let made = |forms: &Forms, data: [u8; 2], wanted| {
+        let place = (&data[..], 0x40);
+        let ops = needed_for(wanted, forms, place).map_or(0, |(_, ops)| ops.len());
+        let form = forms.form_of(place).expect("a form").0;
+        (ops, forms.wanted_before(form, wanted))
     };
+    let (sum, jump) = ([0x0A, 1], [0xC8, 1]);
     let forms = forms_with(CARRY);
-    assert_eq!(count(&forms, sum, ALL_FLAGS), 3);
-    assert_eq!(count(&forms, sum, 0), 2);
-    assert_eq!(count(&forms, jump, 0), 2);
+    assert_eq!(made(&forms, sum, ALL_FLAGS), (3, !1));
+    assert_eq!(made(&forms, sum, 0b10), (2, 0b10));
+    assert_eq!(made(&forms, jump, 0b10), (2, 0b10));
     // Where any register can be the flag, nobody can tell what reads it.
-    assert_eq!(count(&forms_with(8), sum, 0), 3);
+    assert_eq!(made(&forms_with(8), sum, 0), (3, ALL_FLAGS));
+}
+
+#[test]
+fn what_a_step_looks_up_may_be_any_flag() {
+    let form = Form {
+        length: 2,
+        heads: SmallVec::new(),
+        varnodes: SmallVec::new(),
+        fields: Fields::default(),
+        steps: Box::new([Step::Entry(SymbolId(0))]),
+        needs: Needs::everything(),
+    };
+    assert_eq!(forms_with(CARRY).needs_of(&form), Needs::everything());
 }
 
 #[test]

@@ -36,7 +36,7 @@ pub(crate) struct Row {
     /// function.
     count: u16,
     from: u32,
-    /// The form that its p-code is still to be made from.
+    /// Its form, if it has one. While it has no operations, they may still have to be made.
     form: Option<FormId>,
     /// Whether the instruction after it can run next.
     pub falls: bool,
@@ -50,6 +50,12 @@ impl Row {
     /// The address after it.
     pub const fn end(&self) -> u64 {
         self.address + self.length as u64
+    }
+
+    /// Where its p-code is among that of the function.
+    const fn ops(&self) -> Range<usize> {
+        let from = self.from as usize;
+        from..from + self.count as usize
     }
 }
 
@@ -197,8 +203,7 @@ impl Body {
 
     /// The p-code of an instruction.
     pub fn ops_of(&self, row: &Row) -> Ops<'_> {
-        let from = row.from as usize;
-        self.ops.ops(from..from + usize::from(row.count))
+        self.ops.ops(row.ops())
     }
 
     /// Whether the instruction at an address is a jump, and what it jumps to
