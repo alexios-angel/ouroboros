@@ -195,7 +195,7 @@ def test_what_the_search_gives_up_on_is_asked_of_a_second_solver(
             asked.append(budget)
             return Answer(SAT, dict(values), self.name)
 
-    solve.registry.discover()
+    solve.registry.discover("solvers")
     monkeypatch.setitem(solve.registry._plugins["solvers"], "other", Other())
     monkeypatch.setattr(solve, "_ANSWERED", {})
     # With no second solver, what the search gives up on stays unknown.
