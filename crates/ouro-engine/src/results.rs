@@ -13,6 +13,8 @@
 //! A wide result takes two registers. So one that gives no result gives no upper
 //! half of one, and who is sure to read the upper half reads the result.
 
+use rayon::prelude::*;
+
 use crate::calls::Calls;
 use crate::reach::{FIRST, SECOND};
 
@@ -107,10 +109,13 @@ impl<'a> Search<'a> {
 impl Calls {
     /// For each function, whether somebody reads its result.
     /// `is_called_unseen` says of whom not all callers are seen.
-    pub fn read(&self, is_called_unseen: impl Fn(usize) -> bool) -> Vec<bool> {
+    pub fn read(&self, is_called_unseen: impl Fn(usize) -> bool + Sync) -> Vec<bool> {
         let mut search = Search::of(self, FIRST, vec![true; self.lists.len()]);
-        let unseen = (0..self.lists.len()).filter(|index| is_called_unseen(*index));
-        unseen.for_each(|index| search.is_read(index));
+        let all = (0..self.lists.len()).into_par_iter();
+        let unseen: Vec<_> = all.filter(|index| is_called_unseen(*index)).collect();
+        for index in unseen {
+            search.is_read(index);
+        }
         search.begin();
         search.follow();
         search.read

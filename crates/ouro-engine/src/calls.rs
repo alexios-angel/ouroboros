@@ -1,11 +1,14 @@
 //! Whom each function calls, and what goes to and fro between the two.
 
+use rayon::prelude::*;
+
 use crate::ground::Ground;
 use crate::maker::Look;
 use crate::order::{Lists, Order};
 use crate::reach::Use;
 
 /// The calls of all functions.
+#[derive(Default)]
 pub(crate) struct Calls {
     /// The functions that each calls, by their numbers.
     pub lists: Lists,
@@ -23,17 +26,24 @@ pub(crate) struct Calls {
 
 impl Calls {
     pub fn of(ground: &Ground<'_>, looks: &[Option<Look>]) -> Self {
-        let mut calls = Self {
-            lists: Lists::new(),
-            uses: Vec::new(),
-            reads: Vec::new(),
-            relays: Vec::new(),
-            is_whole: looks.iter().all(Option::is_some),
-        };
-        for (index, look) in looks.iter().enumerate() {
+        let all = looks.par_iter().enumerate();
+        let parts = all.fold(Self::default, |mut calls, (index, look)| {
             calls.add(index, look.as_ref(), ground);
+            calls
+        });
+        Self {
+            is_whole: looks.iter().all(Option::is_some),
+            ..parts.reduce(Self::default, Self::and)
         }
-        calls
+    }
+
+    /// These, and then those of the functions that come after them.
+    fn and(mut self, others: Self) -> Self {
+        self.lists.append(&others.lists);
+        self.uses.extend(others.uses);
+        self.reads.extend(others.reads);
+        self.relays.extend(others.relays);
+        self
     }
 
     fn add(&mut self, index: usize, look: Option<&Look>, ground: &Ground<'_>) {

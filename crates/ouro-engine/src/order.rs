@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Lists of numbers, one for each function, kept in one piece.
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub(crate) struct Lists {
     /// Where each list starts among `held`, and at the end where the last one
     /// stops.
@@ -18,12 +18,26 @@ pub(crate) struct Lists {
     held: Vec<u32>,
 }
 
-impl Lists {
-    pub fn new() -> Self {
+impl Default for Lists {
+    fn default() -> Self {
         Self {
             starts: vec![0],
             held: Vec::new(),
         }
+    }
+}
+
+impl Lists {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Put other lists after these.
+    pub fn append(&mut self, others: &Self) {
+        let held = self.held.len() as u32;
+        self.held.extend(&others.held);
+        let starts = others.starts[1..].iter();
+        self.starts.extend(starts.map(|start| held + start));
     }
 
     /// Put another list after the others.
