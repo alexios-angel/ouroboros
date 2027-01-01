@@ -378,6 +378,8 @@ struct Slots {
     /// reaches past the next of these: the compiler puts what it keeps above
     /// the locals.
     bounds: BTreeSet<i64>,
+    /// The parts of the frame that others can reach, in order.
+    memory: Vec<Span>,
     known: Known,
     /// How far the loops go that begin at an offset.
     walked: FxHashMap<i64, i64>,
@@ -415,6 +417,7 @@ impl Slots {
         slots.escape(look, taken)?;
         let bounds = slots.escaped.union(&slots.known.kept);
         slots.bounds = bounds.chain(slots.walked.values()).copied().collect();
+        slots.memory = slots.reached();
         Ok(slots)
     }
 
@@ -470,13 +473,28 @@ impl Slots {
         next_of(&self.bounds, offset)
     }
 
-    /// Whether `size` bytes at `offset` lie within an object whose address
-    /// escaped.
+    /// Where the objects are whose addresses escaped, each as far as it may
+    /// reach. What is loaded or stored across a border of one is a part of it,
+    /// and so is all that shares a byte with that.
+    fn reached(&self) -> Vec<Span> {
+        let escaped = self.escaped.iter();
+        let escaped = escaped.map(|start| (*start, self.reach(*start)));
+        let direct = self.direct.iter();
+        let direct = direct.map(|(start, size)| (*start, start.saturating_add(i64::from(*size))));
+        let spans = escaped.chain(direct);
+        let mut spans: Vec<Span> = spans.filter(|(start, stop)| start < stop).collect();
+        spans.sort_unstable();
+        let mut spans = as_one(spans);
+        spans.retain(|(start, stop)| self.escaped.range(start..stop).next().is_some());
+        spans
+    }
+
+    /// Whether some of `size` bytes at `offset` are in memory.
     fn in_memory(&self, offset: i64, size: u32) -> bool {
-        let stop = i128::from(offset) + i128::from(size);
-        self.escaped
-            .iter()
-            .any(|start| i128::from(*start) < stop && offset < self.reach(*start))
+        let stop = offset.saturating_add(i64::from(size));
+        let next = self.memory.partition_point(|(_, end)| *end <= offset);
+        let next = self.memory.get(next);
+        next.is_some_and(|(start, _)| *start < stop)
     }
 
     /// Where zeros end that are stored in what is left in memory.
@@ -698,11 +716,6 @@ impl Naming<'_> {
     /// What a load or a store reads or writes, where nothing else can reach
     /// that.
     fn variable_at(&self, read: Read, slots: &Slots) -> Result<Option<Place>, Stop> {
-        // A store of an address at that address reads it twice, and was
-        // seen to the first time.
-        if !self.function.is_in_a_block(read.by.op) {
-            return Ok(None);
-        }
         let size = direct_access(self.function, read.by)?;
         let size = size.filter(|size| !slots.in_memory(read.offset, *size));
         Ok(size.map(|size| Place::stack(read.offset, size)))
@@ -905,13 +918,15 @@ mod tests {
 
     /// Slots whose address is taken at `escaped`, with what bounds them.
     fn slots_at(escaped: &[i64], bounds: &[i64], boundary: i64) -> Slots {
-        Slots {
+        let mut slots = Slots {
             escaped: escaped.iter().copied().collect(),
             bounds: bounds.iter().copied().collect(),
             word: 8,
             boundary,
             ..Slots::default()
-        }
+        };
+        slots.memory = slots.reached();
+        slots
     }
 
     /// Signs that say by how much addresses are moved on, and no more.
@@ -1211,6 +1226,33 @@ mod tests {
         assert_eq!(text(&function), [expected]);
     }
 
+    #[test]
+    fn what_is_loaded_across_the_border_of_an_object_is_in_memory() {
+        let (mut build, block, pointer) = entered();
+        let first = slot(&mut build, block, pointer, -16);
+        let second = slot(&mut build, block, pointer, -12);
+        // `struct { int a, b; } both; both.a = 7; f(&both.b); return both;`
+        let seven = build.constant(block, 7, HALF);
+        store(&mut build, block, first, seven);
+        build.append(block, NewOp::reading(High::call("f".into()), &[second]));
+        let both = build.op(block, Pcode::Load, &[first], QUAD);
+        ret(&mut build, block, &[both]);
+        let mut function = build.done();
+        assert_eq!(
+            recovered(&mut function, &conventions()),
+            Ok(vec![(-16, 16)])
+        );
+        let mut ops = function.every_op();
+        assert!(ops.any(|op| function[op].kind == Pcode::Store));
+
+        // What shares a byte with that is of the object as well.
+        let mut slots = slots_at(&[-16], &[], 1);
+        slots.direct = [(-20, 8), (-24, 8), (-40, 8)].into_iter().collect();
+        slots.memory = slots.reached();
+        assert!(slots.in_memory(-24, 1) && !slots.in_memory(-32, 8));
+        assert!(!slots.in_memory(-40, 8));
+    }
+
     /// A function that stores eight bytes at a slot and loads the four of
     /// them that are furthest from the stack pointer's end of it.
     fn loading_half() -> Function {
@@ -1325,16 +1367,15 @@ mod tests {
     }
 
     #[test]
-    fn an_address_stored_at_itself_is_written_once() {
+    fn an_address_stored_at_itself_is_of_an_object_of_that_size() {
         let (mut build, block, pointer) = entered();
         let far = slot(&mut build, block, pointer, FAR);
-        // The address is stored at itself, where nothing counts as in memory.
         let stored = store(&mut build, block, far, far);
         ret(&mut build, block, &[]);
         let mut function = build.done();
         // The store reads the address to store to after the one it stores.
         function.set_operand(stored, 0, far);
-        assert_eq!(recovered(&mut function, &conventions()), Ok(vec![(FAR, 1)]));
+        assert_eq!(recovered(&mut function, &conventions()), Ok(vec![(FAR, 8)]));
     }
 
     /// A loop that moves on by 8 from `begun` and asks by `kind` whether it
