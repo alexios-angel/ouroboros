@@ -143,22 +143,21 @@ int main(int argc, char **argv)
     uint32_t local_11;
     uint32_t local_12;
     uint64_t local_13;
-    uint32_t local_14;
-    uint64_t local_15;
-    uint32_t local_16;
+    uint64_t local_14;
+    uint32_t local_15;
+    uint64_t local_16;
     uint64_t local_17;
-    uint64_t local_18;
-    uint32_t local_19;
+    uint32_t local_18;
+    uint64_t local_19;
     uint64_t local_20;
     uint64_t local_21;
     uint64_t local_22;
     uint64_t local_23;
-    uint64_t local_24;
-    uint32_t local_25;
-    uint64_t local_26;
-    uint32_t local_27;
+    uint32_t local_24;
+    uint64_t local_25;
+    uint32_t local_26;
+    uint64_t local_27;
     uint64_t local_28;
-    uint64_t local_29;
 
     if (argc < 2) {
         local_1 = 10;
@@ -195,61 +194,59 @@ int main(int argc, char **argv)
             local_12 = 1;
         }
         local_13 = 0xffffffff;
-        local_14 = local_1 - 1;
-        local_15 = 0xffffffff;
+        local_14 = 0xffffffff;
     } else {
-        local_16 = DAT_0100046c[local_11];
+        local_15 = DAT_0100046c[local_11];
         if (local_1 < 1) {
             local_12 = 1;
         } else {
             local_12 = 0;
         }
-        local_13 = (uint64_t)local_16;
-        local_14 = local_1 - 1;
-        local_15 = (uint64_t)local_16;
+        local_13 = (uint64_t)local_15;
+        local_14 = (uint64_t)local_15;
     }
     switch (local_12) {
     case 0:
-        local_17 = local_13;
-        local_18 = (local_1 << 1) + (uint32_t)(((uint64_t)local_14 * (uint64_t)(local_1 - 2)) >> 1) - 1;
-        local_19 = 1;
+        local_16 = local_13;
+        local_17 = (local_1 << 1) + (uint32_t)(((uint64_t)(local_1 - 1) * (uint64_t)(local_1 - 2)) >> 1) - 1;
+        local_18 = 1;
         break;
     default:
         if (local_1 == 0) {
-            local_19 = 0;
+            local_18 = 0;
         } else {
-            local_19 = 1;
+            local_18 = 1;
         }
+        local_19 = 0;
         local_20 = 0;
-        local_21 = 0;
-        local_17 = local_15;
-        local_18 = 0;
+        local_16 = local_14;
+        local_17 = 0;
     }
-    switch (local_19) {
+    switch (local_18) {
     case 0:
-        local_22 = local_15;
+        local_21 = local_14;
+        local_22 = local_19;
         local_23 = local_20;
-        local_24 = local_21;
         break;
     default:
-        local_25 = 0;
-        local_26 = (uint64_t)(int32_t)(local_1 + 1);
+        local_24 = 0;
+        local_25 = (uint64_t)(int32_t)(local_1 + 1);
         while (1) {
-            local_27 = local_25 + 1;
-            local_28 = (uint64_t)local_27;
-            if ((local_26 & 0x1) == 0) {
-                local_29 = local_26 >> 1;
+            local_26 = local_24 + 1;
+            local_27 = (uint64_t)local_26;
+            if ((local_25 & 0x1) == 0) {
+                local_28 = local_25 >> 1;
             } else {
-                local_29 = local_26 * 3 + 1;
+                local_28 = local_25 * 3 + 1;
             }
-            if (local_29 == 1) break;
-            local_25 = local_27;
-            local_26 = local_29;
+            if (local_28 == 1) break;
+            local_24 = local_26;
+            local_25 = local_28;
         }
+        local_21 = local_16;
         local_22 = local_17;
-        local_23 = local_18;
-        local_24 = local_28;
+        local_23 = local_27;
     }
-    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_5, local_9, local_22, local_23, local_24);
+    printf("gcd=%u fib=%ld class=%d sum=%d collatz=%d\n", local_5, local_9, local_21, local_22, local_23);
     return 0;
 }

@@ -28,13 +28,18 @@ pub(crate) fn difference(functions: [&Function; 2], seed: u64) -> Option<(Deed, 
 
 /// The first things a function does.
 fn deeds(function: &Function, seed: u64) -> Vec<Deed> {
+    let mut next = function.entry();
+    let given = next.into_iter().flat_map(|first| &function[first].args);
+    let numbers = given.map(|value| {
+        let size = function.size_of(*value).unwrap();
+        (*value, number(size, |at| any((seed, value.0, at))))
+    });
     let mut run = Run {
         function,
         seed,
-        numbers: FxHashMap::default(),
+        numbers: numbers.collect(),
         deeds: Vec::new(),
     };
-    let mut next = function.entry();
     for _ in 0..BLOCKS {
         let Some(block) = next.filter(|_| run.deeds.len() < DEEDS) else {
             break;
@@ -98,10 +103,7 @@ impl Run<'_> {
     fn makes(&self, op: OpId, result: ValueId, given: &[Number]) -> Number {
         let held = &self.function[op];
         let size = |value: ValueId| self.function.size_of(value).unwrap();
-        let bytes = |byte: &dyn Fn(u64) -> u64| {
-            let bytes = (0..u64::from(size(result))).rev().map(byte);
-            bytes.fold(ZERO, |number, byte| (number << 8) | Number::from(byte))
-        };
+        let bytes = |byte: &dyn Fn(u64) -> u64| number(size(result), byte);
         match &held.kind {
             Kind::Pcode(Pcode::Const { value }) => *value,
             Kind::Pcode(Pcode::Bool) => Number::from(given[0] != ZERO),
@@ -125,6 +127,12 @@ impl Run<'_> {
             }
         }
     }
+}
+
+/// The number that has these bytes, the lowest at 0.
+fn number(size: u32, byte: impl Fn(u64) -> u64) -> Number {
+    let bytes = (0..u64::from(size)).rev().map(byte);
+    bytes.fold(ZERO, |number, byte| (number << 8) | Number::from(byte))
 }
 
 /// A made-up byte that goes with something. Every other one is zero, as a flag is.

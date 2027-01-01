@@ -33,6 +33,7 @@
 //! | `prototype`    | what a function takes and gives                     |
 //! | `reals`        | which registers carry floating-point numbers        |
 //! | `lanes`        | such numbers taken out of the wide registers        |
+//! | `same_work`    | what every way to a block works out alike           |
 //! | `frame`        | the stack frame                                     |
 //! | `stack_parameters` | there: what the function itself takes from the stack |
 //! | `heritage`     | those steps in their order                          |
@@ -153,6 +154,7 @@ mod results;
 mod rewrite;
 mod rules;
 mod same_sum;
+mod same_work;
 mod simplify;
 mod ssa;
 mod stack_checks;

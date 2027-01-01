@@ -8,7 +8,7 @@
 //! | `drop_stack_checks`                       | no check of the stack guard ([`crate::stack_checks`]) |
 //! | `find_pairs`, `recover_signature`         | what the function itself takes ([`crate::prototype`]), its floating-point numbers among it ([`crate::reals`]) |
 //! | `take_from_lanes`, `simplify`             | such numbers out of the wide registers they are kept in ([`crate::lanes`]) |
-//! | `recover_frame`                           | the stack frame ([`crate::frame`])   |
+//! | `join_same_work`, `recover_frame`         | the stack frame ([`crate::frame`])   |
 //! | `take_from_the_stack`, `simplify`         | what the function takes from the stack ([`crate::stack_parameters`]) |
 
 use crate::calls::{Calls, trim_calls};
@@ -19,6 +19,7 @@ use crate::lanes::take_from_lanes;
 use crate::pairs::{Second, find_pairs, join_returns};
 use crate::place::Place;
 use crate::prototype::{Signature, forget_unset, leave_out_unset, recover_signature};
+use crate::same_work::join_same_work;
 use crate::ssa::{self, Changes, Runs, Variables};
 use crate::stack_checks::drop_stack_checks;
 use crate::stack_parameters::take_from_the_stack;
@@ -204,15 +205,24 @@ impl Steps<'_> {
                     simplify_once(function)?;
                 }
             }
-            Upto::Frame => {
-                let frame = recover_frame(function, conventions, self.calls, &mut simplify_once)?;
-                self.frame = Some(frame);
-                if let Some(signature) = &mut self.signature {
-                    take_from_the_stack(function, conventions, signature)?;
-                }
-            }
+            Upto::Frame => self.find_frame()?,
         }
         Ok(false)
+    }
+
+    /// Find what is in the stack frame, and what the function takes from above
+    /// it.
+    fn find_frame(&mut self) -> Result<(), Stop> {
+        let (function, conventions) = (&mut *self.function, self.conventions);
+        if join_same_work(function)? {
+            simplify_once(function)?;
+        }
+        let frame = recover_frame(function, conventions, self.calls, &mut simplify_once)?;
+        self.frame = Some(frame);
+        if let Some(signature) = &mut self.signature {
+            take_from_the_stack(function, conventions, signature)?;
+        }
+        Ok(())
     }
 }
 

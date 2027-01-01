@@ -76,7 +76,7 @@ pub(crate) fn erase_unreachable_blocks(function: &mut Function) -> Result<bool, 
 /// the same value is that value, and so are arguments that blocks hand one
 /// another in a circle that only one value enters. True if one went.
 fn drop_redundant_arguments(function: &mut Function) -> Result<bool, Stop> {
-    if !std::mem::take(&mut function.due.handed) || each_is_its_own(function) {
+    if !std::mem::take(&mut function.due.handed) || each_is_its_own(function, |a, b| a == b) {
         return Ok(false);
     }
     let fed = handed_on(function)?;
@@ -108,16 +108,20 @@ fn drop_redundant_arguments(function: &mut Function) -> Result<bool, Stop> {
 }
 
 /// Whether each argument is plainly a value of its own, so that none is
-/// redundant: it is handed two values, each a result or such an argument.
-/// [`one_value`] says the same of these, and this is much quicker.
-fn each_is_its_own(function: &Function) -> bool {
+/// redundant: it is handed two values that are not `same`, each a result or
+/// such an argument. [`one_value`] says so of these too, and this is much
+/// quicker.
+pub(crate) fn each_is_its_own(
+    function: &Function,
+    same: impl Fn(ValueId, ValueId) -> bool + Copy,
+) -> bool {
     let mut own = vec![false; function.values.len()];
     let takes_any = |block: &BlockId| !function[*block].args.is_empty();
     let mut left: Vec<BlockId> = function.blocks_in_order().filter(takes_any).collect();
     let mut before = left.len() + 1;
     while left.len() < before {
         before = left.len();
-        left.retain(|block| !function.are_own(*block, &mut own));
+        left.retain(|block| !function.are_own(*block, (&mut own, same)));
     }
     left.is_empty()
 }
@@ -125,7 +129,11 @@ fn each_is_its_own(function: &Function) -> bool {
 impl Function {
     /// Tell for each argument of a block whether it is a value of its own, by what
     /// is known of others so far. True if all are.
-    fn are_own(&self, block: BlockId, own: &mut [bool]) -> bool {
+    fn are_own(
+        &self,
+        block: BlockId,
+        (own, same): (&mut [bool], impl Fn(ValueId, ValueId) -> bool),
+    ) -> bool {
         let ways: Option<SmallVec<[&[ValueId]; 4]>> = self
             .branches_to(block)
             .map(|branch| handed_by(self, branch))
@@ -136,8 +144,9 @@ impl Function {
             let known = |value: &&ValueId| own[value.index()] || self.maker(**value).is_some();
             let mut handed = ways.iter().filter_map(|way| way.get(index)).filter(known);
             let first = handed.next();
+            let differs = |other| first.is_some_and(|first| !same(*first, other));
             // What no branch hands over is no other value.
-            let is_own = ways.is_empty() || handed.any(|value| Some(value) != first);
+            let is_own = ways.is_empty() || handed.any(|value| differs(*value));
             own[argument.index()] |= is_own;
             all &= is_own;
         }
@@ -153,7 +162,7 @@ fn handed_by(function: &Function, branch: Use) -> Option<&[ValueId]> {
 
 /// What each argument is handed, a value for each way to its block, where all
 /// of the ways are branches.
-fn handed_on(function: &Function) -> Result<Vec<(ValueId, Vec<ValueId>)>, Stop> {
+pub(crate) fn handed_on(function: &Function) -> Result<Vec<(ValueId, Vec<ValueId>)>, Stop> {
     let mut fed = Vec::new();
     for block in function.blocks_in_order() {
         if function[block].args.is_empty() {
@@ -187,7 +196,7 @@ fn handed_on(function: &Function) -> Result<Vec<(ValueId, Vec<ValueId>)>, Stop> 
 /// `_one_value`: the one value each argument has on every way to it, by what
 /// it is handed, and itself where there are more. One that nothing is handed
 /// yet is taken to be like the others.
-fn one_value(fed: &[(ValueId, Vec<ValueId>)]) -> FxHashMap<ValueId, ValueId> {
+pub(crate) fn one_value(fed: &[(ValueId, Vec<ValueId>)]) -> FxHashMap<ValueId, ValueId> {
     let arguments: FxHashSet<ValueId> = fed.iter().map(|(argument, _)| *argument).collect();
     let mut same: FxHashMap<ValueId, ValueId> = FxHashMap::default();
     let mut changed = true;
@@ -230,7 +239,7 @@ mod tests {
             let function = made_up(&chances);
             let same = one_value(&handed_on(&function).unwrap());
             let none_is_redundant = same.iter().all(|(argument, value)| argument == value);
-            prop_assert!(none_is_redundant || !each_is_its_own(&function));
+            prop_assert!(none_is_redundant || !each_is_its_own(&function, |a, b| a == b));
         }
     }
 
