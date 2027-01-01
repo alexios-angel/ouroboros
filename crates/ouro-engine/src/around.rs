@@ -530,7 +530,10 @@ mod tests {
     fn a_function_knows_how_far_those_reach_that_it_calls() {
         let mut ground = ground(b"");
         ground.functions = Functions::new(vec![16, 32, 48]);
-        let first = Reached { bytes: 4, words: 1 };
+        let first = Reached {
+            bytes: 4,
+            ..Reached::default()
+        };
         let told = Found {
             reaches: Some(vec![first, Reached::default()]),
             ..Found::default()

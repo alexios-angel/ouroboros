@@ -45,8 +45,9 @@ pub struct Conventions {
     /// was overwritten.
     pub guards: Vec<Name>,
     /// `WRITES` of `abi/prototypes.py`: the functions that are told how many
-    /// bytes they may write, each by its name, which argument says where to,
-    /// and which says how many. One may be told that by two arguments.
+    /// bytes there are from an address on, to write there or to read, each by
+    /// its name, which argument is the address, and which says how many. One
+    /// may be told that by two arguments, or of two addresses.
     pub writes: Vec<(Name, usize, usize)>,
     /// Whether the most significant byte comes first in memory, which is
     /// where the stack frame is.

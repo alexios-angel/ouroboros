@@ -166,6 +166,7 @@ impl Maker {
                 body: &self.body,
                 known,
             },
+            name: job.ground.program.name_at(job.entry).unwrap_or_default(),
         };
         found.reaches = Some(reach.of(&done.function, signature)?);
         self.name(job, known, &mut done.function, signature)?;

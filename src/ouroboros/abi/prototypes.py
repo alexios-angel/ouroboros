@@ -33,23 +33,31 @@ LIBRARY: dict[str, Known] = {
 }  # fmt: skip
 
 
-# The functions that are told how many bytes they may write, by which argument says where to,
-# and which says how many. One that ends in `_chk` is told two numbers: what the program says,
-# and how many bytes the compiler saw there.
+# The functions that are told how many bytes there are from an address on, to write there or to
+# read, by which argument is the address, and which says how many. One that ends in `_chk` is
+# told two numbers: what the program says, and how many bytes the compiler saw there. A service
+# of the kernel takes what the function of its name does.
+#
+# ponytail: `fread` is told a size and a count, and each alone is a least. Multiply them when a
+# program is found that reads several large things at once.
 WRITES: dict[tuple[int, int], str] = {
-    (0, 1): "bzero fgets getcwd snprintf vsnprintf __fgets_chk __fread_chk __getcwd_chk "
-            "__gethostname_chk __gets_chk __snprintf_chk __vsnprintf_chk",
-    (0, 2): "memcpy memmove memset strncpy __fgets_chk __getcwd_chk __gethostname_chk "
-            "__memcpy_chk __memmove_chk __mempcpy_chk __memset_chk __sprintf_chk __stpcpy_chk "
-            "__strcat_chk __strcpy_chk __strncpy_chk __vsprintf_chk",
+    (0, 1): "bzero fgets fread fwrite getcwd gethostname getrandom snprintf strftime vsnprintf "
+            "__fgets_chk __fread_chk __getcwd_chk __gethostname_chk __gets_chk __snprintf_chk "
+            "__vsnprintf_chk",
+    (0, 2): "bcmp fread fwrite memchr memcmp memcpy memmove mempcpy memset strncpy __fgets_chk "
+            "__getcwd_chk __gethostname_chk __memcpy_chk __memmove_chk __mempcpy_chk __memset_chk "
+            "__sprintf_chk __stpcpy_chk __strcat_chk __strcpy_chk __strncpy_chk __vsprintf_chk",
     (0, 3): "__memcpy_chk __memmove_chk __mempcpy_chk __memset_chk __snprintf_chk __strncat_chk "
             "__strncpy_chk __vsnprintf_chk",
-    (1, 2): "read recv __pread64_chk __pread_chk __read_chk __readlink_chk __realpath_chk "
-            "__recv_chk __recvfrom_chk",
-    (1, 3): "__read_chk __readlink_chk __recv_chk __recvfrom_chk",
+    (1, 2): "bcmp bind connect getdents64 memcmp memcpy memmove mempcpy pread pread64 pwrite "
+            "pwrite64 read readlink recv recvfrom send sendto strerror_r write __memcpy_chk "
+            "__memmove_chk __mempcpy_chk __pread64_chk __pread_chk __read_chk __readlink_chk "
+            "__realpath_chk __recv_chk __recvfrom_chk",
+    (1, 3): "rt_sigprocmask __read_chk __readlink_chk __recv_chk __recvfrom_chk",
     (1, 4): "__pread64_chk __pread_chk",
-    (2, 3): "__readlinkat_chk",
+    (2, 3): "readlinkat rt_sigprocmask __readlinkat_chk",
     (2, 4): "__readlinkat_chk",
+    (3, 4): "setsockopt",
 }  # fmt: skip
 
 

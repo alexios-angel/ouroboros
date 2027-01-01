@@ -265,7 +265,7 @@ impl Look<'_> {
             let uses = |reached: Reached| {
                 past % word == 0 && reached.uses(past / word) && !self.is_given(read.by.op, past)
             };
-            self.told_by(read.by).is_some_and(|size| past < size)
+            self.told_by(read.by, calls).is_some_and(|size| past < size)
                 || self.reached_by(read.by, calls).is_some_and(uses)
         }))
     }
@@ -339,9 +339,8 @@ impl Look<'_> {
         Ok(first.filter(|_| began.is_empty()))
     }
 
-    /// How many bytes from each offset on the calls that an address there is
-    /// given to say they may use, or a loop does, or an index begins past.
-    fn written(&self, calls: &dyn Calls) -> Result<FxHashMap<i64, i64>, Stop> {
+    /// How many bytes from each offset on a loop fills, or an index begins past.
+    fn filled(&self) -> Result<FxHashMap<i64, i64>, Stop> {
         let mut found = FxHashMap::default();
         for (value, offset) in &self.addresses.found {
             let most = found.entry(*offset).or_insert(0);
@@ -349,20 +348,31 @@ impl Look<'_> {
             let is_known = |total| self.addresses.holds(total);
             *most = begun(self.function, *value, is_known)?.max(*most);
         }
+        Ok(found)
+    }
+
+    /// The same, and how many bytes the calls may use or are told that there
+    /// are, which an address there is given to.
+    fn written(&self, calls: &dyn Calls) -> Result<FxHashMap<i64, i64>, Stop> {
+        let mut found = self.filled()?;
         for read in self.reads() {
-            let size = self.written_by(read.by, calls).unwrap_or(0);
+            let size = self.written_by(read.by, calls);
+            let size = size.max(self.told_by(read.by, calls)).unwrap_or(0);
             let most = found.entry(read.offset).or_insert(0);
             *most = size.max(*most);
         }
         Ok(found)
     }
 
-    /// How many bytes a call says it may use from the address on that it is
-    /// given. None for one that says nothing of that, and for what is no call.
+    /// How many bytes a call may use from the address on that it is given. None
+    /// for one that says nothing of that, and for what is no call.
+    ///
+    /// What a function of the program is told says that only to who calls it:
+    /// it may be the most that there is at a time of something long.
     fn written_by(&self, reader: Use, calls: &dyn Calls) -> Option<i64> {
         let reached = self.reached_by(reader, calls);
         let reached = reached.map(|reached| reached.bytes.into());
-        reached.or_else(|| self.told_by(reader))
+        reached.or_else(|| self.told_by(reader, calls))
     }
 
     /// What a function of the program uses of what an address leads to that it
@@ -374,18 +384,16 @@ impl Look<'_> {
         }
     }
 
-    /// How many bytes a function of a library is told to write from the
-    /// address on that it is given. Where it is told two numbers, what is there
-    /// has room for both.
-    fn told_by(&self, reader: Use) -> Option<i64> {
-        let op = &self.function[reader.op];
-        let Kind::High(High::Call { callee, .. }) = &op.kind else {
-            return None;
-        };
-        let at = reader.index as usize;
-        let writes = self.conventions.writes.iter();
-        let writes = writes.filter(|(name, address, _)| *address == at && name == callee);
-        let sizes = writes.filter_map(|(.., size)| self.size_in(*op.operands.get(*size)?));
+    /// How many bytes a call is told that there are from the address on that it is
+    /// given. Where it is told more than one number, there is room for each.
+    fn told_by(&self, reader: Use, calls: &dyn Calls) -> Option<i64> {
+        let each = self.each_of(reader, calls).into_iter();
+        let sizes = each.zip(&self.function[reader.op].operands);
+        let sizes = sizes.filter(|(each, _)| *each > 0);
+        let sizes = sizes.filter_map(|(each, size)| {
+            let count = self.size_in(*size)?;
+            Some(count.saturating_mul(each.into()))
+        });
         sizes.max()
     }
 

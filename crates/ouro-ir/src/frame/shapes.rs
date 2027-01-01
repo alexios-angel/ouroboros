@@ -27,16 +27,25 @@ fn conventions() -> Conventions {
 
 /// A function once its frame is recovered, and the objects in that. Its
 /// stack pointer is first put `depth` bytes from where it was. That at 0x1000
-/// reaches 40 bytes behind its second argument, and uses the last word there.
+/// reaches 40 bytes behind its second argument, and uses the last word there. Of
+/// that at 0x3000 the first argument says how many pairs of bytes are behind its
+/// second.
 fn recovered(body: &str, conventions: &Conventions, depth: i64) -> (Function, Vec<(i64, i64)>) {
     let mut function = x86_function(&(body.to_owned() + &back(&["rax"])));
-    let (bytes, words) = (40, 0b10000);
-    let second = Reached { bytes, words };
+    let second = Reached {
+        bytes: 40,
+        words: 0b10000,
+        ..Reached::default()
+    };
+    let told = Reached {
+        each: [2, 0, 0, 0, 0, 0],
+        ..Reached::default()
+    };
+    let reaches = [(4096, second), (12288, told)];
+    let reaches = reaches.map(|(at, second)| (at, vec![Reached::default(), second]));
     let mut calls = Callees {
         depth,
-        reaches: [(4096, vec![Reached::default(), second])]
-            .into_iter()
-            .collect(),
+        reaches: reaches.into_iter().collect(),
         ..Callees::default()
     };
     let frame = recover_frame(&mut function, conventions, &mut calls, &mut |_| Ok(false));
@@ -147,6 +156,20 @@ fn own_called(target: u64, given: &str) -> String {
     )
 }
 
+#[test]
+fn a_function_of_the_program_is_told_how_many_bytes_there_are() {
+    let others = slots() + &store("rdi", "other");
+    let told = |pairs, given| {
+        let size = number("size", pairs, 64);
+        framed(&(others.clone() + &size + &own_called(12288, given)))
+    };
+    assert_eq!(told(20, "%size, %line"), WHOLE);
+    assert_eq!(told(16, "%size, %line"), APART);
+    assert_eq!(told(-1, "%size, %line"), APART);
+    assert_eq!(told(20, "%line, %size"), APART);
+    assert_eq!(told(20, "%rdi, %line"), APART);
+}
+
 /// A loop that stores so many words from `line` on, as x86's `rep stos` does.
 fn cleared(times: i64) -> String {
     let head = "cf.br ^head(%line, %times : i64, i64)\n^head(%p : i64, %n : i64):\n";
@@ -187,6 +210,9 @@ fn an_argument_is_in_an_object_that_is_sure_to_go_on_to_it() {
     let told = |size| number("size", size, 64) + &called("fgets", &["line", "size", "rax"]);
     assert_eq!(stored(32, &told(33)), WHOLE);
     assert_eq!(stored(32, &told(32)), apart(32));
+    let told = |pairs| number("size", pairs, 64) + &own_called(12288, "%size, %line");
+    assert_eq!(stored(32, &told(17)), WHOLE);
+    assert_eq!(stored(32, &told(16)), apart(32));
     let further = called("puts", &["line"]) + &at("further", -56) + &number("size", 16, 64);
     let further = further + &called("fgets", &["further", "size", "rax"]);
     assert_eq!(stored(32, &further), [(-96, 32), (-56, 40)]);

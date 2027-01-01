@@ -8,8 +8,19 @@ use super::{Addresses, Look, direct_access};
 use crate::Stop;
 use crate::calls::Calls;
 use crate::conventions::Conventions;
-use crate::function::{Function, ValueId};
+use crate::frame_sums::times_of;
+use crate::function::{Function, Use, ValueId};
+use crate::kinds::{High, Kind, Pcode};
 use crate::prototype::Signature;
+use crate::web::low_part;
+
+/// How many bytes there are at least for each one more of each of the first
+/// arguments: one for the size of a buffer, eight for a number of words. Nought
+/// for an argument that says nothing of that.
+pub type Each = [u16; 6];
+
+/// From how many parts of itself a value is looked for, one in the other.
+const PARTS: usize = 4;
 
 /// What a function uses of what a pointer leads to.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -19,6 +30,8 @@ pub struct Reached {
     /// In which words it reads or writes something at a distance that its code
     /// names: one bit for each of the first 32.
     pub words: u32,
+    /// What its arguments say of how many bytes there are.
+    pub each: Each,
 }
 
 impl Reached {
@@ -35,14 +48,91 @@ pub struct Reach<'a> {
     pub conventions: &'a Conventions,
     /// The functions it calls.
     pub calls: &'a dyn Calls,
+    /// What the program calls it, if it says so. That may be a function of a
+    /// library that the program brings along.
+    pub name: &'a str,
+}
+
+/// What a service of the kernel is called, or what else the processor is asked
+/// to do. The function of a library with that name takes the same arguments.
+fn service(asked: &str) -> &str {
+    asked.strip_prefix("sys_").unwrap_or(asked)
+}
+
+/// What the arguments of a function with a name say of how many bytes there are
+/// where one of them leads to.
+fn each_by_name(conventions: &Conventions, name: &str, address: u32) -> Each {
+    let mut found = Each::default();
+    for (known, at, size) in &conventions.writes {
+        let is_it = *at == address as usize && **known == *name;
+        if let Some(each) = found.get_mut(*size).filter(|_| is_it) {
+            *each = 1;
+        }
+    }
+    found
+}
+
+/// For each argument the larger of what was said of it twice.
+fn most(one: Each, other: Each) -> Each {
+    std::array::from_fn(|index| one[index].max(other[index]))
 }
 
 impl Look<'_> {
+    /// What the arguments of a call say of how many bytes there are from the
+    /// address on that it is given as one of them.
+    pub(super) fn each_of(&self, reader: Use, calls: &dyn Calls) -> Each {
+        let name = match &self.function[reader.op].kind {
+            Kind::High(High::Call { callee, .. }) => callee,
+            Kind::Pcode(Pcode::CallOther { userop }) => service(userop),
+            _ => return self.reached_by(reader, calls).unwrap_or_default().each,
+        };
+        each_by_name(self.conventions, name, reader.index)
+    }
+
+    /// The same of the arguments of the function itself, from the first of the
+    /// addresses on: it hands one of them on to a call that says so.
+    fn each(&self, calls: &dyn Calls, signature: &Signature) -> Result<Each, Stop> {
+        let mut found = Each::default();
+        for read in self.reads().filter(|read| read.offset >= 0) {
+            let each = self.each_of(read.by, calls).into_iter();
+            let sizes = each.zip(&self.function[read.by.op].operands);
+            for (each, size) in sizes.filter(|(each, _)| *each > 0) {
+                found = most(found, self.said(each, *size, signature)?);
+            }
+        }
+        Ok(found)
+    }
+
+    /// What `each` bytes for each one more of a size say of the arguments of the
+    /// function, one of which the size is so many times.
+    fn said(&self, each: u16, size: ValueId, signature: &Signature) -> Result<Each, Stop> {
+        let mut said = Each::default();
+        let Some((count, times)) = times_of(self.function, size)? else {
+            return Ok(said);
+        };
+        let index = self.argument_in(count, signature);
+        if let Some(one) = index.and_then(|index| said.get_mut(index as usize)) {
+            *one = each.saturating_mul(u16::try_from(times).unwrap_or(u16::MAX));
+        }
+        Ok(said)
+    }
+
+    /// Which argument of the function a value is, as wide as it came or not.
+    fn argument_in(&self, value: ValueId, signature: &Signature) -> Option<u32> {
+        let parts = std::iter::successors(Some(value), |one| low_part(self.function, *one));
+        parts
+            .take(PARTS)
+            .find_map(|one| match self.function[self.function.maker(one)?].kind {
+                Kind::Pcode(Pcode::Input { varnode }) => signature.parameter_in(varnode),
+                _ => None,
+            })
+    }
+
     /// How many bytes from the first of the addresses on are read or written,
     /// here or by who is given one of them. What nobody says more of is a byte
     /// at least, if it is not where an array ends.
     fn used(&self, calls: &dyn Calls) -> Result<i64, Stop> {
-        let filled = self.written(calls)?;
+        let filled = self.filled()?;
         let mut most = 0;
         for read in self.reads() {
             let size = match direct_access(self.function, read.by)? {
@@ -97,14 +187,23 @@ impl Reach<'_> {
             let index = signature.parameter_in(place);
             let most = index.and_then(|index| found.get_mut(index as usize));
             if let Some(most) = most.filter(|_| place.size == self.conventions.pointer.size) {
-                *most = self.behind(function, function.result(op))?;
+                *most = self.behind(function, function.result(op), signature)?;
             }
+        }
+        for (address, reached) in (0..).zip(&mut found) {
+            let named = each_by_name(self.conventions, self.name, address);
+            reached.each = most(reached.each, named);
         }
         Ok(found)
     }
 
     /// The same from where one value leads.
-    fn behind(&self, function: &Function, pointer: ValueId) -> Result<Reached, Stop> {
+    fn behind(
+        &self,
+        function: &Function,
+        pointer: ValueId,
+        signature: &Signature,
+    ) -> Result<Reached, Stop> {
         let mut addresses = Addresses::default();
         addresses.add(function, pointer)?;
         let look = Look {
@@ -115,6 +214,7 @@ impl Reach<'_> {
         Ok(Reached {
             bytes: look.used(self.calls)?.try_into().unwrap_or(u32::MAX),
             words: look.words(self.calls)?,
+            each: look.each(self.calls, signature)?,
         })
     }
 }
@@ -123,21 +223,30 @@ impl Reach<'_> {
 mod tests {
     use super::*;
     use crate::place::Place;
-    use crate::testing::{Callees, RDI, RSI, XMM0, back, x86, x86_function};
-    use crate::told::{load, number, store, sum};
+    use crate::testing::{Callees, RDI, RSI, WRITER, XMM0, back, x86, x86_function};
+    use crate::told::{cut, load, number, store, sum};
 
     /// What a function uses behind what these registers hold. That at 0x1000,
     /// which it may call, reaches 40 bytes behind its second argument, and uses
-    /// the first word there and the last.
+    /// the first word there and the last. Its first says how many pairs of bytes
+    /// are there.
     fn used_behind(registers: [Place; 2], body: &str) -> Vec<Reached> {
+        used_by("", registers, body)
+    }
+
+    /// The same of one that the program has a name for.
+    fn used_by(name: &str, registers: [Place; 2], body: &str) -> Vec<Reached> {
         let function = x86_function(&(body.to_owned() + &back(&["eight"])));
         let signature = Signature {
             params: 2,
             registers: registers.into(),
             ..Signature::default()
         };
-        let (bytes, words) = (40, 0b10001);
-        let second = Reached { bytes, words };
+        let second = Reached {
+            bytes: 40,
+            words: 0b10001,
+            each: [2, 0, 0, 0, 0, 0],
+        };
         let calls = Callees {
             reaches: [(4096, vec![Reached::default(), second])]
                 .into_iter()
@@ -145,7 +254,11 @@ mod tests {
             ..Callees::default()
         };
         let (conventions, calls) = (&x86(), &calls);
-        let reach = Reach { conventions, calls };
+        let reach = Reach {
+            conventions,
+            calls,
+            name,
+        };
         reach.of(&function, &signature).unwrap()
     }
 
@@ -205,6 +318,8 @@ mod tests {
         // byte at least.
         assert_eq!(hands(4096, "%last, %rsi"), [16, 40]);
         assert_eq!(hands(8192, "%last, %rsi"), [17, 1]);
+        let named = sized("rdi", "eight").replace(WRITER, "puts");
+        assert_eq!(reached(&named), [1, 0]);
         assert_eq!(
             reached(&(field("last", 16) + &store("rsi", "last", 64))),
             [17, 8]
@@ -231,6 +346,92 @@ mod tests {
         assert_eq!(hands(16, "%there, %rsi"), 0);
         assert_eq!(hands(12, "%rsi, %there"), 0);
         assert_eq!(hands(232, "%rsi, %there"), 1 << 29);
+    }
+
+    /// What the two arguments say of how many bytes are behind the first.
+    fn said(body: &str) -> [u16; 2] {
+        let each = used_behind([RDI, RSI], body)[0].each;
+        [each[0], each[1]]
+    }
+
+    /// The call of a function that is told how many bytes there are.
+    fn sized(address: &str, size: &str) -> String {
+        let types = "(i64, i64) -> ()";
+        format!("\"high.call\"(%{address}, %{size}) <{{callee = \"{WRITER}\"}}> : {types}\n")
+    }
+
+    #[test]
+    fn an_argument_that_is_handed_on_says_how_many_bytes_there_are() {
+        assert_eq!(said(&sized("rdi", "rsi")), [0, 1]);
+        assert_eq!(said(&sized("rsi", "rdi")), [0, 0]);
+        // One of the program is told so as well, and the kernel.
+        assert_eq!(said(&call(4096, "%rsi, %rdi")), [0, 2]);
+        assert_eq!(said(&call(4096, "%rdi, %rsi")), [0, 0]);
+        // Of two that say it the larger one counts.
+        let [pairs, bytes] = [call(4096, "%rsi, %rdi"), sized("rdi", "rsi")];
+        let both = [pairs.clone() + &bytes, bytes + &pairs];
+        assert_eq!(both.map(|both| said(&both)), [[0, 2]; 2]);
+        let asked = |name| {
+            let call = sized("rdi", "rsi").replace("high.call", "pcode.callother");
+            let named = format!("userop = \"{name}");
+            said(&call.replace(&format!("callee = \"{WRITER}"), &named))[1]
+        };
+        assert_eq!(["sys_snprintf", "sys_puts", "cpuid"].map(asked), [1, 0, 0]);
+        // What is there begins where the address is, or before it.
+        let from = |by| said(&(field("place", by) + &sized("place", "rsi")))[1];
+        assert_eq!([0, 8, u64::MAX].map(from), [1, 1, 0]);
+    }
+
+    #[test]
+    fn a_size_may_be_a_part_of_an_argument_or_so_many_times_one() {
+        let size = |made: &str| said(&(made.to_owned() + &sized("rdi", "size")))[1];
+        let low = |from, how| {
+            let low = number("from", from, 32) + &cut("low", ["rsi", "from"], 32);
+            let wide = format!("%size = \"pcode.{how}\"(%low) : (i32) -> i64\n");
+            size(&(low + &wide))
+        };
+        assert_eq!(
+            [low(0, "int_sext"), low(0, "int_zext"), low(4, "int_zext")],
+            [1, 1, 0]
+        );
+
+        let with =
+            |how, number_| size(&(number("n", number_, 64) + &sum("size", how, ["rsi", "n"])));
+        assert_eq!(
+            [with("int_mult", 8), with("int_mult", 1 << 20)],
+            [8, u16::MAX]
+        );
+        // There may be more than that, but not less.
+        let less = u64::MAX - 7;
+        assert_eq!([with("int_add", 8), with("int_add", less)], [1, 0]);
+        assert_eq!(size(&sum("size", "int_sub", ["eight", "rsi"])), 0);
+        // Nobody knows the other number.
+        assert_eq!(size(&sum("size", "int_add", ["rsi", "rax"])), 0);
+        // So many pairs, eight times.
+        let pairs = sum("size", "int_mult", ["rsi", "eight"]) + &call(4096, "%size, %rdi");
+        assert_eq!(said(&pairs), [0, 16]);
+    }
+
+    #[test]
+    fn a_name_says_what_the_arguments_of_a_function_are() {
+        let said = |name| {
+            used_by(name, [RDI, RSI], "")
+                .into_iter()
+                .map(|one| one.each[1])
+        };
+        assert!(said(WRITER).eq([1, 0]));
+        assert!(said("puts").eq([0, 0]));
+    }
+
+    #[test]
+    fn what_a_function_says_to_another_of_the_program_says_nothing_to_who_calls_it() {
+        // `while (left >= MOST) write_part(from, MOST);` has no end for short ones.
+        let much = number("much", 4096, 64);
+        assert_eq!(
+            reached(&(much.clone() + &call(4096, "%much, %rdi"))),
+            [40, 0]
+        );
+        assert_eq!(reached(&(much + &sized("rdi", "much"))), [4096, 0]);
     }
 
     #[test]

@@ -360,11 +360,11 @@ type Weighed = FxHashMap<Option<ValueId>, i64>;
 
 impl Function {
     /// By how much `value` grows with each thing it is worked out from, `base`
-    /// left out: `8 * k + k` by nine with `k`.
-    fn weights(&self, value: ValueId, base: ValueId) -> Result<Weighed, Stop> {
+    /// left out if there is one: `8 * k + k` by nine with `k`.
+    fn weights(&self, value: ValueId, base: impl Into<Option<ValueId>>) -> Result<Weighed, Stop> {
         let mut weights = Weights {
             function: self,
-            base,
+            base: base.into(),
             found: Weighed::default(),
         };
         weights.add((value, 1), DEPTH)?;
@@ -372,10 +372,21 @@ impl Function {
     }
 }
 
+/// What a size is so many times, and how many times: `n` and 8 for `8 * n + 16`.
+/// None for one that is less than that, or that other things say as well.
+pub(crate) fn times_of(function: &Function, size: ValueId) -> Result<Option<(ValueId, i64)>, Stop> {
+    let mut weights = function.weights(size, None)?;
+    let is_less = weights.remove(&None).is_some_and(|more| more < 0);
+    let mut things = weights.into_iter();
+    let only = things.next().filter(|(_, times)| *times > 0 && !is_less);
+    let only = only.filter(|_| things.next().is_none());
+    Ok(only.and_then(|(thing, times)| Some((thing?, times))))
+}
+
 /// What was found so far of what a value grows with.
 struct Weights<'f> {
     function: &'f Function,
-    base: ValueId,
+    base: Option<ValueId>,
     found: Weighed,
 }
 
@@ -385,7 +396,7 @@ impl Weights<'_> {
     fn add(&mut self, (value, times): (ValueId, i64), depth: u32) -> Result<(), Stop> {
         if let Some(number) = known(self.function, value)? {
             self.count(None, number.wrapping_mul(times));
-        } else if value != self.base {
+        } else if Some(value) != self.base {
             self.add_parts((value, times), depth)?;
         }
         Ok(())
