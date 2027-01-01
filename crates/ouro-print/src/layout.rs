@@ -27,6 +27,13 @@ pub fn write_layout(tree: &Tree, layout: &Layout, out: &mut String) {
         out.push_str(";\n");
         end = part.place + part.width;
     }
+    // C has room after the last field where its widest would not be at a place
+    // for it in the next one of an array.
+    let widest = layout.parts.iter().map(even).max().filter(|_| !is_packed);
+    let filled = end.next_multiple_of(widest.unwrap_or(1));
+    if let Some(size) = layout.size.filter(|size| *size > filled) {
+        let _ = writeln!(out, "    uint8_t gap_{end:x}[{}];", size - end);
+    }
     out.push_str(if is_packed {
         "} __attribute__((packed));\n"
     } else {
@@ -51,8 +58,9 @@ mod tests {
 
     use super::*;
 
-    /// A structure with these in it, each at a place, by its type.
-    fn written(parts: &[(u32, Ty)]) -> String {
+    /// A structure of so many bytes with these in it, each at a place, by its
+    /// type.
+    fn written(parts: &[(u32, Ty)], size: Option<u32>) -> String {
         let mut tree = Tree::default();
         let node = tree.texts.add("node");
         let next = tree.types.add(Type::Struct(node));
@@ -66,6 +74,7 @@ mod tests {
         let layout = Layout {
             name: node,
             parts: parts.collect(),
+            size,
         };
         let mut out = String::new();
         write_layout(&tree, &layout, &mut out);
@@ -94,15 +103,31 @@ struct node {
             (32, Ty::VOID),
             (48, byte),
         ];
-        assert_eq!(written(&parts), wanted);
+        assert_eq!(written(&parts, None), wanted);
+    }
+
+    #[test]
+    fn what_is_after_the_last_thing_is_a_gap_as_well() {
+        let (word, half) = (Ty::unsigned(64), Ty::unsigned(32));
+        let parts = [(0, word), (8, half)];
+        let end = |size| {
+            written(&parts, size)
+                .split_off("struct node {\n    uint64_t field_0;\n    uint32_t field_8;\n".len())
+        };
+        assert_eq!(end(Some(24)), "    uint8_t gap_c[12];\n};\n");
+        // C has as many bytes there by itself.
+        assert_eq!(end(Some(16)), "};\n");
+        assert_eq!(end(Some(12)), "};\n");
+        let packed = written(&[(0, word), (9, half)], Some(14));
+        assert!(packed.contains("gap_d[1];"), "{packed}");
     }
 
     #[test]
     fn what_no_number_of_c_can_be_at_is_packed() {
         let (word, wide) = (Ty::unsigned(32), Ty::unsigned(128));
-        assert!(written(&[(0, word), (4, wide)]).ends_with("\n};\n"));
+        assert!(written(&[(0, word), (4, wide)], None).ends_with("\n};\n"));
         // Nothing is left out there, so every gap is told.
-        let packed = written(&[(0, wide), (18, word), (24, word)]);
+        let packed = written(&[(0, wide), (18, word), (24, word)], None);
         assert!(packed.ends_with("} __attribute__((packed));\n"));
         assert!(packed.contains("gap_16[2];"), "{packed}");
     }

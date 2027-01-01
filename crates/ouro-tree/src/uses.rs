@@ -358,6 +358,11 @@ impl Uses {
         self.of_var[to.index()].push(place);
     }
 
+    /// Say that the function takes the address of a variable somewhere.
+    pub(crate) fn take_address(&mut self, var: VarId) {
+        self.has_address[var.index()] = true;
+    }
+
     /// Whether the function takes the address of a variable somewhere.
     #[must_use]
     pub(crate) fn has_address(&self, var: VarId) -> bool {

@@ -153,7 +153,11 @@ fn read_layout<'a>(pieces: &mut Lexer<'a, Piece<'a>>, tree: &mut Tree, name: Tex
             ty: read(pieces, tree)?,
         });
     }
-    tree.add_layout(Layout { name, parts });
+    tree.add_layout(Layout {
+        name,
+        parts,
+        size: None,
+    });
     Some(())
 }
 
@@ -260,7 +264,11 @@ mod tests {
             ty,
         });
         let parts = parts.to_vec();
-        tree.add_layout(Layout { name, parts });
+        tree.add_layout(Layout {
+            name,
+            parts,
+            size: None,
+        });
         (tree, next)
     }
 

@@ -28,6 +28,9 @@ impl Pointers<'_> {
         let Some(to) = self.known_of(var).to else {
             return;
         };
+        if self.is_object(var) && self.edit.tree.layout(to).is_some() {
+            return self.change_object(var, to);
+        }
         let size = self.size_of(to).unwrap_or(1);
         let tree = &mut *self.edit.tree;
         let pointer = tree.types.pointer(to);
@@ -107,6 +110,9 @@ impl Pointers<'_> {
     /// Have an address be a number where it stands.
     fn make_number(&mut self, value: ExprId) {
         let Expr { kind, ty } = self.edit.tree[value];
+        if self.edit.tree.types.pointee(ty).is_none() {
+            return;
+        }
         let address = self.edit.tree.expr(kind, ty);
         self.edit.tree[value] = Expr {
             kind: ExprKind::Cast(address),
@@ -239,6 +245,8 @@ impl Pointers<'_> {
         tree[sum].kind = ExprKind::Binary(op, value, index);
         tree[sum].ty = tree[value].ty;
         self.edit.hold_parts(sum);
+        // C adds no address to another one.
+        self.make_number(index);
     }
 
     /// The index of the element of what a variable points to that is at an

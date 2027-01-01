@@ -18,7 +18,8 @@
 //! C does the same.
 //!
 //! What has several things, each at a place of its own, is a structure where
-//! more casts go with that than with any one type.
+//! more casts go with that than with any one type. An object in the function's
+//! own frame is one itself: `x.field_8`.
 //!
 //! After rev.ng's analysis of data layouts, read for its ideas. None of its
 //! code is here.
@@ -28,11 +29,13 @@
 //! | `asked` | what each use of a variable says of what it holds           |
 //! | `calls` | what those that take and give an address say of it          |
 //! | `fields` | structures                                                 |
+//! | `objects` | objects of the function's own that are structures         |
 //! | `write` | how each use is written once the variable has its type      |
 
 mod asked;
 mod calls;
 mod fields;
+mod objects;
 mod write;
 
 use smallvec::SmallVec;
@@ -49,8 +52,9 @@ use crate::uses::Found;
 ///
 /// What is copied into such a variable or compared with it goes with it, and so
 /// does what the function gives. An array of bytes becomes an array of that
-/// type. `entry` is where the function begins. What `around` knows of it already
-/// its callers were written for, so it takes and gives that.
+/// type, or a structure. `entry` is where the function begins. What `around`
+/// knows of it already its callers were written for, so it takes and gives
+/// that.
 pub fn pointers<'t>(tree: &'t mut Tree, entry: u64, around: &'t dyn Around) {
     let vars = (0..tree.var_count()).map(VarId::new);
     let told = around.prototype(entry);
@@ -226,13 +230,16 @@ impl Pointers<'_> {
         let saved = saved.map(|to| (self.saved(uses, *to, count), *to));
         let best = saved.max_by_key(|(saved, _)| *saved);
         let best = best.filter(|(saved, _)| *saved >= least);
-        let least = best.map_or(0, |(saved, _)| saved);
-        if count.is_none()
-            && let Some(own) = self.own_structure(uses, least)
-        {
-            return Some(own);
-        }
-        best.map(|(_, to)| to)
+        let own = match count {
+            None => self.own_structure(uses, best.map_or(0, |(saved, _)| saved)),
+            Some(count) => {
+                let least = best.map_or(least - 1, |(saved, _)| saved);
+                self.object(uses, least, count)
+            }
+        };
+        // Its bytes are elements of an array as well: `x[8]`.
+        let own = own.or_else(|| best.map(|(_, to)| to));
+        own.or(count.map(|_| Ty::BYTE))
     }
 
     /// How many casts fewer there are, each counted as [`CAST`], where a variable

@@ -16,9 +16,9 @@ const FURTHEST: i64 = 1 << 20;
 
 /// Something that is read or written at a place, and how often.
 #[derive(Clone, Copy)]
-struct Seen {
-    place: u32,
-    width: u32,
+pub(super) struct Seen {
+    pub place: u32,
+    pub width: u32,
     ty: Ty,
     count: usize,
 }
@@ -41,12 +41,12 @@ impl Pointers<'_> {
         if parts.len() < 2 || self.saved_in(uses, Ty::VOID, &parts) <= least {
             return None;
         }
-        Some(self.edit.tree.new_layout(self.entry, parts))
+        Some(self.edit.tree.new_layout(self.entry, parts, None))
     }
 
     /// What is at the places that uses of a variable reach: the things that most
     /// of them do, as far as no two share a byte.
-    fn parts_of(&mut self, uses: &[Use]) -> Vec<Part> {
+    pub(super) fn parts_of(&mut self, uses: &[Use]) -> Vec<Part> {
         let mut seen: SmallVec<[Seen; 8]> = SmallVec::new();
         for used in uses {
             let Some(new) = self.seen_by(used) else {
@@ -58,7 +58,9 @@ impl Pointers<'_> {
                 None => seen.push(new),
             }
         }
-        seen.sort_by_key(|one| std::cmp::Reverse(one.count));
+        // What is wider than an address is a copy of several things more often
+        // than one.
+        seen.sort_by_key(|one| (one.width > 8, std::cmp::Reverse(one.count)));
         let mut taken: SmallVec<[Seen; 8]> = SmallVec::new();
         for one in seen {
             if !taken.iter().any(|other| other.meets(&one)) {
@@ -77,7 +79,7 @@ impl Pointers<'_> {
     }
 
     /// The one thing that a use reads or writes at a place that is known.
-    fn seen_by(&self, used: &Use) -> Option<Seen> {
+    pub(super) fn seen_by(&self, used: &Use) -> Option<Seen> {
         let Way::Reached(ty) = used.way else {
             return None;
         };
@@ -141,7 +143,7 @@ impl Pointers<'_> {
         is_field.then_some(part)
     }
 
-    /// Have an address be that of a field: `&p->f`.
+    /// Have an address be that of a field: `&p->f`, or `&x.f`.
     pub(super) fn point_at(&mut self, used: &Use, structure: Ty, part: Part) {
         let tree = &mut *self.edit.tree;
         let mut start = used.read;
@@ -150,7 +152,10 @@ impl Pointers<'_> {
             let Expr { kind, ty } = tree[used.read];
             start = tree.expr(kind, ty);
         }
-        let whole = tree.expr(ExprKind::Deref(start), structure);
+        let whole = match tree[start].kind {
+            ExprKind::Address(object) => object,
+            _ => tree.expr(ExprKind::Deref(start), structure),
+        };
         let field = tree.expr(ExprKind::Member(whole, part.name), part.ty);
         let ty = tree.types.pointer(part.ty);
         tree[used.value] = Expr {

@@ -388,15 +388,15 @@ void reads(void)
 void reads(void)
 {
     uint32_t words[4];
-    uint8_t odd[6];
+    struct s_09000000_1 odd;
     uint8_t text[8];
 
     use(words[0]);
     use(words[1]);
     use(*(uint8_t *)(words + 1));
-    use(*(uint32_t *)odd);
+    use(odd.field_0);
     use(*(uint32_t *)text);
-    use(*(uint8_t *)text);
+    use(text[0]);
 }
 === pointers an array of numbers stays one, reads
 {"entry":150994944,"is_cxx":false,"library":[],"names":{"150994944":"reads"},"os":"linux","prototypes":{},"word":8}

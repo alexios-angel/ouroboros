@@ -13,6 +13,8 @@ pub struct Layout {
     pub name: Text,
     /// What is in it, by place. No two share a byte.
     pub parts: Vec<Part>,
+    /// How many bytes it has, where that is known.
+    pub size: Option<u32>,
 }
 
 /// One thing in a structure.
@@ -67,7 +69,7 @@ impl Tree {
 
     /// Add a structure that the function at an address has itself, with a number
     /// that none of its others has.
-    pub(crate) fn new_layout(&mut self, entry: u64, parts: Vec<Part>) -> Ty {
+    pub(crate) fn new_layout(&mut self, entry: u64, parts: Vec<Part>, size: Option<u32>) -> Ty {
         let is_free = |name: &String| {
             let mut own = self.layouts_of(entry);
             own.all(|known| self.texts.get(known.name) != name)
@@ -75,7 +77,7 @@ impl Tree {
         let mut names = (1..).map(|number| format!("s_{entry:08x}_{number}"));
         let name = names.find(is_free).expect("some number is free");
         let name = self.texts.add(&name);
-        self.layouts.push(Layout { name, parts });
+        self.layouts.push(Layout { name, parts, size });
         self.types.add(Type::Struct(name))
     }
 
