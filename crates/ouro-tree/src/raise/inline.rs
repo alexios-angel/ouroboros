@@ -64,11 +64,16 @@ const fn is_leaf(kind: &Kind) -> bool {
     )
 }
 
+/// How many values are written one inside another at most. What walks over a
+/// tree calls itself for each, and a program may have 400,000.
+const DEEPEST: u16 = 1_000;
+
 /// The values that are written where they are read.
 pub(super) struct InPlace<'a> {
     function: &'a Function,
-    /// Whether each value is one, by its number.
-    chosen: Vec<bool>,
+    /// How deep each of them lies in its statement, by its number. 0 for what
+    /// is none.
+    depths: Vec<u16>,
     /// How many operations from each one on may change memory. Two of one block
     /// have the same count where none lies between them.
     changes: Vec<u32>,
@@ -80,7 +85,7 @@ impl<'a> InPlace<'a> {
     pub(super) fn new(function: &'a Function) -> Self {
         Self {
             function,
-            chosen: vec![false; function.value_count()],
+            depths: vec![0; function.value_count()],
             changes: vec![0; function.op_count()],
             change_count: 0,
         }
@@ -95,13 +100,31 @@ impl<'a> InPlace<'a> {
         self.change_count += u32::from(changes);
         self.changes[op.index()] = self.change_count;
         if !is_statement(kind) && held.makes() > 0 && self.fits(op) {
-            self.chosen[self.function.result(op).index()] = true;
+            self.depths[self.function.result(op).index()] = self.depth_of(op);
         }
         self.stands(op)
     }
 
     pub(super) fn has(&self, value: ValueId) -> bool {
-        self.chosen[value.index()]
+        self.depths[value.index()] > 0
+    }
+
+    /// How deep what an operation works out lies where it is written in place,
+    /// or 0 where that is too deep.
+    fn depth_of(&self, op: OpId) -> u16 {
+        let kind = self.function[op].kind();
+        if is_leaf(kind) {
+            return 1;
+        }
+        let users = self.function.readers(self.function.result(op));
+        let makes = users.filter_map(|user| self.function.results(user.op).next());
+        let above = makes.map(|made| self.depths[made.index()]).max();
+        let depth = above.unwrap_or(0).saturating_add(1);
+        if depth > DEEPEST && !is_transparent(kind) {
+            0
+        } else {
+            depth
+        }
     }
 
     /// Whether an operation is written as a statement of its own.

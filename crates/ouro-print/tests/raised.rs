@@ -263,6 +263,32 @@ fn an_operation_that_is_not_raised_is_named() {
     assert_eq!(refused.to_string(), "`llvm.fence` is not raised");
 }
 
+/// The C of a function that lies as deep as any may. To go through it takes
+/// more stack than a test has: here it is as much as the engine gives a thread.
+fn deep(blocks: String) -> Result<String, Unshaped> {
+    let on = std::thread::Builder::new().stack_size(1 << 28);
+    let made = on.spawn(move || small(&blocks, Language::C)).unwrap();
+    made.join().unwrap()
+}
+
+#[test]
+fn what_would_lie_too_deep_gets_a_variable() {
+    // A sum of 5,000 parts: each is read once, by the next one.
+    let mut blocks = String::from("  %v0 = \"pcode.load\"(%p) : (i64) -> i32\n");
+    for at in 1..5_000 {
+        let before = at - 1;
+        let sum = format!("  %v{at} = \"pcode.int_add\"(%v{before}, %n) : (i32, i32) -> i32\n");
+        blocks.push_str(&sum);
+    }
+    blocks.push_str("  \"pcode.return\"(%v4999) : (i32) -> ()\n");
+    // 1,000 of them lie in the one that is a statement of its own.
+    assert_eq!(most_in_a_line(&deep(blocks).unwrap(), " + "), Some(1_001));
+}
+
+fn most_in_a_line(c: &str, sign: &str) -> Option<usize> {
+    c.lines().map(|line| line.matches(sign).count()).max()
+}
+
 #[test]
 fn each_language_has_its_own_casts() {
     let blocks = r#"  "pcode.store"(%p, %n) : (i64, i32) -> ()
