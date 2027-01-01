@@ -1,6 +1,6 @@
 [project]
 name = "ouroboros"
-version = "0.2.0.dev0"
+version = "0.2.0"
 description = "Reverse engineering and decompilation suite: machine code in, readable C out."
 readme = "README.md"
 license = "Apache-2.0 WITH LLVM-exception"
