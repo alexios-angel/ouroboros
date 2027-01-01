@@ -374,6 +374,10 @@ class _Run:
         # Whether a failure was handed out whose function no collection has yet freed.
         self.unsettled = False
         self.jobs = jobs
+        if jobs > 1:
+            # The Python of a worker would look for its modules in the current folder first,
+            # and what lies there may have come with the program.
+            os.environ["PYTHONSAFEPATH"] = "1"
         self.pool = (
             ProcessPoolExecutor(
                 jobs,

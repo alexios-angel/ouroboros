@@ -31,6 +31,16 @@ def test_four_processes_give_the_golden(binary: Path, tmp_path: Path) -> None:
     assert out.read_text(encoding="utf-8") == golden_c(binary).read_text(encoding="utf-8")
 
 
+def test_a_worker_takes_no_module_from_the_current_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "multiprocessing.py").write_text("open('ran', 'w').close()\n")
+    shutil.copy(CORPUS / "elf-x86_64" / "basic.O2", tmp_path / "program")
+    monkeypatch.chdir(tmp_path)
+    assert main(["decompile", "program", "-j", "2", "-o", "out.c"]) == 0
+    assert not Path("ran").exists()
+
+
 @pytest.mark.parametrize("name", ["basic.O2", "data.O2"])
 def test_four_processes_give_the_golden_where_functions_are_found_in_others(
     name: str, tmp_path: Path
