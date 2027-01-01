@@ -19,6 +19,7 @@ use crate::place::Place;
 use crate::reals::{find_real_results, holds_reals, real_parameters, return_reals};
 
 /// What a function takes and hands back.
+#[expect(clippy::struct_excessive_bools, reason = "each tells of itself alone")]
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Signature {
     /// How many parameters it has.
@@ -35,6 +36,9 @@ pub struct Signature {
     /// register, when it was. A caller may read what a number below zero is
     /// widened to.
     pub widened: Option<(u32, Opcode)>,
+    /// Whether what is above those bytes is the rest of something else. Who
+    /// hands the value on has no more of it either.
+    pub leaves_rest: bool,
     /// How many bytes wide the floating-point number is that it hands back,
     /// when it does.
     pub real_result: Option<u32>,

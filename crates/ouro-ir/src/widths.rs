@@ -345,6 +345,15 @@ impl Narrowing<'_, '_> {
         Ok(widest.filter(is_all))
     }
 
+    /// How many bytes of a value mean something that a call gives, where the
+    /// callee leaves the rest of something else above them.
+    fn left_by_callee(&self, value: ValueId) -> Option<u32> {
+        let call = &self.function[self.function.maker(value)?].kind;
+        let callee = signature_of(self.context.known, call)?;
+        let widened = callee.widened.filter(|_| callee.leaves_rest);
+        widened.map(|(width, _)| width)
+    }
+
     /// How many of the lowest bytes of what is given back mean something, where
     /// some way out sets no more of them or hands on no more that a call gave.
     /// Nobody can read more then, whatever the other ways give.
@@ -357,6 +366,7 @@ impl Narrowing<'_, '_> {
             let mut found = vec![self.read_of_call(value)?];
             for value in sources(function, vec![inner.map_or(value, |inputs| inputs[0])])? {
                 found.push(self.set_last(value)?);
+                found.push(self.left_by_callee(value));
             }
             lowest = found.into_iter().chain([lowest]).flatten().min();
         }
@@ -457,6 +467,7 @@ impl Narrowing<'_, '_> {
         };
         self.signature.gives_signed = way.1 == IntSExt || self.gives_a_signed_result(&given);
         self.signature.widened = Some(way);
+        self.signature.leaves_rest = is_first;
         for exit in self.function.exits() {
             let Some(value) = self.function[exit].operands.first().copied() else {
                 continue;
@@ -760,6 +771,34 @@ mod tests {
         assert_eq!(tested_or_read(8, 4, ""), None);
         // All of it is read where the two have met.
         assert_eq!(tested_or_read(32, 8, &store("rsi", "g", 64)), None);
+    }
+
+    #[test]
+    fn who_hands_a_result_on_hands_on_the_rest_above_it() {
+        let gives = |leaves_rest, other: [String; 2]| {
+            let mut known = program(&[]);
+            let callee = Signature {
+                widened: Some((4, IntZExt)),
+                leaves_rest,
+                ..Signature::default()
+            };
+            known.signatures = vec![("f", callee)];
+            let lines = [other.concat(), EITHER.into(), back(&["g"])];
+            let signature = named(&known, &lines).1;
+            (signature.widened, signature.leaves_rest)
+        };
+        let called = |name| call(name, "f", "rdi");
+        let longer = [called("r"), load("n", "rsi", 64)];
+        assert_eq!(gives(true, longer.clone()), (Some((4, IntZExt)), true));
+        // What is above is nought, so the result may be longer on the other way.
+        assert_eq!(gives(false, longer), (None, false));
+        // Where the other way sets less, there is no more than that.
+        let byte = [called("n"), with_low_byte("rax")];
+        assert_eq!(gives(true, byte), (Some((1, IntZExt)), true));
+        // What is widened has nought above it, and nothing is left.
+        let narrow = low("a", "rsi", 32) + &widen("r", "zext", "a");
+        let widened = [narrow, number("n", 5, 64)];
+        assert_eq!(gives(true, widened), (Some((4, IntZExt)), false));
     }
 
     #[test]
