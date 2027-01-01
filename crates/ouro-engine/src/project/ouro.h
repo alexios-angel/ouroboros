@@ -297,6 +297,20 @@ static inline uint128_t vpshufb_avx(uint128_t a, uint128_t b)
     return y.all;
 }
 
+/* The highest bits of the four numbers in a vector, or of two, next to each other. What the
+   register held that they go to (`old`) says nothing. */
+static inline uint32_t movmskps(uint32_t old, uint128_t a)
+{
+    (void)old;
+    return (a >> 31 & 1) | (a >> 62 & 2) | (a >> 93 & 4) | (a >> 124 & 8);
+}
+
+static inline uint32_t movmskpd(uint32_t old, uint128_t a)
+{
+    (void)old;
+    return (a >> 63 & 1) | (a >> 126 & 2);
+}
+
 /* These move a vector, and differ in how wide it is and in whether the place has to be aligned.
    The first three are for a store that does not go through the cache. */
 #define vmovntdq_avx(a) (a)

@@ -79,8 +79,8 @@ def test_every_instruction_is_recorded(recorded: dict[str, str], asked: Program)
     assert recorded.keys() == ASKED.keys()
     names = {one.name for one in found_in(asked, ASKED)}
     assert names == {*BY_LANE, *AT_ONCE, *LEAVES, *FLAGGED, TERNARY}
-    written = set(re.findall(r"\bv\w+_avx\w*", " ".join(ASKED.values())))
-    known = r"^(?:#define|static inline \w+) (v\w+_avx\w*)"
+    written = set(re.findall(r" = (\w+)", " ".join(ASKED.values())))
+    known = r"^(?:#define|static inline \w+) (v\w+_avx\w*|movmsk\w+)"
     assert written == set(re.findall(known, HEADER.read_text(encoding="utf-8"), re.MULTILINE))
 
 

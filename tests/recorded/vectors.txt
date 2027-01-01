@@ -115,6 +115,8 @@ b0c6249ef9bc89c2 kortestq k1, k1
 0b3c7553f62daf63 bzhi ecx, [rsi - 64], eax
 9aa3f42da375336e bzhi rcx, rcx, rdx
 33e755d89de9281f bzhi rdx, [rsi - 64], rax
+6b09dd9d0fa36469 movmskpd eax, xmm1
+92bc20ad4bdac261 movmskps eax, xmm1
 deb57b17a6500208 vpaddb xmm17, xmm1, xmm2
 8632203e5d65876c vpaddb xmm0, xmm17, [rsi - 64]
 7038033578a80cb1 vpaddb xmm0{k1}, xmm1, xmm2

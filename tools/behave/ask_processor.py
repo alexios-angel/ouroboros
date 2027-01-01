@@ -57,7 +57,9 @@ BEHIND = 1024
 # Where the emulator has the memory that is part of a state, and how far behind that `rsi` leads.
 # What is taken from it is a part of the instruction that has to be read as well.
 MEMORY, AWAY = 0x6200_0000_0000, 64
-BITS = {"x": 128, "y": 256, "z": 512, "k": 64}
+BITS = {"x": 128, "y": 256, "z": 512, "k": 64, "e": 32}
+# How wide the C takes what is in a state, by the letter that its name starts with.
+WIDE = {"z": "xyz", "m": "xyz", "k": "k", "r": "e"}
 
 # What is asked: some instructions, for how wide vectors (128, 256 and 512 bits are x, y and z),
 # their operands in one way after the other, and what the C has for the first of these. `V` stands
@@ -77,6 +79,7 @@ OLD = (
     ("kord kxnorq", "x", "k1, k2, k3; k1, k1, k2", ""),
     ("kortestd kortestq", "x", "k1, k2; k1, k1", ""),
     ("bzhi", "x", "eax, ecx, edx; ecx, M, eax; rcx, rcx, rdx; rdx, M, rax", ""),
+    *((name, "x", "eax, xmm1", f"eax = {name}(eax, xmm1)") for name in ("movmskpd", "movmskps")),
 )  # fmt: skip
 # Those with an EVEX prefix, which can name more vectors and take a mask. First all ways to make
 # a vector of two and to make a mask of two, `#` being a number that some take as well.
@@ -248,7 +251,7 @@ class Compiled:
     def _source(self) -> Iterator[str]:
         yield '#include "ouro.h"'
         for name, at in PLACES.items():
-            for kind in "xyz" if SIZES[name] == 64 else "k" if name[0] == "k" else "":
+            for kind in WIDE.get(name[0], ""):
                 bits = BITS[kind]
                 part = f"m{bits}" if name == "memory" else f"{kind}{name[1:]}"
                 yield f"#define {part} (*(uint{bits}_t *)(state + {at}))"
