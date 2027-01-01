@@ -535,6 +535,27 @@ fn of_any_other_computed_call_nothing_is_known() {
 }
 
 #[test]
+fn what_stops_the_program_is_passed_nothing() {
+    let passed = |reads: &[usize]| {
+        let mut function = calling_through(false);
+        // The pointer is what an operation of the processor gives.
+        let (given, userop) = (OpId::new(1), "trap".into());
+        function[given].kind = Pcode::CallOther { userop }.into();
+        let reads: Vec<_> = reads.iter().map(|value| ValueId::new(*value)).collect();
+        function.set_operands(given, &reads);
+        let mut calls = Callees::default();
+        trim(&mut function, &mut calls).unwrap();
+        let text = text(&function).concat();
+        (text.contains("@1000](v1);"), calls.asked)
+    };
+    let (slot, pointer) = (0, 1);
+    assert_eq!(passed(&[]), (true, vec![]));
+    assert_eq!(passed(&[slot]), (true, vec![]));
+    // One that looks an address up is told what the program made.
+    assert_eq!(passed(&[slot, pointer]), (false, vec![Question::Nobody]));
+}
+
+#[test]
 fn nothing_is_imported_at_an_address_wider_than_64_bits() {
     let mut function = calling_through(true);
     function[OpId::new(0)].kind = Pcode::Const { value: ONE << 64 }.into();

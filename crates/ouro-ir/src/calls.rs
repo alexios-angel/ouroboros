@@ -120,12 +120,11 @@ pub struct Called {
 }
 
 impl Called {
-    /// One of the compiler's own functions, which does arithmetic on two numbers
-    /// of two words each.
-    const fn of_arithmetic(name: Option<Name>) -> Self {
+    /// A callee of which only its name and how many arguments it takes are known.
+    const fn taking(count: u32, name: Option<Name>) -> Self {
         Self {
             name,
-            count: Count::Exactly(4),
+            count: Count::Exactly(count),
             reals: Vec::new(),
             real_result: None,
             gives: Gives::Unknown,
@@ -428,6 +427,15 @@ struct Passed {
     reals: Vec<u32>,
 }
 
+/// Whether an operation gives the address where a program that stops here goes on: the
+/// processor knows it, and is told nothing but numbers.
+fn is_trap(function: &Function, op: OpId) -> bool {
+    let op = &function[op];
+    let mut reads = op.operands.iter();
+    matches!(op.kind, Kind::Pcode(Pcode::CallOther { .. }))
+        && reads.all(|read| function.constant(*read).is_some())
+}
+
 /// Cuts calls of a function down, one at a time.
 struct Trimmer<'a> {
     function: &'a mut Function,
@@ -443,8 +451,11 @@ impl Trimmer<'_> {
         if let Pcode::Call { target, .. } = call.kind {
             return self.calls.at(target);
         }
-        let load = call.callee.and_then(|callee| self.function.maker(callee));
-        let load = load.map(|load| &self.function[load]);
+        let maker = call.callee.and_then(|callee| self.function.maker(callee));
+        if maker.is_some_and(|maker| is_trap(self.function, maker)) {
+            return Ok(Called::taking(0, None));
+        }
+        let load = maker.map(|maker| &self.function[maker]);
         let slot = load
             .filter(|load| load.kind == Pcode::Load)
             .and_then(|load| address_of(self.function, *load.operands.first()?));
@@ -912,7 +923,8 @@ impl Trimmer<'_> {
         }
         let operation = self.arithmetic(call.op, &called)?;
         if operation.is_some() {
-            called = Called::of_arithmetic(called.name);
+            // Each of the two numbers it reads is two words long.
+            called = Called::taking(4, called.name);
         }
         let before = self.second_before(call);
         let mut passed = match self.pass_reals(call, &called)? {
