@@ -11,7 +11,7 @@ use crate::calls::trim_calls;
 use crate::conventions::StackArguments;
 use crate::function::testing::text;
 use crate::function::{BlockId, OpId, ValueId};
-use crate::heritage::{apply, simplify_once};
+use crate::heritage::{Done, apply, simplify_once};
 use crate::kinds::{Kind, Pcode, is_commutative};
 use crate::lift::decoded;
 use crate::lift::testing::{
@@ -305,6 +305,17 @@ fn function(instructions: Vec<Vec<PcodeOp>>) -> Function {
 
 /// The same, with the rules of these groups asked.
 fn function_by(groups: &[Group], instructions: Vec<Vec<PcodeOp>>) -> Function {
+    let conventions = Conventions {
+        unique: Some(UNIQUE),
+        ..conventions()
+    };
+    let flow = flow_of(instructions);
+    let made = asking(groups, &flow, ((&conventions, ENTRY), &mut callees()));
+    made.unwrap().unwrap().function
+}
+
+/// What some instructions do, each a block of its own.
+fn flow_of(instructions: Vec<Vec<PcodeOp>>) -> Flow {
     let starts = (ENTRY..).step_by(4);
     let spans: Vec<_> = starts
         .clone()
@@ -315,13 +326,7 @@ fn function_by(groups: &[Group], instructions: Vec<Vec<PcodeOp>>) -> Function {
         instructions: starts.zip(instructions).collect(),
         ..Scripted::default()
     };
-    let flow = flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap();
-    let conventions = Conventions {
-        unique: Some(UNIQUE),
-        ..conventions()
-    };
-    let made = asking(groups, &flow, ((&conventions, ENTRY), &mut callees()));
-    made.unwrap().unwrap().function
+    flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap()
 }
 
 #[test]
@@ -420,7 +425,7 @@ fn outputs(instruction: Vec<PcodeOp>, by_bytes: bool) -> Vec<Output> {
         ..conventions()
     };
     let changes = overwritten(&flow, Overwriting::of(&conventions, ENTRY), &mut callees());
-    let mut passes = |_| Ok(vec![]);
+    let mut passes = |_| Ok((vec![], false));
     let used = Used::of((&flow, &conventions), (&changes.unwrap(), &mut passes));
     let used = used.unwrap().unwrap();
     let needed = Needed::of(&outline(&used).unwrap(), &used, by_bytes);
@@ -578,7 +583,7 @@ fn called([count, reals, name, gives]: [u8; 4], is_known: bool) -> Called {
             .filter(is_real)
             .map(|index| (index, [4, 8, LONG][usize::from(name) / 86]))
             .collect(),
-        real_result: None,
+        real_result: (is_known && gives > 200).then_some(8),
         gives: Gives::from_number(u32::from(gives) % 5).unwrap(),
         idle: 0..0,
     }
@@ -618,7 +623,8 @@ proptest! {
             program.instructions.values_mut().flatten().for_each(call_a_known_one);
         }
         let flow = flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap();
-        let mut calls = callees();
+        // Somebody reads both registers of its result, so a return reads them all.
+        let mut calls = Callees { gives_pair: true, ..callees() };
         calls.at.extend((0x2000..).zip(known.map(|chance| called(chance, is_known))));
         let conventions = passing(by_place, is_known);
         let around = (&conventions, ENTRY);
@@ -637,6 +643,106 @@ proptest! {
         // read more, so that may be somewhere else.
         prop_assert!(repeats || told(&mut ours) == told(&mut theirs));
     }
+}
+
+/// How many registers for results a function reads where it returns, after these instructions.
+/// They may hold a whole number, one of another kind, and the upper half of the first.
+fn returned(before: &[Vec<PcodeOp>], gives_pair: bool) -> usize {
+    let exit = vec![op(Opcode::Return, None, &[varnode(4)])];
+    let flow = flow_of([before, &[exit]].concat());
+    let mut calls = Callees {
+        gives_pair,
+        ..callees()
+    };
+    let gives_real = called([0, 0, 0, 201], true);
+    calls.at.insert(0x2004, gives_real);
+    let made = asking(&[], &flow, ((&passing(false, true), ENTRY), &mut calls));
+    let function = made.unwrap().unwrap().function;
+    function[function.exits()[0]].operands.len()
+}
+
+#[test]
+fn a_return_reads_no_register_that_surely_holds_no_result() {
+    let place = |offset, size| Varnode {
+        space: REGISTER,
+        size,
+        offset,
+    };
+    let (second, real) = (place(8, 8), place(40, 8));
+    let make = |opcode, to, inputs: &[Varnode]| vec![op(opcode, Some(to), inputs)];
+    let sum = || make(Opcode::IntAdd, second, &[place(16, 8), place(24, 8)]);
+    let number = || make(Opcode::Load, real, &[IN_RAM, place(16, 8)]);
+    let call = |target| vec![op(Opcode::Call, None, &[memory(target, 8)])];
+    // Goes past the one after it.
+    let past = || vec![op(Opcode::CBranch, None, &[memory(ENTRY + 8, 8), FLAG])];
+    for (before, count) in [
+        (vec![], 1),
+        // The upper half of a number is worked out, and on every way.
+        (vec![sum()], 3),
+        (vec![past(), sum()], 1),
+        (vec![make(Opcode::Load, second, &[IN_RAM, place(16, 8)])], 1),
+        (vec![make(Opcode::IntZExt, second, &[place(16, 4)])], 1),
+        // A number of the other kind may come on one way only.
+        (vec![number()], 2),
+        (vec![past(), number()], 2),
+        // A call leaves something else in both, if it is not known to leave them alone.
+        (vec![sum(), number(), call(0x2000)], 1),
+        (vec![sum(), number(), call(0x2002)], 3),
+        (vec![call(0x2004)], 2),
+    ] {
+        assert_eq!(returned(&before, false), count, "{before:?}");
+        assert_eq!(returned(&before, true), 3);
+    }
+}
+
+/// A made-up function whose returns read only what may be a result, and the same one where
+/// they read all registers for results. None if an address is further away than 64 bits hold.
+fn returned_both_ways(
+    chances: &[[u8; 6]],
+    known: [[u8; 4]; 4],
+    by_place: bool,
+) -> Option<[Done; 2]> {
+    let (mut program, spans) = program(chances);
+    program.instructions.values_mut().flatten().for_each(fit);
+    let flow = flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap();
+    let conventions = passing(by_place, true);
+    let around = (&conventions, ENTRY);
+    let mut calls = callees();
+    let known = known.map(|chance| called(chance, true));
+    calls.at.extend((0x2000..).zip(known));
+    let [ours, theirs] = [false, true].map(|reads_all| {
+        calls.gives_pair = reads_all;
+        let made = asking(&[Group::Simplify], &flow, (around, &mut calls));
+        calls.gives_pair = false;
+        apply(made.unwrap().unwrap(), around, Upto::Framed, &mut calls)
+    });
+    let theirs = theirs.ok()?;
+    Some([ours.unwrap(), theirs])
+}
+
+#[test]
+fn a_return_reads_all_that_is_found_to_be_a_result() {
+    let mut runner = TestRunner::default();
+    let differ = Cell::new(0);
+    let chances = (
+        prop::collection::vec(any::<[u8; 6]>(), 1..40),
+        any::<[[u8; 4]; 4]>(),
+        any::<bool>(),
+        any::<u64>(),
+    );
+    let ran = runner.run(&chances, |(chances, known, by_place, seed)| {
+        if let Some([ours, theirs]) = returned_both_ways(&chances, known, by_place) {
+            let same = ours.signature == theirs.signature
+                && difference([&ours.function, &theirs.function], seed).is_none();
+            differ.set(differ.get() + u32::from(!same));
+        }
+        Ok(())
+    });
+    ran.unwrap();
+    // What a call through a pointer passes is a guess, which may be another one then. And what
+    // nobody reads in the end may still count as an argument. That is seen in one function of
+    // 16,000.
+    assert!(differ.get() <= 2 + runner.config().cases / 1_000);
 }
 
 /// What the rules leave of a made-up function: asked as it is made, and only afterwards.

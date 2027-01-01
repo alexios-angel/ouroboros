@@ -16,6 +16,7 @@
 //! | `values`    | the value each variable has, while a walk goes over the function |
 //! | `filling`   | the walk, which makes the operations of each block          |
 //! | `calling`   | the calls among them                                        |
+//! | `returns`   | which registers for results the returns read                |
 //!
 //! What comes out is what [`crate::ssa::promote`] leaves, without what nothing
 //! depends on, and with the rules of `simplify` asked of each computation: half
@@ -40,6 +41,7 @@ mod effects;
 mod filling;
 mod joins;
 mod needed;
+mod returns;
 mod used;
 mod values;
 mod variables;
@@ -77,13 +79,14 @@ fn asking(
         };
         let mut registers = conventions.arguments.clone();
         registers.retain(|register| called.may_take(*register, conventions));
-        Ok(registers)
+        Ok((registers, called.real_result.is_some()))
     };
     let Some(used) = Used::of((flow, conventions), (&changes, &mut passes))? else {
         return Ok(None);
     };
+    let is_pair_read = calls.gives_pair()?;
     Ok(Some(Begun {
-        function: filled(&used, Apply::new(groups))?,
+        function: filled(used, is_pair_read, Apply::new(groups))?,
         after: Upto::Promote,
         changes,
     }))
@@ -113,10 +116,15 @@ fn overwritten(
     Ok(found.done())
 }
 
-/// The function that some steps come to. `rules` are asked of each computation.
-fn filled(used: &Used, rules: Apply) -> Result<Function, Stop> {
+/// The function that some steps come to. `is_pair_read` says that a caller reads the second
+/// register of its result. `rules` are asked of each computation.
+fn filled(mut used: Used, is_pair_read: bool, rules: Apply) -> Result<Function, Stop> {
     let first = used.flow.order[0];
-    let mut function = outline(used)?;
+    let mut function = outline(&used)?;
+    if !is_pair_read {
+        used.returned = returns::returned(&function, &used);
+    }
+    let used = &used;
     // Most of what is made now is thrown away again before anybody asks who reads it.
     function.knows_readers = false;
     let tree = DominatorTree::of(&function, first)?;

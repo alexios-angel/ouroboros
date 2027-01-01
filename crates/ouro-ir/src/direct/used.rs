@@ -12,12 +12,14 @@ use super::variables::{Part, Variables};
 use crate::Stop;
 use crate::conventions::Conventions;
 use crate::flow::{ByBlock, Does, Flow, Spot, Step};
+use crate::function::BlockId;
 use crate::place::Place;
 use crate::ssa::Changes;
 
 /// Says for where a call goes, or for one of an address that was worked out, in
-/// which registers it may pass something.
-pub(super) type Passes<'p> = &'p mut dyn FnMut(Option<u64>) -> Result<Vec<Place>, Stop>;
+/// which registers it may pass something, and whether it surely gives back a
+/// floating-point number.
+pub(super) type Passes<'p> = &'p mut dyn FnMut(Option<u64>) -> Result<(Vec<Place>, bool), Stop>;
 
 /// What a function does, and which variables its steps read and write.
 pub(super) struct Used<'a> {
@@ -31,6 +33,8 @@ pub(super) struct Used<'a> {
     arguments: Range<u32>,
     /// The registers for results.
     pub results: Range<u32>,
+    /// Those of them that a return reads.
+    pub returned: Range<u32>,
     /// The stack pointer, when a callee moves it.
     pub pointer: Option<u32>,
     /// What calls do, by where they go.
@@ -90,6 +94,7 @@ impl<'a> Used<'a> {
             steps: flow.by_block(),
             variables,
             arguments,
+            returned: results.clone(),
             results,
             pointer: pops.then_some(pointer.start),
             effects: FxHashMap::default(),
@@ -108,11 +113,15 @@ impl<'a> Used<'a> {
             if let Entry::Vacant(free) = self.effects.entry(target) {
                 let registers = (&self.variables, self.results.clone());
                 let effect = Effect::of(target, registers, (self.conventions, changes));
-                let passed = passes(target)?;
+                let (passed, gives_real) = passes(target)?;
                 let arguments = self.arguments.clone().zip(&self.conventions.arguments);
                 let reads = arguments.filter(|(_, register)| passed.contains(register));
                 let reads = reads.map(|(number, _)| number).collect();
-                free.insert(Effect { reads, ..effect });
+                free.insert(Effect {
+                    reads,
+                    gives_real,
+                    ..effect
+                });
             }
         }
         Ok(())
@@ -134,7 +143,7 @@ impl<'a> Used<'a> {
     /// The registers a step reads besides its inputs.
     pub(super) fn beside(&self, step: &Step) -> impl Iterator<Item = u32> + use<'_> {
         let results = match step.does {
-            Does::Leave => self.results.clone(),
+            Does::Leave => self.returned.clone(),
             _ => 0..0,
         };
         let is_trap = |step: &Step| step.at.is_some_and(|at| self.traps.contains(&at));
@@ -162,6 +171,28 @@ impl<'a> Used<'a> {
         inputs
             .chain(self.beside(step))
             .map(|place| self.part(place))
+    }
+
+    /// Whether a block ends with a return.
+    pub(super) fn returns(&self, block: BlockId) -> bool {
+        let last = self.steps.of(block).last();
+        last.is_some_and(|last| self.flow.steps[*last].does == Does::Leave)
+    }
+
+    /// Whether a variable may hold something else after a step.
+    pub(super) fn changes(&self, step: &Step, variable: usize) -> bool {
+        let is_it = |part: Part| part.of == variable;
+        self.written_by(step).is_some_and(is_it)
+            || self.effect(step).is_some_and(|effect| {
+                let mut sets = effect.sets.iter().map(|place| self.part(*place));
+                effect.lost.contains(variable) || sets.any(is_it)
+            })
+    }
+
+    /// Whether what a step leaves in the register for floating-point numbers may be one. Of
+    /// a call it is only where the callee is known to give one.
+    pub(super) fn gives_real(&self, step: &Step) -> bool {
+        self.effect(step).is_none_or(|effect| effect.gives_real)
     }
 
     /// What a step puts its output into, when that is in a variable.

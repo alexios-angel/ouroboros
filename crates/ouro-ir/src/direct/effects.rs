@@ -18,6 +18,8 @@ pub(super) struct Effect {
     pub sets: Vec<u32>,
     /// The registers it may be passed something in, by their numbers as well.
     pub reads: Vec<u32>,
+    /// Whether it surely gives back a floating-point number.
+    pub gives_real: bool,
 }
 
 /// Whether a callee may overwrite a variable that is not for a result. One
@@ -49,6 +51,7 @@ impl Effect {
             lost,
             sets: sets.map(|(number, _)| number).collect(),
             reads: Vec::new(),
+            gives_real: false,
         }
     }
 }
