@@ -11,21 +11,20 @@ use ouro_library::Function;
 
 use crate::around::Around;
 use crate::editor::Editor;
-use crate::tree::{Call, CallId, Expr, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree};
+use crate::tree::{Call, CallId, Expr, ExprId, ExprKind, Operator, StmtKind, Tree};
 use crate::ty::Ty;
+use crate::uses::{Above, Found};
 
 /// Leave out the casts of a function that C makes by itself.
 ///
 /// Where C would make something else of what is left, the last pass,
 /// [`c_convert`](super::c_convert), writes a cast again.
 pub fn c_casts(tree: &mut Tree, around: &dyn Around) {
-    let edit = Editor::new(tree);
-    for stmt in edit.uses.stmts() {
-        edit.tree.uncast_given(*stmt);
+    let mut edit = Editor::knowing(tree, Found::Places);
+    for at in 0..edit.tree.expr_count() {
+        edit.uncast(ExprId::new(at), around);
     }
-    for expr in edit.uses.exprs() {
-        edit.tree.uncast_in(expr, around);
-    }
+    edit.keep();
 }
 
 /// Whether C makes both sides of an operator numbers of one type before it
@@ -34,72 +33,122 @@ const fn is_converted(op: Operator) -> bool {
     !op.joins() && !matches!(op, Operator::Left | Operator::Right)
 }
 
-impl Tree {
-    /// Leave out the cast of what a statement gives back.
-    fn uncast_given(&mut self, stmt: StmtId) {
-        if let StmtKind::Return(Some(value)) = self[stmt].kind {
-            self.imply(value, self.gives);
-        }
-    }
-
-    /// Leave out the casts of what stands right in an expression.
-    fn uncast_in(&mut self, expr: ExprId, around: &dyn Around) {
-        match self[expr].kind {
-            ExprKind::Assign(None, place, value) => self.imply(value, self[place].ty),
-            ExprKind::Assign(Some(op), place, value) if is_converted(op) => {
-                self.imply_beside(value, place);
+impl Editor<'_> {
+    /// Leave out an expression that is a cast where C makes it by itself, and
+    /// those of what a call is handed.
+    fn uncast(&mut self, expr: ExprId, around: &dyn Around) {
+        match self.tree[expr].kind {
+            ExprKind::Cast(_) | ExprKind::Implied(_) if self.is_index(expr) => {
+                self.uncast_index(expr);
             }
-            ExprKind::Binary(op, left, right) if is_converted(op) => {
-                self.imply_side(left, right);
-                self.imply_side(right, left);
-            }
-            ExprKind::Element(_, index) => self.uncast_index(index),
-            ExprKind::Call(call) => self.uncast_formatted(call, around),
+            ExprKind::Cast(inner) | ExprKind::Implied(inner) => self.imply(expr, inner),
+            ExprKind::Call(call) => self.uncast_formatted(expr, call, around),
             _ => {}
         }
     }
 
-    /// Have a value be cast to a type without a word of it, where its own cast
-    /// is to that type or one on the way to it that changes nothing.
-    fn imply(&mut self, value: ExprId, ty: Ty) {
-        let Some(inner) = self.before_cast(value) else {
+    /// Whether an expression says which element of an array is meant.
+    fn is_index(&self, expr: ExprId) -> bool {
+        let Above::Expr(user) = self.uses.above(expr) else {
+            return false;
+        };
+        matches!(self.tree[user].kind, ExprKind::Element(_, index) if index == expr)
+    }
+
+    /// Have a value be cast without a word of it, where its own cast is to the
+    /// type that C makes of it or to one on the way there that changes nothing.
+    fn imply(&mut self, cast: ExprId, inner: ExprId) {
+        let Some(ty) = self.made_unasked(cast) else {
             return;
         };
-        let from = self.types.bare(self[inner].ty);
-        if from.goes_straight(self[value].ty, ty) {
+        let from = self.tree.types.bare(self.tree[inner].ty);
+        if from.goes_straight(self.tree[cast].ty, ty) && self.stands(cast) {
             let kind = ExprKind::Implied(inner);
-            self.reword(value, Expr { kind, ty });
+            self.tree.reword(cast, Expr { kind, ty });
         }
     }
 
-    /// The same for a value that an operator has beside what a place holds:
-    /// where it is cast to a wider number of just that type, C widens it so.
-    fn imply_beside(&mut self, value: ExprId, place: ExprId) {
-        let ty = self[value].ty;
-        let is_wider = self.before_cast(value).is_some_and(|inner| {
-            let from = self.types.bare(self[inner].ty);
-            from.bits() < ty.bits() && ty.bits() >= Some(32)
-        });
-        if is_wider && self[place].ty == ty {
-            self.imply(value, ty);
-        }
-    }
-
-    /// The same for one side of an operator, where the other is what a place
-    /// holds.
-    fn imply_side(&mut self, side: ExprId, other: ExprId) {
-        if let ExprKind::Read(place) = self[other].kind {
-            self.imply_beside(side, place);
+    /// The type that C makes of what a cast gives, by where that stands.
+    fn made_unasked(&self, cast: ExprId) -> Option<Ty> {
+        let tree = &*self.tree;
+        let user = match self.uses.above(cast) {
+            Above::Expr(user) => user,
+            Above::Stmt(stmt) => {
+                let is_given = matches!(tree[stmt].kind, StmtKind::Return(_));
+                return is_given.then_some(tree.gives);
+            }
+            Above::Nothing => return None,
+        };
+        match tree[user].kind {
+            ExprKind::Assign(None, place, _) => Some(tree[place].ty),
+            ExprKind::Assign(Some(op), place, _) if is_converted(op) => {
+                tree.widened_beside(cast, place)
+            }
+            ExprKind::Binary(op, left, right) if is_converted(op) => {
+                let other = if left == cast { right } else { left };
+                let ExprKind::Read(place) = tree[other].kind else {
+                    return None;
+                };
+                tree.widened_beside(cast, place)
+            }
+            _ => None,
         }
     }
 
     /// Take away the casts of an index that keep its number.
     fn uncast_index(&mut self, index: ExprId) {
-        while let Some(inner) = self.before_cast(index)
-            && self.is_held(inner, self[index].ty)
+        while let Some(inner) = self.tree.before_cast(index)
+            && self.tree.is_held(inner, self.tree[index].ty)
+            && self.stands(index)
         {
             self.put(index, inner);
         }
+    }
+
+    /// Take away the casts of what a function of the `printf` family is handed
+    /// after its format, where it reads as many bits without them.
+    fn uncast_formatted(&mut self, expr: ExprId, call: CallId, around: &dyn Around) {
+        let tree = &*self.tree;
+        let Call {
+            callee, arguments, ..
+        } = tree[call];
+        let name = callee.library(&tree.texts, around);
+        let format = name.and_then(ouro_library::function);
+        let format = format.and_then(Function::format_at);
+        let read = format.and_then(|at| tree.formatted(arguments, at, around.widths()));
+        let read = read.filter(|_| self.stands(expr));
+        for (at, bits) in read.into_iter().flatten().enumerate() {
+            // A call may hand over fewer than its format asks for.
+            let value = self.tree.listed(arguments).get(at).copied();
+            if let (Some(value), Some(bits)) = (value, bits) {
+                self.uncast_read(value, bits);
+            }
+        }
+    }
+
+    /// Take away the casts of an argument of which so many bits are read: C
+    /// hands over a number that is narrower than an `int` as one.
+    fn uncast_read(&mut self, value: ExprId, bits: u32) {
+        let whole = |ty: Ty| ty.whole().map(|(bits, _)| bits);
+        while let Some(inner) = self.tree.before_cast(value)
+            && whole(self.tree[inner].ty).map(|own| own.max(32)) == Some(bits)
+            && whole(self.tree[value].ty) >= Some(bits)
+        {
+            self.put(value, inner);
+        }
+    }
+}
+
+impl Tree {
+    /// The type of a cast that an operator has beside what a place holds, where
+    /// that is the place's own and a wider one than what is cast has: C widens it
+    /// so.
+    fn widened_beside(&self, cast: ExprId, place: ExprId) -> Option<Ty> {
+        let ty = self[cast].ty;
+        let inner = self.before_cast(cast)?;
+        let from = self.types.bare(self[inner].ty);
+        let is_wider = from.bits() < ty.bits() && ty.bits() >= Some(32);
+        (is_wider && self[place].ty == ty).then_some(ty)
     }
 
     /// Whether a type holds the whole number that a value is, as it holds
@@ -113,36 +162,5 @@ impl Tree {
         let most = mask.and_then(|mask| u128::try_from(mask).ok());
         ty.keeps_every(own)
             || own.whole().is_some() && most.is_some_and(|most| most <= ty.largest())
-    }
-
-    /// Take away the casts of what a function of the `printf` family is handed
-    /// after its format, where it reads as many bits without them.
-    fn uncast_formatted(&mut self, call: CallId, around: &dyn Around) {
-        let Call {
-            callee, arguments, ..
-        } = self[call];
-        let name = callee.library(&self.texts, around);
-        let format = name.and_then(ouro_library::function);
-        let format = format.and_then(Function::format_at);
-        let read = format.and_then(|at| self.formatted(arguments, at, around.widths()));
-        for (at, bits) in read.into_iter().flatten().enumerate() {
-            // A call may hand over fewer than its format asks for.
-            let value = self.listed(arguments).get(at).copied();
-            if let (Some(value), Some(bits)) = (value, bits) {
-                self.uncast_read(value, bits);
-            }
-        }
-    }
-
-    /// Take away the casts of an argument of which so many bits are read: C
-    /// hands over a number that is narrower than an `int` as one.
-    fn uncast_read(&mut self, value: ExprId, bits: u32) {
-        let whole = |ty: Ty| ty.whole().map(|(bits, _)| bits);
-        while let Some(inner) = self.before_cast(value)
-            && whole(self[inner].ty).map(|own| own.max(32)) == Some(bits)
-            && whole(self[value].ty) >= Some(bits)
-        {
-            self.put(value, inner);
-        }
     }
 }

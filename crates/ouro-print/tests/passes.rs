@@ -77,9 +77,12 @@ fn check(pass: &str, change: impl Fn(&mut Tree, &Around)) {
             "{} before the pass",
             case.title
         );
-        let before = run::all_set(&case.tree);
+        let (before, other) = (run::all_set(&case.tree), jumbled(&case.tree));
         change(&mut case.tree, &case.around);
         let made = case.written();
+        case.tree = other;
+        change(&mut case.tree, &case.around);
+        assert_eq!(case.written(), made, "{} in another order", case.title);
         if !CHANGE_CALLS.contains(&pass) {
             let mut after = before.clone();
             change(&mut after, &case.around);
@@ -92,6 +95,52 @@ fn check(pass: &str, change: impl Fn(&mut Tree, &Around)) {
     if is_recording {
         std::fs::write(path, again).unwrap();
     }
+}
+
+/// The same function with its expressions in another order, each part made after
+/// what holds it, and each once more where it is no part of the function. Passes
+/// leave such things behind, and what the next one does must not depend on them.
+fn jumbled(tree: &Tree) -> Tree {
+    let mut tree = tree.clone();
+    let stmts = tree.all_stmts().into_iter();
+    let mut waiting: Vec<_> = stmts.flat_map(|stmt| tree.exprs_of(stmt)).collect();
+    while let Some(expr) = waiting.pop() {
+        // One that keeps its parts may share them with what stood in its place.
+        if !expr.index().is_multiple_of(3) {
+            make_parts_again(&mut tree, expr);
+        }
+        waiting.extend(tree.parts(expr));
+    }
+    for expr in tree.all_exprs() {
+        let Expr { kind, ty } = tree[expr];
+        tree.expr(kind, ty);
+    }
+    tree
+}
+
+/// Put a new expression in the place of each part of one, but for those in lists.
+fn make_parts_again(tree: &mut Tree, expr: ExprId) {
+    let mut kind = tree[expr].kind;
+    let parts: [Option<&mut ExprId>; 3] = match &mut kind {
+        ExprKind::Read(one)
+        | ExprKind::Address(one)
+        | ExprKind::Unary(_, one)
+        | ExprKind::Cast(one)
+        | ExprKind::Implied(one)
+        | ExprKind::Step { place: one, .. }
+        | ExprKind::Deref(one)
+        | ExprKind::Member(one, _) => [Some(one), None, None],
+        ExprKind::Binary(_, one, two)
+        | ExprKind::Element(one, two)
+        | ExprKind::Assign(_, one, two) => [Some(one), Some(two), None],
+        ExprKind::Choose(one, two, three) => [Some(one), Some(two), Some(three)],
+        _ => return,
+    };
+    for part in parts.into_iter().flatten() {
+        let Expr { kind, ty } = tree[*part];
+        *part = tree.expr(kind, ty);
+    }
+    tree[expr].kind = kind;
 }
 
 /// A tree broken in one place, for each place: with another number, or with the

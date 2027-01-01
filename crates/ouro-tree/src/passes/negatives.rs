@@ -10,8 +10,10 @@
 //! | `x = 0xffffffff`                   | `x = -1`         |
 //! | `return 0xfffffffe`                | `return -2`      |
 
+use crate::editor::Editor;
 use crate::tree::{ExprId, ExprKind, Operator, StmtId, StmtKind, Tree};
 use crate::ty::Ty;
+use crate::uses::Found;
 
 /// The least number that is written so: the numbers that Linux has for errors
 /// go down to here.
@@ -22,30 +24,31 @@ const LEAST: i128 = -4095;
 /// This comes right before [`c_convert`](super::c_convert), which writes a cast
 /// where C would make something else of what is left.
 pub fn c_negatives(tree: &mut Tree) {
-    // Few functions have anything to write so, and a walk takes long. What is no
-    // part of the function any more is asked too, which does no harm.
-    let mut stmts = (0..tree.stmt_count()).map(StmtId::new);
-    let mut exprs = (0..tree.expr_count()).map(ExprId::new);
-    if !stmts.any(|stmt| tree.may_sign_given(stmt)) && !exprs.any(|expr| tree.may_sign_in(expr)) {
+    let stmts = (0..tree.stmt_count()).map(StmtId::new);
+    let given = stmts.filter_map(|stmt| tree.given(stmt));
+    let given = given.filter(|(value, ty)| tree.signed_for(*value, *ty).is_some());
+    let given: Vec<_> = given.collect();
+    let exprs = (0..tree.expr_count()).map(ExprId::new);
+    let mut exprs: Vec<_> = exprs.filter(|expr| tree.may_sign_in(*expr)).collect();
+    if given.is_empty() && exprs.is_empty() {
         return;
     }
-    for stmt in tree.all_stmts() {
-        if let Some((value, ty)) = tree.given(stmt) {
-            tree.sign(value, ty);
+    // Some of these are no part of the function any more. They are so few that
+    // each can be asked.
+    let edit = Editor::knowing(tree, Found::Places);
+    exprs.retain(|expr| edit.stands(*expr));
+    for (value, ty) in given {
+        if edit.stands(value) {
+            edit.tree.sign(value, ty);
         }
     }
-    for expr in tree.all_exprs() {
-        tree.sign_in(expr);
+    for expr in exprs {
+        edit.tree.sign_in(expr);
     }
 }
 
 /// What may get a sign.
 impl Tree {
-    fn may_sign_given(&self, stmt: StmtId) -> bool {
-        let given = self.given(stmt);
-        given.is_some_and(|(value, ty)| self.signed_for(value, ty).is_some())
-    }
-
     fn may_sign_in(&self, expr: ExprId) -> bool {
         let may_sign = |value, beside: ExprId| self.signed_for(value, self[beside].ty).is_some();
         match self[expr].kind {

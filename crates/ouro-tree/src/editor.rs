@@ -55,6 +55,24 @@ impl<'t> Editor<'t> {
         }
     }
 
+    /// Whether an expression is part of the function. What a pass left behind may
+    /// still be said to stand where it did, but is no part of that any more.
+    #[must_use]
+    pub(crate) fn stands(&self, mut expr: ExprId) -> bool {
+        while let Above::Expr(outer) = self.uses.above(expr) {
+            let mut is_part = false;
+            self.tree.each_part(outer, |part| is_part |= part == expr);
+            if !is_part {
+                return false;
+            }
+            expr = outer;
+        }
+        match self.uses.above(expr) {
+            Above::Stmt(stmt) => self.tree.exprs_of(stmt).contains(&expr),
+            _ => false,
+        }
+    }
+
     /// The expression that reads a place, where that is what is done with it.
     #[must_use]
     pub fn read_of(&self, place: ExprId) -> Option<ExprId> {
@@ -349,6 +367,7 @@ impl<'t> Editor<'t> {
 mod tests {
     use super::*;
     use crate::small::Small;
+    use crate::tree::Operator;
     use StmtKind::{Expr, If};
 
     #[test]
@@ -440,5 +459,26 @@ mod tests {
         assert_eq!(used(&mut small), 1);
         small.tree[read].kind = ExprKind::Const(0);
         assert_eq!(used(&mut small), 0);
+    }
+
+    #[test]
+    fn what_was_copied_away_stands_no_more() {
+        // `(a + b) + 1;` becomes `a + b;` and then `0;`.
+        let mut small = Small::new(2);
+        let (a, b) = (small.read(0), small.read(1));
+        let (one, zero) = (small.number(1), small.number(0));
+        let inner = small.binary(Operator::Add, a, b);
+        let sum = small.binary(Operator::Add, inner, one);
+        small.run([Expr(sum)]);
+        let mut edit = Editor::knowing(&mut small.tree, Found::Places);
+        let stand = |edit: &Editor| [sum, inner, one, a].map(|expr| edit.stands(expr));
+        assert_eq!(stand(&edit), [true; 4]);
+        edit.put(sum, inner);
+        // It is still said to stand there.
+        assert_eq!(edit.uses.above(inner), Above::Expr(sum));
+        assert_eq!(stand(&edit), [true, false, false, true]);
+        let stmt = edit.uses.stmt_of(sum).unwrap();
+        edit.tree[stmt].kind = Expr(zero);
+        assert_eq!(stand(&edit), [false; 4]);
     }
 }
