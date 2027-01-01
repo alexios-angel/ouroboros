@@ -8,7 +8,7 @@ from tests.support import CORPUS
 
 from ouroboros.__main__ import main
 from ouroboros.api.flat import FlatProgramAPI
-from ouroboros.core.text import STEERING
+from ouroboros.core.text import LONGEST_NAME, STEERING, as_name
 from ouroboros.db.program import ProgramDB
 from ouroboros.ui.tui import REVERSE, View, handle, render
 
@@ -79,19 +79,21 @@ STEERS = "a\x1b]0;title\x07\n\u202eb"
 SHOWN = "a\\x1b]0;title\\x07\\n\\u202eb"
 
 
-def test_a_name_is_kept_as_one_line_that_steers_nothing(tmp_path: Path) -> None:
-    with ProgramDB(tmp_path / "x.ouro") as program:
-        program.add_segment(STEERS, 0, 16, 0, 0)
-        program.add_symbol(1, STEERS, "function")
-        program.add_import(2, STEERS)
-        program.add_export(3, STEERS)
-        program.add_entry(4, STEERS)
-        program.add_thread_local(5, STEERS, 8)
-        program.add_finding(6, "toolchain", STEERS)
-        program.add_function(7, STEERS)
+def kept(project: Path, text: str) -> dict[str, str]:
+    """What a project has of a text that is the name of each thing that can have one. What is
+    found out of a program is no name."""
+    with ProgramDB(project) as program:
+        program.add_segment(text, 0, 16, 0, 0)
+        program.add_symbol(1, text, "function")
+        program.add_import(2, text)
+        program.add_export(3, text)
+        program.add_entry(4, text)
+        program.add_thread_local(5, text, 8)
+        program.add_finding(6, "toolchain", text)
+        program.add_function(7, text)
         function, variable = program.function_at(7), program.thread_local_at(5)
         assert function is not None and variable is not None
-        kept = {
+        return {
             "segment": program.segments()[0].name,
             "symbol": program.symbols_at(1)[0].name,
             "import": next(program.imports())[1],
@@ -101,7 +103,23 @@ def test_a_name_is_kept_as_one_line_that_steers_nothing(tmp_path: Path) -> None:
             "finding": next(program.findings())[2],
             "function": function.name,
         }
-    assert kept == dict.fromkeys(kept, SHOWN)
+
+
+def test_a_name_is_kept_as_one_line_that_steers_nothing(tmp_path: Path) -> None:
+    names = kept(tmp_path / "x.ouro", STEERS)
+    assert names == dict.fromkeys(names, SHOWN)
+
+
+def test_a_name_that_is_longer_than_real_ones_is_cut_and_stays_its_own(tmp_path: Path) -> None:
+    whole = "a" * 10_000
+    one, other = (kept(tmp_path / f"{last}.ouro", whole + last) for last in "bc")
+    assert one.pop("finding") == whole + "b"
+    cut = set(one.values())
+    assert cut == {as_name(whole + "b")} and [len(name) for name in cut] == [LONGEST_NAME]
+    assert not cut & set(other.values())
+    # Once is enough, and what fits stays as it is.
+    assert cut == set(map(as_name, cut))
+    assert as_name(whole[:LONGEST_NAME]) == whole[:LONGEST_NAME]
 
 
 def test_a_project_that_is_used_again_is_named(
