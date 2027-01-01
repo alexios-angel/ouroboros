@@ -115,32 +115,43 @@ fn signature_of(header: Function) -> Signature {
     }
 }
 
-/// The functions that a program takes from libraries, by their names.
+/// The functions that a program takes from libraries.
 #[derive(Default, Debug)]
-pub(crate) struct Library<'a>(FxHashMap<&'a str, Header>);
+pub(crate) struct Library<'a> {
+    by_name: FxHashMap<&'a str, Header>,
+    /// What each stub goes by, by its address.
+    stubs: FxHashMap<u64, &'a str>,
+}
 
 impl<'a> Library<'a> {
     pub fn of(program: &'a Program<'_>) -> Self {
         let of = |name: &str| Header::of(name).in_language(program.language());
         let imports = program.imports().iter().map(|import| &*import.name);
-        let mut known: FxHashMap<_, _> = imports.map(|name| (name, of(name))).collect();
+        let mut by_name: FxHashMap<_, _> = imports.map(|name| (name, of(name))).collect();
         // A stub can also lead to a function of the program. Of one that no
         // header knows its own code says more than its name.
         let starts = program.functions().iter();
         let stubs = starts.filter(|start| start.said_by.has(Sources::STUB));
-        for name in stubs.filter_map(|stub| program.name_at(stub.address)) {
+        let stubs = stubs.filter_map(|stub| Some((stub.address, program.name_at(stub.address)?)));
+        let stubs: FxHashMap<_, _> = stubs.collect();
+        for name in stubs.values().copied() {
             let header = || Some(of(name)).filter(|header| header.called.count != Count::AsSet);
-            if !known.contains_key(name)
+            if !by_name.contains_key(name)
                 && let Some(header) = header()
             {
-                known.insert(name, header);
+                by_name.insert(name, header);
             }
         }
-        Self(known)
+        Self { by_name, stubs }
     }
 
     pub fn get(&self, name: &str) -> Option<&Header> {
-        self.0.get(name)
+        self.by_name.get(name)
+    }
+
+    /// The function that the stub at an address hands on to.
+    pub fn behind(&self, stub: u64) -> Option<&Header> {
+        self.get(self.stubs.get(&stub)?)
     }
 }
 

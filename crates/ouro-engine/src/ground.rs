@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use ouro_core::number::{Number, ZERO};
 use ouro_ir::objects::Reference;
-use ouro_program::{Format, Pointer, Program, Sources};
+use ouro_program::{Format, Pointer, Program};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -68,11 +68,7 @@ impl<'a> Ground<'a> {
     /// The library function that the program's function at an address does
     /// nothing but hand on to.
     pub fn header(&self, address: u64) -> Option<&Header> {
-        let starts = self.program.functions();
-        let at = starts.binary_search_by_key(&address, |start| start.address);
-        let is_stub = starts[at.ok()?].said_by.has(Sources::STUB);
-        self.library
-            .get(self.program.name_at(address).filter(|_| is_stub)?)
+        self.library.behind(address)
     }
 
     /// Whether a call through a place in memory comes back.
