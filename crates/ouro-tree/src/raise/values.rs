@@ -46,6 +46,17 @@ const fn operator(opcode: Opcode) -> Option<(Operator, bool)> {
     })
 }
 
+/// Whether an operator makes something else of its first side, and of its
+/// second, where that is a signed number.
+const fn asks_for_sign(op: Operator) -> [bool; 2] {
+    use Operator::{Div, Greater, GreaterEqual, Less, LessEqual, Rem, Right};
+    match op {
+        Div | Rem | Less | LessEqual | Greater | GreaterEqual => [true, true],
+        Right => [true, false],
+        _ => [false, false],
+    }
+}
+
 /// The narrowest of C's whole numbers, of 8, 16, 32, 64 and 128 bits, to hold
 /// a value of `bits` bits.
 const fn whole_width(bits: u32) -> u32 {
@@ -400,12 +411,13 @@ impl Raiser<'_> {
     }
 
     fn sides(&mut self, op: Operator, signed: bool, inputs: &[ValueId], ty: Ty) -> Made {
-        let mut side = |value: ValueId| match (signed, op.joins()) {
-            (true, _) => self.signed(value),
-            (_, true) => self.condition(value, false),
-            _ => self.value(value),
+        let mut side = |at: usize| match (signed, op.joins()) {
+            (true, _) => self.signed(inputs[at]),
+            (_, true) => self.condition(inputs[at], false),
+            _ if asks_for_sign(op)[at] => self.unsigned(inputs[at]),
+            _ => self.value(inputs[at]),
         };
-        let (left, right) = (side(inputs[0])?, side(inputs[1])?);
+        let (left, right) = (side(0)?, side(1)?);
         Ok(self.tree.binary(op, left, right, ty))
     }
 
@@ -463,8 +475,8 @@ impl Raiser<'_> {
         Ok(self.tree.binary(Operator::Right, inner, by, ty))
     }
 
-    /// A value about to be widened with zeros: C copies the sign bit of a
-    /// signed one.
+    /// A value read as a number without a sign. One that is worked out in place
+    /// may have one, as `~x` has that of `x`.
     fn unsigned(&mut self, value: ValueId) -> Made {
         let inner = self.value(value)?;
         if matches!(self.tree[inner].ty.whole(), Some((_, true))) {

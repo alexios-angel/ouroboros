@@ -277,6 +277,42 @@ fn each_language_has_its_own_casts() {
     );
 }
 
+#[test]
+fn a_number_is_read_with_its_sign_only_where_that_was_meant() {
+    // Of two numbers that were widened with their signs.
+    let made = |op: &str, given: &str| {
+        let blocks = format!(
+            r#"  %one = "pcode.int_sext"(%n) : (i32) -> i64
+  %held = "pcode.load"(%p) : (i64) -> i32
+  %other = "pcode.int_sext"(%held) : (i32) -> i64
+  %plain = "pcode.{op}"(%one, %other) : (i64, i64) -> i64
+  %turned = "pcode.bool_negate"(%plain) : (i64) -> i64
+  "pcode.return"(%{given}) : (i64) -> ()
+"#
+        );
+        small(&blocks, Language::C).unwrap()
+    };
+    let (one, other) = ("(int64_t)param_2", "(int64_t)(int32_t)*(uint32_t *)param_1");
+    let unsigned = |sign: &str| format!(" (uint64_t){one} {sign} (uint64_t){other};");
+    for (op, given, wanted) in [
+        ("int_div", "plain", unsigned("/")),
+        ("int_rem", "plain", unsigned("%")),
+        ("int_less", "plain", unsigned("<")),
+        ("int_lessequal", "plain", unsigned("<=")),
+        ("int_less", "turned", unsigned(">=")),
+        ("int_lessequal", "turned", unsigned(">")),
+        (
+            "int_right",
+            "plain",
+            format!(" (uint64_t){one} >> ({other});"),
+        ),
+        ("int_add", "plain", format!(" {one} + {other};")),
+    ] {
+        let c = made(op, given);
+        assert!(c.contains(&wanted), "{c}");
+    }
+}
+
 /// The C of `uses` of a number `%x`, and of `%by`: `all` less what `mask`
 /// leaves of an argument.
 fn shifted(all: u32, mask: u32, uses: &str) -> String {
