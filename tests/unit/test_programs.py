@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -20,4 +21,6 @@ def test_no_program_is_taken_from_the_current_folder(
     (tmp_path / "bin").mkdir()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    before = dict(os.environ)
     assert on_path("clang") is None
+    assert dict(os.environ) == before

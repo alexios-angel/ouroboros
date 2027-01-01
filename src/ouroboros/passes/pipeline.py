@@ -36,6 +36,7 @@ from xdsl.dialects.builtin import ModuleOp
 from ouroboros.analysis.objects import object_at
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.interfaces import CodeEmitter, HeldPass, StartingPass
+from ouroboros.core.programs import environment
 from ouroboros.core.registry import registry
 from ouroboros.db.program import Function, ProgramDB, Xref
 from ouroboros.passes.context import FunctionContext
@@ -326,7 +327,9 @@ class PassPipeline:
         # What was written before is the caller's, and stays whatever a function does: one
         # that fails takes back its own work only. Workers read the file as it stands, too.
         analysis.program.commit()
-        with _Run(self, analysis, jobs) as run:
+        # The Python of a worker would look for its modules in the current folder first, and what
+        # lies there may have come with the program.
+        with environment(PYTHONSAFEPATH="1"), _Run(self, analysis, jobs) as run:
             for entry, made_from, waiting in run.queue(limit):
                 result = run.do(entry, made_from, waiting)
                 yield entry, result
@@ -374,10 +377,6 @@ class _Run:
         # Whether a failure was handed out whose function no collection has yet freed.
         self.unsettled = False
         self.jobs = jobs
-        if jobs > 1:
-            # The Python of a worker would look for its modules in the current folder first,
-            # and what lies there may have come with the program.
-            os.environ["PYTHONSAFEPATH"] = "1"
         self.pool = (
             ProcessPoolExecutor(
                 jobs,

@@ -37,8 +37,10 @@ def test_a_worker_takes_no_module_from_the_current_folder(
     (tmp_path / "multiprocessing.py").write_text("open('ran', 'w').close()\n")
     shutil.copy(CORPUS / "elf-x86_64" / "basic.O2", tmp_path / "program")
     monkeypatch.chdir(tmp_path)
+    before = dict(os.environ)
     assert main(["decompile", "program", "-j", "2", "-o", "out.c"]) == 0
     assert not Path("ran").exists()
+    assert dict(os.environ) == before, "what this process starts later is not ours"
 
 
 @pytest.mark.parametrize("name", ["basic.O2", "data.O2"])
