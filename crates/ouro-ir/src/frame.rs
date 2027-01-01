@@ -317,16 +317,21 @@ impl Look<'_> {
 
     /// Where a loop began that goes on until its pointer is the address that
     /// is read. What is past the end of an array is the address of nothing.
-    /// `began` keeps what is found, for the other readers.
     fn ended(&self, read: Read, began: &mut Beginnings) -> Result<Option<i64>, Stop> {
         let op = &self.function[read.by.op];
         let Kind::Compute(IntEqual | IntNotEqual | IntLess | IntLessEqual) = op.kind else {
             return Ok(None);
         };
         let other = at(&op.operands, usize::from(read.by.index == 0))?;
-        let at = |value| self.addresses.offset(value);
-        let began = began.of(other, at, |value| came_from(self.function, value))?;
+        let began = self.walked_from(other, began)?;
         Ok(began.filter(|began| *began < read.offset))
+    }
+
+    /// Where in the frame a pointer began that a loop moves on by constants. `began`
+    /// keeps what is found, for the other readers.
+    fn walked_from(&self, value: ValueId, began: &mut Beginnings) -> Result<Option<i64>, Stop> {
+        let at = |value| self.addresses.offset(value);
+        began.of(value, at, |value| came_from(self.function, value))
     }
 
     /// Those of the addresses that are asked for from which others are worked out, or
@@ -361,7 +366,8 @@ impl Look<'_> {
     ) -> Result<FxHashMap<i64, i64>, Stop> {
         let mut found = self.filled(leading_on)?;
         for read in self.reads() {
-            let size = self.written_by(read.by, calls);
+            let reached = self.reached_by(read.by, calls);
+            let size = reached.map(|reached| reached.bytes.into());
             if let Some(size) = size.max(self.told_by(read.by, calls)) {
                 let most = found.entry(read.offset).or_insert(0);
                 *most = size.max(*most);
@@ -443,8 +449,9 @@ impl Look<'_> {
 }
 
 /// A reader of a stack address that is counted from another object than the one
-/// that begins there: it says where a loop over the object before it ends, or that
-/// object does, or an index is added to it that leads into the object after it.
+/// that begins there: it says where a loop over the object before it ends, or is
+/// only held against others, or an index is added to it that leads into the object
+/// after it.
 struct End {
     read: Read,
     /// Where the loop or the object before it began, or the object after it does.
@@ -480,6 +487,7 @@ struct Slots {
     known: Known,
     /// How far the loops go that begin at an offset.
     walked: FxHashMap<i64, i64>,
+    began: Beginnings,
     ends: Vec<End>,
     /// How many bytes an address is.
     word: i64,
@@ -501,9 +509,9 @@ impl Slots {
 
     fn of(look: &Look<'_>, known: Known, calls: &dyn Calls) -> Result<Self, Stop> {
         let mut slots = Self::new(look.conventions, known);
-        let (mut taken, mut began) = (Vec::new(), Beginnings::default());
+        let mut taken = Vec::new();
         for read in look.reads() {
-            if !slots.sees(look, read, &mut began)? {
+            if !slots.sees(look, read)? {
                 taken.push(read);
             }
         }
@@ -527,11 +535,11 @@ impl Slots {
     /// Whether a reader of a stack address takes that for no purpose of its
     /// own: it loads from there or stores to it, asks whether a loop is there
     /// yet, or makes another stack address of it.
-    fn sees(&mut self, look: &Look<'_>, read: Read, began: &mut Beginnings) -> Result<bool, Stop> {
+    fn sees(&mut self, look: &Look<'_>, read: Read) -> Result<bool, Stop> {
         if let Some(size) = direct_access(look.function, read.by)? {
             let widest = self.direct.entry(read.offset).or_insert(0);
             *widest = size.max(*widest);
-        } else if let Some(began) = look.ended(read, began)? {
+        } else if let Some(began) = look.ended(read, &mut self.began)? {
             let far = self.walked.entry(began).or_insert(read.offset);
             *far = read.offset.max(*far);
             self.ends.push(End { read, began });
@@ -546,7 +554,7 @@ impl Slots {
     /// and not of the one it lies in.
     fn escape(&mut self, look: &Look<'_>, taken: Vec<Read>) -> Result<(), Stop> {
         let taken = self.indexed_ahead(look, taken)?;
-        let taken = self.without_ends(taken);
+        let taken = self.without_ends(look, taken)?;
         self.escaped.extend(taken.iter().map(|read| read.offset));
         let numbers = look.loads()?;
         let offsets = self.escaped.iter().copied();
@@ -585,8 +593,10 @@ impl Slots {
     }
 
     /// Those of the readers of addresses where an object begins. None does where
-    /// something is kept for the caller: that is where the object before it ends.
-    fn without_ends(&mut self, taken: Vec<Read>) -> Vec<Read> {
+    /// something is kept for the caller, and none at an address that is only held
+    /// against others. That is of the object before: where it ends, or in the
+    /// middle of it. So that goes on from there as far as it may.
+    fn without_ends(&mut self, look: &Look<'_>, taken: Vec<Read>) -> Result<Vec<Read>, Stop> {
         let mut places = BTreeMap::<i64, Vec<Read>>::new();
         for read in taken {
             places.entry(read.offset).or_default().push(read);
@@ -596,7 +606,8 @@ impl Slots {
         let (mut others, mut before) = (Vec::new(), None);
         for (offset, reads) in places {
             let began = before.filter(|began| next_of(&stops, *began) >= offset);
-            let is_none = self.known.saved.contains(&offset);
+            let is_none = self.known.saved.contains(&offset)
+                || look.is_held_against(&reads, &mut self.began)?;
             let Some(began) = began.filter(|_| is_none) else {
                 before = Some(offset);
                 others.extend(reads);
@@ -605,7 +616,7 @@ impl Slots {
             let ends = reads.into_iter().map(|read| End { read, began });
             self.ends.extend(ends);
         }
-        others
+        Ok(others)
     }
 
     /// Whether an object begins right after an address, and that lies in a

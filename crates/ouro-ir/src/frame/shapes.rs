@@ -364,41 +364,104 @@ fn what_a_loop_goes_on_to_is_the_end_of_the_object_it_began_in() {
     assert_eq!(and("end"), APART);
 }
 
-#[test]
-fn an_address_no_loop_goes_on_to_is_an_object() {
-    // A pointer from outside the frame.
-    let begin = "rdi";
-    let outside = walking(Walk { begin, ..WALK }) + &called("puts", &["line"]);
-    assert_eq!(framed(&outside), APART);
-    // One that is moved on by nobody knows how much.
-    let step = "rsi";
-    assert_eq!(framed(&walking(Walk { step, ..WALK })), APART);
-    let asked = "p";
-    assert_eq!(
-        framed(&walking(Walk {
-            step,
-            asked,
-            ..WALK
-        })),
-        APART
-    );
-    // One read for more than whether two are the same.
-    let test = "int_sub";
-    let wide = walking(Walk { test, ..WALK })
+/// Loops that don't say where what they go over ends, though they hold their
+/// pointer against `end`.
+struct Unsettled {
+    /// That pointer comes from outside the frame.
+    outside: String,
+    /// It is moved on by nobody knows how much, and asked for after that or
+    /// before.
+    moved: [String; 2],
+    /// It is read for more than whether two are the same.
+    wide: String,
+    /// It may have begun in either of two objects.
+    either: String,
+}
+
+fn unsettled() -> Unsettled {
+    let (begin, step, asked) = ("rdi", "rsi", "p");
+    let after = Walk { step, ..WALK };
+    let wide = walking(Walk {
+        test: "int_sub",
+        ..WALK
+    });
+    let wide = wide
         .replace("%more = \"pcode.int_sub\"", "%far = \"pcode.int_sub\"")
         .replace(
             "(i64, i64) -> i1\n",
             "(i64, i64) -> i64\n%more = \"pcode.trunc\"(%far) : (i64) -> i1\n",
         );
-    assert_eq!(framed(&wide), APART);
-    // One that began after the address.
+    let fork = "cf.cond_br %more, ^head(%next : i64), ^";
+    let (done, again) = (format!("{fork}done"), format!("{fork}head(%inner : i64)"));
+    Unsettled {
+        outside: walking(Walk { begin, ..WALK }) + &called("puts", &["line"]),
+        moved: [walking(after), walking(Walk { asked, ..after })],
+        wide,
+        either: walking(WALK).replace(&done, &again),
+    }
+}
+
+#[test]
+fn an_address_no_loop_goes_on_to_is_an_object() {
+    // Something is there, as somebody is given the address.
+    let used = |body: &String| framed(&(body.clone() + &called("puts", &["end"])));
+    let loops = unsettled();
+    assert_eq!(used(&loops.outside), APART);
+    assert_eq!(loops.moved.each_ref().map(used), [APART; 2]);
+    assert_eq!(used(&loops.wide), APART);
+    assert_eq!(used(&loops.either), [(-96, 16), (-80, 16), (-64, 48)]);
+    // A pointer that began after the address.
     let (begin, end) = ("end", "line");
     assert_eq!(framed(&walking(Walk { begin, end, ..WALK })), APART);
-    // One that may have begun in either of two objects.
-    let fork = "cf.cond_br %more, ^head(%next : i64), ^";
-    let either =
-        walking(WALK).replace(&format!("{fork}done"), &format!("{fork}head(%inner : i64)"));
-    assert_eq!(framed(&either), [(-96, 16), (-80, 16), (-64, 48)]);
+}
+
+#[test]
+fn no_object_begins_at_an_address_that_is_only_held_against_others() {
+    // The same loops, and nobody else is given the address.
+    let loops = unsettled();
+    assert_eq!(framed(&loops.outside), WHOLE);
+    assert_eq!(loops.moved.each_ref().map(|body| framed(body)), [WHOLE; 2]);
+    assert_eq!(framed(&loops.wide), WHOLE);
+    assert_eq!(framed(&loops.either), [(-96, 16), (-80, 64)]);
+    let (function, _) = recovered(&loops.outside, &conventions(), 0);
+    let end = function[only(&function, IntNotEqual)].operands[1];
+    assert_eq!(counted_from(&function, end), (-96, Number::from(32u64)));
+    // Where a loop goes on past it, that says where the object ends.
+    let asked = |name| format!("%first = \"pcode.int_less\"(%{name}, %rdi) : (i64, i64) -> i1\n");
+    assert_eq!(framed(&(walking(WALK) + &asked("inner"))), [(-96, 32)]);
+    // That object does not reach to what comes later.
+    let later = walking(WALK) + &at("later", -40) + &asked("later");
+    assert_eq!(framed(&later), [(-96, 32), (-40, 24)]);
+    // An array begins where a pointer comes back to.
+    let (begin, end, step) = ("end", "inner", "back");
+    let back = number("back", -8, 64) + &called("puts", &["line"]);
+    let back = walking(Walk {
+        begin,
+        end,
+        step,
+        ..WALK
+    })
+    .replacen("cf.br", &(back + "cf.br"), 1);
+    assert_eq!(framed(&back), [(-96, 16), (-80, 64)]);
+}
+
+#[test]
+fn what_is_at_such_an_address_is_of_the_object_before_it() {
+    // A C++ string asks whether its bytes are in itself. If not, it says there how
+    // many it has room for.
+    let begun = slots() + &called("puts", &["line"]);
+    let begun = begun + "cf.br ^on(%other : i64)\n^on(%local : i64):\n";
+    let begun = begun + "%far = \"pcode.int_sub\"(%local, %rdi) : (i64, i64) -> i64\n";
+    let objects = |more: &str| framed(&(begun.clone() + more));
+    let room = "%room = \"pcode.load\"(%other) : (i64) -> i64\n";
+    assert_eq!(objects(room), WHOLE);
+    let less = add("less", "far", "eight") + &store("rsi", "less");
+    assert_eq!(objects(&less), WHOLE);
+    // Somebody goes on from there, or comes there from another address.
+    let load = "%got = \"pcode.load\"(%local) : (i64) -> i64\n";
+    assert_eq!(objects(load), APART);
+    let moved = add("there", "rsi", "far") + &store("there", "eight");
+    assert_eq!(objects(&moved), APART);
 }
 
 /// What the address is counted from that the last call is given, and the frame.
@@ -429,6 +492,13 @@ fn where_something_is_kept_for_the_caller_ends_what_is_before_it() {
     assert_eq!(given_last(&(twice + &used)), (end.0, three));
     // Nothing is before it.
     assert_eq!(framed(&(saved(-16) + &used)), [(-16, 16)]);
+}
+
+#[test]
+fn what_is_past_a_kept_register_ends_nothing_before_that() {
+    let asked = "%first = \"pcode.int_less\"(%past, %rdi) : (i64, i64) -> i1\n";
+    let past = slots() + &called("puts", &["line"]) + &at("past", -8) + asked;
+    assert_eq!(framed(&past), [(-96, 80), (-8, 8)]);
 }
 
 #[test]

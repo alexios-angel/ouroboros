@@ -385,6 +385,16 @@ pub(crate) fn adds_length(
     Ok(has_length)
 }
 
+/// Whether nothing but numbers is ever added to a value.
+pub(crate) fn is_number(function: &Function, value: ValueId) -> Result<bool, Stop> {
+    for sum in sums_with(function, value) {
+        if terms_of(function, sum)?.0 != [value] {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Things a value grows with, each with by how much, and with None a number it
 /// has besides.
 type Weighed = FxHashMap<Option<ValueId>, i64>;
