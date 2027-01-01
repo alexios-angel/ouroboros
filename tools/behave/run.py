@@ -127,6 +127,12 @@ def named(register: str) -> int:
     return getattr(x86, f"UC_X86_REG_{register.upper()}")
 
 
+def goes_over(address: int, held: bytes) -> bool:
+    """Whether what is held from an address on goes beyond the frame that it begins in. Behind
+    a frame is where to go back to, and no run of a program copies that."""
+    return is_stack(address) and RETURN.to_bytes(8, "little") in held
+
+
 def same_number(number: int, kind: Kind) -> int:
     """The number, but one and the same for all that are no number (NaN): which of them an
     operation gives depends on the order of its operands, and C does not say it."""
@@ -643,9 +649,11 @@ class Run:
         if third > MOST:
             self._stop(f"copies more than {MOST:,} bytes")
             return
-        self._put(
-            first, bytes([second & 0xFF]) * third if "memset" in name else self._get(second, third)
-        )
+        data = bytes([second & 0xFF]) * third if "memset" in name else self._get(second, third)
+        if goes_over(second, data) or goes_over(first, self._get(first, third)):
+            self._stop("stops: it copies over the end of a frame")
+            return
+        self._put(first, data)
         self._give(first)
         self._return()
 

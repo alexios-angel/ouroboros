@@ -147,6 +147,17 @@ uint64_t packs(const char *from, uint32_t size)
     char of[64];
     return (char *)checked(of, from, size, 64) + size - of;
 }
+/* From some starts these two copy more than there is room for in a frame, one into its own and
+   one out of it, and go on behind the address to return to. */
+uint64_t fills(const uint64_t *from, uint32_t size)
+{
+    uint64_t of[4];
+    memcpy(of, from, size);
+    return of[0];
+}
+uint8_t spilled[8];
+CALLED void spills(uint32_t a) { uint64_t of[4] = {a}; memcpy(spilled, of, square(a)); }
+uint32_t leads_to_spills(uint32_t a) { spills(a + 1); return a; }
 /* What these do hangs on where the stack is. */
 void tells_where(void) { volatile uint32_t a = 1; hook((uint32_t)(uintptr_t)&a ^ 0x1234); }
 void writes_far(void) { volatile char of[16]; of[0x8fffffffe] = 0; }
@@ -700,6 +711,15 @@ BARE_RIGHT |= {
         "    return (uint64_t)__memcpy_chk(frame_58, param_1, (uint64_t)param_2, 64)"
         " + param_2 - (uint64_t)frame_58;\n}"
     ),
+    "a copy that is too large for the frame from some starts": (
+        "uint64_t FUN_{fills}(uint64_t *param_1, uint32_t param_2)\n"
+        "{\n    uint64_t frame_48[8];\n\n    memcpy(frame_48, param_1, (uint64_t)param_2);\n"
+        "    return *frame_48;\n}"
+    ),
+    "an argument to somebody who copies more than his frame": (
+        "uint32_t FUN_{leads_to_spills}(uint32_t param_1)\n"
+        "{\n    FUN_{spills}(param_1 + 1);\n    return param_1;\n}"
+    ),
     "a piece that goes by the guard of its function": piece("cleans_up", "FUN_{stop}(in_R15)"),
     "a piece that has the guard above it": piece("cleans_up_above", "FUN_{stop}(in_R15)"),
     "a piece with the guard where an argument would be": piece(
@@ -747,6 +767,11 @@ BARE_WRONG = {
         "    return (uint64_t)__memcpy_chk(frame_58, param_1, (uint64_t)param_2, 0)"
         " + param_2 - (uint64_t)frame_58;\n}",
         "only the C goes on to call __chk_fail(",
+    ),
+    "what is passed to somebody who copies more than his frame": (
+        "uint32_t FUN_{leads_to_spills}(uint32_t param_1)\n"
+        "{\n    FUN_{spills}(param_1 + 2);\n    return param_1;\n}",
+        "call 1: the original has spills(1), and the C spills(2)",
     ),
     "a real number that is left out": (
         "float FUN_{third}(float param_1)\n{\n    return param_1 / 3;\n}\n\n"
