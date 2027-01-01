@@ -21,7 +21,7 @@ type May = (usize, Option<String>, Option<String>);
 #[expect(clippy::needless_pass_by_value, reason = "Python gives them")]
 pub fn write_source(
     py: Python<'_>,
-    program: Vec<u8>,
+    program: &[u8],
     processor: (Vec<u8>, String),
     folder: PathBuf,
     may: May,
@@ -37,7 +37,7 @@ pub fn write_source(
         end_above(most, Some(folder.clone()));
     }
     py.detach(|| {
-        let program = Program::read(&program).map_err(wrong)?;
+        let program = Program::read(program).map_err(wrong)?;
         let whole = Whole {
             program: &program,
             target: &target,
