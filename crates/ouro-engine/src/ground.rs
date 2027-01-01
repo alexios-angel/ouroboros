@@ -293,6 +293,19 @@ mod tests {
     }
 
     #[test]
+    fn what_is_named_after_a_call_that_never_comes_back_counts_too() {
+        let mut ground = ground(b"");
+        let look = Look {
+            names: vec![named(0x20)],
+            names_beyond: vec![named(0x10)],
+            ..Look::default()
+        };
+        ground.learn_names(&[(CODE, look)]);
+        let learned: Vec<_> = ground.named.iter().map(|named| named.address).collect();
+        assert_eq!(learned, [0x10, 0x20]);
+    }
+
+    #[test]
     fn what_a_chooser_names_may_be_chosen() {
         let mut ground = ground(b"");
         let (stub, chooser) = (CODE, CODE + 0x800);

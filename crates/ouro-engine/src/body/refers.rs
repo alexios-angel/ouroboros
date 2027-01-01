@@ -201,10 +201,12 @@ mod tests {
         let (mut ground, jumps) = (ground(&[0; 64]), Jumps::default());
         let ends = op(Call, "", "@1900:8");
         let code = [
-            op(CBranch, "", "@1010:8 r38:1"),
+            op(CBranch, "", "@1014:8 r38:1"),
             ends.clone(),
             op(Copy, "r0:8", "#2010:8"),
-            op(Branch, "", "@1018:8"),
+            op(Branch, "", "@101c:8"),
+            // Nothing leads here.
+            op(Copy, "r0:8", "#2030:8"),
             ends,
             op(Return, "", "r0:8"),
             op(Copy, "r0:8", "#2020:8"),
@@ -218,8 +220,8 @@ mod tests {
         let named = |names: Vec<Reference>| -> Vec<u64> {
             names.iter().map(|named| named.address).collect()
         };
-        assert_eq!(named(body.names(&ground)), [CODE + 0x10, 0x1900]);
-        let beyond = [CODE + 0x18, CONSTANTS + 0x10, CONSTANTS + 0x20];
+        assert_eq!(named(body.names(&ground)), [CODE + 0x14, 0x1900]);
+        let beyond = [CODE + 0x1C, CONSTANTS + 0x10, CONSTANTS + 0x20];
         assert_eq!(named(body.names_beyond(&ground)), beyond);
         assert_eq!(body.rows.len(), 3, "none of it is code of the function");
         assert!(!body.comes_back());

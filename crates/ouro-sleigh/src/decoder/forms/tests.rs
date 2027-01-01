@@ -4,7 +4,7 @@
 //! `b` with three bits each, and a number `n`.
 //!
 //! ```text
-//! 0   a = b + n                there is no register 6; sets a flag
+//! 0   a = b + n                there is no register 6; sets a flag by the two halves of a
 //! 1   a = b, or a = n          a bit of the context says which, set from the lowest bit
 //! 2   a = mem; mem(2) = n; t = &mem      mem is memory at b, or for register 7 at next + n
 //! 3   if (a == b) goto goal    next + n + a bit of the context, set from the lowest bit of a;
@@ -186,8 +186,9 @@ fn sum(words: &mut Words, parts: &Parts) -> i64 {
     let temporary = fixed(UNIQUE, 0x80, 4);
     let inputs = [operand(1), part(2, 4, 0)];
     let carry = fixed(REGISTER, CARRY as i64, 1);
+    let halves = [part(0, 2, 0), part(0, 2, 2)];
     let ops = [
-        op(Opcode::IntCarry, Some(carry), &inputs),
+        op(Opcode::IntCarry, Some(carry), &halves),
         op(Opcode::IntAdd, Some(temporary), &inputs),
         op(Opcode::Copy, Some(operand(0)), &[temporary]),
     ];
@@ -365,7 +366,7 @@ fn only_what_is_more_than_a_field_takes_steps() {
         let form = known.and_then(|(_, form)| form.as_ref()).expect("a form");
         (form.fields.list.len(), form.steps.is_empty())
     });
-    let expected = [(2, true), (2, true), (4, false), (1, false), (1, false)];
+    let expected = [(3, true), (2, true), (4, false), (1, false), (1, false)];
     assert_eq!(counts, expected);
 }
 

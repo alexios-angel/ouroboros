@@ -129,3 +129,26 @@ impl Fields {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::SymbolId;
+    use crate::image::testing::{image, with_empty_subtable};
+
+    #[test]
+    fn a_field_with_a_sign_is_not_looked_up() {
+        let is_looked_up = |signed| {
+            let mut words = with_empty_subtable();
+            let start = words.len() as i64;
+            words.extend([1, 1, signed, 0, 1, 0, 7, 2]);
+            words.extend([7; 8]);
+            words.extend([2, 1, start, 0, 8, start + 8, 0]);
+            let (image, table) = (image(words, ""), SymbolId(start as u32 + 16));
+            let field = image.symbol(table).expression().expect("a field");
+            let steps = [Step::Token(field, 0), Step::Entry(table)];
+            Fields::default().add(0, &steps, &image)
+        };
+        assert_eq!([0, 1].map(is_looked_up), [true, false]);
+    }
+}
