@@ -86,6 +86,7 @@ from ouroboros.passes.pcode import simplify as simplify_module
 from ouroboros.passes.pcode.flat import STACK
 from ouroboros.passes.pcode.prototype import Called, Calls
 from ouroboros.passes.pcode.registers import integer_registers, register_key
+from ouroboros.passes.pcode.told import GUARD_FAILURES, Told
 from ouroboros.sleigh.types import OPCODE_NUMBERS
 
 ADD = OPCODE_NUMBERS["INT_ADD"]
@@ -104,7 +105,7 @@ NOT_HELD = r"^stopped: an answer of another kind than was asked for$"
 KEPT = recorded("heritage")
 
 
-def told_by(language: Any, analysis: Any) -> heritage.Told:
+def told_by(language: Any, analysis: Any) -> Told:
     """`told_of`, for a language built by hand in the place of the analysis's own."""
     return heritage.told_of(
         cast("Any", SimpleNamespace(**{**vars(analysis), "language": language}))
@@ -170,7 +171,7 @@ class Stepped(NamedTuple):
 NOTHING = {"pairs": [], "signature": None, "parameters": None, "frame": None}
 
 
-def found_by(answer: heritage.Answer, told: heritage.Told) -> dict[str, Any]:
+def found_by(answer: heritage.Answer, told: Told) -> dict[str, Any]:
     """What was found of a function up to the step it was stopped after, as the pass notes it."""
     found = answer["signature"]
     return {
@@ -181,7 +182,7 @@ def found_by(answer: heritage.Answer, told: heritage.Told) -> dict[str, Any]:
     }
 
 
-def check_steps(steps: list[Any], found: dict[str, Any], told: heritage.Told) -> None:
+def check_steps(steps: list[Any], found: dict[str, Any], told: Told) -> None:
     """Each step has found what the last one has, `found`, once it was looked for, and has
     asked what that one asked until then.
 
@@ -1266,7 +1267,7 @@ def named_in(language: Any, *names: str | None) -> list[Any]:
     return [key for key in found if key is not None]
 
 
-def check_registers(analysis: Analysis, told: heritage.Told) -> None:
+def check_registers(analysis: Analysis, told: Told) -> None:
     """The registers `heritage` is told of are those of the calling convention."""
     conventions, prototype = analysis.conventions, analysis.conventions.default
     keys = partial(heritage.keys_of, spaces=told.spaces)
@@ -1314,7 +1315,7 @@ def test_what_heritage_is_told_of_a_program(tmp_path: Path) -> None:
         assert [told.spaces[space] for space in by_rank] == sorted(told.spaces)
         assert told.stack == (FIRST_ON_THE_STACK[name.split(":")[0]], 8, False)
         assert told.memory_bigendian is language.default_space.bigendian
-        assert told.guards == sorted(heritage.GUARD_FAILURES)
+        assert told.guards == sorted(GUARD_FAILURES)
         assert {tuple(to) for _, *to in told.writes} == set(prototypes.WRITES)
         for at, names in prototypes.WRITES.items():
             assert [name for name, *to in told.writes if tuple(to) == at] == names.split()

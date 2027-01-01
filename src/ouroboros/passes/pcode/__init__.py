@@ -10,7 +10,7 @@ Its modules by what they are for, in the order a function meets them:
   `entries`, `loop_tests`;
 - what a value is, and who else sees it: `types`, `structures`, `stored`, `results`,
   `unread`, `late_reads`, `shared`, `atomics`, `system`;
-- which registers a calling convention names: `registers`;
+- which registers a calling convention names: `registers`, and for the compiled twin `told`;
 - out of p-code: `expressions` and `to_clike` for the syntax tree; `structuring`,
   `statements` and `merge` for the short road, which prints without one;
 - to a compiled twin and back: `flat`, `rebuild`.

@@ -16,7 +16,7 @@ from ouroboros import _ouro
 from ouroboros.analysis.session import FOR_A_PROCESSOR, Analysis
 from ouroboros.api.command import opened, say
 from ouroboros.loaders.common import LoaderError
-from ouroboros.passes.pcode.heritage import told_of
+from ouroboros.passes.pcode.told import told_of
 from ouroboros.sleigh import image
 
 
