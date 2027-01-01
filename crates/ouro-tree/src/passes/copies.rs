@@ -52,8 +52,11 @@ impl Copies<'_> {
     /// The blocks of the function, by its statements.
     fn blocks(&self, stmts: &[StmtId]) -> Vec<BlockId> {
         let tree = &*self.edit.tree;
-        let held = stmts.iter().flat_map(|stmt| tree.blocks_of(*stmt));
-        tree.body.into_iter().chain(held).collect()
+        let mut found: Vec<_> = tree.body.into_iter().collect();
+        for stmt in stmts {
+            tree.each_block(*stmt, |block| found.push(block));
+        }
+        found
     }
 
     /// Join the statements of a block that can be.

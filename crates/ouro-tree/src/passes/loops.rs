@@ -75,7 +75,9 @@ impl Loops<'_> {
     /// written twice.
     fn begun(&mut self) -> FxHashMap<StmtId, StmtId> {
         let mut found = Vec::new();
-        if let Some(body) = self.edit.tree.body {
+        let mut stmts = self.edit.uses.stmts().iter();
+        let has_loop = stmts.any(|stmt| self.edit.tree.is_loop(*stmt));
+        if let Some(body) = self.edit.tree.body.filter(|_| has_loop) {
             self.find_endless(body, &mut found);
         }
         let mut left = FxHashMap::default();
@@ -95,9 +97,8 @@ impl Loops<'_> {
     fn find_endless(&self, block: BlockId, found: &mut Vec<StmtId>) {
         for stmt in self.edit.tree[block].iter().rev() {
             found.extend(self.edit.tree.endless(*stmt).map(|_| *stmt));
-            for inner in self.edit.tree.blocks_of(*stmt) {
-                self.find_endless(inner, found);
-            }
+            let tree = &*self.edit.tree;
+            tree.each_block(*stmt, |inner| self.find_endless(inner, found));
         }
     }
 

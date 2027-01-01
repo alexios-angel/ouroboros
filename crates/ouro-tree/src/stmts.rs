@@ -106,13 +106,8 @@ impl Tree {
             if held == kind {
                 found.push(*stmt);
             }
-            let within = if is_own {
-                Parts::new()
-            } else {
-                self.blocks_of(*stmt)
-            };
-            for inner in within {
-                self.find_jumps(inner, kind, found);
+            if !is_own {
+                self.each_block(*stmt, |inner| self.find_jumps(inner, kind, found));
             }
         }
     }

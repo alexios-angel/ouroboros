@@ -191,12 +191,18 @@ impl Tree {
     #[must_use]
     pub fn blocks_of(&self, stmt: StmtId) -> Parts<BlockId> {
         let mut found = Parts::new();
+        self.each_block(stmt, |block| found.push(block));
+        found
+    }
+
+    /// Hand out the same without a list of them.
+    #[inline]
+    pub(crate) fn each_block(&self, stmt: StmtId, mut visit: impl FnMut(BlockId)) {
         self.each_below(stmt, |below| {
             if let Below::Block(block) = below {
-                found.push(block);
+                visit(block);
             }
         });
-        found
     }
 
     /// The statements of a block and all under them, each before what it
