@@ -9,6 +9,8 @@ use std::{fs, io, process};
 pub struct Draft<'a> {
     folder: &'a Path,
     hidden: PathBuf,
+    /// Whether the folder for the project was not there before.
+    is_new: bool,
     /// How many bytes may be written at most.
     most: Option<u64>,
     written: AtomicU64,
@@ -20,11 +22,13 @@ impl<'a> Draft<'a> {
         // What has its name already is left of a process that is no more, or a
         // link to another folder. Of a link only the link goes.
         let _ = fs::remove_dir_all(&hidden);
+        let is_new = fs::symlink_metadata(folder).is_err();
         let made = fs::create_dir_all(folder).and_then(|()| fs::create_dir(&hidden));
         made.map_err(|error| about(folder, &error))?;
         Ok(Self {
             folder,
             hidden,
+            is_new,
             most,
             written: AtomicU64::new(0),
         })
@@ -53,7 +57,27 @@ impl<'a> Draft<'a> {
 
     /// Put all files where they belong.
     pub fn finish(self) -> io::Result<()> {
+        if self.is_new && self.takes_over() {
+            return Ok(());
+        }
         settle(&self.hidden, self.folder)
+    }
+
+    /// Put the hidden folder in the place of the one that it is in. However many
+    /// files there are, that is done at once. If somebody else has put anything
+    /// there, it does not work, and all is as before.
+    fn takes_over(&self) -> bool {
+        let name = self.hidden.file_name().unwrap_or_default();
+        let beside = self.folder.with_file_name(name);
+        let moved = |from: &Path, to: &Path| fs::rename(from, to).is_ok();
+        if !moved(&self.hidden, &beside) {
+            return false;
+        }
+        let is_done = moved(&beside, self.folder);
+        if !is_done {
+            moved(&beside, &self.hidden);
+        }
+        is_done
     }
 }
 
@@ -126,6 +150,41 @@ mod tests {
         }
         assert_eq!(names(&folder), ["src/a.c", "src/one.c", "src/two.c"]);
         assert_eq!(folder.files()[0].1, "two");
+    }
+
+    /// Write a file into a folder that is not there yet. Meanwhile somebody else
+    /// may put one there. Say whether it is the hidden folder now.
+    #[cfg(unix)]
+    fn is_taken_over(all: &Folder, others: Option<&str>) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let number = |path: &Path| fs::metadata(path).unwrap().ino();
+        let folder = all.path().join("new");
+        let draft = Draft::new(&folder, None).unwrap();
+        draft.put("src/a.c", "ours").unwrap();
+        if let Some(name) = others {
+            fs::write(folder.join(name), "theirs").unwrap();
+        }
+        let hidden = number(&draft.hidden);
+        draft.finish().unwrap();
+        number(&folder) == hidden
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_folder_has_all_files_at_once() {
+        let all = Folder::new("draft-new");
+        let new = all.path().join("new");
+        assert!(is_taken_over(&all, None));
+        assert_eq!(names(&all), ["new/src/a.c"]);
+        fs::remove_dir_all(&new).unwrap();
+        assert!(!is_taken_over(&all, Some("b.c")));
+        assert_eq!(names(&all), ["new/b.c", "new/src/a.c"]);
+        // One that was there stays, as its owner says who may look into it.
+        fs::remove_dir_all(&new).unwrap();
+        fs::create_dir(&new).unwrap();
+        assert!(!is_taken_over(&all, None));
+        assert_eq!(names(&all), ["new/src/a.c"]);
+        assert_eq!(fs::read_dir(all.path()).unwrap().count(), 1);
     }
 
     #[cfg(unix)]
