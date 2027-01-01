@@ -1,4 +1,5 @@
-//! Which functions never come back to where they are called.
+//! Which functions never come back to where they are called, and which give
+//! nothing when they do.
 
 use std::fmt::{self, Write};
 
@@ -64,6 +65,27 @@ pub fn never_returns(symbol: &str) -> bool {
         return false;
     };
     BY_NAME.binary_search(&&*name).is_ok() || THROWS.iter().any(|start| name.starts_with(start))
+}
+
+/// Whether C++ calls a function to make an object or to destroy one, by its
+/// symbol. C++ has such a one give nothing back.
+#[must_use]
+pub fn is_for_an_object(symbol: &str) -> bool {
+    let Some(name) = in_source(symbol).map(|name| without_generics(&name)) else {
+        return false;
+    };
+    let Some((class, own)) = name.rsplit_once("::") else {
+        return false;
+    };
+    // A function may have the name of the space it is in. The symbol says which
+    // of them makes an object.
+    let makes = || {
+        ["C1E", "C1I", "C2E", "C2I"]
+            .iter()
+            .any(|one| symbol.contains(one))
+    };
+    let class = class.rsplit("::").next();
+    own.strip_prefix('~').or_else(|| makes().then_some(own)) == class
 }
 
 /// The name that a function has in its source, read out of the symbol which a
@@ -143,6 +165,28 @@ mod tests {
             "?rethrow_exception@std@@YAXVexception_ptr@1@@Z",
         ] {
             assert!(never_returns(symbol), "{symbol}");
+        }
+    }
+
+    #[test]
+    fn what_makes_or_destroys_an_object_is_known_by_its_symbol() {
+        for symbol in [
+            "_ZNSt6localeC1Ev",
+            "_ZNSt6localeC2ERKS_",
+            "_ZNSt6localeD1Ev@GLIBCXX_3.4",
+            "_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev",
+            "_ZNSt10shared_ptrIiEC1IivEEPT_",
+        ] {
+            assert!(is_for_an_object(symbol), "{symbol}");
+        }
+        // `locale::classic`, `f::f` of a space `f`, `free`, and `memchr::memchr` of Rust.
+        for symbol in [
+            "_ZNSt6locale7classicEv",
+            "_ZN1f1fEv",
+            "free",
+            "_ZN6memchr6memchr17h0123456789abcdefE",
+        ] {
+            assert!(!is_for_an_object(symbol), "{symbol}");
         }
     }
 

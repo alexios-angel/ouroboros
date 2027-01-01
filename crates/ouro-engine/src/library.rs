@@ -32,6 +32,12 @@ impl Header {
         if let Some((_, way)) = self.signature.widened.as_mut().filter(|_| is_cleared) {
             *way = IntZExt;
         }
+        // ponytail: on some systems with ARM it gives back where the object is, and
+        // nobody asks here which those are.
+        let name = self.called.name.as_deref();
+        if language.starts_with("x86") && name.is_some_and(ouro_library::is_for_an_object) {
+            self.called.gives = Gives::Nothing;
+        }
         self
     }
 
@@ -212,6 +218,15 @@ mod tests {
         let ways = languages.map(|language| widened("strcmp", language).unwrap().1);
         assert_eq!(ways, [IntZExt, IntZExt, IntSExt]);
         assert_eq!(widened("free", languages[0]), None);
+    }
+
+    #[test]
+    fn what_destroys_an_object_gives_nothing() {
+        let gives = |name, language| Header::of(name).in_language(language).called.gives;
+        let [x86, arm] = ["x86:LE:64:default", "AARCH64:LE:64:AppleSilicon"];
+        assert_eq!(gives("_ZNSt6localeD1Ev", x86), Gives::Nothing);
+        assert_eq!(gives("_ZNSt6localeD1Ev", arm), Gives::Unknown);
+        assert_eq!(gives("_ZNSt6locale7classicEv", x86), Gives::Unknown);
     }
 
     #[test]

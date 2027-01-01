@@ -1,7 +1,7 @@
 //! How a function of a library is called, by nothing but its name.
 
 use crate::headers::{Function, Held, function};
-use crate::returns::never_returns;
+use crate::returns::{is_for_an_object, never_returns};
 
 /// What the name of a function says of each call of it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,6 +43,10 @@ const WITHOUT_HEADER: &[(&str, u32)] = &[
     ("__assert_fail", 4), ("__cxa_finalize", 1), ("__libc_start_main", 5), ("__stack_chk_fail", 0),
 ];
 
+/// How the symbols end of what makes an object out of nothing, and of what
+/// destroys a whole one. It takes only where that is.
+const OF_AN_OBJECT: [&str; 3] = ["C1Ev", "D0Ev", "D1Ev"];
+
 /// How many arguments a function of a library takes, by the name a linker has
 /// for it.
 ///
@@ -52,7 +56,12 @@ const WITHOUT_HEADER: &[(&str, u32)] = &[
 pub fn arguments(symbol: &str) -> Option<Arguments> {
     let Some(function) = function(symbol) else {
         let at = WITHOUT_HEADER.binary_search_by_key(&symbol, |(name, _)| name);
-        return at.ok().map(|at| Arguments::Exactly(WITHOUT_HEADER[at].1));
+        let listed = at.ok().map(|at| WITHOUT_HEADER[at].1);
+        // What follows is the version of the library that has it.
+        let own = symbol.split('@').next().unwrap_or_default();
+        let is_alone = OF_AN_OBJECT.iter().any(|end| own.ends_with(end));
+        let alone = || (is_alone && is_for_an_object(symbol)).then_some(1);
+        return listed.or_else(alone).map(Arguments::Exactly);
     };
     let count = function.takes().len() as u32;
     if function.takes_format() {
@@ -101,6 +110,19 @@ mod tests {
         // Its format is no text of bytes.
         assert_eq!(arguments("wprintf"), Some(AtLeast(1)));
         assert_eq!(arguments("memcpyx"), None);
+        // These make a `locale` and destroy one. The next takes what it is made
+        // of, and the last is called `fooD1`.
+        for symbol in [
+            "_ZNSt6localeC1Ev",
+            "_ZNSt6localeD0Ev",
+            "_ZNSt6localeD1Ev@GLIBCXX_3.4",
+        ] {
+            assert_eq!(arguments(symbol), Some(Exactly(1)), "{symbol}");
+        }
+        assert_eq!(
+            ["_ZNSt6localeC1ERKS_", "_ZN1a5fooD1Ev"].map(arguments),
+            [None, None]
+        );
         // The one gives a `long double`, the other takes one.
         assert_eq!(["strtold", "lroundl"].map(arguments), [None, None]);
     }
