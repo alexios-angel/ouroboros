@@ -280,6 +280,12 @@ impl<'t> Run<'t> {
         Place::Own(var)
     }
 
+    /// How far into its structure a field is, or may be where nobody knows.
+    fn field_at(&self, field: ExprId, name: Text) -> u64 {
+        let part = self.tree.part_of(field);
+        part.map_or(self.named(name) % 0x100, |part| part.place.into())
+    }
+
     /// The address of what has a name.
     fn named(&self, name: Text) -> u64 {
         0x1_0000 + hash(self.tree.texts.get(name)) % 0x1000 * 16
@@ -366,7 +372,7 @@ impl<'t> Run<'t> {
                 base.wrapping_add((index as u64).wrapping_mul(self.numbers.size(ty)))
             }
             ExprKind::Member(whole, name) => match self.place(whole)? {
-                Place::At(at) => at.wrapping_add(self.named(name) % 0x100),
+                Place::At(at) => at.wrapping_add(self.field_at(place, name)),
                 Place::Own(_) => return Err(Halt),
             },
             _ => return Err(Halt),

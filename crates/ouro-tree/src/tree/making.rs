@@ -20,6 +20,7 @@ impl Tree {
         self.vars.clear();
         self.labels = 0;
         self.types.clear();
+        self.layouts.clear();
         self.texts.clear();
         self.gives = Ty::VOID;
         self.params.clear();

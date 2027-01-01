@@ -24,6 +24,7 @@
 //! | `prototype` | what a function takes and gives, apart from its tree    |
 //! | `declared`  | what a function that is called takes and gives          |
 //! | `structure` | what a structure of a program is                        |
+//! | `layouts`   | what is in the structures that a tree names             |
 //! | `around`    | what is asked of the program a function is part of      |
 //! | `raise`     | a function in SSA form made a tree                      |
 //! | `shape`     | its blocks and branches as loops, `if` and `switch`     |
@@ -41,6 +42,7 @@ mod effects;
 mod exprs;
 mod inside;
 mod language;
+mod layouts;
 mod liveness;
 pub mod passes;
 mod prototype;
@@ -60,6 +62,7 @@ pub use around::Around;
 pub use digits::Digits;
 pub use editor::Editor;
 pub use language::{Language, UNNAMED, is_unset};
+pub use layouts::{Layout, Part};
 pub use ouro_library::printf::Widths;
 pub use prototype::Prototype;
 pub use raise::{Called, raise};

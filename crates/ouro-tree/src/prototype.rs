@@ -15,6 +15,8 @@
 //! | `[16u8`        | 16 bytes, one after another                          |
 //! | `(2v*u8u64`    | a function that gives nothing and takes two things   |
 //! | `s4:stat`      | a structure whose name has 4 letters                 |
+//! | `s1:a{1+8,4u32`| the same with what is in it: one thing, 8 bytes on, |
+//! |                | which has 4 bytes                                   |
 //! | `n6:size_tu64` | a type by a name of its own                          |
 
 use std::fmt::Write as _;
@@ -24,6 +26,8 @@ use logos::{Lexer, Logos};
 use serde::{Deserialize, Serialize};
 
 use crate::declared::Declared;
+use crate::layouts::{Layout, Part};
+use crate::text::Text;
 use crate::tree::Tree;
 use crate::ty::{Ty, Type};
 
@@ -77,10 +81,19 @@ enum Piece<'a> {
     Struct(&'a str),
     #[regex("n[0-9]+:", name)]
     Named(&'a str),
+    #[regex(r"\{[0-9]+", number)]
+    Layout(u32),
+    #[regex(r"\+[0-9]+,[0-9]+", numbers)]
+    Part((u32, u32)),
 }
 
 fn number<'a, T: std::str::FromStr>(piece: &mut Lexer<'a, Piece<'a>>) -> Option<T> {
     piece.slice()[1..].parse().ok()
+}
+
+fn numbers<'a>(piece: &mut Lexer<'a, Piece<'a>>) -> Option<(u32, u32)> {
+    let (place, width) = piece.slice()[1..].split_once(',')?;
+    Some((place.parse().ok()?, width.parse().ok()?))
 }
 
 /// The name after a piece, which says how many bytes it has.
@@ -102,7 +115,13 @@ fn read<'a>(pieces: &mut Lexer<'a, Piece<'a>>, tree: &mut Tree) -> Option<Ty> {
         Piece::Real(bits) => Type::Real(bits),
         Piece::Pointer => Type::Pointer(read(pieces, tree)?),
         Piece::Array(count) => Type::Array(read(pieces, tree)?, count),
-        Piece::Struct(name) => Type::Struct(tree.texts.add(name)),
+        Piece::Struct(name) => {
+            let name = tree.texts.add(name);
+            if pieces.remainder().starts_with('{') {
+                read_layout(pieces, tree, name)?;
+            }
+            Type::Struct(name)
+        }
         Piece::Named(name) => {
             let name = tree.texts.add(name);
             Type::Named(name, read(pieces, tree)?)
@@ -112,8 +131,30 @@ fn read<'a>(pieces: &mut Lexer<'a, Piece<'a>>, tree: &mut Tree) -> Option<Ty> {
             let takes: Option<Vec<_>> = (0..count).map(|_| read(pieces, tree)).collect();
             return Some(tree.types.function(gives, &takes?));
         }
+        Piece::Layout(_) | Piece::Part(_) => return None,
     };
     Some(tree.types.add(found))
+}
+
+/// Read what is in a structure, and add it to a tree.
+fn read_layout<'a>(pieces: &mut Lexer<'a, Piece<'a>>, tree: &mut Tree, name: Text) -> Option<()> {
+    let Piece::Layout(count) = pieces.next()?.ok()? else {
+        return None;
+    };
+    let mut parts = Vec::new();
+    for _ in 0..count {
+        let Piece::Part((place, width)) = pieces.next()?.ok()? else {
+            return None;
+        };
+        parts.push(Part {
+            place,
+            width,
+            name: tree.field_name(place),
+            ty: read(pieces, tree)?,
+        });
+    }
+    tree.add_layout(Layout { name, parts });
+    Some(())
 }
 
 fn write(tree: &Tree, ty: Ty, out: &mut String) {
@@ -139,7 +180,22 @@ fn write(tree: &Tree, ty: Ty, out: &mut String) {
                 write(tree, *ty, out);
             }
         }
+        Type::Struct(name) => write_layout(tree, ty, texts.get(name), out),
         _ => {}
+    }
+}
+
+/// Write what is in a structure after its name, where that is known. It is
+/// written once: a structure may well hold the address of another one like it.
+fn write_layout(tree: &Tree, ty: Ty, name: &str, out: &mut String) {
+    let is_written = out.contains(&format!("{name}{{"));
+    let Some(layout) = tree.layout(ty).filter(|_| !is_written) else {
+        return;
+    };
+    let _ = write!(out, "{{{}", layout.parts.len());
+    for part in &layout.parts {
+        let _ = write!(out, "+{},{}", part.place, part.width);
+        write(tree, part.ty, out);
     }
 }
 
@@ -190,9 +246,56 @@ mod tests {
         assert_eq!(function(&mut other, &types), made);
     }
 
+    /// A tree that knows one structure: it holds the address of another one like
+    /// it, and a number. Gives the type of its address, too.
+    fn with_a_list() -> (Tree, Ty) {
+        let mut tree = Tree::default();
+        let name = tree.texts.add("node");
+        let node = tree.types.add(Type::Struct(name));
+        let next = tree.types.pointer(node);
+        let parts = [(0, 8, next), (12, 4, Ty::real(32))].map(|(place, width, ty)| Part {
+            place,
+            width,
+            name: tree.field_name(place),
+            ty,
+        });
+        let parts = parts.to_vec();
+        tree.add_layout(Layout { name, parts });
+        (tree, next)
+    }
+
+    #[test]
+    fn what_is_in_a_structure_goes_with_it() {
+        let (mut tree, next) = with_a_list();
+        let made = function(&mut tree, &[Ty::VOID, next, next]);
+        assert_eq!(&*made.0, "v*s4:node{2+0,8*s4:node+12,4f32*s4:node");
+
+        let mut other = Tree::default();
+        let found = made.put_into(&mut other).unwrap();
+        let node = other.types.pointee(found.takes[0]).unwrap();
+        let parts = other.layout(node).unwrap().parts.iter();
+        let names: Vec<_> = parts.map(|part| other.texts.get(part.name)).collect();
+        assert_eq!(names, ["field_0", "field_c"]);
+        let types: Vec<_> = iter::once(found.gives).chain(found.takes).collect();
+        assert_eq!(function(&mut other, &types), made);
+        // What a tree knows of a structure stays as it is.
+        made.put_into(&mut other).unwrap();
+        assert_eq!(other.layouts.len(), 1);
+    }
+
     #[test]
     fn what_nobody_wrote_is_no_function() {
-        for text in ["", "x", "i", "*", "i32*", "s9:stat", "(2vv", "i99999999999"] {
+        let texts = ["", "x", "i", "*", "i32*", "s9:stat", "(2vv", "i99999999999"];
+        let broken = [
+            "s1:a{",
+            "s1:a{1",
+            "s1:a{1v",
+            "s1:a{1+0,4",
+            "s1:a{1+0u8",
+            "{0",
+            "+0,4v",
+        ];
+        for text in texts.into_iter().chain(broken) {
             let made = Prototype(text.into()).put_into(&mut Tree::default());
             assert!(made.is_none(), "{text}");
         }

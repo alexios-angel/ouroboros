@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
 use crate::declared::Declared;
+use crate::layouts::Layout;
 use crate::text::{Text, Texts};
 use crate::ty::{Ty, Types};
 use crate::uses::Uses;
@@ -477,6 +478,9 @@ pub struct Tree {
     labels: u32,
     /// The types it has.
     pub types: Types,
+    /// What is in the structures that these name, where that is known.
+    #[serde(default)]
+    pub layouts: Vec<Layout>,
     /// The texts it has.
     pub texts: Texts,
     /// The type of what the function gives.
