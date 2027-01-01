@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 import zlib
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import dataclass
@@ -372,7 +372,11 @@ class ProgramDB:
 
     def add_patch(self, address: int, data: bytes) -> None:
         self._db.execute("INSERT OR REPLACE INTO patches VALUES (?, ?)", (address, data))
-        self._patch_starts = None
+        starts = self._patch_starts
+        if starts is not None:
+            at = bisect_left(starts, address)
+            if starts[at : at + 1] != [address]:
+                starts.insert(at, address)
         self.memory_changes += 1
 
     def write(self, address: int, data: bytes) -> None:

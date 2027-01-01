@@ -1,5 +1,6 @@
 import shutil
 import sqlite3
+import struct
 from functools import partial
 from pathlib import Path
 
@@ -302,6 +303,24 @@ def test_a_damaged_count_of_commands_ends_where_they_do(tmp_path: Path) -> None:
     ):
         assert program.segments() == whole.segments()
         assert program.meta("entry") == whole.meta("entry")
+
+
+def test_patches_are_kept_in_order_as_they_come(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        program.add_segment("ram", 0, 4096, 0, 0)
+        said: list[str] = []
+        assert program.read(0, 8) == bytes(8)
+        program._db.set_trace_callback(said.append)
+        for turn in range(200):
+            at = turn * 1999 % 4088
+            program.add_patch(at, struct.pack("<Q", turn + 1))
+            assert program.read(at, 1) == bytes([turn + 1])
+        program._db.set_trace_callback(None)
+        # To read them all again for each new one takes as long as there are, squared.
+        assert not any("SELECT address FROM patches" in one for one in said)
+        kept = list(program._starts_of_patches())
+        program._forget()
+        assert kept == program._starts_of_patches()
 
 
 def test_aarch64_elf_loader(tmp_path: Path) -> None:
