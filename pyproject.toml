@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
-ouro = "ouroboros.__main__:main"
+ouro = "ouroboros.start:main"
 
 [project.optional-dependencies]
 z3 = ["z3-solver"]

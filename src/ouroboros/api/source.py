@@ -1,7 +1,9 @@
 """`ouro source`: a whole program as a folder of source files and headers.
 
 The compiled engine does all of it in one go, on all cores and without a project file. Python
-only tells it what the processor and its calling convention are.
+only tells it what the processor and its calling convention are. So `main` is there for who
+wants nothing but this: what the other commands need takes longer to load than a small program
+takes the engine.
 """
 
 from __future__ import annotations
@@ -10,17 +12,31 @@ import argparse
 import json
 import struct
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from ouroboros import _ouro
 from ouroboros.analysis.session import FOR_A_PROCESSOR, Analysis
-from ouroboros.api.command import opened, say
+from ouroboros.api.command import carried_out, opened, say, shown
+from ouroboros.loaders import elf
 from ouroboros.loaders.common import LoaderError
 from ouroboros.passes.pcode.told import told_of
 from ouroboros.sleigh import image
 
+ABOUT = "write the whole program as a folder of source files and headers, on all cores"
+
+
+def main(words: Sequence[str]) -> int:
+    """`ouro source` with these words after it."""
+    parser = argparse.ArgumentParser(prog="ouro source", description=ABOUT)
+    options(parser)
+    args = parser.parse_args(words)
+    with shown():
+        return carried_out(args)
+
 
 def options(made: argparse.ArgumentParser) -> None:
+    made.set_defaults(run=run)
     made.add_argument("target", type=Path, help="the program")
     made.add_argument("-o", "--output", type=Path, required=True, help="the folder to write to")
     made.add_argument("-j", "--jobs", type=int, default=0, help="threads; 0 means one a core")
@@ -40,10 +56,12 @@ def processor(path: Path, program: bytes) -> tuple[bytes, str]:
     with tempfile.TemporaryDirectory() as scratch:
         # Opening a program notes all that its file says. For an ELF file its first bytes
         # already say which processor it is, so a small file with those does as well.
+        loader = None
         if program.startswith(b"\x7fELF"):
-            path = Path(scratch) / "small"
+            loader, path = elf.ElfLoader.name, Path(scratch) / "small"
             path.write_bytes(stand_in(program))
-        given = argparse.Namespace(target=path, project=Path(scratch) / "small.ouro")
+        project = Path(scratch) / "small.ouro"
+        given = argparse.Namespace(target=path, project=project, loader=loader)
         with opened(given) as analysis:
             return told(analysis)
 

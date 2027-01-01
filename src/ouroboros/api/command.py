@@ -10,8 +10,12 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from typing import Any, TextIO, cast
 
 from ouroboros.analysis.session import Analysis
+from ouroboros.core.registry import PluginError
 from ouroboros.core.text import visible
-from ouroboros.loaders.common import open_project, project_path
+from ouroboros.loaders.common import LoaderError, open_project, project_path
+
+# The exit status of a command the user interrupted.
+INTERRUPTED = 130
 
 
 @contextmanager
@@ -60,6 +64,19 @@ def shown() -> Generator[None]:
     out, error = cast("TextIO", Shown(sys.stdout)), cast("TextIO", Shown(sys.stderr))
     with redirect_stdout(out), redirect_stderr(error):
         yield
+
+
+def carried_out(args: argparse.Namespace) -> int:
+    """Run a command, and say what stopped it if something did."""
+    try:
+        result: int = args.run(args)
+    except KeyboardInterrupt:
+        say("stopped; `ouro resume` carries on from here")
+        return INTERRUPTED
+    except (OSError, ValueError, PluginError, LoaderError) as error:
+        say(f"ouro: {error}")
+        return 1
+    return result
 
 
 def say(text: str) -> None:

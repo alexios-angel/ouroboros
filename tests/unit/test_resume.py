@@ -15,8 +15,9 @@ from pathlib import Path
 import pytest
 from tests.support import CORPUS, analysed
 
-from ouroboros.__main__ import INTERRUPTED, main
+from ouroboros.__main__ import main
 from ouroboros.analysis.session import Analysis
+from ouroboros.api.command import INTERRUPTED
 from ouroboros.db.program import ProgramDB
 from ouroboros.passes import pipeline
 from ouroboros.passes.pipeline import Made, PassPipeline, _refers_to, readers_of

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
+import sysconfig
 from pathlib import Path
 
 import pytest
@@ -45,6 +48,48 @@ def test_the_same_files_are_written_with_any_number_of_threads(tmp_path: Path) -
     # Its types say that the code was read as that of a 64-bit program.
     line = b"static uint32_t gcd(uint32_t param_1, uint32_t param_2)\n{\n"
     assert any(line in text for name, text in one.items() if name.endswith(".c"))
+
+
+def test_it_starts_without_what_the_other_commands_need(tmp_path: Path) -> None:
+    """To load all of that takes longer than a small program takes the engine."""
+    ouro = shutil.which("ouro", path=sysconfig.get_path("scripts"))
+    assert ouro is not None
+    command = [ouro, "source", str(PROGRAM), "-o", str(tmp_path / "out")]
+    told = os.environ | {"PYTHONPROFILEIMPORTTIME": "1"}
+    ran = subprocess.run(command, env=told, capture_output=True, text=True, check=True)
+    loaded = {line.rpartition("|")[2].strip() for line in ran.stderr.splitlines()}
+    assert "ouroboros.loaders.elf" in loaded
+    others = ("__main__", "dialects.pcode", "loaders.pe", "passes.pcode.heritage")
+    assert loaded.isdisjoint({"lark", *(f"ouroboros.{name}" for name in others)})
+    assert "ouro.h" in files(tmp_path / "out")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["--help"],
+        [],
+        ["a", "b"],
+        ["a", "-o", "b", "-j", "many"],
+        [str(PROGRAM), "-o", "b", "--memory", "\x1b[2J"],
+    ],
+)
+def test_it_says_the_same_as_when_all_commands_are_loaded(
+    words: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    said = []
+    for start, given in ((source.main, words), (main, ["source", *words])):
+        try:
+            status: object = start(given)
+        except SystemExit as end:
+            status = end.code
+        said.append((status, capsys.readouterr()))
+    assert said[0] == said[1]
+    assert "\x1b" not in said[0][1].err
 
 
 def test_too_little_storage_is_an_error_and_leaves_nothing(

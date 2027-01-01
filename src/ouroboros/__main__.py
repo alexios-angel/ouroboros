@@ -32,7 +32,7 @@ from ouroboros.api import (
     source,
     workspace,
 )
-from ouroboros.api.command import opened, say, shown
+from ouroboros.api.command import carried_out, opened, say, shown
 from ouroboros.api.export import function_texts, listing
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.ghidra.objects import importable
@@ -41,12 +41,9 @@ from ouroboros.codegen import names
 from ouroboros.core.interfaces import CodeEmitter, Frontend
 from ouroboros.core.languages import LANGUAGES, Target
 from ouroboros.core.registry import KINDS, PluginError, registry
-from ouroboros.loaders.common import LoaderError, project_path
+from ouroboros.loaders.common import project_path
 from ouroboros.passes.pipeline import PassPipeline, processes
 from ouroboros.ui import tui
-
-# The exit status of a command the user interrupted.
-INTERRUPTED = 130
 
 
 def _headless(words: Sequence[str], prog: str = "ouro headless") -> int:
@@ -678,10 +675,7 @@ def _view_commands(command: Callable[..., argparse.ArgumentParser]) -> None:
 
 def _own_target_commands(commands: Commands) -> None:
     """What takes other programs than one that may have a project file."""
-    text = "write the whole program as a folder of source files and headers, on all cores"
-    whole = commands.add_parser("source", help=text, description=text)
-    source.options(whole)
-    whole.set_defaults(run=source.run)
+    source.options(commands.add_parser("source", help=source.ABOUT, description=source.ABOUT))
     linked = commands.add_parser("link", help="find the links between several analysed programs")
     linked.add_argument("targets", type=Path, nargs="+", help="binaries or their project files")
     linked.add_argument("-o", "--output", type=Path, required=True, help="the workspace file")
@@ -740,19 +734,6 @@ def _ghidra(words: list[str]) -> int:
     return GHIDRA[words[0]](words[1:], prog=words[0])
 
 
-def _carried_out(args: argparse.Namespace) -> int:
-    """Run a command, and say what stopped it if something did."""
-    try:
-        result: int = args.run(args)
-    except KeyboardInterrupt:
-        say("stopped; `ouro resume` carries on from here")
-        return INTERRUPTED
-    except (OSError, ValueError, PluginError, LoaderError) as error:
-        say(f"ouro: {error}")
-        return 1
-    return result
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     words = list(sys.argv[1:] if argv is None else argv)
     # Run under the name of one of Ghidra's programs (a link named analyzeHeadless), it is
@@ -773,7 +754,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(words)
     # These two talk with the terminal themselves.
     with nullcontext() if args.command in ("tui", "shell") else shown():
-        return _carried_out(args)
+        return carried_out(args)
 
 
 if __name__ == "__main__":
