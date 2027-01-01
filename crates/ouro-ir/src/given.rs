@@ -201,12 +201,8 @@ fn is_whole(whole: &Web<'_>, real: &Web<'_>) -> Result<bool, Stop> {
     if (whole.leaves.iter()).all(|leaf| is_plain_constant(function, *leaf)) {
         return Ok(true);
     }
-    let is_called = |leaf: ValueId| {
-        let maker = function.maker(leaf);
-        maker.is_some_and(|maker| function[maker].kind.is_call())
-    };
     let mut made = whole.made_for_the_return()?.into_iter();
-    Ok(made.any(|leaf| !is_called(leaf) && !real.leaves.contains(&leaf)))
+    Ok(made.any(|leaf| !function.is_from_call(leaf) && !real.leaves.contains(&leaf)))
 }
 
 /// Whether a value is a constant that nothing takes for an address.

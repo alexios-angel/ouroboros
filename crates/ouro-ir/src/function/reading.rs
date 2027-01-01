@@ -259,6 +259,12 @@ impl Function {
         }
     }
 
+    /// Whether a value is what a call gives.
+    pub(crate) fn is_from_call(&self, value: ValueId) -> bool {
+        let maker = self.maker(value);
+        maker.is_some_and(|maker| self[maker].kind.is_call())
+    }
+
     /// The number a value is known to be, when a constant made it: `constant`
     /// of `dialects/pcode.py`.
     #[must_use]
