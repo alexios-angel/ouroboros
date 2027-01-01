@@ -414,6 +414,20 @@ fn what_is_done_with_the_second_register_is_kept_with_the_signature() {
     assert_eq!(found(&[], Second::Pair), Second::Unsaid);
 }
 
+#[test]
+fn what_is_left_beside_a_number_that_a_call_gave_is_no_result() {
+    let call = "%a, %b = \"high.call\"(%rdi) <{callee = \"f\"}> : (i64) -> (i64, i64)\n";
+    let returns = |parts: &[&str]| {
+        let (_, signature) = signed(parts, ["a", "b"], &x86());
+        assert_eq!(signature.real_result, None);
+        signature.returns
+    };
+    assert!(!returns(&[call, &store("rsi", "b")]));
+    // Nothing says that the call gave a number, or not that alone.
+    assert!(returns(&[call]));
+    assert!(returns(&[call, &store("rsi", "b"), &store("rdi", "a")]));
+}
+
 /// The value the operation at `place` in a function makes.
 fn value(function: &Function, place: usize) -> ValueId {
     function.result(function.ops_in_order()[place])
@@ -590,6 +604,42 @@ fn a_call_whose_other_result_alone_is_read_gives_a_number() {
     let before = printed(&function);
     find_real_results(&mut function).unwrap();
     assert_eq!(printed(&function), before);
+}
+
+/// Whether a call gives a number, which is stored, where the function goes on so.
+fn gives_number(after: &str) -> bool {
+    let call = "%a, %x = \"high.call\"(%rdi) <{callee = \"f\"}> : (i64) -> (i64, i64)\n";
+    let mut function = x86_function(&[call, &store("rsi", "x"), after].concat());
+    find_real_results(&mut function).unwrap();
+    printed(&function).contains("returns_real")
+}
+
+#[test]
+fn what_a_call_leaves_in_both_registers_up_to_the_return_is_one_number() {
+    assert!(gives_number(&back(&["a", "x"])));
+    // Something came after the call, and the first result was kept for the return.
+    assert!(!gives_number(&back(&["a", "half"])));
+    let widened = "%s = \"pcode.int_sext\"(%a) : (i64) -> i128\n";
+    assert!(!gives_number(
+        &(widened.to_owned() + &back(&["s: i128", "x"]))
+    ));
+
+    let meeting = |left: &str, given: [&str; 2]| {
+        let on = format!(
+            "cf.cond_br %t, ^both(%rdi, %rsi, %half : i64, i64, i64), ^one\n^one:\n\
+                          cf.br ^both({left} : i64, i64, i64)\n^both(%v: i64, %o: i64, %w: i64):\n"
+        );
+        gives_number(&[TEST, &on, &back(&given)].concat())
+    };
+    assert!(meeting("%a, %rdi, %x", ["v", "w"]));
+    assert!(!meeting("%a, %rdi, %half", ["v", "w"]));
+    // The number arrives, but is not what is beside the other at the return.
+    assert!(!meeting("%a, %x, %half", ["v", "w"]));
+    assert!(!meeting("%a, %rdi, %x", ["v", "x"]));
+    assert!(meeting("%rdi, %rdi, %half", ["a", "x"]));
+    let round = "cf.br ^turn(%a, %x : i64, i64)\n^turn(%v: i64, %w: i64):\n\
+                 cf.cond_br %t, ^turn(%v, %w : i64, i64), ^end\n^end:\n";
+    assert!(gives_number(&[TEST, round, &back(&["v", "w"])].concat()));
 }
 
 #[test]

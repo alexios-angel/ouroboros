@@ -220,6 +220,8 @@ pub(crate) fn recover_signature(
         return_reals(function, width)?;
         simplify(function)?;
     }
+    // Of a call that gives a number nobody can hand on a whole one.
+    find_real_results(function)?;
     let whole_result = conventions.integer_result.filter(|_| real_result.is_none());
     let signature = own_signature(function, conventions, (whole_result, is_read))?;
     let mut found = BTreeMap::new();
@@ -228,7 +230,6 @@ pub(crate) fn recover_signature(
         simplify(function)?;
         found = real_parameters(function, conventions)?;
     }
-    find_real_results(function)?;
     if real_result.is_some() || !found.is_empty() {
         simplify(function)?;
     }

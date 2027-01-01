@@ -21,7 +21,7 @@ use rustc_hash::FxHashSet;
 
 use crate::Stop;
 use crate::conventions::Conventions;
-use crate::function::{BlockId, Function, NewOp, OpId, Use, ValueId};
+use crate::function::{BlockId, Def, Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{High, Kind, Pcode, sorts};
 use crate::make::{Before, compute, int_type};
 use crate::place::Place;
@@ -311,12 +311,53 @@ fn is_plain_number(function: &Function, value: ValueId) -> Result<bool, Stop> {
     Ok(number.is_some_and(|number| number.is_finite() && number.abs() > 1e-37))
 }
 
+/// The argument of a block that a branch hands `value` on as, by the same way as the
+/// reader hands on what arrives as `other`.
+fn beside(function: &Function, reader: Use, other: ValueId, value: ValueId) -> Option<ValueId> {
+    let Def::Argument { block, index } = function[other].def else {
+        return None;
+    };
+    let same = function.readers(value).filter(|read| read.op == reader.op);
+    let mut same = same.filter_map(|read| {
+        let place = (index + read.index).checked_sub(reader.index)?;
+        let arrives = function[block].args.get(place as usize)?;
+        (function.handed_on_as(read) == Some(*arrives)).then_some(*arrives)
+    });
+    same.next()
+}
+
+/// Whether a function returns here, with `real` as the number it gives.
+fn gives_back(function: &Function, op: OpId, real: ValueId) -> bool {
+    let held = &function[op];
+    let returns = matches!(held.kind, Kind::Pcode(Pcode::Return { .. }));
+    returns && held.operands.get(1) == Some(&real)
+}
+
+/// Whether the first result of a call is only handed back, and always with the second
+/// beside it. Then nothing was put into either register since, and the first may be
+/// left there: something is in it whenever a function returns.
+fn is_left_beside(function: &Function, call: OpId) -> bool {
+    let mut results = function.results(call);
+    let mut pending: Vec<_> = results.next().zip(results.next()).into_iter().collect();
+    let mut seen = FxHashSet::default();
+    let mut is_beside = true;
+    while is_beside && let Some((left, real)) = pending.pop() {
+        for reader in function.readers(left) {
+            let on = function.handed_on_as(reader);
+            let on = on.map(|on| (on, beside(function, reader, on, real).unwrap_or(real)));
+            is_beside &= on.is_some() || gives_back(function, reader.op, real);
+            pending.extend(on.filter(|both| seen.insert(*both)));
+        }
+    }
+    is_beside
+}
+
 /// Take a call whose floating-point result alone is read to return one.
 pub(crate) fn find_real_results(function: &mut Function) -> Result<(), Stop> {
     for call in function.all_of(sorts::CALLS) {
         let real = function.results(call).nth(1);
         if let Some(real) = real
-            && !function.is_read(function.result(call))
+            && is_left_beside(function, call)
             && let Some(width) = read_width(function, real)?
         {
             function.before(call).with_real_result(width)?;
