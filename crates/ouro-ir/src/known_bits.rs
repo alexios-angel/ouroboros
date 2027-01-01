@@ -8,6 +8,7 @@
 //!
 //! Nothing is known here of the bits of a value wider than a [`Number`].
 
+use ruint::Uint;
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
 
@@ -22,7 +23,7 @@ use ouro_core::Opcode::{
     IntSExt, IntSub, IntXor, IntZExt, Piece, SubPiece,
 };
 use ouro_core::evaluate;
-use ouro_core::number::{Number, ONE, WIDEST, ZERO, below, low_ones, mask};
+use ouro_core::number::{Number, ONE, below, low_ones, mask};
 
 /// How far back through the computations of a value its bits are followed.
 const DEPTH: usize = 8;
@@ -30,14 +31,40 @@ const DEPTH: usize = 8;
 /// The bits of a value known to be zero and those known to be one, as two
 /// masks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Bits {
-    zeros: Number,
-    ones: Number,
+struct Bits<const BITS: usize = 512, const LIMBS: usize = 8> {
+    zeros: Uint<BITS, LIMBS>,
+    ones: Uint<BITS, LIMBS>,
 }
 
-impl Bits {
+/// The same of a value of 128 bits at most, as nearly all are. It takes much less
+/// time and memory.
+type Short = Bits<128, 2>;
+
+impl Short {
+    /// What stands for the bits of a wider value, and of one worked out from it: none
+    /// is ever known to be zero and to be one.
+    const TOO_WIDE: Self = Self {
+        zeros: Uint::MAX,
+        ones: Uint::MAX,
+    };
+
+    fn wide(self) -> Bits {
+        Bits {
+            zeros: Number::from(self.zeros),
+            ones: Number::from(self.ones),
+        }
+    }
+}
+
+impl<const BITS: usize, const LIMBS: usize> Bits<BITS, LIMBS> {
+    /// Nothing is known.
+    const NOTHING: Self = Self {
+        zeros: Uint::ZERO,
+        ones: Uint::ZERO,
+    };
+
     /// The bits known to be the one or the other.
-    fn known(self) -> Number {
+    fn known(self) -> Uint<BITS, LIMBS> {
         self.zeros | self.ones
     }
 
@@ -72,7 +99,7 @@ impl Bits {
     }
 
     /// The bits of the value once `change` was done to each half of them.
-    fn each(self, change: impl Fn(Number) -> Number) -> Self {
+    fn each(self, change: impl Fn(Uint<BITS, LIMBS>) -> Uint<BITS, LIMBS>) -> Self {
         Self {
             zeros: change(self.zeros),
             ones: change(self.ones),
@@ -80,19 +107,13 @@ impl Bits {
     }
 
     /// The same bits, with these known to be zero as well.
-    fn and_zero(self, zeros: Number) -> Self {
+    fn and_zero(self, zeros: Uint<BITS, LIMBS>) -> Self {
         Self {
             zeros: self.zeros | zeros,
             ones: self.ones,
         }
     }
 }
-
-/// Nothing is known.
-const NOTHING: Bits = Bits {
-    zeros: ZERO,
-    ones: ZERO,
-};
 
 /// What is known of one value when it is followed back through no
 /// computation, through one, through two and so on.
@@ -128,7 +149,7 @@ impl Row {
     /// What is known at a depth.
     fn at(&self, depth: usize) -> Bits {
         let known = self.steps.iter().rev().find(|(from, _)| *from <= depth);
-        known.map_or(NOTHING, |(_, bits)| *bits)
+        known.map_or(Bits::NOTHING, |(_, bits)| *bits)
     }
 
     /// Whether something else is known at a depth than at the one before.
@@ -143,7 +164,7 @@ pub(crate) struct Kept {
     rows: FxHashMap<ValueId, Row>,
     /// What is known of each value that was followed back with no end, by the
     /// value's number.
-    with_no_end: Vec<Option<Bits>>,
+    with_no_end: Vec<Option<Short>>,
 }
 
 impl Kept {
@@ -169,21 +190,14 @@ impl Kept {
     }
 
     /// What is known of a value that was followed back with no end, if it was.
-    fn with_no_end(&self, value: ValueId) -> Option<&Bits> {
+    fn with_no_end(&self, value: ValueId) -> Option<&Short> {
         self.with_no_end.get(value.index())?.as_ref()
-    }
-
-    fn keep(&mut self, value: ValueId, bits: Bits) {
-        if self.with_no_end.len() <= value.index() {
-            self.with_no_end.resize(value.index() + 1, None);
-        }
-        self.with_no_end[value.index()] = Some(bits);
     }
 
     /// What is known of a computation's input at a depth. An input it does not have
     /// is one that nothing is known of.
     fn of_input(&self, input: Option<&ValueId>, depth: usize) -> Bits {
-        input.map_or(NOTHING, |input| self.rows[input].at(depth))
+        input.map_or(Bits::NOTHING, |input| self.rows[input].at(depth))
     }
 }
 
@@ -221,14 +235,14 @@ const fn is_followed(opcode: Opcode) -> bool {
 }
 
 /// How many bits wide a value is, in whole bytes. None for a value wider than
-/// a number.
-fn width_of(function: &Function, value: ValueId) -> Result<Option<u32>, Stop> {
+/// `most`.
+fn width_of(function: &Function, value: ValueId, most: usize) -> Result<Option<u32>, Stop> {
     let bits = function.size_of(value)?.checked_mul(8);
-    Ok(bits.filter(|bits| *bits <= WIDEST))
+    Ok(bits.filter(|bits| *bits as usize <= most))
 }
 
 /// How many bits, counted from the lowest, are set without a gap.
-fn trailing(known: Number) -> u32 {
+fn trailing<const BITS: usize, const LIMBS: usize>(known: Uint<BITS, LIMBS>) -> u32 {
     known.trailing_ones() as u32
 }
 
@@ -271,7 +285,8 @@ fn known_if(
 ) -> Result<Option<Bits>, Stop> {
     let kept = &mut b.kept.bits;
     let function = &*b.function;
-    if !says(&Search { function, kept }.with_no_end(value)?) {
+    let most = Search { function, kept }.with_no_end(value)?;
+    if most != Short::TOO_WIDE && !says(&most.wide()) {
         return Ok(None);
     }
     Ok(Some(known_bits(b, value)?).filter(says))
@@ -292,7 +307,7 @@ struct Search<'f> {
 impl Search<'_> {
     /// What is known of a value that is followed back with no end. Each value is
     /// worked out once from its inputs, which are looked at before it.
-    fn with_no_end(&mut self, value: ValueId) -> Result<Bits, Stop> {
+    fn with_no_end(&mut self, value: ValueId) -> Result<Short, Stop> {
         if let Some(bits) = self.kept.with_no_end(value) {
             return Ok(*bits);
         }
@@ -307,24 +322,64 @@ impl Search<'_> {
             if waiting.len() > before {
                 // Code that never runs may work out a value from itself, and then
                 // nothing is known of it meanwhile.
-                self.kept.keep(next, NOTHING);
+                self.keep(next, Short::NOTHING);
                 continue;
             }
             waiting.pop();
             let bits = match &followed {
-                Some(followed) => followed.result(self.input(inputs, 0), self.input(inputs, 1))?,
-                None => self.row(next, 1)?.at(1),
+                Some(followed) => self.through(followed)?,
+                None => self.at_once(next)?,
             };
-            self.kept.keep(next, bits);
+            self.keep(next, bits);
         }
         Ok(self.input(&[value], 0))
     }
 
+    fn keep(&mut self, value: ValueId, bits: Short) {
+        let kept = &mut self.kept.with_no_end;
+        if kept.len() <= value.index() {
+            // There is room for all at once, or it would grow with every few values.
+            kept.resize(self.function.values.len(), None);
+        }
+        kept[value.index()] = Some(bits);
+    }
+
     /// What is known of one of some values that were followed back with no end.
-    fn input(&self, inputs: &[ValueId], index: usize) -> Bits {
+    fn input(&self, inputs: &[ValueId], index: usize) -> Short {
         let input = inputs.get(index);
         let known = input.and_then(|input| self.kept.with_no_end(*input));
-        *known.unwrap_or(&NOTHING)
+        *known.unwrap_or(&Short::NOTHING)
+    }
+
+    /// What is known of the result of a computation whose inputs were looked at.
+    fn through(&self, followed: &Followed<'_, 128, 2>) -> Result<Short, Stop> {
+        let [first, second] = [0, 1].map(|index| self.input(followed.inputs, index));
+        if [first, second].contains(&Short::TOO_WIDE) {
+            return Ok(Short::TOO_WIDE);
+        }
+        followed.result(first, second)
+    }
+
+    /// What is known of a value without a look at any other.
+    fn at_once(&self, value: ValueId) -> Result<Short, Stop> {
+        let Some(width) = width_of(self.function, value, 128)? else {
+            return Ok(Short::TOO_WIDE);
+        };
+        let all = low_ones(width);
+        let maker = self.function.maker(value);
+        Ok(match maker.map(|maker| &self.function[maker].kind) {
+            Some(Kind::Pcode(Pcode::Const { value })) => {
+                let ones = Uint::wrapping_from(*value);
+                let zeros = !ones & all;
+                Short { zeros, ones }
+            }
+            Some(Kind::Compute(opcode)) if is_truth(*opcode) => {
+                Short::NOTHING.and_zero(all & !Uint::ONE)
+            }
+            // It is followed, but for an input that is wider.
+            Some(Kind::Compute(opcode)) if is_followed(*opcode) => Short::TOO_WIDE,
+            _ => Short::NOTHING,
+        })
     }
 
     /// See to it that the row kept for `value` says what is known of it at each
@@ -347,7 +402,7 @@ impl Search<'_> {
     fn row(&mut self, value: ValueId, depth: usize) -> Result<Row, Stop> {
         let mask = mask(self.function.size_of(value)?);
         let (Some(maker), Some(mask)) = (self.function.maker(value), mask) else {
-            return Ok(Row::since(0, NOTHING));
+            return Ok(Row::since(0, Bits::NOTHING));
         };
         match self.function[maker].kind {
             Kind::Pcode(Pcode::Const { value: ones }) => {
@@ -355,7 +410,7 @@ impl Search<'_> {
                 Ok(Row::since(0, Bits { zeros, ones }))
             }
             Kind::Compute(opcode) if is_truth(opcode) => {
-                Ok(Row::since(1, NOTHING.and_zero(mask & !ONE)))
+                Ok(Row::since(1, Bits::NOTHING.and_zero(mask & !ONE)))
             }
             _ => self.computed(maker, depth),
         }
@@ -367,7 +422,7 @@ impl Search<'_> {
             return Ok(Row::default());
         };
         let Some(followed) = Followed::of(self.function, maker)? else {
-            return Ok(Row::since(0, NOTHING));
+            return Ok(Row::since(0, Bits::NOTHING));
         };
         for input in followed.inputs {
             self.by_depth(*input, before)?;
@@ -376,37 +431,19 @@ impl Search<'_> {
     }
 }
 
-/// A computation whose bits are followed back through its inputs.
-struct Followed<'f> {
+/// A computation whose bits are followed back through its inputs, in numbers of so
+/// many bits.
+struct Followed<'f, const BITS: usize = 512, const LIMBS: usize = 8> {
     function: &'f Function,
     opcode: Opcode,
     inputs: &'f [ValueId],
     /// All ones as wide as the result.
-    mask: Number,
+    mask: Uint<BITS, LIMBS>,
     /// How many bits wide the first input is.
     width: u32,
 }
 
-impl<'f> Followed<'f> {
-    /// The computation an operation is. None where it is none that is followed,
-    /// and where a number does not hold what it works with.
-    fn of(function: &'f Function, maker: OpId) -> Result<Option<Self>, Stop> {
-        let opcode = function[maker].kind.opcode();
-        let Some(opcode) = opcode.filter(|opcode| is_followed(*opcode)) else {
-            return Ok(None);
-        };
-        let inputs = &function[maker].operands;
-        let mask = mask(function.size_of(function.result(maker))?);
-        let width = width_of(function, at(inputs, 0)?)?;
-        Ok(mask.zip(width).map(|(mask, width)| Self {
-            function,
-            opcode,
-            inputs,
-            mask,
-            width,
-        }))
-    }
-
+impl Followed<'_> {
     /// What is known of the result at each depth from none to `depth`, which is
     /// one at least. The rows of the inputs are kept already.
     fn row(&self, kept: &Kept, depth: usize) -> Result<Row, Stop> {
@@ -426,9 +463,34 @@ impl<'f> Followed<'f> {
         }
         Ok(row)
     }
+}
+
+impl<'f, const BITS: usize, const LIMBS: usize> Followed<'f, BITS, LIMBS> {
+    /// The computation an operation is. None where it is none that is followed,
+    /// and where the numbers do not hold what it works with.
+    fn of(function: &'f Function, maker: OpId) -> Result<Option<Self>, Stop> {
+        let opcode = function[maker].kind.opcode();
+        let Some(opcode) = opcode.filter(|opcode| is_followed(*opcode)) else {
+            return Ok(None);
+        };
+        let inputs = &function[maker].operands;
+        let made = width_of(function, function.result(maker), BITS)?;
+        let width = width_of(function, at(inputs, 0)?, BITS)?;
+        Ok(made.zip(width).map(|(made, width)| Self {
+            function,
+            opcode,
+            inputs,
+            mask: low_ones(made),
+            width,
+        }))
+    }
 
     /// What is known of the result, from what is known of the inputs.
-    fn result(&self, first: Bits, second: Bits) -> Result<Bits, Stop> {
+    fn result(
+        &self,
+        first: Bits<BITS, LIMBS>,
+        second: Bits<BITS, LIMBS>,
+    ) -> Result<Bits<BITS, LIMBS>, Stop> {
         match self.opcode {
             Copy | IntAnd | IntOr | IntXor | IntNot => Ok(self.bitwise(first, second)),
             IntAdd | IntSub | IntMult => self.low_bits(first, second),
@@ -437,7 +499,7 @@ impl<'f> Followed<'f> {
     }
 
     /// The same where each bit comes from the bits in its own place.
-    fn bitwise(&self, first: Bits, second: Bits) -> Bits {
+    fn bitwise(&self, first: Bits<BITS, LIMBS>, second: Bits<BITS, LIMBS>) -> Bits<BITS, LIMBS> {
         match self.opcode {
             IntAnd => first.and(second),
             IntOr => first.or(second),
@@ -448,17 +510,21 @@ impl<'f> Followed<'f> {
     }
 
     /// The same where the bits are only put in another place.
-    fn moved(&self, first: Bits, second: Bits) -> Result<Bits, Stop> {
+    fn moved(
+        &self,
+        first: Bits<BITS, LIMBS>,
+        second: Bits<BITS, LIMBS>,
+    ) -> Result<Bits<BITS, LIMBS>, Stop> {
         match self.opcode {
             IntZExt | IntSExt => Ok(self.widened(first)),
             SubPiece => self.part(first),
             Piece => self.joined(first, second),
             IntLeft | IntRight => self.shifted(first),
-            _ => Ok(NOTHING),
+            _ => Ok(Bits::NOTHING),
         }
     }
 
-    fn widened(&self, known: Bits) -> Bits {
+    fn widened(&self, known: Bits<BITS, LIMBS>) -> Bits<BITS, LIMBS> {
         let high = self.mask & !low_ones(self.width);
         if self.opcode == IntZExt {
             return known.and_zero(high);
@@ -468,17 +534,21 @@ impl<'f> Followed<'f> {
         known.each(|bits| if bits.bit(sign) { bits | high } else { bits })
     }
 
-    fn part(&self, known: Bits) -> Result<Bits, Stop> {
+    fn part(&self, known: Bits<BITS, LIMBS>) -> Result<Bits<BITS, LIMBS>, Stop> {
         // With more bytes skipped, every bit a number has is shifted out.
-        let Some(bytes) = self.second_below(WIDEST / 8)? else {
-            return Ok(NOTHING);
+        let Some(bytes) = self.second_below(BITS as u32 / 8)? else {
+            return Ok(Bits::NOTHING);
         };
         Ok(known.each(|bits| (bits >> (8 * bytes)) & self.mask))
     }
 
-    fn joined(&self, high: Bits, low: Bits) -> Result<Bits, Stop> {
-        let Some(width) = width_of(self.function, at(self.inputs, 1)?)? else {
-            return Ok(NOTHING);
+    fn joined(
+        &self,
+        high: Bits<BITS, LIMBS>,
+        low: Bits<BITS, LIMBS>,
+    ) -> Result<Bits<BITS, LIMBS>, Stop> {
+        let Some(width) = width_of(self.function, at(self.inputs, 1)?, BITS)? else {
+            return Ok(Bits::NOTHING);
         };
         let high = high.each(|bits| bits << width as usize);
         Ok(Bits {
@@ -487,13 +557,13 @@ impl<'f> Followed<'f> {
         })
     }
 
-    fn shifted(&self, known: Bits) -> Result<Bits, Stop> {
+    fn shifted(&self, known: Bits<BITS, LIMBS>) -> Result<Bits<BITS, LIMBS>, Stop> {
         let Some(by) = self.second_below(self.width)? else {
-            return Ok(NOTHING);
+            return Ok(Bits::NOTHING);
         };
         Ok(if self.opcode == IntLeft {
             let moved = known.each(|bits| (bits << by) & self.mask);
-            moved.and_zero(low_ones::<512, 8>(by as u32) & self.mask)
+            moved.and_zero(low_ones::<BITS, LIMBS>(by as u32) & self.mask)
         } else {
             let moved = known.each(|bits| bits >> by);
             moved.and_zero(self.mask & !(self.mask >> by))
@@ -509,12 +579,16 @@ impl<'f> Followed<'f> {
 
     /// The low bits of a sum, a difference or a product, which depend only on
     /// the low bits of the inputs.
-    fn low_bits(&self, first: Bits, second: Bits) -> Result<Bits, Stop> {
+    fn low_bits(
+        &self,
+        first: Bits<BITS, LIMBS>,
+        second: Bits<BITS, LIMBS>,
+    ) -> Result<Bits<BITS, LIMBS>, Stop> {
         let settled = low_ones(trailing(first.known()).min(trailing(second.known())));
         let size = self.width / 8;
         let inputs = [first.ones & settled, second.ones & settled];
         let Some(low) = evaluate(self.opcode, &inputs, &[size, size], size) else {
-            return Ok(NOTHING);
+            return Ok(Bits::NOTHING);
         };
         let (zeros, ones) = (!low & settled, low & settled);
         let known = Bits { zeros, ones };
@@ -525,16 +599,20 @@ impl<'f> Followed<'f> {
     }
 
     /// The low bits that are zero in a product whatever its inputs' ones are.
-    fn zeros_of_product(&self, first: Bits, second: Bits) -> Result<Number, Stop> {
+    fn zeros_of_product(
+        &self,
+        first: Bits<BITS, LIMBS>,
+        second: Bits<BITS, LIMBS>,
+    ) -> Result<Uint<BITS, LIMBS>, Stop> {
         let zeros = trailing(first.zeros) + trailing(second.zeros);
         let zeros = low_ones(self.width.min(zeros));
         let (x, y) = (at(self.inputs, 0)?, at(self.inputs, 1)?);
         Ok(if apart_by_odd(self.function, x, y)? {
             // Of two numbers an odd step apart one is even, and so is the product.
-            zeros | ONE
+            zeros | Uint::ONE
         } else if x == y {
             // A square is 0 or 1 modulo 4.
-            zeros | Number::from(2_u32)
+            zeros | Uint::from(2_u32)
         } else {
             zeros
         })
@@ -579,7 +657,10 @@ mod tests {
     use crate::function::testing::{Build, text};
     use crate::rewrite::{Apply, run_rules};
     use ouro_core::Opcode::{IntLess, IntSLess};
+    use ouro_core::number::ZERO;
     use proptest::prelude::*;
+
+    const NOTHING: Bits = Bits::NOTHING;
 
     fn number(value: u64) -> Number {
         Number::from(value)
@@ -596,12 +677,24 @@ mod tests {
         Search { function, kept }
     }
 
+    fn short(bits: Bits) -> Short {
+        Short {
+            zeros: Uint::wrapping_from(bits.zeros),
+            ones: Uint::wrapping_from(bits.ones),
+        }
+    }
+
     /// What a value's computation makes known of it, from what is known of its
-    /// two inputs.
+    /// two inputs. That is the same in short numbers, where these hold the values.
     fn through(function: &Function, value: ValueId, first: Bits, second: Bits) -> Bits {
         let maker = function.maker(value).unwrap();
         let followed = Followed::of(function, maker).unwrap().unwrap();
-        followed.result(first, second).unwrap()
+        let known = followed.result(first, second).unwrap();
+        if let Some(followed) = Followed::of(function, maker).unwrap() {
+            let found = followed.result(short(first), short(second)).unwrap();
+            assert_eq!(found.wide(), known);
+        }
+        known
     }
 
     /// What is known of a value, asked as a rule asks it.
@@ -786,7 +879,7 @@ mod tests {
                 let mut alone = Kept::default();
                 search(&function, &mut alone).by_depth(value, depth).unwrap();
                 prop_assert_eq!(found, alone.rows[&value].at(depth));
-                let most = search(&function, &mut kept).with_no_end(value).unwrap();
+                let most = search(&function, &mut kept).with_no_end(value).unwrap().wide();
                 prop_assert_eq!(found.zeros & most.zeros, found.zeros);
                 prop_assert_eq!(found.ones & most.ones, found.ones);
                 if let Some(worth) = worth {
@@ -868,7 +961,28 @@ mod tests {
         let function = build.done();
 
         let found = search(&function, &mut Kept::default()).with_no_end(copy);
-        assert_eq!(found, Ok(bits(0xffff_ff00, 0)));
+        assert_eq!(found, Ok(short(bits(0xffff_ff00, 0))));
+    }
+
+    #[test]
+    fn what_takes_wider_numbers_is_looked_at_by_depth() {
+        // Nothing but zeros is above the low half of a byte that was made so wide.
+        let mut build = Build::new(&[8, 256, 32]);
+        let entry = build.block(&[0]);
+        let wide = build.op(entry, IntZExt, &[build.argument(entry, 0)], 1);
+        let half = build.constant(entry, 16, 2);
+        let high = build.op(entry, SubPiece, &[wide, half], 2);
+        let sum = build.op(entry, IntAdd, &[high, half], 2);
+        build.other(entry, &[sum], &[]);
+        let mut function = build.done();
+
+        for value in [wide, high, sum] {
+            let found = search(&function, &mut Kept::default()).with_no_end(value);
+            assert_eq!(found, Ok(Short::TOO_WIDE));
+        }
+        assert_eq!(settle(&mut function), Ok(true));
+        let left = text(&function).concat();
+        assert!(left.ends_with("const 16; other0(v6)"), "{left}");
     }
 
     #[test]
@@ -884,7 +998,7 @@ mod tests {
         function.replace_all_uses_with(x, second);
 
         let found = search(&function, &mut Kept::default()).with_no_end(second);
-        assert_eq!(found, Ok(NOTHING));
+        assert_eq!(found, Ok(Short::NOTHING));
     }
 
     /// What one computation of two inputs makes known, the first input being
