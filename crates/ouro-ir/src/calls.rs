@@ -267,6 +267,13 @@ pub trait Calls {
         Ok(None)
     }
 
+    /// The registers for whole numbers in which the function hands on what it was
+    /// given itself by the call or jump at `address`, where they still hold that
+    /// and nobody knows how many arguments it takes.
+    fn handed_on(&self, _address: u64) -> Registers {
+        0
+    }
+
     /// How many arguments of the function have a name, if any number may
     /// follow them and the first of those come in registers. `None` for any
     /// other function.
@@ -288,6 +295,10 @@ pub trait Calls {
 
 /// What [`Calls::takes`] says of a floating-point number.
 pub const REAL: u32 = 0;
+
+/// Some of the registers for arguments that are whole numbers, one bit for each,
+/// the lowest for the first.
+pub type Registers = u8;
 
 /// How many arguments a C compiler lets a call have. A project file may name
 /// any number.
@@ -397,6 +408,20 @@ fn argument_count(
         Count::AsSet => set_count(function, up_to_empty(function, values)?)?,
     };
     Ok(counted.min(values.len()))
+}
+
+/// The object that a call gets its function from: that begins with the address of a
+/// table, and the function stands in there.
+fn object_of(function: &Function, callee: ValueId) -> Option<ValueId> {
+    let address_in = |value| {
+        let load = &function[function.maker(value)?];
+        let address = load.operands.first().copied();
+        address.filter(|_| load.kind == Pcode::Load)
+    };
+    let slot = address_in(callee)?;
+    let sum = function.maker(slot).map(|maker| &function[maker]);
+    let sum = sum.filter(|sum| sum.kind == IntAdd);
+    address_in(sum.map_or(slot, |sum| sum.operands[0]))
 }
 
 /// A call that still reads all the registers of the convention.
@@ -915,28 +940,48 @@ impl Trimmer<'_> {
 
     /// Whether somebody put a value into a register for this call. It may be
     /// what the function was handed itself, in another register or in this one,
-    /// if an earlier call may have changed that.
-    fn is_put(&self, call: OpId, place: Place, value: ValueId) -> Result<bool, Stop> {
-        let mut registers = self.conventions.integers.iter();
-        let index = registers.position(|register| *register == place);
-        let is_restored = index.is_some_and(|index| self.restored.is_after_change(call, index));
+    /// if an earlier call may have changed that or if this is `handed_on`.
+    fn is_put(
+        &self,
+        call: OpId,
+        (index, value): (usize, ValueId),
+        handed_on: Registers,
+    ) -> Result<bool, Stop> {
+        let place = self.conventions.integers[index];
+        let is_handed_on = handed_on.unbounded_shr(index as u32) & 1 != 0;
+        let is_put_there = is_handed_on || self.restored.is_after_change(call, index);
         is_always(self.function, value, |function, value| {
             let maker = function.maker(value).map(|maker| &function[maker].kind);
             match maker {
-                Some(Kind::Pcode(Pcode::Input { varnode })) => is_restored || *varnode != place,
+                Some(Kind::Pcode(Pcode::Input { varnode })) => is_put_there || *varnode != place,
                 _ => is_made(function, value),
             }
         })
     }
 
+    /// The second register, if it has the object whose function is called. In the first
+    /// is the place for what that gives back then.
+    fn second_object(&self, call: &Untrimmed) -> Registers {
+        let object = call.callee;
+        let object = object.and_then(|callee| object_of(self.function, callee));
+        let held = call.held_in(&self.conventions.integers);
+        let is_second = matches!(held[..], [first, second, ..]
+            if object == Some(second) && first != second);
+        Registers::from(is_second) << 1
+    }
+
     /// Have a call read a copy of what was put into a register for it, where
     /// it may be as the function found it. Then it counts as set.
     fn copy_what_is_put(&mut self, call: &mut Untrimmed) -> Result<(), Stop> {
+        let address = self.function[call.op].at;
+        let handed_on = address.map_or(0, |address| self.calls.handed_on(address));
+        let handed_on = handed_on | self.second_object(call);
         for (place, value) in &mut call.held {
-            let is_argument = self.conventions.integers.contains(place);
-            if is_argument
+            let mut registers = self.conventions.integers.iter();
+            let index = registers.position(|register| register == place);
+            if let Some(index) = index
                 && !is_set(self.function, *value)?
-                && self.is_put(call.op, *place, *value)?
+                && self.is_put(call.op, (index, *value), handed_on)?
             {
                 let copy = compute(self.function, Copy, &[*value], place.size.into())?;
                 self.function.insert_before(copy, call.op)?;

@@ -296,6 +296,10 @@ impl Calls for Others<'_> {
         Ok(most.map(|most| (most, reals)))
     }
 
+    fn handed_on(&self, address: u64) -> u8 {
+        self.known.handed_on(self.job.entry, address)
+    }
+
     fn named(&self) -> Option<usize> {
         self.job.ground.named_arguments(self.job.entry)
     }
@@ -407,7 +411,8 @@ mod tests {
     use crate::ground::{Found, Functions, Jumps};
     use crate::known::Memory;
     use crate::order::Order;
-    use crate::testing::{corpus, ground};
+    use crate::reach::{Open, Passed};
+    use crate::testing::{CODE, corpus, ground};
 
     #[test]
     fn what_most_of_those_take_that_may_be_chosen_counts() {
@@ -438,6 +443,27 @@ mod tests {
         };
         let through = |slot| others.through(slot).unwrap().count;
         assert_eq!([8, 16].map(through), [Count::Exactly(3), Count::AsSet]);
+    }
+
+    #[test]
+    fn what_is_there_for_an_open_call_is_told() {
+        let (ground, jumps) = (ground(b""), Jumps::default());
+        let passed = Passed {
+            reads: 0b1,
+            open: vec![Open {
+                address: CODE,
+                found: 0,
+            }],
+            ..Passed::default()
+        };
+        let calls = crate::calls::Calls::by(vec![passed, Passed::default()]);
+        let memory = Memory::of(&ground);
+        let others = Others {
+            job: ground.job(CODE, &jumps),
+            body: &Body::default(),
+            known: &Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists)),
+        };
+        assert_eq!([CODE, CODE + 1].map(|at| others.handed_on(at)), [0b1, 0]);
     }
 
     /// Three functions that take any number of arguments, of which two come in

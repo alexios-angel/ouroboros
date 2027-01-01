@@ -204,6 +204,87 @@ fn what_comes_in_another_register_on_one_way_is_passed() {
     assert_eq!([8, 0].map(passed), [1, 0]);
 }
 
+/// How many values the first call of a function reads.
+fn read_by_call(function: &Function) -> usize {
+    let mut ops = function.ops_in_order().into_iter();
+    let call = ops.find(|op| function[*op].kind.is_call()).unwrap();
+    function[call].operands.len()
+}
+
+/// How many registers a computed call passes, where each holds what came in the one
+/// at this offset, or a number, and the callee is made from these.
+fn passed_by_pointer(
+    mut calls: Callees,
+    held: &[Option<u64>],
+    callee: impl FnOnce(&mut Build, BlockId, &[ValueId]) -> ValueId,
+) -> usize {
+    let mut build = Build::new(&[64]);
+    let block = build.block(&[]);
+    let registers = &conventions().integers[..held.len()];
+    let came_in = [0, 8].map(|offset| input(&mut build, block, register(offset, 8)));
+    let hold = |offset: &Option<u64>| match offset {
+        Some(offset) => came_in[*offset as usize / 8],
+        None => build.constant(block, 0x3000, QUAD),
+    };
+    let mut held: Vec<_> = held.iter().map(hold).collect();
+    held.insert(0, callee(&mut build, block, &held));
+    let kind = Pcode::computed_call().with_registers(registers, &[]);
+    build.noted(block, (kind, Some(0x1009)), &held, &[], &[]);
+    ret(&mut build, block, &[]);
+    let mut function = build.done();
+    trim(&mut function, &mut calls).unwrap();
+    read_by_call(&function) - 1
+}
+
+/// The same where nobody knows the callee.
+fn passed_to_nobody(calls: Callees, held: &[Option<u64>]) -> usize {
+    passed_by_pointer(calls, held, |build, block, _| {
+        build.constant(block, 0x3000, QUAD)
+    })
+}
+
+/// What stands in the table that an object begins with, there or so far behind.
+fn function_of(build: &mut Build, block: BlockId, object: ValueId, offset: Option<u64>) -> ValueId {
+    let table = build.op(block, Pcode::Load, &[object], QUAD);
+    let slot = offset.map_or(table, |offset| {
+        let offset = build.constant(block, offset, QUAD);
+        build.op(block, IntAdd, &[table, offset], QUAD)
+    });
+    build.op(block, Pcode::Load, &[slot], QUAD)
+}
+
+#[test]
+fn the_object_whose_function_is_called_is_passed() {
+    let passed = |held: [Option<u64>; 2], object: usize, offset: Option<u64>| {
+        let calls = Callees {
+            handed_on: 0b01,
+            ..Callees::default()
+        };
+        passed_by_pointer(calls, &held, |build, block, held| {
+            function_of(build, block, held[object], offset)
+        })
+    };
+    // Before it comes the place for what the function gives back.
+    assert_eq!(passed([Some(0), Some(8)], 1, Some(16)), 2);
+    assert_eq!(passed([Some(0), Some(8)], 1, None), 2);
+    assert_eq!(passed([Some(0), None], 1, Some(16)), 2);
+    // If it comes first itself, what is in the second is left from something else.
+    assert_eq!(passed([Some(0), Some(8)], 0, Some(16)), 1);
+    assert_eq!(passed([Some(8), Some(8)], 1, Some(16)), 1);
+}
+
+#[test]
+fn what_a_function_hands_on_counts_where_it_is_as_it_was_found() {
+    let passed = |handed_on| {
+        let calls = Callees {
+            handed_on,
+            ..Callees::default()
+        };
+        passed_to_nobody(calls, &[Some(0), Some(8)])
+    };
+    assert_eq!([0b00, 0b01, 0b11].map(passed), [0, 1, 2]);
+}
+
 #[test]
 fn a_count_that_is_known_is_kept_and_what_was_set_fills_in_the_rest() {
     let (function, [made, unknown, entry]) = three_values();

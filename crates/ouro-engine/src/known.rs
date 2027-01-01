@@ -16,6 +16,13 @@ const SHORTEST_TEXT: usize = 4;
 /// It has no more than this.
 const LONGEST_TEXT: usize = 1 << 12;
 
+/// What a function was given that nobody is known to call, if it hands on the first
+/// of that by a jump: the object that it is a function of, and one argument more. By
+/// their C++ names a little more than half of them have that many, and the C would be
+/// wrong without one that is missing. Of those that hand on another object two of
+/// three were given no more than their own.
+const BY_NOBODY: u8 = 0b11;
+
 /// The memory of a program and its symbols, as its objects are laid out by.
 pub(crate) struct Memory<'a> {
     segments: Vec<objects::Segment<'a>>,
@@ -59,6 +66,8 @@ const fn memory_of<'a>(segment: &'a ouro_program::Segment<'_>) -> objects::Segme
 /// A program whose functions were all looked at.
 pub(crate) struct Surveyed<'a> {
     pub ground: &'a Ground<'a>,
+    /// Whom each function calls.
+    calls: &'a Calls,
     /// Its memory, in pieces.
     pub objects: Objects<'a>,
     /// The addresses that the loader puts into the data, the lowest first.
@@ -71,6 +80,8 @@ pub(crate) struct Surveyed<'a> {
     pairs: Vec<bool>,
     /// For each, how many arguments it has at most.
     most: Vec<u8>,
+    /// For each, the arguments that its callers give it, if any of them tells.
+    given: Vec<Option<u8>>,
     /// For each, which arguments it needs by its own code and by that of
     /// those it calls.
     needed: Vec<u8>,
@@ -80,7 +91,7 @@ impl<'a> Surveyed<'a> {
     pub fn of(
         ground: &'a Ground<'a>,
         memory: &'a Memory<'a>,
-        calls: &Calls,
+        calls: &'a Calls,
         order: &Order,
     ) -> Self {
         let program = ground.program;
@@ -90,6 +101,7 @@ impl<'a> Surveyed<'a> {
         pointed.dedup();
         let mut known = Self {
             ground,
+            calls,
             objects: Objects::new(Facts {
                 segments: &memory.segments,
                 symbols: &memory.symbols,
@@ -105,6 +117,7 @@ impl<'a> Surveyed<'a> {
             read: Vec::new(),
             pairs: Vec::new(),
             most: Vec::new(),
+            given: Vec::new(),
             needed: calls.needed(order),
         };
         let starts = ground.functions.starts();
@@ -112,7 +125,7 @@ impl<'a> Surveyed<'a> {
         known.read = calls.read(|index| !is_seen(index));
         let second = ground.target.passing.second();
         known.pairs = calls.pairs(&known.read, &known.needed, second);
-        known.most = calls.most_arguments(order, &known.pairs, &ground.target.passing);
+        (known.most, known.given) = calls.arguments(order, &known.pairs, &ground.target.passing);
         known
     }
 
@@ -151,6 +164,30 @@ impl<'a> Surveyed<'a> {
         let index = self.ground.functions.index_of(entry)?;
         let most = usize::from(self.most[index]);
         (most < self.ground.target.conventions.integers.len()).then_some(most)
+    }
+
+    /// The registers for whole numbers that it was given something in, by its
+    /// callers or by what its code does, or `by_nobody` if nobody is known to call
+    /// it. If any number of arguments may follow those with a name, only these count.
+    fn given(&self, entry: u64, by_nobody: u8) -> u8 {
+        let Some(index) = self.ground.functions.index_of(entry) else {
+            return 0;
+        };
+        let named = self.ground.varying.get(&entry);
+        let most = named.map_or(self.most[index].into(), |named| *named);
+        let those = (1_u32.checked_shl(most)).map_or(u8::MAX, |above| (above - 1) as u8);
+        (self.given[index].unwrap_or(by_nobody) | self.needed[index]) & those
+    }
+
+    /// The registers in which a function hands on what it was given, by the call or
+    /// jump at an address, if nobody knows how many arguments that takes. The first
+    /// nearly always has the object that both are functions of.
+    pub fn handed_on(&self, entry: u64, address: u64) -> u8 {
+        let found = self.calls.open_at(address).map(|open| open.found);
+        found.map_or(0, |found| {
+            let by_nobody = if found & 1 == 0 { 1 } else { BY_NOBODY };
+            self.given(entry, by_nobody) & (found | 1)
+        })
     }
 
     /// How many arguments a function takes, as far as the first looks at all
@@ -264,6 +301,7 @@ mod tests {
     use ouro_ir::objects::Reference;
 
     use crate::ground::Found;
+    use crate::reach::{Open, Passed};
     use crate::testing::{CODE, CONSTANTS, ground, named};
 
     /// Ask what is known of a program with these constants.
@@ -281,6 +319,52 @@ mod tests {
             refers: &Refers::default(),
             calls: &[],
         })
+    }
+
+    #[test]
+    fn a_function_was_given_what_it_needs_and_what_its_callers_give_it() {
+        let mut ground = ground(b"");
+        let starts = [CODE, CODE + 0x800];
+        ground.varying.insert(starts[1], 1);
+        let (memory, calls) = (Memory::of(&ground), Calls::of(&ground, &[None, None]));
+        let mut known = Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists));
+        let mut given = |index: usize, given, needed, most| {
+            (known.given[index], known.needed[index]) = (given, needed);
+            known.most[index] = most;
+            known.given(starts[index], 0b1)
+        };
+        assert_eq!(given(0, Some(0b1), 0b110, 8), 0b111);
+        // It has no more than it has at most.
+        assert_eq!(given(0, Some(0b1000), 0b110, 2), 0b10);
+        // Nobody is known to call it.
+        assert_eq!(given(0, None, 0b100, 8), 0b101);
+        // Any number of arguments may follow the one with a name.
+        assert_eq!(given(1, Some(0b1), 0b110, 8), 0b1);
+        assert_eq!(known.given(CODE + 1, 0b1), 0);
+    }
+
+    #[test]
+    fn what_a_function_was_given_it_hands_on_by_an_open_call() {
+        let ground = ground(b"");
+        let open = [0b111, 0b110].map(|found| Open {
+            address: CODE + u64::from(found & 1),
+            found,
+        });
+        let passed = Passed {
+            open: open.to_vec(),
+            ..Passed::default()
+        };
+        let (memory, calls) = (
+            Memory::of(&ground),
+            Calls::by(vec![passed, Passed::default()]),
+        );
+        let mut known = Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists));
+        (known.given[0], known.needed[0]) = (Some(0b1011), 0);
+        let handed_on = |known: &Surveyed<'_>| [0, 1, 2].map(|at| known.handed_on(CODE, CODE + at));
+        assert_eq!(handed_on(&known), [0b11, 0b11, 0]);
+        // Nobody is known to call it.
+        known.given[0] = None;
+        assert_eq!(handed_on(&known), [0b1, 0b11, 0]);
     }
 
     #[test]

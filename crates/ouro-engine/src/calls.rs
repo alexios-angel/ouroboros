@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use crate::ground::Ground;
 use crate::maker::Look;
 use crate::order::{Lists, Order};
-use crate::reach::Use;
+use crate::reach::{Open, Use};
 
 /// The calls of all functions.
 #[derive(Default)]
@@ -20,6 +20,9 @@ pub(crate) struct Calls {
     /// Where the upper half of a result goes straight into another call: who
     /// makes both calls, whose result it is, and to whom it goes.
     pub relays: Vec<[u32; 3]>,
+    /// The calls and jumps to what may take any number of arguments, the lowest
+    /// address first.
+    open: Vec<Open>,
     /// Whether all functions were looked at.
     is_whole: bool,
 }
@@ -31,10 +34,13 @@ impl Calls {
             calls.add(index, look.as_ref(), ground);
             calls
         });
-        Self {
+        let mut calls = Self {
             is_whole: looks.iter().all(Option::is_some),
             ..parts.reduce(Self::default, Self::and)
-        }
+        };
+        // A part of a function can be far from it.
+        calls.open.par_sort_unstable();
+        calls
     }
 
     /// These, and then those of the functions that come after them.
@@ -43,6 +49,7 @@ impl Calls {
         self.uses.extend(others.uses);
         self.reads.extend(others.reads);
         self.relays.extend(others.relays);
+        self.open.extend(others.open);
         self
     }
 
@@ -65,6 +72,8 @@ impl Calls {
             callee
         }));
 
+        let open = passed.into_iter().flat_map(|passed| &passed.open);
+        self.open.extend(open);
         let relays = passed.into_iter().flat_map(|passed| &passed.relays);
         let known = |(giver, to): &(u64, u64)| Some([index as u32, number(*giver)?, number(*to)?]);
         self.relays.extend(relays.filter_map(known));
@@ -73,6 +82,15 @@ impl Calls {
     /// Whether all functions were looked at, so that no caller is unseen.
     pub const fn is_whole(&self) -> bool {
         self.is_whole
+    }
+
+    /// What is there for the call or jump at an address, if it goes to what may take
+    /// any number of arguments.
+    pub fn open_at(&self, address: u64) -> Option<Open> {
+        let found = self
+            .open
+            .binary_search_by_key(&address, |open| open.address);
+        Some(self.open[found.ok()?])
     }
 
     /// The functions that one calls, with what goes to and fro.
@@ -139,7 +157,7 @@ mod tests {
         Passed {
             calls: calls.iter().map(|call| (call.0, made(call.1))).collect(),
             reads,
-            relays: Vec::new(),
+            ..Passed::default()
         }
     }
 
@@ -162,6 +180,24 @@ mod tests {
         let seen = || Some(Look::default());
         let is_whole = |last| Calls::of(&ground(b""), &[seen(), last]).is_whole();
         assert!(is_whole(seen()) && !is_whole(None));
+    }
+
+    #[test]
+    fn an_open_call_is_found_by_its_address() {
+        // The second function lies behind the first, but for a part of it.
+        let open = |addresses: [u64; 2]| Passed {
+            open: addresses
+                .map(|address| Open {
+                    address,
+                    found: address as u8,
+                })
+                .to_vec(),
+            ..Passed::default()
+        };
+        let calls = Calls::by(vec![open([3, 9]), open([4, 5])]);
+        let found = |address| calls.open_at(address).map(|open| open.found);
+        assert_eq!([3, 4, 5, 9].map(found), [3, 4, 5, 9].map(Some));
+        assert_eq!(found(8), None);
     }
 
     #[test]

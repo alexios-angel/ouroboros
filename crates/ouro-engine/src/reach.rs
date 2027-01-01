@@ -6,6 +6,10 @@
 //! register is set, on another it is as the last call left it, and after both
 //! it is stored. So what a call left is its result for sure only where nothing
 //! else can be in the register.
+//!
+//! What a function wrote into a register for arguments and did not read again is
+//! there for the next call. Of what it did read nobody can tell: it may be there
+//! for the call, or be left from something else.
 
 use ouro_core::Opcode::{
     self, Branch, BranchInd, CBranch, Call, CallInd, IntEqual, IntLess, IntNotEqual, IntSBorrow,
@@ -41,6 +45,11 @@ pub(crate) struct Use {
     pub unset: u8,
     /// Those that are as its own caller left them.
     pub handed: u8,
+    /// Those that were written for the call, as nothing read them before it.
+    pub meant: u8,
+    /// Those that are as its own caller left them where it leaves by a jump, and that
+    /// it did not read on the way.
+    pub passed_on: u8,
 }
 
 impl Use {
@@ -52,6 +61,8 @@ impl Use {
         may_hand_on: 0,
         unset: 0,
         handed: u8::MAX,
+        meant: 0,
+        passed_on: 0,
     };
 }
 
@@ -66,6 +77,19 @@ pub(crate) struct Passed {
     /// Where the register for the upper half of a result goes straight into
     /// another call as an argument: whose result, and to whom.
     pub relays: Vec<(u64, u64)>,
+    /// Where it calls or jumps to what may take any number of arguments.
+    pub open: Vec<Open>,
+}
+
+/// A call or jump to what may take any number of arguments, and what is there for
+/// it in the registers for these.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) struct Open {
+    pub address: u64,
+    /// Where the function leaves by it, those that are as its own caller left them
+    /// and that it did not read on the way, and the first even if it did: that is the
+    /// object it is a function of, which it has often looked at.
+    pub found: u8,
 }
 
 impl Passed {
@@ -85,6 +109,8 @@ enum Step {
     Write(Registers),
     /// It writes them, but may jump over that.
     MayWrite(Registers),
+    /// What comes next is the call or jump of this number to elsewhere.
+    Away(u32),
     /// It calls the function of this number.
     Call(u32),
     /// It jumps there, which is a call whose result is given back.
@@ -118,6 +144,8 @@ struct Held {
     found: Registers,
     /// Those that the function can have written.
     written: Registers,
+    /// Those that it can have read since.
+    used: Registers,
     /// The functions that can have left some as they are, each once.
     left: SmallVec<[(u32, Registers); 2]>,
 }
@@ -125,10 +153,12 @@ struct Held {
 impl Held {
     /// Take in what they can hold on another way. Says whether that is new.
     fn join(&mut self, other: &Self) -> bool {
-        let before = (self.found, self.written);
+        let all = |held: &Self| (held.found, held.written, held.used);
+        let before = all(self);
         self.found |= other.found;
         self.written |= other.written;
-        let mut is_new = before != (self.found, self.written);
+        self.used |= other.used;
+        let mut is_new = before != all(self);
         for (callee, registers) in &other.left {
             let known = self.left.iter_mut().find(|one| one.0 == *callee);
             if let Some(one) = known {
@@ -147,15 +177,19 @@ impl Held {
             Step::Write(registers) => {
                 self.found &= !registers;
                 self.written |= registers;
+                self.used &= !registers;
                 self.left.iter_mut().for_each(|one| one.1 &= !registers);
                 self.left.retain(|one| one.1 != 0);
             }
             Step::MayWrite(registers) => self.written |= registers,
             Step::Call(callee) => {
-                (self.found, self.written) = (0, 0);
-                self.left = smallvec![(callee, all)];
+                *self = Self {
+                    left: smallvec![(callee, all)],
+                    ..Self::default()
+                };
             }
-            Step::Read(_) | Step::Push(_) | Step::Leave(_) | Step::Return | Step::Lose => {}
+            Step::Read(registers) | Step::Push(registers) => self.used |= registers,
+            Step::Away(_) | Step::Leave(_) | Step::Return | Step::Lose => {}
         }
     }
 
@@ -174,6 +208,21 @@ impl Held {
         self.found & !self.written
     }
 
+    /// Those that were written for whoever is called next.
+    fn meant(&self) -> Registers {
+        self.written & !self.used & !self.found & !self.left()
+    }
+
+    /// Those that can only be so, if no call left them.
+    fn as_found(&self) -> Registers {
+        self.handed() & !self.left()
+    }
+
+    /// Those of them that nothing read.
+    fn untouched(&self) -> Registers {
+        self.as_found() & !self.used
+    }
+
     /// The functions that can have left this register as it is.
     fn who_left(&self, register: Registers) -> impl Iterator<Item = u32> {
         let left = self.left.iter().filter(move |one| one.1 & register != 0);
@@ -188,12 +237,23 @@ impl Held {
     }
 }
 
+/// Where a function calls or jumps to another.
+#[derive(Clone, Copy)]
+struct Away {
+    address: u64,
+    /// Whether nobody knows how many arguments that takes.
+    is_open: bool,
+    /// Whether the function leaves by it.
+    is_jump: bool,
+}
+
 /// The steps of a function and how its blocks lead to one another.
 struct Flow<'a> {
     job: Job<'a>,
     body: &'a Body,
     passing: &'a Passing,
     steps: Vec<Step>,
+    away: Vec<Away>,
     /// The blocks that control goes on to, for one block after the other.
     next: Vec<u32>,
     /// For each block, where its part of `steps` ends, and that of `next`.
@@ -207,6 +267,7 @@ impl<'a> Flow<'a> {
             body,
             passing: &job.ground.target.passing,
             steps: Vec::new(),
+            away: Vec::new(),
             next: Vec::new(),
             ends: Vec::new(),
         };
@@ -235,30 +296,48 @@ impl<'a> Flow<'a> {
         } else {
             Step::Read
         };
-        // What a jump within the instruction may go over need not happen.
-        let mut jumped_over = 0;
+        // What a jump within the instruction may go over need not happen. And to see
+        // what it has made, as it does for the flags, is no use of that.
+        let (mut jumped_over, mut made_here) = (0, 0);
         for (at, op) in ops.iter().enumerate() {
-            let read = self.read_by(op);
+            let read = self.read_by(op) & !made_here;
             self.add(read_as(read), read);
             match op.opcode {
-                Call => self
-                    .steps
-                    .push(Step::Call(self.callee(op.inputs[0].offset))),
-                CallInd => self.steps.push(Step::Call(NOBODY)),
-                Return => self.steps.push(Step::Return),
-                _ => {
-                    let made = self.job.ground.target.made_by(op);
-                    let made = made.map_or(0, |made| self.passing.held_in(&made));
-                    let is_sure = at >= jumped_over;
-                    let write = if is_sure { Step::Write } else { Step::MayWrite };
-                    self.add(write(made), made);
+                Call => {
+                    let target = op.inputs[0].offset;
+                    self.go_away(row, Some(target), Step::Call(self.callee(target)));
                 }
+                CallInd => self.go_away(row, None, Step::Call(NOBODY)),
+                Return => self.steps.push(Step::Return),
+                _ => made_here |= self.write(op, at >= jumped_over),
             }
             if matches!(op.opcode, Branch | CBranch | BranchInd) {
                 let to = ops_away(op).and_then(|away| at.checked_add_signed(away as isize));
                 jumped_over = jumped_over.max(to.unwrap_or(ops.count()));
             }
         }
+    }
+
+    /// Note what an operation writes, and give it where it is sure to happen.
+    fn write(&mut self, op: Op<'_>, is_sure: bool) -> Registers {
+        let made = self.job.ground.target.made_by(op);
+        let made = made.map_or(0, |made| self.passing.held_in(&made));
+        let write = if is_sure { Step::Write } else { Step::MayWrite };
+        self.add(write(made), made);
+        if is_sure { made } else { 0 }
+    }
+
+    /// Note that an instruction calls or jumps to a function, by a step that says
+    /// which.
+    fn go_away(&mut self, row: &Row, target: Option<u64>, step: Step) {
+        let library = &self.job.ground.library;
+        self.steps.push(Step::Away(self.away.len() as u32));
+        self.steps.push(step);
+        self.away.push(Away {
+            address: row.address,
+            is_open: target.is_none_or(|target| library.is_open(target)),
+            is_jump: !matches!(step, Step::Call(_)),
+        });
     }
 
     /// Note what an instruction does with some registers, if there are any.
@@ -299,27 +378,27 @@ impl<'a> Flow<'a> {
     /// Note where control goes from the last instruction of a block.
     fn go_on(&mut self, row: &Row) {
         if row.falls {
-            self.go_to(row.end());
+            self.go_to(row, row.end());
         }
         let (body, job) = (self.body, self.job);
         for op in body.ops_of(row).iter() {
             if let Some(target) = address_of(op) {
-                self.go_to(target);
+                self.go_to(row, target);
             } else if op.opcode == BranchInd {
                 match job.jumps.get(&row.address) {
-                    Some(targets) => targets.iter().for_each(|to| self.go_to(*to)),
-                    None => self.steps.push(Step::Lose),
+                    Some(targets) => targets.iter().for_each(|to| self.go_to(row, *to)),
+                    None => self.go_away(row, None, Step::Lose),
                 }
             }
         }
     }
 
-    /// Note that control goes to an address from the block at hand.
-    fn go_to(&mut self, address: u64) {
+    /// Note that control goes to an address from the last instruction of the block at hand.
+    fn go_to(&mut self, row: &Row, address: u64) {
         if let Some(block) = self.block_at(address) {
             self.next.push(block as u32);
         } else if self.job.is_other_function(address) {
-            self.steps.push(Step::Leave(self.callee(address)));
+            self.go_away(row, Some(address), Step::Leave(self.callee(address)));
         } else {
             self.steps.push(Step::Lose);
         }
@@ -380,6 +459,8 @@ impl<'a> Flow<'a> {
             uses: vec![Use::default(); self.body.calls.len()],
             reads: 0,
             relays: Vec::new(),
+            away: &self.away,
+            open: Vec::new(),
             given: 0,
         };
         for (index, held) in held.iter().enumerate() {
@@ -409,6 +490,8 @@ struct Told<'a> {
     uses: Vec<Use>,
     reads: Registers,
     relays: Vec<(u32, u32)>,
+    away: &'a [Away],
+    open: Vec<Open>,
     /// The results that it gives and wrote itself.
     given: u8,
 }
@@ -417,7 +500,7 @@ impl Told<'_> {
     fn note(&mut self, step: Step, held: &Held) {
         match step {
             Step::Read(registers) => {
-                self.reads |= registers & held.handed() & !held.left();
+                self.reads |= registers & held.as_found();
                 self.read(registers, held, true);
             }
             Step::Push(registers) => self.read(registers, held, false),
@@ -426,10 +509,12 @@ impl Told<'_> {
                 self.call(callee, held);
                 if let Some(made) = self.uses.get_mut(callee as usize) {
                     made.hands_on = FIRST | SECOND;
+                    made.passed_on |= (held.untouched() & self.passing.arguments) as u8;
                 }
             }
             Step::Return => self.give_back(held),
             Step::Lose => self.read(self.passing.results[0], held, false),
+            Step::Away(index) => self.go_away(self.away[index as usize], held),
             Step::Write(_) | Step::MayWrite(_) => {}
         }
     }
@@ -477,9 +562,23 @@ impl Told<'_> {
         }
     }
 
+    /// Note what is there for a call or jump if nobody knows how many arguments that
+    /// takes.
+    fn go_away(&mut self, away: Away, held: &Held) {
+        if away.is_open {
+            let found = held.untouched() | held.as_found() & 1;
+            let found = found & self.passing.arguments;
+            self.open.push(Open {
+                address: away.address,
+                found: if away.is_jump { found as u8 } else { 0 },
+            });
+        }
+    }
+
     fn call(&mut self, callee: u32, held: &Held) {
         let arguments = self.passing.arguments;
         if let Some(made) = self.uses.get_mut(callee as usize) {
+            made.meant |= (held.meant() & arguments) as u8;
             made.unset |= (held.unset() & arguments) as u8;
             made.handed |= (held.handed() & arguments) as u8;
         }
@@ -510,6 +609,7 @@ impl Told<'_> {
             relays: relays
                 .map(|(giver, to)| (address(*giver), address(*to)))
                 .collect(),
+            open: self.open,
         }
     }
 }
@@ -521,6 +621,7 @@ mod tests {
 
     use super::*;
     use crate::ground::{Ground, Jumps};
+    use crate::library::Library;
     use crate::testing::{CODE, body, ground, op, target};
 
     /// Another function of the program, one that is none, and one further on.
@@ -535,6 +636,8 @@ mod tests {
         may_hand_on: 0,
         unset: 0,
         handed: 3,
+        meant: 0,
+        passed_on: 0,
     };
 
     const READ: Use = Use {
@@ -731,6 +834,83 @@ mod tests {
         assert_eq!(called(&[&set, &other, &[back()]]), (0, 2));
         assert_eq!(called(&[&third, &other, &[back()]]), (3, 0));
         assert_eq!(called(&[&third, &set, &other, &[back()]]), (2, 0));
+    }
+
+    #[test]
+    fn what_is_written_and_not_read_is_for_the_next_call() {
+        let [first, second] = ["r38:8", "r30:8"].map(|register| [op(Copy, register, "#1:8")]);
+        let read = [op(Copy, "r8:8", "r38:8")];
+        let meant = |code: &[&[PcodeOp]]| {
+            let end: [&[_]; 2] = [&[call(OTHER)], &[back()]];
+            uses(&[code, &end].concat())[0].meant
+        };
+        assert_eq!(meant(&[&first, &second]), 3);
+        assert_eq!(meant(&[&first, &read, &second]), 2);
+        assert_eq!(meant(&[&first, &read, &first]), 1);
+        // It was for the call before.
+        assert_eq!(meant(&[&first, &[call(THIRD)], &second]), 2);
+        // What an instruction sees of what it makes itself is no use of that.
+        let sum = op(IntAdd, "r38:8", "r38:8 #1:8");
+        let flag = op(IntEqual, "r200:1", "r38:8 #0:8");
+        assert_eq!(meant(&[&[sum.clone(), flag.clone()]]), 1);
+        assert_eq!(meant(&[&[sum], std::slice::from_ref(&flag)]), 0);
+        // What it may go over it may not have made, and then it sees what was there.
+        let may_make = [op(CBranch, "", "#2:8 r8:1"), first[0].clone(), flag];
+        assert_eq!(meant(&[&first, &may_make]), 0);
+        // On one way it is as the function found it, or a call left it, or was read.
+        let over = ["@1008:8 r8:1", "@100c:8 r8:1"].map(|to| [op(CBranch, "", to)]);
+        assert_eq!(meant(&[&over[0], &first, &second]), 2);
+        let after_call = [&[call(THIRD)][..], &over[1], &first, &second];
+        assert_eq!(meant(&after_call), 2);
+        assert_eq!(meant(&[&first, &over[1], &read, &second]), 2);
+    }
+
+    #[test]
+    fn what_a_function_did_not_read_on_the_way_it_hands_on() {
+        let found = |code: &[&[PcodeOp]]| {
+            let open = passed_in(&ground(b""), code).open;
+            open.iter().map(|open| open.found).collect::<Vec<_>>()
+        };
+        let (read, new) = ([op(Copy, "r8:8", "r30:8")], [op(Copy, "r30:8", "#1:8")]);
+        let leave = [op(BranchInd, "", "r8:8")];
+        assert_eq!(found(&[&leave]), [3]);
+        assert_eq!(found(&[&read, &leave]), [1]);
+        assert_eq!(found(&[&new, &leave]), [1]);
+        // Its own object it has often looked at.
+        let [look, first] = ["r8:8", "r38:8"].map(|register| [op(Copy, register, "r38:8")]);
+        assert_eq!(found(&[&look, &leave]), [3]);
+        assert_eq!(found(&[&look, &first, &leave]), [2]);
+        // It reads one on another way alone.
+        let over = [op(CBranch, "", "@1008:8 r8:1")];
+        assert_eq!(found(&[&over, &leave, &read, &leave]), [3, 1]);
+        // A call before it on one way left nothing as it was.
+        let call_it = [op(CallInd, "", "r8:8")];
+        assert_eq!(found(&[&over, &call_it, &leave]), [0, 0]);
+        // What a function of the program takes is known.
+        assert_eq!(found(&[&[call(OTHER)], &leave]), [0]);
+    }
+
+    #[test]
+    fn what_is_as_it_was_found_is_passed_on_by_a_jump_alone() {
+        let passed_on = |code: &[&[PcodeOp]]| uses(code)[0].passed_on;
+        let (read, jump) = ([op(Copy, "r8:8", "r38:8")], [op(Branch, "", "@1800:8")]);
+        assert_eq!(passed_on(&[&jump]), 3);
+        assert_eq!(passed_on(&[&read, &jump]), 2);
+        assert_eq!(passed_on(&[&[call(OTHER)], &[back()]]), 0);
+        // On one way a call can have left something else there.
+        let over = [op(CBranch, "", "@1008:8 r8:1")];
+        let call_it = [op(CallInd, "", "r8:8")];
+        assert_eq!(passed_on(&[&over, &call_it, &jump]), 0);
+    }
+
+    #[test]
+    fn what_some_functions_of_a_library_take_nobody_knows() {
+        let mut ground = ground(b"");
+        ground.library = Library::with(&[(OTHER, "printf"), (THIRD, "free")]);
+        let code: [&[_]; 3] = [&[call(THIRD)], &[call(OTHER)], &[back()]];
+        let open = passed_in(&ground, &code).open;
+        let open: Vec<_> = open.iter().map(|open| open.address).collect();
+        assert_eq!(open, [CODE + 4]);
     }
 
     #[test]

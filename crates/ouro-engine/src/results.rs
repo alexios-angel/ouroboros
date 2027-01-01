@@ -157,6 +157,8 @@ mod tests {
         may_hand_on: 0,
         unset: 0,
         handed: 0,
+        meant: 0,
+        passed_on: 0,
     };
 
     fn calling(calls: &[(u64, Use)]) -> Passed {

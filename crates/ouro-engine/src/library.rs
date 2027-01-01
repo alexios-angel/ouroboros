@@ -159,6 +159,24 @@ impl<'a> Library<'a> {
     pub fn behind(&self, stub: u64) -> Option<&Header> {
         self.get(self.stubs.get(&stub)?)
     }
+
+    /// Whether nothing says for sure how many arguments that function takes.
+    pub fn is_open(&self, stub: u64) -> bool {
+        let header = self.behind(stub);
+        header.is_some_and(|header| !matches!(header.called.count, Count::Exactly(_)))
+    }
+}
+
+#[cfg(test)]
+impl<'a> Library<'a> {
+    /// One with these stubs, each of what has this name.
+    pub fn with(stubs: &[(u64, &'a str)]) -> Self {
+        let named = stubs.iter().map(|(_, name)| (*name, Header::of(name)));
+        Self {
+            by_name: named.collect(),
+            stubs: stubs.iter().copied().collect(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -186,6 +204,14 @@ mod tests {
         }
         assert_eq!(Header::of("ldiv").called.gives, Gives::Pair);
         assert!(!Header::of("abort").returns && Header::of("free").returns);
+    }
+
+    #[test]
+    fn a_stub_is_open_if_no_header_has_all_arguments() {
+        let stubs = [(0, "free"), (1, "open"), (2, "printf"), (3, "_ZNSolsEi")];
+        let library = Library::with(&stubs);
+        let is_open = [0, 1, 2, 3, 4].map(|stub| library.is_open(stub));
+        assert_eq!(is_open, [false, true, true, true, false]);
     }
 
     #[test]
