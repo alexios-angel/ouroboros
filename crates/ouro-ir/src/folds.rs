@@ -7,7 +7,7 @@
 //! for another of these. So they take turns.
 
 use crate::Stop;
-use crate::constants::propagate_constants;
+use crate::constants::{may_be_a_number, propagate_constants};
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, ValueId};
 use crate::inputs::at;
 use crate::kinds::{Cf, Kind, Pcode, sorts};
@@ -43,7 +43,10 @@ pub(crate) fn settle(
         changed |= recover_switches(function, memory)?;
         changed |= fold_branches(function)?;
         // Some of these hold only because some way can never run.
-        changed |= propagate_constants(function)?;
+        let can_tell = rested && apply.folds_constants();
+        if !can_tell || may_be_a_number(function)? {
+            changed |= propagate_constants(function)?;
+        }
         if !changed {
             return Ok(rested);
         }
@@ -374,6 +377,52 @@ mod tests {
         let lines = settled(&mut build.done()).join("\n");
         assert!(lines.contains(left), "{lines}");
         assert!(!lines.contains("load"), "{lines}");
+    }
+
+    /// A branch by a number itself, not by the flag of one.
+    fn by_a_number(build: &mut Build, entry: BlockId) {
+        let number = build.constant(entry, 1, FLAG);
+        two_ends(build, entry, number);
+    }
+
+    /// Two ways hand on the flag of a number, each its own, and the next branch goes by it.
+    fn by_what_is_handed_on(build: &mut Build, entry: BlockId) {
+        let ways = [(); 2].map(|()| build.block(&[]));
+        let next = build.block(&[FLAG]);
+        let x = build.argument(entry, 0);
+        let flag = build.op(entry, Pcode::Bool, &[x], FLAG);
+        build.split(entry, flag, (ways[0], &[]), (ways[1], &[]));
+        for (number, way) in (1..).zip(ways) {
+            let own = build.constant(way, number, WORD);
+            keep(build, way, own);
+            let flag = build.op(way, Pcode::Bool, &[own], FLAG);
+            build.branch(way, next, &[flag]);
+        }
+        let handed = build.argument(next, 0);
+        two_ends(build, next, handed);
+    }
+
+    /// End a block with a branch to one of two ends, which are not alike.
+    fn two_ends(build: &mut Build, block: BlockId, flag: ValueId) {
+        let ends = [(); 2].map(|()| build.block(&[]));
+        build.split(block, flag, (ends[0], &[]), (ends[1], &[]));
+        for (number, end) in (3..).zip(ends) {
+            let own = build.constant(end, number, WORD);
+            build.other(end, &[own], &[]);
+        }
+    }
+
+    #[test]
+    fn a_branch_by_a_number_goes_one_way_when_no_fold_finds_anything() {
+        let forks_left = |finds: fn(&mut Build, BlockId)| {
+            let mut build = Build::new(WIDTHS);
+            let entry = build.block(&[WORD]);
+            finds(&mut build, entry);
+            let lines = settled(&mut build.done()).join("\n");
+            lines.matches("cond_br").count()
+        };
+        assert_eq!(forks_left(by_a_number), 0);
+        assert_eq!(forks_left(by_what_is_handed_on), 1);
     }
 
     #[test]

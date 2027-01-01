@@ -70,6 +70,11 @@ impl Apply {
         !self.groups.is_empty()
     }
 
+    /// Whether the rules asked work out all that is computed from constants alone.
+    pub(crate) fn folds_constants(&self) -> bool {
+        self.groups.contains(&Group::Simplify)
+    }
+
     /// Whether it is known that no rule has an answer for an operation, or for
     /// any in a block, by what is noted there.
     fn is_quiet(&self, noted: u8) -> bool {
@@ -209,6 +214,20 @@ fn noted_before(function: &Function, op: OpId) -> u8 {
     let makers = there.filter_map(|value| function.maker(value));
     let computing = makers.filter(|maker| function[*maker].kind.opcode().is_some());
     computing.fold(u8::MAX, |noted, maker| noted & function[maker].quiet)
+}
+
+/// The computations that the rules of `simplify` were not asked of since they were made, or
+/// since something that they read changed.
+pub(crate) fn not_asked_yet(function: &Function) -> impl Iterator<Item = OpId> {
+    let is_noted = |noted: u8| noted & Group::Simplify.bit() != 0;
+    let changed = function.changed.iter().flatten().copied();
+    let blocks = function.blocks_in_order();
+    let blocks = blocks.filter(move |block| !is_noted(function[*block].quiet));
+    let new = blocks.flat_map(|block| function.ops_of(block));
+    let new = new.filter(move |op| !is_noted(function[*op].quiet));
+    let is_computed = |op: &OpId| function[*op].kind.opcode().is_some();
+    let all = changed.chain(new).filter(is_computed);
+    all.filter(|op| function.is_in_a_block(*op))
 }
 
 /// Whether a rule of `groups` has an answer for some computation in the

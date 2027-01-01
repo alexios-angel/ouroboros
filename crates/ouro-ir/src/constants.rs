@@ -27,6 +27,9 @@ use crate::regions::erase_unreachable_blocks;
 use ouro_core::evaluate;
 use ouro_core::number::{Number, ONE, ZERO, as_bits, low_ones};
 
+mod handed;
+pub(crate) use handed::may_be_a_number;
+
 /// What is known of a value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Seen {
@@ -140,55 +143,31 @@ impl<'a> Constants<'a> {
     /// it reads was given something.
     fn ask(&mut self, op: OpId) -> Result<(), Stop> {
         let function = self.function;
-        let held = &function[op];
-        let mut is_known = true;
-        for operand in &held.operands {
-            match self.seen[operand.index()] {
-                Seen::Nothing => {
-                    self.waits = true;
-                    return Ok(());
-                }
-                Seen::One(_) => {}
-                Seen::Many => is_known = false,
-            }
+        let made = comes_of(function, op, |value| self.seen[value.index()])?;
+        if made == Seen::Nothing {
+            self.waits = true;
+            return Ok(());
         }
-        if !held.successors.is_empty() {
+        if !function[op].successors.is_empty() {
             self.lead_on(op)?;
         }
-        let number = if is_known { self.number(op)? } else { None };
         for result in function.results(op) {
-            self.learn(result, number.map_or(Seen::Many, Seen::One));
+            self.learn(result, made);
         }
         Ok(())
-    }
-
-    /// What an operation makes of numbers alone.
-    fn number(&self, op: OpId) -> Result<Option<Number>, Stop> {
-        let operands = self.function[op].operands.iter();
-        let numbers = operands.filter_map(|operand| match self.seen[operand.index()] {
-            Seen::One(number) => Some(number),
-            Seen::Nothing | Seen::Many => None,
-        });
-        let numbers: SmallVec<[Number; 2]> = numbers.collect();
-        self.function.made_of(op, &numbers)
     }
 
     /// The blocks that an operation can lead to run, and take what it hands
     /// them. Two ways to one block are both taken, or none is.
     fn lead_on(&mut self, op: OpId) -> Result<(), Stop> {
         let function = self.function;
-        let held = &function[op];
-        let (ways, spans) = (self.ways_from(op)?, function.spans(op));
-        for (index, block) in held.successors.iter().enumerate() {
-            if ways.len() == 1 && ways[0] != *block {
+        let ways = ways_from(function, op, |value| self.seen[value.index()])?;
+        for (block, handed) in function.ways_out(op) {
+            if ways.len() == 1 && ways[0] != block {
                 continue;
             }
-            self.enter(*block);
-            let handed = spans.as_ref().map(|spans| {
-                let (first, count) = spans.get(index).copied().unwrap_or_default();
-                held.operands.get(first..first + count).unwrap_or_default()
-            });
-            self.take_over(handed, &function[*block].args)?;
+            self.enter(block);
+            self.take_over(handed, &function[block].args)?;
         }
         Ok(())
     }
@@ -212,31 +191,49 @@ impl<'a> Constants<'a> {
         }
         Ok(())
     }
+}
 
-    /// Where an operation can lead. A branch that goes by one number has one
-    /// way: that of the number's lowest bit, or of the case that has it. Of
-    /// anything else nobody knows but that it leads on.
-    fn ways_from(&self, op: OpId) -> Result<&'a [BlockId], Stop> {
-        let function = self.function;
-        let held = &function[op];
-        let by = held.operands.first();
-        let known = by.and_then(|by| match self.seen[by.index()] {
-            Seen::One(number) => Some((*by, number)),
-            Seen::Nothing | Seen::Many => None,
-        });
-        let way = match (&held.kind, known) {
-            (Kind::Cf(Cf::CondBranch { .. }), Some((_, number))) => {
-                usize::from((number & ONE) == ZERO)
-            }
-            (Kind::Cf(Cf::Switch { cases, .. }), Some((by, number))) => {
-                case_of(cases, number, 8 * function.size_of(by)?)
-            }
-            _ => return Ok(&held.successors),
-        };
-        held.successors
-            .get(way..=way)
-            .ok_or(Stop::NotRepeated("a branch that has not the way it takes"))
+/// What an operation makes, by what is known of each value that it reads.
+fn comes_of(function: &Function, op: OpId, known: impl Fn(ValueId) -> Seen) -> Result<Seen, Stop> {
+    let mut is_known = true;
+    let mut numbers: SmallVec<[Number; 2]> = SmallVec::new();
+    for operand in &function[op].operands {
+        match known(*operand) {
+            Seen::Nothing => return Ok(Seen::Nothing),
+            Seen::One(number) => numbers.push(number),
+            Seen::Many => is_known = false,
+        }
     }
+    let number = if is_known {
+        function.made_of(op, &numbers)?
+    } else {
+        None
+    };
+    Ok(number.map_or(Seen::Many, Seen::One))
+}
+
+/// Where an operation can lead. A branch that goes by one number has one
+/// way: that of the number's lowest bit, or of the case that has it. Of
+/// anything else nobody knows but that it leads on.
+fn ways_from(
+    function: &Function,
+    op: OpId,
+    known: impl Fn(ValueId) -> Seen,
+) -> Result<&[BlockId], Stop> {
+    let held = &function[op];
+    let by = held.operands.first().map(|by| (*by, known(*by)));
+    let way = match (&held.kind, by) {
+        (Kind::Cf(Cf::CondBranch { .. }), Some((_, Seen::One(number)))) => {
+            usize::from((number & ONE) == ZERO)
+        }
+        (Kind::Cf(Cf::Switch { cases, .. }), Some((by, Seen::One(number)))) => {
+            case_of(cases, number, 8 * function.size_of(by)?)
+        }
+        _ => return Ok(&held.successors),
+    };
+    held.successors
+        .get(way..=way)
+        .ok_or(Stop::NotRepeated("a branch that has not the way it takes"))
 }
 
 impl Function {

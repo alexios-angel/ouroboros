@@ -89,6 +89,18 @@ impl Function {
         }))
     }
 
+    /// Where an operation leads, and what it hands on there. That is None for what is no branch
+    /// of `cf`, of which nobody knows.
+    pub(crate) fn ways_out(&self, op: OpId) -> impl Iterator<Item = (BlockId, Option<&[ValueId]>)> {
+        let held = &self[op];
+        let mut spans = self.each_span(op);
+        held.successors.iter().map(move |block| {
+            let span = spans.as_mut().map(|spans| spans.next().unwrap_or_default());
+            let handed = span.map(|(first, count)| held.operands.get(first..first + count));
+            (*block, handed.map(Option::unwrap_or_default))
+        })
+    }
+
     /// The same in a list.
     pub(crate) fn spans(&self, op: OpId) -> Option<SmallVec<[(usize, usize); 2]>> {
         self.each_span(op).map(Iterator::collect)
