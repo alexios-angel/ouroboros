@@ -1310,6 +1310,20 @@ UNSET_ONE = "uint32_t calls(uint32_t a)\n{\n    uint32_t b;\n    return note(b);
 THREE = "\n\n".join([RIGHT["a number"], WRONG["a number of 128 bits"][0], UNSET_ONE])
 
 
+def test_a_fault_of_the_tool_is_told_of_one_function(
+    scratch: Path, program: Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fails(*_all: object) -> pair.Verdict:
+        raise IndexError("a fault")
+
+    monkeypatch.setattr("tools.behave.jobs.verdict_on", fails)
+    listing = scratch / "twice.c"
+    listing.write_text(f"{BEFORE}{RIGHT['a number']}\n", encoding="utf-8")
+    verdict = judged(Job(scratch / "small", listing, scratch / "small.ouro"), "twice")
+    assert (verdict.said, verdict.why) == ("not told", "this tool fails: IndexError('a fault')")
+    assert verdict.place == program.places["twice"]
+
+
 def test_the_command_draws_functions_by_a_seed(scratch: Path, program: Program) -> None:
     assert program.places.keys() >= {"calls", "twice", "wide"}
 

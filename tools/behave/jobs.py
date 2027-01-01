@@ -19,7 +19,7 @@ from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
 
 from .listing import Listing
-from .pair import TRIES, Verdict, verdict_on
+from .pair import NOT_TOLD, TRIES, Verdict, verdict_on
 from .program import Program, address_in
 from .run import choose
 
@@ -97,8 +97,13 @@ def opened(job: Job) -> tuple[Program, Listing]:
 
 
 def judged(job: Job, name: str) -> Verdict:
-    """The verdict on a function of a job, in a process that may have others of it to do."""
-    return verdict_on(*opened(job), name, job.tries)
+    """The verdict on a function of a job, in a process that may have others of it to do. A
+    fault of this tool is the reason for one of them, and ends none of the others."""
+    program, listing = opened(job)
+    try:
+        return verdict_on(program, listing, name, job.tries)
+    except Exception as fault:
+        return Verdict(NOT_TOLD, f"this tool fails: {fault!r}", place=program.place_of(name))
 
 
 def verdicts(
