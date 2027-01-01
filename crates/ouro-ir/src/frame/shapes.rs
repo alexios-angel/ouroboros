@@ -247,10 +247,11 @@ fn what_is_only_read_is_in_the_object_before_it() {
                    cf.cond_br %more, ^head(%next : i64), ^done\n^done:\n";
     assert_eq!(objects(read_on), WHOLE);
     // Something is stored there or further on, or somebody else is given the
-    // address.
+    // address, which may be worked out once more for that.
     let further = at("further", -56) + &store("further", "eight");
     let told = called("puts", &["other"]);
-    for more in [store("place", "eight"), further, told] {
+    let again = at("again", -64) + &called("puts", &["again"]);
+    for more in [store("place", "eight"), further, told, again] {
         assert_eq!(objects(&(read.to_owned() + &more)), APART);
     }
 }

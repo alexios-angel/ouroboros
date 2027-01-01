@@ -203,4 +203,25 @@ proptest! {
         let is_gathered = gather_constants(&mut function, conventions).unwrap();
         prop_assert!(are_longer || !is_gathered);
     }
+
+    #[test]
+    fn only_what_leads_on_says_how_far_an_object_goes(chances in chances()) {
+        let (function, conventions) = (&made_up(&chances), &conventions());
+        let addresses = &stack_addresses(function, conventions).unwrap();
+        let look = &Look { function, conventions, addresses };
+        let calls = &Callees::default();
+        let slots = Slots::of(look, Known::default(), calls).unwrap();
+        let signs = |asked: &[(ValueId, i64)]| {
+            let written = look.written(asked, calls).unwrap();
+            let steps = look.steps(asked).unwrap();
+            let cleared = slots.cleared_on(look, asked).unwrap();
+            let at = |start: &i64| {
+                let written = written.get(start).copied().unwrap_or(0);
+                (written, steps.get(start).copied(), cleared.contains(start))
+            };
+            slots.escaped.iter().map(at).collect::<Vec<_>>()
+        };
+        let few = look.leading_on(|offset| slots.escaped.contains(offset));
+        prop_assert_eq!(signs(&few), signs(&addresses.found));
+    }
 }

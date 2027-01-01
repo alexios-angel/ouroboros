@@ -328,10 +328,21 @@ impl Look<'_> {
         Ok(began.filter(|began| *began < read.offset))
     }
 
-    /// How many bytes from each offset on a loop fills, or an index begins past.
-    fn filled(&self) -> Result<FxHashMap<i64, i64>, Stop> {
+    /// Those of the addresses that are asked for from which others are worked out, or
+    /// which are handed on. No other one says by itself how far an object goes.
+    fn leading_on(&self, is_asked_for: impl Fn(&i64) -> bool) -> Vec<(ValueId, i64)> {
+        let asked = |(value, offset): &(ValueId, i64)| {
+            is_asked_for(offset) && self.function.leads_to_others(*value)
+        };
+        let found = self.addresses.found.iter().copied();
+        found.filter(asked).collect()
+    }
+
+    /// How many bytes from each offset on a loop fills, or an index begins past. Only
+    /// the addresses that are `leading_on` tell.
+    fn filled(&self, leading_on: &[(ValueId, i64)]) -> Result<FxHashMap<i64, i64>, Stop> {
         let mut found = FxHashMap::default();
-        for (value, offset) in &self.addresses.found {
+        for (value, offset) in leading_on {
             let most = found.entry(*offset).or_insert(0);
             *most = filled(self.function, *value)?.max(*most);
             let is_known = |total| self.addresses.holds(total);
@@ -342,13 +353,18 @@ impl Look<'_> {
 
     /// The same, and how many bytes the calls may use or are told that there
     /// are, which an address there is given to.
-    fn written(&self, calls: &dyn Calls) -> Result<FxHashMap<i64, i64>, Stop> {
-        let mut found = self.filled()?;
+    fn written(
+        &self,
+        leading_on: &[(ValueId, i64)],
+        calls: &dyn Calls,
+    ) -> Result<FxHashMap<i64, i64>, Stop> {
+        let mut found = self.filled(leading_on)?;
         for read in self.reads() {
             let size = self.written_by(read.by, calls);
-            let size = size.max(self.told_by(read.by, calls)).unwrap_or(0);
-            let most = found.entry(read.offset).or_insert(0);
-            *most = size.max(*most);
+            if let Some(size) = size.max(self.told_by(read.by, calls)) {
+                let most = found.entry(read.offset).or_insert(0);
+                *most = size.max(*most);
+            }
         }
         Ok(found)
     }
@@ -394,9 +410,9 @@ impl Look<'_> {
         (size >= 0).then_some(size)
     }
 
-    fn steps(&self) -> Result<Moved, Stop> {
+    fn steps(&self, leading_on: &[(ValueId, i64)]) -> Result<Moved, Stop> {
         let mut found = Moved::default();
-        for (value, offset) in &self.addresses.found {
+        for (value, offset) in leading_on {
             let known: Steps = found.get(offset).copied();
             if let Some(steps) = both(known, steps_from(self.function, *value)?) {
                 found.insert(*offset, steps);
@@ -405,18 +421,15 @@ impl Look<'_> {
         Ok(found)
     }
 
-    /// Whether a loop only ever moves back from where it begins in an object,
-    /// and there is room in that for no more than one step of it.
-    fn is_walked_down(&self, (start, size): (i64, i64)) -> Result<bool, Stop> {
+    /// Where the loops begin that only ever move back from there, each with by how
+    /// much at a time.
+    fn walked_down(&self) -> Result<Vec<(i64, i64)>, Stop> {
+        let mut found = Vec::new();
         for (value, offset) in &self.addresses.found {
-            let room = offset.saturating_sub(start);
-            if (0..size).contains(&room)
-                && walked_down(self.function, *value)?.is_some_and(|step| room <= step)
-            {
-                return Ok(true);
-            }
+            let step = walked_down(self.function, *value)?;
+            found.extend(step.map(|step| (*offset, step)));
         }
-        Ok(false)
+        Ok(found)
     }
 
     /// Whether zeros are stored where an address is.
@@ -595,10 +608,14 @@ impl Slots {
 
     /// Where a loop fills memory from right after such zeros. It goes on with
     /// clearing the rest of one array.
-    fn cleared_on(&self, look: &Look<'_>) -> Result<BTreeSet<i64>, Stop> {
+    fn cleared_on(
+        &self,
+        look: &Look<'_>,
+        leading_on: &[(ValueId, i64)],
+    ) -> Result<BTreeSet<i64>, Stop> {
         let cleared = self.cleared(look);
         let mut found = BTreeSet::new();
-        for (value, offset) in &look.addresses.found {
+        for (value, offset) in leading_on {
             if cleared.contains(offset) && filled(look.function, *value)? > 0 {
                 found.insert(*offset);
             }
@@ -613,13 +630,15 @@ impl Slots {
             .reads()
             .filter(|read| look.function[read.by.op].kind == Pcode::Store);
         let stored: BTreeSet<i64> = stores.map(|read| read.offset).collect();
-        let is_read = |start: &i64| {
-            let found = look.addresses.found.iter();
-            let mut values = found.filter(|(_, offset)| offset == start);
-            stored.range(*start..self.reach(*start)).next().is_none()
-                && values.all(|(value, _)| look.function.is_only_read(*value))
-        };
-        self.escaped.iter().copied().filter(is_read).collect()
+        let is_stored_to = |start: i64| stored.range(start..self.reach(start)).next().is_some();
+        let starts = self.escaped.iter().copied();
+        let mut found: BTreeSet<i64> = starts.filter(|start| !is_stored_to(*start)).collect();
+        for (value, offset) in &look.addresses.found {
+            if found.contains(offset) && !look.function.is_only_read(*value) {
+                found.remove(offset);
+            }
+        }
+        found
     }
 
     /// The objects left in memory, once the function is looked through for
@@ -628,17 +647,24 @@ impl Slots {
         if self.escaped.is_empty() {
             return Ok(Vec::new());
         }
-        let mut goes_on = self.cleared_on(look)?;
+        let leading_on = look.leading_on(|offset| self.escaped.contains(offset));
+        let mut goes_on = self.cleared_on(look, &leading_on)?;
         goes_on.append(&mut self.read_on(look));
         let objects = self.objects(&Signs {
-            written: look.written(calls)?,
+            written: look.written(&leading_on, calls)?,
             goes_on,
-            steps: look.steps()?,
+            steps: look.steps(&leading_on)?,
         });
+        let walked_down = look.walked_down()?;
         let mut spans = Vec::with_capacity(objects.len());
         for (start, size) in objects {
             let stop = start.saturating_add(size);
-            if look.is_walked_down((start, size))? {
+            // There is room in it for no more than one step of a loop that goes back.
+            let is_short = |(begun, step): &(i64, i64)| {
+                let room = begun.saturating_sub(start);
+                (0..size).contains(&room) && room <= *step
+            };
+            if walked_down.iter().any(is_short) {
                 spans.push((self.room_before(start, calls)?, stop));
             } else {
                 spans.push((start, stop));
@@ -1906,6 +1932,36 @@ mod tests {
         assert_eq!(objects(false), [(DEPTH, -DEPTH)]);
         // A register of the caller lies between the two.
         assert_eq!(objects(true), [(-80, 32), (-40, 40)]);
+    }
+
+    /// Half a register of the caller is kept 44 bytes down, and a number lies across where
+    /// that begins.
+    fn keep_half(build: &mut Build, block: BlockId, pointer: ValueId) {
+        let [number, kept] = [-48, -44].map(|at| slot(build, block, pointer, at));
+        let varnode = register(16, 4);
+        let half = build.op(block, Pcode::Input { varnode }, &[], HALF);
+        store(build, block, kept, half);
+        let seven = build.constant(block, 7, QUAD);
+        store(build, block, number, seven);
+    }
+
+    #[test]
+    fn a_loop_that_moves_back_goes_over_no_object_beside_the_one_it_begins_in() {
+        let objects = |begun: i64, other: i64, is_kept: bool| {
+            let (mut build, block, pointer) = entered();
+            let [begun, other] = [begun, other].map(|at| slot(&mut build, block, pointer, at));
+            build.append(block, NewOp::reading(High::call("f".into()), &[other]));
+            if is_kept {
+                keep_half(&mut build, block, pointer);
+            }
+            let (head, next) = moving(&mut build, block, begun, -64);
+            build.branch(head, head, &[next]);
+            recovered(&mut build.done(), &conventions()).unwrap()
+        };
+        assert_eq!(objects(-80, -40, false), [(DEPTH, 120), (-40, 40)]);
+        // The one before ends where the half is kept, but for the number, which goes on to
+        // where the loop begins.
+        assert_eq!(objects(-40, -80, true), [(-80, 40), (-40, 40)]);
     }
 
     #[test]

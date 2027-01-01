@@ -132,7 +132,7 @@ impl Look<'_> {
     /// here or by who is given one of them. What nobody says more of is a byte
     /// at least, if it is not where an array ends.
     fn used(&self, calls: &dyn Calls) -> Result<i64, Stop> {
-        let filled = self.filled()?;
+        let filled = self.filled(&self.leading_on(|_| true))?;
         let (mut most, mut began) = (0, Beginnings::default());
         for read in self.reads() {
             let size = match direct_access(self.function, read.by)? {

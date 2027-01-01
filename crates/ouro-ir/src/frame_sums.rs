@@ -259,8 +259,9 @@ pub(crate) fn came_from(function: &Function, value: ValueId) -> Result<Option<Ve
 /// address and only ever moves back from there. It may begin where other
 /// addresses come to as well.
 pub(crate) fn walked_down(function: &Function, address: ValueId) -> Result<Option<i64>, Stop> {
-    let mut reached = Values::from(address);
-    while let Some(one) = reached.next() {
+    let mut reached = Values::default();
+    let mut next = Some(address);
+    while let Some(one) = next {
         for walk in carried(function, one) {
             match strides(function, walk)? {
                 Some((least, most)) if most < 0 => return Ok(Some(least.saturating_neg())),
@@ -268,6 +269,7 @@ pub(crate) fn walked_down(function: &Function, address: ValueId) -> Result<Optio
                 None => reached.add([walk]),
             }
         }
+        next = reached.next();
     }
     Ok(None)
 }
@@ -281,19 +283,29 @@ impl Function {
         self.handed_on_as(reader).or(sum)
     }
 
+    /// Whether anything makes another address of one.
+    pub(crate) fn leads_to_others(&self, address: ValueId) -> bool {
+        let mut readers = self.readers(address);
+        readers.any(|reader| self.leads_on(reader).is_some())
+    }
+
     /// Whether an address, or one that is worked out from it, is loaded from,
     /// and nothing else is done with any of them.
     pub(crate) fn is_only_read(&self, address: ValueId) -> bool {
-        let mut ends = Vec::new();
-        let mut reached = Values::from(address);
-        while let Some(one) = reached.next() {
-            reached.add(self.readers(one).filter_map(|reader| self.leads_on(reader)));
-            let others = self
-                .readers(one)
-                .filter(|reader| self.leads_on(*reader).is_none());
-            ends.extend(others.map(|end| self[end.op].kind == Pcode::Load));
+        let mut is_read = false;
+        let mut reached = Values::default();
+        let mut next = Some(address);
+        while let Some(one) = next {
+            for reader in self.readers(one) {
+                match self.leads_on(reader) {
+                    Some(another) => reached.add([another]),
+                    None if self[reader.op].kind == Pcode::Load => is_read = true,
+                    None => return false,
+                }
+            }
+            next = reached.next();
         }
-        !ends.is_empty() && ends.into_iter().all(|is_load| is_load)
+        is_read
     }
 }
 
