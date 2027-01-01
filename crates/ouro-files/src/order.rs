@@ -102,15 +102,21 @@ fn said_by(source: Sources, program: &Program<'_>, starts: &Starts<'_>) -> Vec<u
 }
 
 fn entries(program: &Program<'_>, starts: &Starts<'_>) -> Vec<Entry> {
-    let entries = program.unwound().into_iter();
-    let entries = entries.filter_map(|entry| {
-        Some(Entry {
-            function: starts.number_at(entry.start)?,
-            shared: entry.shared,
-            last: entry.last,
-        })
-    });
-    entries.collect()
+    let mut entries: Vec<Entry> = Vec::new();
+    for entry in program.unwound() {
+        if let Some(function) = starts.number_at(entry.start) {
+            entries.push(Entry {
+                function,
+                shared: entry.shared,
+                last: entry.last,
+            });
+        } else if let Some(before) = entries.last_mut() {
+            // A part of a function comes after it, and can be the last of its
+            // object file.
+            before.last |= entry.last;
+        }
+    }
+    entries
 }
 
 /// What the functions are sorted by: their places in the table. One that is
@@ -147,6 +153,7 @@ fn is_sorted(entries: &[Entry]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::CORPUS;
 
     /// A table with these functions, each with the part it shares.
     fn table(entries: &[(u32, usize)]) -> Vec<Entry> {
@@ -173,6 +180,20 @@ mod tests {
     fn a_table_that_was_sorted_says_nothing_of_the_order() {
         let table = table(&[(0, 7), (2, 7), (5, 7), (1, 3), (3, 3), (4, 3)]);
         assert_eq!(ranks(&table, 6), [0; 6]);
+    }
+
+    #[test]
+    fn a_part_that_is_last_ends_the_file_of_its_function() {
+        let bytes = std::fs::read(format!("{CORPUS}/elf-x86_64/basic.static")).unwrap();
+        let program = Program::read(&bytes).unwrap();
+        let functions = program.functions().iter().map(|start| start.address);
+        let mut functions: Vec<u64> = functions.collect();
+        let all = entries(&program, &Starts::new(&functions));
+        let is_end = |two: &[Entry]| !two[0].last && two[1].last;
+        let before = all.windows(2).position(is_end).unwrap();
+        functions.remove(all[before + 1].function as usize);
+        let fewer = entries(&program, &Starts::new(&functions));
+        assert!(fewer[before].last && fewer.len() == all.len() - 1);
     }
 
     #[test]
