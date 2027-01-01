@@ -33,6 +33,20 @@ impl<'t> Editor<'t> {
         Self { tree, uses }
     }
 
+    /// The same without a walk where each pass since the last one
+    /// [kept](Self::keep) what that found: for one that asks neither in which
+    /// order things are worked out nor for lists of all there is.
+    pub(crate) fn go_on(tree: &'t mut Tree) -> Self {
+        let mut uses = std::mem::take(&mut tree.uses);
+        uses.go_on(tree);
+        Self { tree, uses }
+    }
+
+    /// End a pass that said in `uses` where all stands that it moved.
+    pub(crate) fn keep(mut self) {
+        self.uses.keep(self.tree);
+    }
+
     /// Every statement of the function as it is by now, each before what it
     /// holds.
     #[must_use]

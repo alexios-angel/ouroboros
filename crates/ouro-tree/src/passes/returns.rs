@@ -13,7 +13,7 @@ use crate::uses::Above;
 /// A call that never comes back is a statement and no value to return, and no
 /// `return` follows it.
 pub fn returns(tree: &mut Tree, around: &dyn Around) {
-    let mut edit = Editor::new(tree);
+    let mut edit = Editor::go_on(tree);
     let stmts = edit.all_stmts();
     edit.last_calls(&stmts, around);
     let mut pass = Returning {
@@ -27,7 +27,7 @@ pub fn returns(tree: &mut Tree, around: &dyn Around) {
         pass.without_else(*each);
     }
     pass.without_last();
-    debug_assert!(edit.uses.are_of(edit.tree));
+    edit.keep();
 }
 
 /// A function while its ways to a `return` are made to end in one of their

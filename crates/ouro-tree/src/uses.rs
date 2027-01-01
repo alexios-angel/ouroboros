@@ -25,6 +25,8 @@ pub enum Above {
 pub struct Uses {
     /// How often the tree had been changed when this was found.
     found_at: Option<u64>,
+    /// The same when a pass last [kept](Uses::keep) this.
+    kept_at: Option<u64>,
     stmts: Vec<StmtId>,
     exprs: Vec<ExprId>,
     above: Vec<Above>,
@@ -64,6 +66,36 @@ impl Uses {
             self.add_block(tree, body);
         }
         self.found_at = Some(tree.changes());
+        self.kept_at = self.found_at;
+    }
+
+    /// Say that a pass kept this right in all it changed. Only the order of
+    /// the lists may be old then, and they may hold what is gone.
+    pub(crate) fn keep(&mut self, tree: &Tree) {
+        for var in 0..self.has_address.len() {
+            self.has_address[var] = self.has_address[var] && self.is_addressed(tree, var);
+        }
+        debug_assert!(self.are_of(tree), "a pass lost sight of what it changed");
+        self.kept_at = Some(tree.changes());
+    }
+
+    /// Find them again, unless every pass since that was done last kept them.
+    pub(crate) fn go_on(&mut self, tree: &Tree) {
+        if self.kept_at != Some(tree.changes()) {
+            self.find(tree);
+        }
+    }
+
+    /// Whether some place of a variable stands under what takes its address.
+    fn is_addressed(&self, tree: &Tree, var: usize) -> bool {
+        self.of_var[var]
+            .iter()
+            .any(|place| match self.above(*place) {
+                Above::Expr(user) => {
+                    matches!(tree[user].kind, ExprKind::Address(_)) && self.stmt_of(user).is_some()
+                }
+                _ => false,
+            })
     }
 
     /// Whether nothing was changed in a tree since this was found for it.
@@ -210,14 +242,22 @@ impl Uses {
             places.sort_unstable();
             places
         };
-        let stmts = tree.all_stmts();
-        let mut vars = now.declared.iter();
+        let is_held = |stmt: &StmtId| {
+            let blocks = tree.blocks_of(*stmt).into_iter();
+            self.block_of(*stmt) == now.block_of(*stmt)
+                && blocks
+                    .map(|block| self.holder_of(block))
+                    .all(|by| by == Some(*stmt))
+        };
+        let is_used = |var: &VarId| {
+            uses_of(self, var) == uses_of(&now, var)
+                && self.declared_by(*var) == now.declared_by(*var)
+                && self.has_address(*var) == now.has_address(*var)
+        };
         tree.all_exprs().iter().all(is_known)
             && self.of_var.iter().flatten().all(is_known)
-            && stmts
-                .iter()
-                .all(|stmt| self.block_of(*stmt) == now.block_of(*stmt))
-            && vars.all(|var| uses_of(self, var) == uses_of(&now, var))
+            && now.stmts.iter().all(is_held)
+            && now.declared.iter().all(is_used)
     }
 
     /// Every expression that is a variable as a place, in the order they are
@@ -232,6 +272,13 @@ impl Uses {
     #[must_use]
     pub fn of_var(&self, var: VarId) -> &[ExprId] {
         self.of_var.get(var.index()).map_or(&[], |all| all)
+    }
+
+    /// Forget each use of a variable that is gone.
+    pub(crate) fn forget_gone(&mut self, var: VarId) {
+        let mut places = std::mem::take(&mut self.of_var[var.index()]);
+        places.retain(|place| self.stmt_of(*place).is_some());
+        self.of_var[var.index()] = places;
     }
 
     /// Say that each use of one variable is one of another from now on.

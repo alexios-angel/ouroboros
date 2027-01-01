@@ -68,7 +68,7 @@ pub fn pointers<'t>(tree: &'t mut Tree, entry: u64, around: &'t dyn Around) {
     pass.gather();
     pass.choose();
     pass.retype();
-    debug_assert!(pass.edit.uses.are_of(pass.edit.tree));
+    pass.edit.keep();
 }
 
 /// What is known of the variables that hold the same addresses.

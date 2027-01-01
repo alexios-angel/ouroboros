@@ -15,9 +15,10 @@ use crate::uses::Above;
 /// bits: what is set to it is cut as each read was. A variable that is set to
 /// nothing but truths, 0 and 1 is made a `bool`, the flag it is.
 pub fn narrow(tree: &mut Tree) {
-    let mut pass = Narrow(Editor::new(tree));
+    let mut pass = Narrow(Editor::go_on(tree));
     for at in 0..pass.0.uses.declared().len() {
         let var = pass.0.uses.declared()[at];
+        pass.0.uses.forget_gone(var);
         if let Some(ty) = pass.asked_for(var) {
             pass.make_narrow(var, ty);
         } else if pass.is_flag(var) {

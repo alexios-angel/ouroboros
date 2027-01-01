@@ -22,7 +22,7 @@ const SHORT: usize = 4;
 /// Have a side with little to do leave, where nothing is left to do after its
 /// `if`.
 pub fn guards(tree: &mut Tree, around: &dyn Around) {
-    let edit = Editor::new(tree);
+    let edit = Editor::go_on(tree);
     let mut pass = Guards { edit, around };
     let stmts = pass.edit.all_stmts();
     pass.answered(&stmts);
@@ -33,7 +33,7 @@ pub fn guards(tree: &mut Tree, around: &dyn Around) {
     pass = pass.promoted(&stmts);
     pass.set_first(&stmts);
     pass.truths();
-    debug_assert!(pass.edit.uses.are_of(pass.edit.tree));
+    pass.edit.keep();
 }
 
 /// A function while its sides are made to leave early.

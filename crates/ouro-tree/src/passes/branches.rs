@@ -22,7 +22,7 @@ use crate::walk::Parts;
 /// Join tests that stand one in another or lead to the same, and write once
 /// what two ways have in common.
 pub fn branches(tree: &mut Tree, around: &dyn Around) {
-    let edit = Editor::new(tree);
+    let edit = Editor::go_on(tree);
     let stmts = edit.all_stmts();
     let mut pass = Branches { edit, around };
     // Each comes after what it holds and what follows it, as those are by then.
@@ -31,7 +31,7 @@ pub fn branches(tree: &mut Tree, around: &dyn Around) {
     for each in stmts.into_iter().rev() {
         while pass.edit.uses.block_of(each).is_some() && pass.flatten(each) {}
     }
-    debug_assert!(pass.edit.uses.are_of(pass.edit.tree));
+    pass.edit.keep();
 }
 
 /// A function while its branches become few and shallow.

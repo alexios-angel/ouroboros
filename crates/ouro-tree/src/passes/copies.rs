@@ -37,7 +37,7 @@ pub fn copies(tree: &mut Tree, entry: u64) -> bool {
     }
     let Copies { mut edit, gone } = pass;
     edit.take_out(&gone);
-    debug_assert!(edit.uses.are_of(edit.tree));
+    edit.keep();
     changes
 }
 

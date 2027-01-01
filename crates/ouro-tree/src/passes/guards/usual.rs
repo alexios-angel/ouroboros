@@ -34,8 +34,9 @@ impl Guards<'_> {
             sets.is_some()
         };
         let branches: Vec<_> = stmts.iter().filter(is_usual).copied().collect();
-        // Few functions have one, and the walk takes long.
+        // Few functions have one, and the walks take long.
         branches.first()?;
+        self.edit.uses.find(self.edit.tree);
         let followed = Followed::with_steps(&self.edit, vars);
         let starts = Starts::of(&self.edit, followed)?;
         for each in branches {

@@ -47,7 +47,7 @@ pub fn loops(tree: &mut Tree) {
     };
     returning.each(&others);
     pass.each(&loops, &[Loops::gone_on, Loops::sure]);
-    debug_assert!(pass.edit.uses.are_of(pass.edit.tree));
+    pass.edit.keep();
 }
 
 /// A function while its loops are given their tests.
