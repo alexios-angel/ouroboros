@@ -1,6 +1,7 @@
 //! How the reader of a format fills a program, and how that is put in order.
 
 use std::borrow::Cow;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use object::read::StringTable;
 use object::{Endian, Endianness};
@@ -19,6 +20,24 @@ pub(crate) fn text(name: &[u8]) -> &str {
 pub(crate) fn name_in(bytes: &[u8]) -> &[u8] {
     let bytes = &bytes[..bytes.len().min(LONGEST)];
     bytes.split(|byte| *byte == 0).next().unwrap_or_default()
+}
+
+/// How many bytes a name has at most. Of the 1,588,000 in Chromium, LLVM and
+/// the compiler of Rust the longest has 2,914.
+const LONGEST_NAME: usize = 4096;
+
+/// Cut a name that is longer than those of real programs. The C has a name at
+/// each place where somebody uses what has it, so a small file with a long one
+/// could ask for more C than anybody has room for. A number at the end stands
+/// for the whole name: two that only differ behind the cut stay two.
+fn cut(name: &mut Cow<'_, str>) {
+    if name.len() > LONGEST_NAME {
+        let mut sum = DefaultHasher::new();
+        name.hash(&mut sum);
+        let sum = format!("_{:016x}", sum.finish());
+        let kept = name.floor_char_boundary(LONGEST_NAME - sum.len());
+        *name = (name[..kept].to_owned() + &sum).into();
+    }
 }
 
 /// The number that some bytes are. None of them are zero.
@@ -160,6 +179,9 @@ impl<'data> Program<'data> {
 
     /// Put the names and the starts in order.
     pub(crate) fn settle(&mut self) {
+        let names = self.names.iter_mut().map(|name| &mut name.1);
+        let imports = self.imports.iter_mut().map(|import| &mut import.name);
+        names.chain(imports).for_each(cut);
         self.names.sort_by_key(|name| name.0);
         self.names.dedup_by_key(|name| name.0);
         self.copies.sort_unstable();
@@ -239,6 +261,26 @@ mod tests {
         let import = &program.imports()[0];
         assert_eq!((program.imports().len(), &*import.name), (1, "new"));
         assert_eq!(program.pointer_at(4), Some(Pointer::Import(import)));
+    }
+
+    #[test]
+    fn no_name_is_longer_than_real_ones() {
+        let mut program = program();
+        let long = |end: char| Cow::Owned("\u{e9}".repeat(LONGEST_NAME) + &end.to_string());
+        program.names = vec![(8, long('1')), (16, long('2')), (24, long('1'))];
+        program.add_name(32, "a".repeat(LONGEST_NAME));
+        program.imports.push(Import {
+            slot: 4,
+            name: long('1'),
+            added: 0,
+            library: None,
+        });
+        program.settle();
+        let names = [8, 16, 24, 32].map(|at| program.name_at(at).unwrap());
+        assert_eq!(names.map(str::len), [4095, 4095, 4095, LONGEST_NAME]);
+        assert_eq!((names[2], &*program.imports[0].name), (names[0], names[0]));
+        assert_ne!(names[1], names[0]);
+        assert!(names[0].starts_with("\u{e9}\u{e9}") && names[3].ends_with("aa"));
     }
 
     #[test]

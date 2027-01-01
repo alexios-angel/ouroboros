@@ -280,7 +280,7 @@ fn a_table_that_many_sections_have_is_refused() {
 /// A program that says one long name so many times: for its symbols, for the
 /// slots that a table has, and for those that a list has.
 fn repeating([symbols, slots, listed]: [usize; 3]) -> Vec<u8> {
-    let name = &[b'a'; 5000][..];
+    let name = &[b'a'; 4000][..];
     let names = [b"\0", name, b"\0"].concat();
     let list = [b"\x11\x40", name, b"\0\x51\x72\0", &vec![0x90; listed]].concat();
     let size = |count: usize| 8 * count as u32;
@@ -299,7 +299,7 @@ fn repeating([symbols, slots, listed]: [usize; 3]) -> Vec<u8> {
         WIDE.segment(CODE),
         WIDE.segment(in_table),
         WIDE.segment(in_list),
-        command(macho::LC_SYMTAB, &[0x4400, symbols as u32, 0x3000, 5002]),
+        command(macho::LC_SYMTAB, &[0x4400, symbols as u32, 0x3000, 4002]),
         indirect(0x5d00, slots as u32),
         command(macho::LC_DYLD_INFO, &[&place[..], &[0; 6]].concat()),
     ];
@@ -311,7 +311,7 @@ fn repeating([symbols, slots, listed]: [usize; 3]) -> Vec<u8> {
 
 #[test]
 fn a_long_name_that_is_said_again_and_again_is_refused() {
-    let name = "a".repeat(5000);
+    let name = "a".repeat(4000);
     let slots = |count| [vec![1 << 63 | 2 << 51; count], vec![1 << 63]].concat();
     let files = |count| {
         [
@@ -324,7 +324,7 @@ fn a_long_name_that_is_said_again_and_again_is_refused() {
     };
     for file in files(8) {
         let program = Program::read(&file).unwrap();
-        assert_eq!(program.imports()[0].name.len(), 5000);
+        assert_eq!(program.imports()[0].name.len(), 4000);
     }
     for (what, file) in files(400).iter().enumerate() {
         let again = "it says the same again and again";

@@ -555,7 +555,7 @@ fn repeating([symbols, slots, stubs, copies, tables]: [usize; 5]) -> Vec<u8> {
     // Another program has what the symbols name.
     let symbol = form.halves(&[1, 0, 0, 0x10]);
     let stub = [&b"\xff\x25\0\x20\0\0"[..], &[0xcc; 10]].concat();
-    let names = [&b"\0"[..], &[b'a'; 5000], b"\0"].concat();
+    let names = [&b"\0"[..], &[b'a'; 4000], b"\0"].concat();
     let linked = |link, part| Part { link, ..part };
     let asking = |kind: elf::RelocationType, times| {
         let entry = form.halves(&[0x2000, 1 << 8 | u64::from(kind.0)]);
@@ -578,8 +578,8 @@ fn repeating([symbols, slots, stubs, copies, tables]: [usize; 5]) -> Vec<u8> {
 fn a_long_name_that_is_said_again_and_again_is_refused() {
     let file = repeating([2; 5]);
     let program = Program::read(&file).unwrap();
-    assert_eq!(program.imports()[0].name.len(), 5000);
-    assert_eq!(program.names().map(|name| name.1.len()).max(), Some(5000));
+    assert_eq!(program.imports()[0].name.len(), 4000);
+    assert_eq!(program.names().map(|name| name.1.len()).max(), Some(4000));
     for what in 0..5 {
         let mut counts = [2; 5];
         counts[what] = 400;
