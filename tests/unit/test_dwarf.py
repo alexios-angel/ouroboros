@@ -14,7 +14,7 @@ from tests.support import CORPUS
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import load_binary
-from ouroboros.loaders.dwarf import Parameter, Subprogram, read_dwarf
+from ouroboros.loaders.dwarf import Parameter, Subprogram, _sleb, read_dwarf, uleb
 from ouroboros.loaders.elf import Elf
 
 
@@ -63,6 +63,64 @@ def test_dwarf_version_5_is_refused_by_name() -> None:
     info = struct.pack("<IHIB", 7, 5, 0, 8) + b"\x00"
     with pytest.raises(ValueError, match="DWARF 5"):
         read_dwarf({".debug_info": info, ".debug_abbrev": b"\x00"})
+
+
+# Abbreviations: a function with a name elsewhere, where it starts and how long it is; an entry
+# with two thousand attributes that take no byte; and a pointer to another type.
+NAMED = b"\x01\x2e\x00\x03\x0e\x11\x01\x12\x0b\x00\x00"
+FLAGS = b"\x01\x2e\x00" + b"\x3f\x19" * 2000 + b"\x00\x00"
+POINTER = b"\x02\x0f\x00\x49\x13\x00\x00"
+TYPED = b"\x01\x2e\x00\x49\x13\x11\x01\x12\x0b\x00\x00"
+
+
+def unit(entries: bytes, table: int = 0) -> bytes:
+    return struct.pack("<IHIB", 7 + len(entries), 4, table, 8) + entries
+
+
+def function(refers: int) -> bytes:
+    """One of the functions above, with where its name or its type is."""
+    return b"\x01" + struct.pack("<IQB", refers, 0x1000, 1)
+
+
+@pytest.mark.parametrize(
+    ("info", "abbrev", "names"),
+    [
+        pytest.param(unit(b"\x01" * 2000), FLAGS, b"", id="attributes of no length"),
+        pytest.param(unit(function(0) * 2000), NAMED, b"A" * 2000, id="one long name"),
+        pytest.param(
+            b"".join(unit(b"\x00", 11 * (index % 1000)) for index in range(1000)),
+            NAMED * 1000,
+            b"",
+            id="tables within one another",
+        ),
+    ],
+)
+def test_what_says_the_same_again_and_again_is_refused(
+    info: bytes, abbrev: bytes, names: bytes
+) -> None:
+    sections = {
+        ".debug_info": info,
+        ".debug_abbrev": abbrev + b"\x00",
+        ".debug_str": names + b"\x00",
+    }
+    with pytest.raises(ValueError, match="again and again"):
+        read_dwarf(sections)
+
+
+def test_types_that_go_round_in_a_circle_have_no_name() -> None:
+    # The pointer is at 11, right after the header of the unit, and points to itself.
+    info = unit(b"\x02" + struct.pack("<I", 11) + function(11))
+    (found,) = read_dwarf({".debug_info": info, ".debug_abbrev": TYPED + POINTER + b"\x00"})
+    assert found == Subprogram("", 0x1000, 0x1001, "?")
+
+
+def test_numbers_of_any_length_are_read_up_to_what_a_register_holds() -> None:
+    assert uleb(b"\xe5\x8e\x26", 0) == (624485, 3)
+    assert uleb(b"\xff" * 9 + b"\x01", 0) == ((1 << 64) - 1, 10)
+    assert _sleb(b"\xc0\xbb\x78", 0) == (-123456, 3)
+    assert _sleb(b"\x3f", 0) == (63, 1)
+    with pytest.raises(ValueError, match="no end"):
+        uleb(b"\xff" * 100, 0)
 
 
 def test_the_loader_names_functions_from_dwarf_when_the_symbol_table_is_gone(

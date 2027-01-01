@@ -18,6 +18,8 @@ import struct
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from ouroboros.core.io import Work
+
 # The few DWARF tags, attributes and forms this reader needs.
 TAG_ARRAY = 0x01
 TAG_ENUM = 0x04
@@ -82,6 +84,8 @@ _WRAPPED = {
     TAG_ARRAY: ("", "[]"),
 }
 _KEYWORD = {TAG_STRUCT: "struct", TAG_UNION: "union"}
+# How many bits a LEB128 number has at most, and how many types are written around one.
+_LONGEST, _WRAPS = 70, 64
 
 
 @dataclass(slots=True, frozen=True)
@@ -106,45 +110,31 @@ class _Unsupported(ValueError):
 def uleb(data: bytes, pos: int) -> tuple[int, int]:
     """The unsigned LEB128 number at `pos`, and where it ends."""
     result = 0
-    shift = 0
-    while True:
+    for shift in range(0, _LONGEST, 7):
         byte = data[pos]
         pos += 1
         result |= (byte & 0x7F) << shift
         if not byte & 0x80:
             return result, pos
-        shift += 7
+    raise ValueError("a LEB128 number has no end")
 
 
 def _sleb(data: bytes, pos: int) -> tuple[int, int]:
-    result = 0
-    shift = 0
-    while True:
-        byte = data[pos]
-        pos += 1
-        result |= (byte & 0x7F) << shift
-        shift += 7
-        if not byte & 0x80:
-            if byte & 0x40:
-                result -= 1 << shift
-            return result, pos
-
-
-def _cstring(data: bytes, at: int) -> str:
-    end = data.index(0, at)
-    return data[at:end].decode("utf-8", "replace")
+    result, stop = uleb(data, pos)
+    return result - (1 << 7 * (stop - pos) if data[stop - 1] & 0x40 else 0), stop
 
 
 # An abbreviation table: code -> (tag, has_children, [(attribute, form, implicit_const)]).
 _Abbrev = dict[int, tuple[int, bool, list[tuple[int, int, int | None]]]]
 
 
-def _abbreviations(data: bytes, offset: int) -> _Abbrev:
+def _abbreviations(data: bytes, offset: int, work: Work) -> _Abbrev:
     table: _Abbrev = {}
     pos = offset
     while True:
         code, pos = uleb(data, pos)
         if code == 0:
+            work.take(pos - offset)
             return table
         tag, pos = uleb(data, pos)
         has_children = bool(data[pos])
@@ -207,14 +197,24 @@ def _read_form(
 _Die = tuple[int, dict[int, tuple[_Value, int]]]
 
 
-def _name(attributes: dict[int, tuple[_Value, int]], strings: bytes) -> str:
-    found = attributes.get(AT_NAME)
-    if found is None:
+@dataclass(slots=True, frozen=True)
+class _Strings:
+    """The names that entries have by where they are, and how many may still be read."""
+
+    data: bytes
+    work: Work
+
+    def at(self, place: int) -> str:
+        return self.data[place : self.data.index(0, place)].decode("utf-8", "replace")
+
+
+def _name(attributes: dict[int, tuple[_Value, int]], strings: _Strings) -> str:
+    value, form = attributes.get(AT_NAME, ("", FORM_STRING))
+    name = strings.at(int(value)) if form == FORM_STRP else value
+    if not isinstance(name, str):
         return ""
-    value, form = found
-    if form == FORM_STRP:
-        return _cstring(strings, int(value))
-    return value if isinstance(value, str) else ""
+    strings.work.take(len(name))
+    return name
 
 
 def _refers(attributes: dict[int, tuple[_Value, int]]) -> int | None:
@@ -223,16 +223,23 @@ def _refers(attributes: dict[int, tuple[_Value, int]]) -> int | None:
     return int(found[0]) if found else None
 
 
-def _type_name(offset: int | None, dies: dict[int, _Die], strings: bytes) -> str:
-    if offset is None:
-        return "void"
-    entry = dies.get(offset)
-    if entry is None:
-        return "?"
-    tag, attributes = entry
-    if tag in _WRAPPED:
-        before, after = _WRAPPED[tag]
-        return before + _type_name(_refers(attributes), dies, strings) + after
+def _type_name(offset: int | None, dies: dict[int, _Die], strings: _Strings) -> str:
+    before, after = "", ""
+    for _ in range(_WRAPS):
+        if offset is None:
+            return f"{before}void{after}"
+        tag, attributes = dies.get(offset, (0, {}))
+        if tag not in _WRAPPED:
+            return before + _own_name(tag, attributes, strings) + after
+        start, stop = _WRAPPED[tag]
+        before, after = before + start, stop + after
+        offset = _refers(attributes)
+    # They go round in a circle.
+    return "?"
+
+
+def _own_name(tag: int, attributes: dict[int, tuple[_Value, int]], strings: _Strings) -> str:
+    """The name of a type that is not written around another one."""
     if tag in (TAG_BASE_TYPE, TAG_TYPEDEF, TAG_ENUM):
         return _name(attributes, strings) or "?"
     if tag in _KEYWORD:
@@ -240,10 +247,49 @@ def _type_name(offset: int | None, dies: dict[int, _Die], strings: bytes) -> str
     return "?"
 
 
+class _Unit:
+    """The entries of one unit, by where in it they are, and which belong to which."""
+
+    def __init__(self, info: bytes, start: int, table: _Abbrev, work: Work) -> None:
+        self.info, self.start, self.table, self.work = info, start, table, work
+        self.address_size = info[start + 10]
+        self.dies: dict[int, _Die] = {}
+        self.children: dict[int | None, list[int]] = {}
+
+    def read(self, stop: int) -> None:
+        """Read them, up to where the unit says that it ends."""
+        pos = self.start + 11
+        parents: list[int] = []
+        while pos < stop:
+            at = pos - self.start
+            pos, has_children = self._entry(pos)
+            if has_children is None:
+                del parents[-1:]
+                continue
+            self.children.setdefault(parents[-1] if parents else None, []).append(at)
+            if has_children:
+                parents.append(at)
+
+    def _entry(self, at: int) -> tuple[int, bool | None]:
+        """Read one, and say where it ends and whether others follow that belong to it: None
+        for the mark that no more do."""
+        code, pos = uleb(self.info, at)
+        if code == 0:
+            return pos, None
+        tag, has_children, specification = self.table[code]
+        attributes: dict[int, tuple[_Value, int]] = {}
+        for attribute, form, constant in specification:
+            value, pos = _read_form(form, self.info, pos, constant, self.address_size)
+            attributes[attribute] = (value, form)
+        self.work.take(pos - at + len(specification))
+        self.dies[at - self.start] = (tag, attributes)
+        return pos, has_children
+
+
 def _subprograms(
     dies: dict[int, _Die],
     children: dict[int | None, list[int]],
-    strings: bytes,
+    strings: _Strings,
 ) -> list[Subprogram]:
     found = []
     for offset, (tag, attributes) in dies.items():
@@ -280,38 +326,21 @@ def read_dwarf(sections: Mapping[str, bytes]) -> list[Subprogram]:
     abbrev = sections.get(".debug_abbrev")
     if not info or not abbrev:
         return []
-    strings = sections.get(".debug_str", b"")
+    names = sections.get(".debug_str", b"")
+    work = Work(len(info) + len(abbrev) + len(names))
+    tables: dict[int, _Abbrev] = {}
     out: list[Subprogram] = []
     pos = 0
     while pos < len(info):
-        unit_start = pos
-        unit_length, version, abbrev_offset, address_size = struct.unpack_from("<IHIB", info, pos)
-        pos += 11
-        if unit_length == 0xFFFFFFFF:
+        length, version, offset = struct.unpack_from("<IHI", info, pos)
+        if length == 0xFFFFFFFF:
             raise _Unsupported("64-bit DWARF is not handled")
         if version >= 5:
             raise _Unsupported(f"DWARF {version} is not handled; build with -gdwarf-4")
-        unit_end = unit_start + 4 + unit_length
-        table = _abbreviations(abbrev, abbrev_offset)
-        dies: dict[int, _Die] = {}
-        children: dict[int | None, list[int]] = {}
-        parents: list[int] = []
-        while pos < unit_end:
-            die_offset = pos - unit_start
-            code, pos = uleb(info, pos)
-            if code == 0:
-                if parents:
-                    parents.pop()
-                continue
-            tag, has_children, specification = table[code]
-            attributes: dict[int, tuple[_Value, int]] = {}
-            for attribute, form, constant in specification:
-                value, pos = _read_form(form, info, pos, constant, address_size)
-                attributes[attribute] = (value, form)
-            dies[die_offset] = (tag, attributes)
-            children.setdefault(parents[-1] if parents else None, []).append(die_offset)
-            if has_children:
-                parents.append(die_offset)
-        out.extend(_subprograms(dies, children, strings))
-        pos = unit_end
+        if offset not in tables:
+            tables[offset] = _abbreviations(abbrev, offset, work)
+        unit = _Unit(info, pos, tables[offset], work)
+        pos += 4 + length
+        unit.read(pos)
+        out.extend(_subprograms(unit.dies, unit.children, _Strings(names, work)))
     return out
