@@ -564,19 +564,21 @@ impl Slots {
     fn frame(&self, look: &Look<'_>, calls: &mut dyn Calls) -> Result<Vec<(i64, i64)>, Stop> {
         let mut goes_on = self.cleared_on(look)?;
         goes_on.append(&mut self.read_on(look));
-        let mut frame = self.objects(&Signs {
+        let objects = self.objects(&Signs {
             written: look.written(calls)?,
             goes_on,
             steps: look.steps()?,
         });
-        for (start, size) in &mut frame {
-            if look.is_walked_down((*start, *size))? {
-                let first = self.room_before(*start, calls)?;
-                *size = size.saturating_add(start.saturating_sub(first));
-                *start = first;
+        let mut spans = Vec::with_capacity(objects.len());
+        for (start, size) in objects {
+            let stop = start.saturating_add(size);
+            if look.is_walked_down((start, size))? {
+                spans.push((self.room_before(start, calls)?, stop));
+            } else {
+                spans.push((start, stop));
             }
         }
-        Ok(frame)
+        Ok(as_objects(spans))
     }
 
     /// From where on there is room for an object that a loop fills from its
@@ -603,10 +605,7 @@ impl Slots {
                 spans.push((*offset, offset.saturating_add(i64::from(*size))));
             }
         }
-        spans.sort_unstable();
-        // One at the last of all addresses is still one byte.
-        let sized = |(start, stop): Span| (start, stop.saturating_sub(start).max(1));
-        as_one(spans).into_iter().map(sized).collect()
+        as_objects(spans)
     }
 
     /// Where the object stops that an address used at `start` is of. What a
@@ -676,6 +675,15 @@ fn name_return_address(function: &mut Function, conventions: &Conventions) -> Re
 fn next_of(offsets: &BTreeSet<i64>, offset: i64) -> i64 {
     let later = offsets.range((Excluded(offset), Unbounded)).next();
     later.copied().unwrap_or(if offset < 0 { 0 } else { FAR })
+}
+
+/// The objects that spans are, in order, each as where it starts and how many
+/// bytes it is. Where two overlap they are one.
+fn as_objects(mut spans: Vec<Span>) -> Vec<(i64, i64)> {
+    spans.sort_unstable();
+    // One at the last of all addresses is still one byte.
+    let sized = |(start, stop): Span| (start, stop.saturating_sub(start).max(1));
+    as_one(spans).into_iter().map(sized).collect()
 }
 
 /// Spans in their order, those that overlap made one.
@@ -1736,6 +1744,27 @@ mod tests {
         assert_eq!(objects(-1, Some(-43)), [(-43, 43)]);
         assert_eq!(objects(-8, Some(-49)), room);
         assert_eq!(objects(-8, Some(-50)), [(-50, 50)]);
+    }
+
+    #[test]
+    fn a_loop_moves_back_over_the_object_it_begins_in_or_right_after() {
+        let objects = |is_kept: bool| {
+            let (mut build, block, pointer) = entered();
+            let [known, end] = [-80, -40].map(|at| slot(&mut build, block, pointer, at));
+            build.append(block, NewOp::reading(High::call("f".into()), &[known]));
+            if is_kept {
+                let left = input(&mut build, block, register(16, 8));
+                let place = slot(&mut build, block, pointer, -48);
+                store(&mut build, block, place, left);
+            }
+            let (head, next) = moving(&mut build, block, end, -64);
+            build.branch(head, head, &[next]);
+            recovered(&mut build.done(), &conventions()).unwrap()
+        };
+        // What the call gets is a part of what the loop goes over.
+        assert_eq!(objects(false), [(DEPTH, -DEPTH)]);
+        // A register of the caller lies between the two.
+        assert_eq!(objects(true), [(-80, 32), (-40, 40)]);
     }
 
     #[test]
