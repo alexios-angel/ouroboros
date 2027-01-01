@@ -17,7 +17,11 @@ pub struct Draft<'a> {
 impl<'a> Draft<'a> {
     pub fn new(folder: &'a Path, most: Option<u64>) -> io::Result<Self> {
         let hidden = hidden_in(folder);
-        fs::create_dir_all(&hidden).map_err(|error| about(folder, &error))?;
+        // What has its name already is left of a process that is no more, or a
+        // link to another folder. Of a link only the link goes.
+        let _ = fs::remove_dir_all(&hidden);
+        let made = fs::create_dir_all(folder).and_then(|()| fs::create_dir(&hidden));
+        made.map_err(|error| about(folder, &error))?;
         Ok(Self {
             folder,
             hidden,
@@ -80,12 +84,14 @@ fn hidden_in(folder: &Path) -> PathBuf {
 }
 
 /// Move what is in a folder into another. What is there already stays, but
-/// for files of the same names.
+/// for files of the same names. A link in place of a folder may lead to any
+/// other one: it is an error.
 fn settle(from: &Path, to: &Path) -> io::Result<()> {
+    let is_folder = |path: &Path| fs::symlink_metadata(path).is_ok_and(|found| found.is_dir());
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let (from, to) = (entry.path(), to.join(entry.file_name()));
-        if from.is_dir() && to.is_dir() {
+        if is_folder(&from) && is_folder(&to) {
             settle(&from, &to)?;
         } else {
             fs::rename(&from, &to).map_err(|error| about(&to, &error))?;
@@ -120,6 +126,22 @@ mod tests {
         }
         assert_eq!(names(&folder), ["src/a.c", "src/one.c", "src/two.c"]);
         assert_eq!(folder.files()[0].1, "two");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_link_leads_out_of_the_folder() {
+        let [folder, other] = ["draft-links", "draft-other"].map(Folder::new);
+        fs::write(other.path().join("a.c"), "the user's").unwrap();
+        for link in [folder.path().join("src"), hidden_in(folder.path())] {
+            std::os::unix::fs::symlink(other.path(), link).unwrap();
+        }
+        let draft = Draft::new(folder.path(), None).unwrap();
+        draft.put("src/a.c", "the program's").unwrap();
+        let error = draft.finish().unwrap_err().to_string();
+        assert!(error.contains("src: "), "{error}");
+        let kept = ("a.c".to_owned(), "the user's".to_owned());
+        assert_eq!(other.files(), [kept]);
     }
 
     #[test]
