@@ -141,6 +141,8 @@ class Program:
             self.stubs[stub] = slot
         # Where a call of each address leads, for those that were asked about.
         self.led: dict[int, int] = {}
+        # Who has each name in the C that was asked about: a large function asks it for every call.
+        self.holders: dict[str, str | int] = {}
         # What the program has no code for and the C may call all the same.
         self.known = {self.plain_name(name) for name in self.imports}
         self.known |= {SERVICE, *ANOTHER, *DONE_HERE, *QUESTIONS}
@@ -233,8 +235,10 @@ class Program:
 
     def who_is(self, name: str) -> str | int:
         """Who has a name in the C."""
-        place = self.place_of(name)
-        return self.plain_name(name) if place is None else self.who(place)
+        if name not in self.holders:
+            place = self.place_of(name)
+            self.holders[name] = self.plain_name(name) if place is None else self.who(place)
+        return self.holders[name]
 
     def knows(self, name: str) -> bool:
         """Whether there is somebody of a name in the C, or an operation of that name is meant
