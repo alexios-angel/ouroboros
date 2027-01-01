@@ -307,6 +307,75 @@ fn the_object_whose_function_is_called_is_passed() {
     assert_eq!(passed([Some(8), Some(8)], 1, Some(16)), 1);
 }
 
+/// How many registers a computed call passes if nothing was written for it alone. These
+/// are numbers, but for those that are empty.
+fn passed_with_empty(
+    integers: [Place; 4],
+    empty: &[Place],
+    callee: impl FnOnce(&mut Build, BlockId, ValueId) -> ValueId,
+) -> usize {
+    let conventions = Conventions {
+        integers: integers.to_vec(),
+        ..conventions()
+    };
+    let mut build = Build::new(&[64]);
+    let block = build.block(&[]);
+    let held = integers.map(|place| {
+        if empty.contains(&place) {
+            build.op(block, Pcode::Undef, &[], QUAD)
+        } else {
+            build.constant(block, place.offset, QUAD)
+        }
+    });
+    let callee = callee(&mut build, block, held[1]);
+    let held = [&[callee], &held[..]].concat();
+    let kind = Pcode::computed_call().with_registers(&integers, &[]);
+    build.noted(block, (kind, Some(0x1009)), &held, &[], &[]);
+    ret(&mut build, block, &[]);
+    let mut function = build.done();
+    let mut calls = Callees {
+        written_for: Some(0),
+        ..Callees::default()
+    };
+    trim_calls(
+        &mut function,
+        (&conventions, &Changes::default()),
+        &mut calls,
+    )
+    .unwrap();
+    read_by_call(&function) - 1
+}
+
+#[test]
+fn the_second_register_counts_where_a_lower_one_behind_it_was_empty() {
+    let places = [0x38, 0x30, 0x10, 0x08].map(|offset| register(offset, 8));
+    let [first, second, third, fourth] = places;
+    let known = |build: &mut Build, block, _| build.constant(block, 0x3000, QUAD);
+    let passed = |empty: &[Place]| passed_with_empty(places, empty, known);
+    assert_eq!(passed(&[]), 1);
+    assert_eq!([third, fourth].map(|empty| passed(&[empty])), [2, 2]);
+    assert_eq!(passed(&[second, third, fourth]), 1);
+    // A compiler takes the second before these.
+    let places = [first, fourth, third, second];
+    assert_eq!(passed_with_empty(places, &[third, second], known), 1);
+}
+
+#[test]
+fn what_led_to_the_function_to_call_is_not_passed_for_that() {
+    let places = [0x38, 0x30, 0x10, 0x08].map(|offset| register(offset, 8));
+    let passed = |callee: fn(&mut Build, BlockId, ValueId) -> ValueId| {
+        passed_with_empty(places, &places[2..], callee)
+    };
+    let read = |build: &mut Build, block, from| build.op(block, Pcode::Load, &[from], QUAD);
+    assert_eq!(passed(|_, _, second| second), 1);
+    assert_eq!(passed(read), 1);
+    // The object that begins with the table is passed.
+    assert_eq!(
+        passed(|build, block, object| function_of(build, block, object, Some(16))),
+        2
+    );
+}
+
 #[test]
 fn what_a_function_hands_on_counts_where_it_is_as_it_was_found() {
     let passed = |handed_on, written_for: Option<u8>| {

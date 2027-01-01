@@ -425,18 +425,20 @@ fn argument_count(
     Ok(counted.min(values.len()))
 }
 
-/// The object that a call gets its function from: that begins with the address of a
-/// table, and the function stands in there.
-fn object_of(function: &Function, callee: ValueId) -> Option<ValueId> {
-    let address_in = |value| {
-        let load = &function[function.maker(value)?];
-        let address = load.operands.first().copied();
-        address.filter(|_| load.kind == Pcode::Load)
-    };
-    let slot = address_in(callee)?;
+/// Where a value was read from.
+fn read_at(function: &Function, value: ValueId) -> Option<ValueId> {
+    let load = &function[function.maker(value)?];
+    let address = load.operands.first().copied();
+    address.filter(|_| load.kind == Pcode::Load)
+}
+
+/// The table that the function to call stands in. An object that the function belongs to
+/// begins with the address of that.
+fn table_of(function: &Function, callee: ValueId) -> Option<ValueId> {
+    let slot = read_at(function, callee)?;
     let sum = function.maker(slot).map(|maker| &function[maker]);
     let sum = sum.filter(|sum| sum.kind == IntAdd);
-    address_in(sum.map_or(slot, |sum| sum.operands[0]))
+    Some(sum.map_or(slot, |sum| sum.operands[0]))
 }
 
 /// A call that still reads all the registers of the convention.
@@ -984,12 +986,43 @@ impl Trimmer<'_> {
     /// The second register, if it has the object whose function is called. In the first
     /// is the place for what that gives back then.
     fn second_object(&self, call: &Untrimmed) -> Registers {
-        let object = call.callee;
-        let object = object.and_then(|callee| object_of(self.function, callee));
+        let table = call.callee;
+        let table = table.and_then(|callee| table_of(self.function, callee));
+        let object = table.and_then(|table| read_at(self.function, table));
         let held = call.held_in(&self.conventions.integers);
         let is_second = matches!(held[..], [first, second, ..]
             if object == Some(second) && first != second);
         Registers::from(is_second) << 1
+    }
+
+    /// The second register, if one that comes behind it for arguments had nothing in it
+    /// and has a lower number. Compilers take low numbers first for other work, so what is
+    /// in the second is there for the call, even if the function looked at it. But that
+    /// can be how it came to the function to call.
+    fn second_chosen(&self, call: &Untrimmed) -> Result<Registers, Stop> {
+        let registers = &self.conventions.integers;
+        let held = call.held_in(registers);
+        let ([_, second, others @ ..], [_, value, rest @ ..]) = (&registers[..], &held[..]) else {
+            return Ok(0);
+        };
+        let table = call.callee;
+        let table = table.and_then(|callee| table_of(self.function, callee));
+        if [call.callee, table].contains(&Some(*value)) {
+            return Ok(0);
+        }
+        let is_nothing = |function: &Function, value| !is_something(function, value);
+        for (other, value) in others.iter().zip(rest) {
+            if other.offset < second.offset && is_always(self.function, *value, is_nothing)? {
+                return Ok(1 << 1);
+            }
+        }
+        Ok(0)
+    }
+
+    /// The registers that count whatever else was done with them: the first, and an
+    /// object, as who calls a function of that has looked at it to find the function.
+    fn looked_at(&self, call: &Untrimmed) -> Result<Registers, Stop> {
+        Ok(1 | self.second_object(call) | self.second_chosen(call)?)
     }
 
     /// Have a call read a copy of what was put into a register for it, where
@@ -998,12 +1031,10 @@ impl Trimmer<'_> {
     fn copy_what_is_put(&mut self, call: &mut Untrimmed) -> Result<(), Stop> {
         let address = self.function[call.op].at;
         let handed_on = address.map_or(0, |address| self.calls.handed_on(address));
-        let object = self.second_object(call);
-        let handed_on = handed_on | object;
+        let handed_on = handed_on | self.second_object(call);
         let written_for = address.and_then(|address| self.calls.written_for(address));
-        // The first counts whatever else was done with it, and so does an object: who
-        // calls a function of that has looked at it to find the function.
-        let meant = |written| up_to_last(written | object | 1);
+        let looked_at = self.looked_at(call)?;
+        let meant = |written| up_to_last(written | looked_at);
         call.most = written_for.map_or(usize::MAX, meant);
         for (place, value) in &mut call.held {
             let mut registers = self.conventions.integers.iter();
