@@ -6,7 +6,6 @@
 //! the loop asks at its top again.
 
 use super::Loops;
-use crate::editor::Editor;
 use crate::liveness::{After, Followed};
 use crate::tree::{BlockId, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree, VarId};
 
@@ -430,10 +429,10 @@ impl Loops<'_> {
 
     /// Whether the statements that are done now where they were not only set
     /// variables that nothing reads after a loop.
-    fn are_spare(&mut self, ways: &WaysIn, guarded: &Guarded, stmt: StmtId) -> bool {
+    fn are_spare(&self, ways: &WaysIn, guarded: &Guarded, stmt: StmtId) -> bool {
         // The function has changed since `after` was found.
-        let edit = Editor::new(self.edit.tree);
-        let Some(after) = After::of(&edit, Followed::all(&edit)) else {
+        let edit = &self.edit;
+        let Some(after) = After::of(edit, Followed::all(edit)) else {
             return false;
         };
         let unread = Unread {

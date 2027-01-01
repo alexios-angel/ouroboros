@@ -1,8 +1,9 @@
 //! A tree while a pass changes it.
 
+use crate::order::Order;
 use crate::tree::{BlockId, Expr, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
 use crate::ty::{Ty, Type};
-use crate::uses::{Above, Found, Uses};
+use crate::uses::{Above, Uses};
 use crate::walk::Parts;
 
 /// A tree and where everything in it stands: what a pass works with.
@@ -28,31 +29,36 @@ impl<'t> Editor<'t> {
     /// Find where everything in a tree stands, by a walk through it only where
     /// it was changed since the last one.
     pub fn new(tree: &'t mut Tree) -> Self {
-        Self::knowing(tree, Found::All)
-    }
-
-    /// The same for one who asks for no more than this: without a walk where
-    /// the passes since the last one left so much.
-    pub(crate) fn knowing(tree: &'t mut Tree, asked: Found) -> Self {
         let mut uses = std::mem::take(&mut tree.uses);
-        uses.find(tree, asked);
+        uses.find(tree);
         Self { tree, uses }
     }
 
     /// End a pass that said in `uses` where all stands that it moved.
     pub(crate) fn keep(mut self) {
-        self.uses.keep(self.tree);
+        self.uses.keep(self.tree, false);
+    }
+
+    /// The same for one that moved no use of a variable past another one since
+    /// they were put in order.
+    pub(crate) fn keep_sorted(mut self) {
+        self.uses.keep(self.tree, true);
     }
 
     /// Every statement of the function as it is by now, each before what it
     /// holds.
     #[must_use]
-    pub(crate) fn all_stmts(&self) -> Vec<StmtId> {
-        if self.uses.are_listed(self.tree) {
-            self.uses.stmts().to_vec()
-        } else {
-            self.tree.all_stmts()
-        }
+    pub(crate) fn all_stmts(&mut self) -> Vec<StmtId> {
+        self.uses.list_again(self.tree);
+        self.uses.stmts().to_vec()
+    }
+
+    /// The variables of the function as it is by now: its parameters, and the
+    /// others in the order they are declared.
+    #[must_use]
+    pub(crate) fn all_vars(&mut self) -> Vec<VarId> {
+        self.uses.list_again(self.tree);
+        self.uses.declared().to_vec()
     }
 
     /// Whether an expression is part of the function. What a pass left behind may
@@ -299,6 +305,25 @@ impl<'t> Editor<'t> {
         }
     }
 
+    /// Put the uses of each variable in the order they are worked out, and forget
+    /// those that are gone, unless it is known that this is done. All statements
+    /// are listed, in the order they have by now.
+    pub(crate) fn sort_uses(&mut self) {
+        if self.uses.are_sorted() {
+            return;
+        }
+        let mut order = Order::default();
+        for at in 0..self.uses.declared().len() {
+            let var = self.uses.declared()[at];
+            let places = self.uses.of_var(var);
+            if !Order::has(self, places) {
+                let sorted = order.sorted(self, places);
+                self.uses.set_uses(var, sorted);
+            }
+        }
+        self.uses.set_sorted();
+    }
+
     /// Have one variable stand wherever another does.
     pub fn rename(&mut self, var: VarId, to: VarId) {
         for place in self.uses.of_var(var) {
@@ -379,38 +404,9 @@ mod tests {
         edit.rename(small.vars[0], small.vars[1]);
         let used = small.vars.iter().map(|var| edit.uses.of_var(*var).len());
         assert_eq!(used.collect::<Vec<_>>(), [0, 2]);
-        let places = edit.uses.places().iter();
+        let places = edit.uses.of_var(small.vars[1]).iter();
         let vars = places.filter_map(|place| edit.tree.var_of(*place));
         assert_eq!(vars.collect::<Vec<_>>(), [small.vars[1]; 2]);
-    }
-
-    #[test]
-    fn lists_are_in_order_again_once_two_variables_are_one() {
-        // `2 = 0; 1 = 0; 0; 2;`, where 2 becomes 0, and `1 = 0` goes.
-        let mut small = Small::new(3);
-        let gone = small.set(1, 0);
-        let line = [small.set(2, 0), gone, small.read(0), small.read(2)];
-        small.run(line.map(Expr));
-        let mut edit = Editor::new(&mut small.tree);
-        edit.rename(small.vars[2], small.vars[0]);
-        let gone = edit.uses.stmt_of(gone).unwrap();
-        edit.take_out(&[gone]);
-        edit.uses.list_again(edit.tree);
-        let (listed, found) = (&edit.uses, Uses::of(edit.tree));
-        assert_eq!(listed.places().len(), 4);
-        assert_eq!(listed.places(), found.places());
-        let of_var = |uses: &Uses| {
-            small
-                .vars
-                .iter()
-                .map(|var| uses.of_var(*var).to_vec())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(of_var(listed), of_var(&found));
-        assert_eq!(
-            (listed.stmts(), listed.declared()),
-            (found.stmts(), found.declared())
-        );
     }
 
     #[test]
@@ -462,6 +458,24 @@ mod tests {
     }
 
     #[test]
+    fn what_was_made_after_its_holder_is_found_by_numbers_too() {
+        // `(a + b) + 1;`, whose first sum was made last. Another sum of the same
+        // parts and the number that stood in its place are in no statement.
+        let mut small = Small::new(2);
+        let (first, one) = (small.number(0), small.number(1));
+        let sum = small.binary(Operator::Add, first, one);
+        small.run([Expr(sum)]);
+        let (a, b) = (small.read(0), small.read(1));
+        let [late, gone] = [(); 2].map(|()| small.binary(Operator::Add, a, b));
+        small.tree[sum].kind = ExprKind::Binary(Operator::Add, late, one);
+        let edit = Editor::new(&mut small.tree);
+        assert!(edit.uses.are_of(edit.tree));
+        let above = [late, a, first, gone].map(|expr| edit.uses.above(expr));
+        let (sum, late) = (Above::Expr(sum), Above::Expr(late));
+        assert_eq!(above, [sum, late, Above::Nothing, Above::Nothing]);
+    }
+
+    #[test]
     fn what_was_copied_away_stands_no_more() {
         // `(a + b) + 1;` becomes `a + b;` and then `0;`.
         let mut small = Small::new(2);
@@ -470,7 +484,7 @@ mod tests {
         let inner = small.binary(Operator::Add, a, b);
         let sum = small.binary(Operator::Add, inner, one);
         small.run([Expr(sum)]);
-        let mut edit = Editor::knowing(&mut small.tree, Found::Places);
+        let mut edit = Editor::new(&mut small.tree);
         let stand = |edit: &Editor| [sum, inner, one, a].map(|expr| edit.stands(expr));
         assert_eq!(stand(&edit), [true; 4]);
         edit.put(sum, inner);
@@ -480,5 +494,34 @@ mod tests {
         let stmt = edit.uses.stmt_of(sum).unwrap();
         edit.tree[stmt].kind = Expr(zero);
         assert_eq!(stand(&edit), [false; 4]);
+    }
+
+    #[test]
+    fn statements_are_listed_anew_where_one_moved() {
+        // `a; if (b) {} switch (b) {}`
+        let mut small = Small::new(2);
+        let (then, other) = (small.block([]), small.block([]));
+        let (read, test) = (Expr(small.read(0)), small.read(1));
+        let ways = small.tree.switch(vec![], other);
+        let chosen = StmtKind::Switch(small.read(1), ways);
+        small.run([read, If(test, then, other), chosen]);
+        let mut edit = Editor::new(&mut small.tree);
+        let [.., read, branch, _] = edit.all_stmts()[..] else {
+            panic!("it has three statements");
+        };
+        let mut listed = |change: &dyn Fn(&mut Editor)| {
+            change(&mut edit);
+            let listed = edit.all_stmts();
+            assert_eq!(listed, edit.tree.all_stmts());
+            listed.len()
+        };
+        assert_eq!(listed(&|edit| edit.tree[test].ty = Ty::BOOL), 5);
+        assert_eq!(listed(&|edit| edit.detach(read)), 4);
+        assert_eq!(listed(&|edit| edit.tree[then].push(read)), 5);
+        assert_eq!(
+            listed(&|edit| edit.tree[branch].kind = If(test, other, other)),
+            4
+        );
+        assert_eq!(listed(&|edit| edit.tree[ways].default = then), 5);
     }
 }

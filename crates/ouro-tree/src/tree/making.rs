@@ -27,7 +27,7 @@ impl Tree {
         self.takes_more = false;
         self.body = None;
         self.called.clear();
-        self.changes += 1;
+        self.changes.blocks += 1;
     }
 
     /// An expression.

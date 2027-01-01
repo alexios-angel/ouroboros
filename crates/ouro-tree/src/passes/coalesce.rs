@@ -7,18 +7,19 @@ use smallvec::SmallVec;
 
 use crate::editor::Editor;
 use crate::liveness::{Followed, Lives, Set};
-use crate::tree::{ExprId, StmtId, StmtKind, Tree, VarId, VarName};
+use crate::order::Order;
+use crate::tree::{StmtId, StmtKind, Tree, VarId, VarName};
 
 /// Give two variables one name where one is copied to the other and they never
 /// hold two wanted values at once. A loop then changes its variables in place.
 /// Those that have no name but a number are numbered again after that.
 pub fn coalesce(tree: &mut Tree) {
     let mut pass = Coalesce(Editor::new(tree));
+    pass.0.uses.list_again(pass.0.tree);
     pass.join();
+    pass.0.sort_uses();
     pass.number_again();
-    let mut edit = pass.0;
-    edit.uses.list_again(edit.tree);
-    edit.keep();
+    pass.0.keep_sorted();
 }
 
 struct Coalesce<'t>(Editor<'t>);
@@ -44,8 +45,8 @@ impl Coalesce<'_> {
     /// The statements that do nothing but copy one variable to another of its
     /// type, in their order, where a walk can follow both.
     fn copies(&self, followed: &mut Followed) -> Vec<Copy> {
-        let places = self.0.uses.places().iter();
-        let copies = places.filter_map(|place| self.copied_at(*place));
+        let stmts = self.0.uses.stmts().iter();
+        let copies = stmts.filter_map(|stmt| self.copied_by(*stmt));
         let mut follow = |var| followed.follow(&self.0, var);
         let copies = copies.filter_map(|(stmt, to, from)| {
             let (to, from) = (follow(to)?, follow(from)?);
@@ -54,13 +55,12 @@ impl Coalesce<'_> {
         copies.collect()
     }
 
-    /// The statement that sets a place, that variable and the one it copies
-    /// there, where that is all it does and they are two of one type.
-    fn copied_at(&self, place: ExprId) -> Option<(StmtId, VarId, VarId)> {
-        let assign = self.0.set_alone(place)?;
-        let stmt = self.0.uses.stmt_of(assign)?;
+    /// A statement, the variable it sets and the one it copies there, where that
+    /// is all it does and they are two of one type.
+    fn copied_by(&self, stmt: StmtId) -> Option<(StmtId, VarId, VarId)> {
         let tree = &*self.0.tree;
-        let (to, from) = (tree.var_of(place)?, tree.copied(assign)?);
+        let (place, _) = tree.assignment(stmt)?;
+        let (to, from) = (tree.var_of(place)?, tree.copied(tree.expr_of(stmt)?)?);
         let is_copy = to != from && tree[to].ty == tree[from].ty;
         is_copy.then_some((stmt, to, from))
     }
@@ -92,18 +92,19 @@ impl Coalesce<'_> {
         let Some(body) = self.0.tree.body else {
             return;
         };
-        let used = self.first_uses();
-        let tree = &mut *self.0.tree;
+        let tree = &*self.0.tree;
         let stmts = tree[body].iter().copied();
-        let (mut numbered, mut stmts): (Vec<_>, Vec<_>) =
+        let (numbered, mut stmts): (Vec<_>, Vec<_>) =
             stmts.partition(|stmt| has_number(tree, *stmt));
-        // Those that are not used stay in their order, after the others.
-        numbered.sort_by_key(|stmt| declared(tree, *stmt).map(|var| used[var.index()]));
-        for (at, stmt) in numbered.iter().enumerate() {
-            if let Some(var) = declared(tree, *stmt) {
-                tree[var].name = VarName::Local(at as u32 + 1);
-            }
+        let vars = numbered.iter().filter_map(|stmt| declared(tree, *stmt));
+        let mut vars: Vec<_> = vars.collect();
+        Order::default().sort_vars(&self.0, &mut vars);
+        for (at, var) in vars.iter().enumerate() {
+            self.0.tree[*var].name = VarName::Local(at as u32 + 1);
         }
+        let numbered = vars.iter().filter_map(|var| self.0.uses.declared_by(*var));
+        let numbered: Vec<_> = numbered.collect();
+        let tree = &mut *self.0.tree;
         let work = stmts
             .iter()
             .position(|stmt| declared(tree, *stmt).is_none());
@@ -112,22 +113,6 @@ impl Coalesce<'_> {
         if tree[body] != stmts {
             tree[body] = stmts;
         }
-    }
-
-    /// Where among all places each variable is first used. The highest number
-    /// for one that is not.
-    fn first_uses(&self) -> Vec<usize> {
-        let mut first = vec![usize::MAX; self.0.tree.var_count()];
-        for (at, place) in self.0.uses.places().iter().enumerate() {
-            // What was taken out uses nothing any more.
-            if let Some(var) = self.0.tree.var_of(*place)
-                && first[var.index()] == usize::MAX
-                && self.0.uses.stmt_of(*place).is_some()
-            {
-                first[var.index()] = at;
-            }
-        }
-        first
     }
 }
 
@@ -290,6 +275,7 @@ impl Joining {
 mod tests {
     use super::*;
     use crate::small::Small;
+    use crate::tree::ExprId;
     use crate::ty::Ty;
     use StmtKind::{Expr, If, While};
 

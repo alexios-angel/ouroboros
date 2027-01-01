@@ -61,7 +61,7 @@ macro_rules! ids {
 
         impl IndexMut<$name> for Tree {
             fn index_mut(&mut self, id: $name) -> &mut $item {
-                self.changes += 1;
+                self.changes.$list += 1;
                 &mut self.$list[id.index()]
             }
         }
@@ -499,11 +499,29 @@ pub struct Tree {
     /// How often a part of it may have been changed. What is only made stands
     /// nowhere yet, and does not count.
     #[serde(skip)]
-    changes: u64,
+    changes: Changes,
     /// Where everything in it stood when a pass asked for that last. An
     /// [`Editor`](crate::Editor) works with it.
     #[serde(skip)]
     pub(crate) uses: Uses,
+}
+
+/// How often something in each list of a tree may have been changed.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(crate) struct Changes {
+    exprs: u64,
+    stmts: u64,
+    blocks: u64,
+    vars: u64,
+    calls: u64,
+    switches: u64,
+}
+
+impl Changes {
+    /// How often what says which statements there are may have been.
+    pub const fn of_stmts(self) -> [u64; 3] {
+        [self.stmts, self.blocks, self.switches]
+    }
 }
 
 impl Default for Ty {

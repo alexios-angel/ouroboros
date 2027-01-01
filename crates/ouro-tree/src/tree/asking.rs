@@ -1,6 +1,6 @@
 //! What a tree says of its parts.
 
-use super::{Call, Expr, ExprId, ExprKind, Stmt, StmtKind, Tree, VarId};
+use super::{Call, Changes, Expr, ExprId, ExprKind, Stmt, StmtKind, Tree, VarId};
 use ouro_core::number::Number;
 
 impl Tree {
@@ -95,7 +95,7 @@ impl Tree {
     }
 
     /// How often a part of the tree may have been changed so far.
-    pub(crate) const fn changes(&self) -> u64 {
+    pub(crate) const fn changes(&self) -> Changes {
         self.changes
     }
 }

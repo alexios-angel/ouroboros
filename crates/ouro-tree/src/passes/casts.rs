@@ -13,14 +13,14 @@ use crate::around::Around;
 use crate::editor::Editor;
 use crate::tree::{Call, CallId, Expr, ExprId, ExprKind, Operator, StmtKind, Tree};
 use crate::ty::Ty;
-use crate::uses::{Above, Found};
+use crate::uses::Above;
 
 /// Leave out the casts of a function that C makes by itself.
 ///
 /// Where C would make something else of what is left, the last pass,
 /// [`c_convert`](super::c_convert), writes a cast again.
 pub fn c_casts(tree: &mut Tree, around: &dyn Around) {
-    let mut edit = Editor::knowing(tree, Found::Places);
+    let mut edit = Editor::new(tree);
     for at in 0..edit.tree.expr_count() {
         edit.uncast(ExprId::new(at), around);
     }

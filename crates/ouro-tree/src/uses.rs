@@ -2,7 +2,7 @@
 
 use smallvec::SmallVec;
 
-use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
+use crate::tree::{BlockId, Changes, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
 use crate::walk::Below;
 
 /// What an expression stands right under.
@@ -17,32 +17,25 @@ pub enum Above {
     Nothing,
 }
 
-/// How much of a [`Uses`] is what a walk through the tree would find.
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum Found {
-    /// Nothing that anybody may count on.
-    #[default]
-    Nothing,
-    /// Where all stands. The lists may be in an old order and hold what is gone.
-    Places,
-    /// The lists as well, but for [that of all expressions](Uses::exprs).
-    Lists,
-    /// All of it.
-    All,
-}
-
 /// Where each part of a tree stands, as it was when this was found.
 ///
 /// It goes out of date where something is moved, and [`Uses::set_above`] brings
 /// it up to date. What is made anew stands under nothing until then.
 #[derive(Clone, Default, Debug)]
 pub struct Uses {
-    /// How much of this holds, for a tree that was changed so many times.
-    known: (Found, u64),
+    /// For how many changes of a tree this holds.
+    known: Option<Changes>,
+    /// Every statement, and for how many changes of those that holds.
     stmts: Vec<StmtId>,
+    listed: Option<[u64; 3]>,
+    /// When each statement works out what is right under it, among `turns`.
+    turn: Vec<u32>,
+    turns: u32,
     above: Vec<Above>,
-    places: Vec<ExprId>,
     of_var: Vec<SmallVec<[ExprId; 4]>>,
+    /// Whether the uses of each variable are in the order they are worked out,
+    /// and none is gone.
+    are_sorted: bool,
     block_of: Vec<Option<BlockId>>,
     holder_of: Vec<Option<StmtId>>,
     declared: Vec<VarId>,
@@ -63,71 +56,58 @@ impl Uses {
     #[must_use]
     pub fn of(tree: &Tree) -> Self {
         let mut found = Self::default();
-        found.find(tree, Found::All);
+        found.find(tree);
         found
     }
 
-    /// How much of this holds for a tree as it is by now.
-    fn known(&self, tree: &Tree) -> Found {
-        let (known, changes) = self.known;
-        if changes == tree.changes() {
-            known
-        } else {
-            Found::Nothing
-        }
-    }
-
-    /// Go through a tree once and find them, unless so much is known of it as
-    /// it is by now.
-    pub(crate) fn find(&mut self, tree: &Tree, asked: Found) {
-        let known = self.known(tree);
-        if known >= asked {
-            debug_assert!(self.are_of(tree), "a change of the tree was not counted");
-            debug_assert!(known < Found::Lists || self.are_in_order(tree));
+    /// Go through a tree once and find them, unless that was done for it as it is
+    /// by now.
+    pub(crate) fn find(&mut self, tree: &Tree) {
+        if self.known == Some(tree.changes()) {
+            debug_assert!(self.are_kept(tree), "a change of the tree was not counted");
             return;
         }
         self.forget(tree);
-        if let Some(body) = tree.body {
-            self.add_block(tree, body);
-        }
-        self.known = (Found::All, tree.changes());
+        self.list(tree);
+        self.known = Some(tree.changes());
+        self.are_sorted = true;
     }
 
-    /// Say that a pass kept this right in all it changed, but for the lists.
-    pub(crate) fn keep(&mut self, tree: &Tree) {
+    /// Say that a pass kept this right in all it changed, and where `in_order`
+    /// that the uses of each variable are still sorted if they were.
+    pub(crate) fn keep(&mut self, tree: &Tree, in_order: bool) {
         for var in 0..self.has_address.len() {
             self.has_address[var] = self.has_address[var] && self.is_addressed(tree, var);
         }
-        debug_assert!(self.are_of(tree), "a pass lost sight of what it changed");
-        self.known = (self.known(tree).max(Found::Places), tree.changes());
+        self.are_sorted &= in_order;
+        debug_assert!(self.are_kept(tree), "a pass lost sight of what it changed");
+        self.known = Some(tree.changes());
     }
 
-    /// Put the lists in the order of a walk again, without what is gone. That
-    /// is enough where a pass gave variables other names, took statements out,
-    /// and put only such elsewhere that use no variable.
+    /// Have the lists of the statements and of the variables they declare be
+    /// those of a tree as it is by now.
     pub(crate) fn list_again(&mut self, tree: &Tree) {
-        let mut places = std::mem::take(&mut self.places);
-        places.retain(|place| self.stmt_of(*place).is_some());
-        self.of_var.iter_mut().for_each(SmallVec::clear);
-        for place in &places {
-            if let Some(var) = tree.var_of(*place) {
-                self.of_var[var.index()].push(*place);
-            }
+        if self.listed != Some(tree.changes().of_stmts()) {
+            self.list(tree);
         }
-        self.places = places;
+        debug_assert!(self.stmts == tree.all_stmts(), "a change was not counted");
+    }
+
+    /// List the statements, and say where each stands and what is right under
+    /// it. Where nothing is known yet, say that of all under it.
+    fn list(&mut self, tree: &Tree) {
         self.stmts.clear();
-        if let Some(body) = tree.body {
-            tree.find_stmts(body, &mut self.stmts);
-        }
+        self.turns = 0;
+        blank(&mut self.turn, tree.stmt_count());
         self.declared.clone_from(&tree.params);
-        self.declared_by.fill(None);
-        for stmt in &self.stmts {
-            if let StmtKind::Local(var) = tree[*stmt].kind {
-                self.declared.push(var);
-                self.declared_by[var.index()] = Some(*stmt);
-            }
+        blank(&mut self.declared_by, tree.var_count());
+        self.above.resize(tree.expr_count(), Above::Nothing);
+        self.block_of.resize(tree.stmt_count(), None);
+        self.holder_of.resize(tree.block_count(), None);
+        if let Some(body) = tree.body {
+            self.add_block(tree, body);
         }
-        self.known = (self.known(tree).max(Found::Lists), tree.changes());
+        self.listed = Some(tree.changes().of_stmts());
     }
 
     /// Whether some place of a variable stands under what takes its address.
@@ -142,34 +122,35 @@ impl Uses {
             })
     }
 
-    /// Whether the lists are right for a tree as it is by now.
-    pub(crate) fn are_listed(&self, tree: &Tree) -> bool {
-        self.known(tree) >= Found::Lists
-    }
-
-    /// Know nothing any more, and have the room that a tree takes.
+    /// Know nothing any more but the variables that a tree has.
     fn forget(&mut self, tree: &Tree) {
         let vars = tree.var_count();
-        self.stmts.clear();
-        self.places.clear();
-        self.declared.clone_from(&tree.params);
+        self.known = None;
         self.of_var.iter_mut().for_each(SmallVec::clear);
         self.of_var.resize_with(vars, SmallVec::new);
-        blank(&mut self.above, tree.expr_count());
-        blank(&mut self.block_of, tree.stmt_count());
-        blank(&mut self.holder_of, tree.block_count());
-        blank(&mut self.declared_by, vars);
         blank(&mut self.has_address, vars);
+        self.above.clear();
+        self.block_of.clear();
+        self.holder_of.clear();
         self.has_choice = false;
     }
 
     fn add_block(&mut self, tree: &Tree, block: BlockId) {
         for stmt in &tree[block] {
             self.block_of[stmt.index()] = Some(block);
-            self.add_stmt(tree, *stmt);
+            // Most are one expression and hold nothing else.
+            if let StmtKind::Expr(expr) = tree[*stmt].kind {
+                self.stmts.push(*stmt);
+                self.add_whole(tree, expr, *stmt);
+            } else {
+                self.add_stmt(tree, *stmt);
+            }
         }
     }
 
+    /// Say where a statement and all it holds stands, but for what is under the
+    /// expressions that are right under one.
+    #[inline]
     fn add_stmt(&mut self, tree: &Tree, stmt: StmtId) {
         self.stmts.push(stmt);
         if let StmtKind::Local(var) = tree[stmt].kind {
@@ -177,13 +158,27 @@ impl Uses {
             self.declared_by[var.index()] = Some(stmt);
         }
         tree.each_below(stmt, |below| match below {
-            Below::Expr(expr) => self.add_expr(tree, expr, Above::Stmt(stmt)),
+            Below::Expr(expr) => self.add_whole(tree, expr, stmt),
             Below::First(first) => self.add_stmt(tree, first),
             Below::Block(block) => {
                 self.holder_of[block.index()] = Some(stmt);
                 self.add_block(tree, block);
             }
         });
+    }
+
+    /// Say that an expression is right under a statement, which works it out
+    /// after all that were added before. The uses of each variable are found in
+    /// that order, too.
+    #[inline]
+    fn add_whole(&mut self, tree: &Tree, expr: ExprId, stmt: StmtId) {
+        self.turn[stmt.index()] = self.turns;
+        self.turns += 1;
+        if self.known.is_none() {
+            self.add_expr(tree, expr, Above::Stmt(stmt));
+        } else {
+            self.above[expr.index()] = Above::Stmt(stmt);
+        }
     }
 
     /// Say where an expression and all under it stand.
@@ -201,10 +196,7 @@ impl Uses {
     #[inline]
     fn note(&mut self, tree: &Tree, expr: ExprId) {
         match tree[expr].kind {
-            ExprKind::Var(var) => {
-                self.places.push(expr);
-                self.of_var[var.index()].push(expr);
-            }
+            ExprKind::Var(var) => self.of_var[var.index()].push(expr),
             ExprKind::Address(place) => {
                 if let Some(var) = tree.var_of(place) {
                     self.has_address[var.index()] = true;
@@ -215,8 +207,8 @@ impl Uses {
         }
     }
 
-    /// Every statement there was when this was found, as [`Tree::all_stmts`]
-    /// gives them. Those that were made since come last.
+    /// Every statement there was when they were listed, as [`Tree::all_stmts`]
+    /// gives them.
     pub(crate) fn stmts(&self) -> &[StmtId] {
         &self.stmts
     }
@@ -257,7 +249,17 @@ impl Uses {
     pub(crate) fn add_made(&mut self, tree: &Tree, stmt: StmtId) {
         self.above.resize(tree.expr_count(), Above::Nothing);
         self.holder_of.resize(tree.block_count(), None);
-        self.add_stmt(tree, stmt);
+        tree.each_below(stmt, |below| match below {
+            Below::Expr(expr) => self.add_expr(tree, expr, Above::Stmt(stmt)),
+            Below::First(first) => self.add_made(tree, first),
+            Below::Block(block) => {
+                self.holder_of[block.index()] = Some(stmt);
+                for held in &tree[block] {
+                    self.set_block(*held, Some(block));
+                    self.add_made(tree, *held);
+                }
+            }
+        });
     }
 
     /// Say where the parts of an expression stand that was made since. It
@@ -270,6 +272,7 @@ impl Uses {
     /// Say that a statement and all it holds is no part of the function any
     /// more.
     pub(crate) fn drop_stmt(&mut self, tree: &Tree, stmt: StmtId) {
+        self.are_sorted = false;
         self.set_block(stmt, None);
         tree.each_below(stmt, |below| match below {
             Below::Expr(expr) => self.set_above(expr, Above::Nothing),
@@ -280,6 +283,13 @@ impl Uses {
                 }
             }
         });
+    }
+
+    /// Whether all that this says holds for a tree, the order of uses as well.
+    fn are_kept(&self, tree: &Tree) -> bool {
+        let now = Self::of(tree);
+        let is_same = |var: &VarId| self.of_var(*var) == now.of_var(*var);
+        self.are_of(tree) && (!self.are_sorted || now.declared.iter().all(is_same))
     }
 
     /// Whether this still says where everything in a tree stands, and that what
@@ -313,30 +323,34 @@ impl Uses {
         };
         tree.all_exprs().iter().all(is_known)
             && self.of_var.iter().flatten().all(is_known)
+            && (self.has_choice || !now.has_choice)
             && now.stmts.iter().all(is_held)
             && now.declared.iter().all(is_used)
     }
 
-    /// Whether the lists are what a walk would find.
-    fn are_in_order(&self, tree: &Tree) -> bool {
-        let now = Self::of(tree);
-        self.stmts == now.stmts
-            && (&self.places, &self.of_var) == (&now.places, &now.of_var)
-            && (&self.declared, &self.declared_by) == (&now.declared, &now.declared_by)
-    }
-
-    /// Every expression that is a variable as a place, in the order they are
-    /// worked out.
-    #[must_use]
-    pub fn places(&self) -> &[ExprId] {
-        &self.places
-    }
-
-    /// The expressions that are one variable as a place, in the order they are
-    /// worked out.
+    /// The expressions that are one variable as a place, in no order that says
+    /// anything ([`Order`](crate::order::Order) puts them in one). Some may be
+    /// gone.
     #[must_use]
     pub fn of_var(&self, var: VarId) -> &[ExprId] {
         self.of_var.get(var.index()).map_or(&[], |all| all)
+    }
+
+    /// Whether the uses of each variable are known to be in the order they are
+    /// worked out, without any that is gone.
+    pub(crate) fn are_sorted(&self) -> bool {
+        self.are_sorted
+    }
+
+    /// Say that they are by now.
+    pub(crate) fn set_sorted(&mut self) {
+        self.are_sorted = true;
+    }
+
+    /// Have some expressions be the uses of a variable.
+    pub(crate) fn set_uses(&mut self, var: VarId, places: SmallVec<[ExprId; 4]>) {
+        self.of_var[var.index()] = places;
+        self.are_sorted = false;
     }
 
     /// Forget each use of a variable that is gone.
@@ -350,12 +364,14 @@ impl Uses {
     pub fn rename(&mut self, var: VarId, to: VarId) {
         let moved = std::mem::take(&mut self.of_var[var.index()]);
         self.of_var[to.index()].extend(moved);
+        self.are_sorted = false;
     }
 
     /// Say that one use of a variable is one of another from now on.
     pub(crate) fn move_use(&mut self, place: ExprId, var: VarId, to: VarId) {
         self.of_var[var.index()].retain(|each| *each != place);
         self.of_var[to.index()].push(place);
+        self.are_sorted = false;
     }
 
     /// Say that the function takes the address of a variable somewhere.
@@ -369,13 +385,18 @@ impl Uses {
         self.has_address[var.index()]
     }
 
+    /// Say that the function chooses between two values somewhere.
+    pub(crate) fn add_choice(&mut self) {
+        self.has_choice = true;
+    }
+
     /// Whether the function may choose between two values by a `?:`.
     pub(crate) fn has_choice(&self) -> bool {
         self.has_choice
     }
 
-    /// The variables of the function: its parameters, and the others in the
-    /// order they are declared.
+    /// The variables of the function when they were listed: its parameters, and
+    /// the others in the order they are declared.
     #[must_use]
     pub fn declared(&self) -> &[VarId] {
         &self.declared
@@ -389,14 +410,26 @@ impl Uses {
 
     /// The statement an expression is part of.
     #[must_use]
-    pub fn stmt_of(&self, mut expr: ExprId) -> Option<StmtId> {
+    pub fn stmt_of(&self, expr: ExprId) -> Option<StmtId> {
+        self.whole_of(expr).map(|(_, stmt)| stmt)
+    }
+
+    /// The expression that one is part of and that is part of no other, and the
+    /// statement that it stands right under.
+    pub(crate) fn whole_of(&self, mut expr: ExprId) -> Option<(ExprId, StmtId)> {
         loop {
             match self.above(expr) {
                 Above::Expr(outer) => expr = outer,
-                Above::Stmt(stmt) => return Some(stmt),
+                Above::Stmt(stmt) => return Some((expr, stmt)),
                 Above::Nothing => return None,
             }
         }
+    }
+
+    /// When an expression is worked out among all statements that were listed.
+    /// What is right under one of them has one turn. None for what is gone.
+    pub(crate) fn turn_of(&self, expr: ExprId) -> Option<u32> {
+        self.turn.get(self.stmt_of(expr)?.index()).copied()
     }
 
     /// The block a statement stands in. None for what a `for` does first.

@@ -19,6 +19,7 @@
 //! | `inside`    | assignments taken into the test right after them        |
 //! | `compound`  | `x = x + y` as `x += y`, and `x += 1` as `x++`          |
 //! | `liveness`  | which variables are read later than one is set          |
+//! | `order`     | in which order a function uses its variables            |
 //! | `digits`    | the digits a whole number is written in                 |
 //! | `language`  | what C reads in the text of a number and an operator    |
 //! | `prototype` | what a function takes and gives, apart from its tree    |
@@ -43,6 +44,7 @@ mod inside;
 mod language;
 mod layouts;
 mod liveness;
+mod order;
 pub mod passes;
 mod prototype;
 mod raise;

@@ -13,7 +13,6 @@
 use crate::editor::Editor;
 use crate::tree::{ExprId, ExprKind, Operator, StmtId, StmtKind, Tree};
 use crate::ty::Ty;
-use crate::uses::Found;
 
 /// The least number that is written so: the numbers that Linux has for errors
 /// go down to here.
@@ -35,7 +34,7 @@ pub fn c_negatives(tree: &mut Tree) {
     }
     // Some of these are no part of the function any more. They are so few that
     // each can be asked.
-    let edit = Editor::knowing(tree, Found::Places);
+    let edit = Editor::new(tree);
     exprs.retain(|expr| edit.stands(*expr));
     for (value, ty) in given {
         if edit.stands(value) {

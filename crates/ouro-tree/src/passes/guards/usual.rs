@@ -5,7 +5,7 @@ use super::Guards;
 use crate::exprs::lowest_bits;
 use crate::liveness::{Followed, Starts};
 use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, VarId};
-use crate::uses::{Above, Found};
+use crate::uses::Above;
 
 /// The most operations of a statement that is done in two places with a
 /// `return`.
@@ -34,9 +34,8 @@ impl Guards<'_> {
             sets.is_some()
         };
         let branches: Vec<_> = stmts.iter().filter(is_usual).copied().collect();
-        // Few functions have one, and the walks take long.
+        // Few functions have one, and the walk takes long.
         branches.first()?;
-        self.edit.uses.find(self.edit.tree, Found::All);
         let followed = Followed::with_steps(&self.edit, vars);
         let starts = Starts::of(&self.edit, followed)?;
         for each in branches {

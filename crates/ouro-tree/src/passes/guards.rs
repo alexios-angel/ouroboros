@@ -14,7 +14,7 @@ use crate::editor::Editor;
 use crate::passes::loops::Loops;
 use crate::tree::{BlockId, StmtId, StmtKind, Tree};
 use crate::ty::Ty;
-use crate::uses::{Above, Found};
+use crate::uses::Above;
 
 /// The most operations of a value that is returned in two places.
 const SHORT: usize = 4;
@@ -22,7 +22,7 @@ const SHORT: usize = 4;
 /// Have a side with little to do leave, where nothing is left to do after its
 /// `if`.
 pub fn guards(tree: &mut Tree, around: &dyn Around) {
-    let edit = Editor::knowing(tree, Found::Places);
+    let edit = Editor::new(tree);
     let mut pass = Guards { edit, around };
     let stmts = pass.edit.all_stmts();
     pass.answered(&stmts);

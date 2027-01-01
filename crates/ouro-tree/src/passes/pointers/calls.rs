@@ -103,8 +103,8 @@ impl Pointers<'_> {
         if is_number || tree.gives != Ty::unsigned(self.word) {
             return Vec::new();
         }
-        let stmts = tree.all_stmts().into_iter();
-        let given = stmts.filter_map(|stmt| match tree[stmt].kind {
+        let stmts = self.edit.uses.stmts().iter();
+        let given = stmts.filter_map(|stmt| match tree[*stmt].kind {
             StmtKind::Return(value) => value,
             _ => None,
         });

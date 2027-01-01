@@ -54,20 +54,21 @@ impl Tree {
             | ExprKind::Member(one, _)
             | ExprKind::Compound(one) => visit(one),
             ExprKind::Binary(_, one, two) | ExprKind::Element(one, two) => {
-                [one, two].into_iter().for_each(visit);
+                visit(one);
+                visit(two);
             }
             ExprKind::Assign(_, place, value) => {
                 // A variable has nothing to work out and is used when it is
                 // set: in `x = y` first `y` is read.
                 let is_var = matches!(self[place].kind, ExprKind::Var(_));
-                let (one, two) = if is_var {
-                    (value, place)
-                } else {
-                    (place, value)
-                };
-                [one, two].into_iter().for_each(visit);
+                visit(if is_var { value } else { place });
+                visit(if is_var { place } else { value });
             }
-            ExprKind::Choose(one, two, three) => [one, two, three].into_iter().for_each(visit),
+            ExprKind::Choose(one, two, three) => {
+                visit(one);
+                visit(two);
+                visit(three);
+            }
             ExprKind::List(list) | ExprKind::Intrinsic(_, list) => {
                 self.listed(list).iter().copied().for_each(visit);
             }
@@ -127,7 +128,8 @@ impl Tree {
             StmtKind::Expr(one) | StmtKind::Jump(one) => visit(Below::Expr(one)),
             StmtKind::If(test, then, other) => {
                 visit(Below::Expr(test));
-                [then, other].map(Below::Block).into_iter().for_each(visit);
+                visit(Below::Block(then));
+                visit(Below::Block(other));
             }
             StmtKind::While(..) | StmtKind::Do(..) | StmtKind::For { .. } => {
                 self.each_of_loop(stmt, visit);

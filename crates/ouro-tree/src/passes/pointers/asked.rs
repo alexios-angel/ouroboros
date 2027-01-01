@@ -16,14 +16,14 @@ impl Pointers<'_> {
     /// Look at each use of each variable. What a plain use says is known then,
     /// and tells which of two that are added is the address.
     pub(super) fn gather(&mut self) {
-        for at in 0..self.edit.uses.declared().len() {
-            let var = self.edit.uses.declared()[at];
-            self.known[var.index()].is_free = self.may_change(var);
+        let vars = self.edit.all_vars();
+        self.edit.sort_uses();
+        for var in &vars {
+            self.known[var.index()].is_free = self.may_change(*var);
         }
         self.keep_numbers();
         self.given = self.may_give();
-        for at in 0..self.edit.uses.declared().len() {
-            let var = self.edit.uses.declared()[at];
+        for var in vars {
             if self.known[var.index()].is_free {
                 self.see(var);
             }

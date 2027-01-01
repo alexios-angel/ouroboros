@@ -266,6 +266,7 @@ impl Copies<'_> {
             }
             _ => {
                 let choice = tree.expr(ExprKind::Choose(test, values[0], values[1]), ty);
+                self.edit.uses.add_choice();
                 self.edit.hold_parts(choice);
                 choice
             }

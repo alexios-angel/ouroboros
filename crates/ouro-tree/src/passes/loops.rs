@@ -75,6 +75,7 @@ impl Loops<'_> {
     /// written twice.
     fn begun(&mut self) -> FxHashMap<StmtId, StmtId> {
         let mut found = Vec::new();
+        self.edit.uses.list_again(self.edit.tree);
         let mut stmts = self.edit.uses.stmts().iter();
         let has_loop = stmts.any(|stmt| self.edit.tree.is_loop(*stmt));
         if let Some(body) = self.edit.tree.body.filter(|_| has_loop) {

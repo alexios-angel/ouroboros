@@ -51,15 +51,33 @@ type At = NonZeroU32;
 
 impl Doings {
     /// Find what is done with the variables that are followed.
+    ///
+    /// It makes no difference in which order they are read, only what is before
+    /// one is set. Nearly all are set by a statement that does nothing after
+    /// that: then no walk is needed to know the order.
     pub fn of(edit: &Editor<'_>, followed: &Followed) -> Self {
         let mut found = Self {
-            all: Vec::with_capacity(edit.uses.places().len()),
+            all: Vec::new(),
             last: vec![None; edit.tree.expr_count()],
         };
-        for place in edit.uses.places() {
-            if let Some(does) = done_at(edit, followed, *place) {
-                found.add(edit, *place, does);
+        let (mut last, mut mixed) = (Vec::new(), Vec::new());
+        for place in followed.vars.iter().flat_map(|var| edit.uses.of_var(*var)) {
+            match done_at(edit, followed, *place) {
+                Some(does @ Does::Reads(_)) => found.add(edit, *place, does),
+                Some(does) if edit.set_alone(*place).is_some() => last.push((*place, does)),
+                Some(_) => mixed.extend(edit.uses.whole_of(*place).map(|(whole, _)| whole)),
+                None => {}
             }
+        }
+        for (place, does) in last {
+            found.add(edit, place, does);
+        }
+        mixed.sort_unstable();
+        mixed.dedup();
+        for whole in mixed {
+            let tree = &*edit.tree;
+            tree.each_under(whole, &mut |part| found.last[part.index()] = None);
+            tree.each_under(whole, &mut |part| found.add_at(edit, followed, part));
         }
         found
     }
@@ -72,6 +90,13 @@ impl Doings {
     /// What one of the things is, and the one before it.
     pub fn at(&self, at: Option<At>) -> Option<(Does, Option<At>)> {
         self.all.get(at?.get() as usize - 1).copied()
+    }
+
+    /// Put what an expression itself does into the lists, if anything.
+    fn add_at(&mut self, edit: &Editor<'_>, followed: &Followed, part: ExprId) {
+        if let Some(does) = done_at(edit, followed, part) {
+            self.add(edit, part, does);
+        }
     }
 
     /// Put what a part of an expression does at the end of its list. Where
@@ -106,10 +131,13 @@ impl Doings {
     }
 }
 
-/// What is done with a variable at one of the places it stands. None where it
-/// is not followed.
+/// What an expression does with a variable, if it is one as a place. None where
+/// that is not followed.
 fn done_at(edit: &Editor<'_>, followed: &Followed, place: ExprId) -> Option<Does> {
-    let var = followed.number(edit.tree.var_of(place)?)?;
+    let ExprKind::Var(var) = edit.tree[place].kind else {
+        return None;
+    };
+    let var = followed.number(var)?;
     let Above::Expr(user) = edit.uses.above(place) else {
         return None;
     };
