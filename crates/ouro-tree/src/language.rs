@@ -73,14 +73,14 @@ impl Ty {
         matches!(self.whole(), Some((_, true)))
     }
 
-    /// The largest number of this type, where it is one of whole numbers. 0
-    /// for any other.
+    /// The largest number of this type, where it is one of whole numbers. Of
+    /// one with more than 128 bits it is the largest that has 128. 0 for any
+    /// other type.
     #[must_use]
     pub fn largest(self) -> u128 {
         let (bits, signed) = self.whole().unwrap_or_default();
-        u128::MAX
-            .checked_shr(128 - bits + u32::from(signed))
-            .unwrap_or(0)
+        let unused = 128_u32.saturating_sub(bits) + u32::from(signed);
+        u128::MAX.checked_shr(unused).unwrap_or(0)
     }
 
     /// Whether this is a type of whole numbers that every number of another is
@@ -181,9 +181,11 @@ mod tests {
 
     #[test]
     fn a_type_has_a_largest_number() {
-        let types = [Ty::BOOL, Ty::BYTE, INT, Ty::unsigned(128), Ty::real(64)];
-        let largest = [1, 255, 0x7fff_ffff, u128::MAX, 0];
-        assert_eq!(types.map(Ty::largest), largest);
+        let types = [Ty::BOOL, Ty::BYTE, INT, Ty::real(64)];
+        assert_eq!(types.map(Ty::largest), [1, 255, 0x7fff_ffff, 0]);
+        for bits in [128, 256, 512] {
+            assert_eq!(Ty::unsigned(bits).largest(), u128::MAX);
+        }
     }
 
     #[test]
