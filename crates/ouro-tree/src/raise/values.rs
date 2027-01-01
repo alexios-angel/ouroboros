@@ -389,6 +389,9 @@ impl Raiser<'_> {
             }
         }
         let made = self.sides(op, signed, inputs, ty)?;
+        if matches!(op, Operator::Left | Operator::Right) && self.may_go_by_all(inputs, bits) {
+            self.in_two_steps(made);
+        }
         if signed && matches!(op, Operator::Div | Operator::Rem | Operator::Right) {
             // The result goes back to being an unsigned value.
             return Ok(self.tree.cast(Ty::unsigned(bits), made));
@@ -404,6 +407,47 @@ impl Raiser<'_> {
         };
         let (left, right) = (side(inputs[0])?, side(inputs[1])?);
         Ok(self.tree.binary(op, left, right, ty))
+    }
+
+    /// Whether a shift goes by all `bits` less what a mask leaves of a number,
+    /// which may be nothing. Half of a rotation does, but a compiler knows that
+    /// by its other half.
+    fn may_go_by_all(&self, inputs: &[ValueId], bits: u32) -> bool {
+        let function = self.function;
+        let sides = |value, opcode, at: usize, number| {
+            let maker = &function[function.maker(value)?];
+            let sides = maker.operands();
+            let is_so = *maker.kind() == opcode
+                && function.constant(sides[at]) == Some(Number::from(number));
+            is_so.then_some(sides)
+        };
+        let Some([_, less]) = sides(inputs[1], Opcode::IntSub, 0, bits) else {
+            return false;
+        };
+        let back = [inputs[0], *less];
+        sides(*less, Opcode::IntAnd, 1, bits - 1).is_some()
+            && !function
+                .readers(*less)
+                .any(|reader| function[reader.op].operands() == back)
+    }
+
+    /// Have a shift go by one, and then by one less than it did. C says nothing
+    /// of a shift by all bits at once.
+    fn in_two_steps(&mut self, shift: ExprId) {
+        let tree = &mut *self.tree;
+        let ExprKind::Binary(op, value, mut by) = tree[shift].kind else {
+            return;
+        };
+        let [one, less] = [1; 2].map(|one| tree.number(one, Ty::unsigned(32)));
+        let first = tree.binary(op, value, one, tree[shift].ty);
+        if let ExprKind::Binary(_, all, _) = tree[by].kind
+            && let ExprKind::Const(all) = &mut tree[all].kind
+        {
+            *all -= 1;
+        } else {
+            by = tree.binary(Operator::Sub, by, less, tree[by].ty);
+        }
+        tree[shift].kind = ExprKind::Binary(op, first, by);
     }
 
     /// A value moved down by so many bytes, before it is cut to a narrower

@@ -268,6 +268,50 @@ fn each_language_has_its_own_casts() {
     );
 }
 
+/// The C of `uses` of a number `%x`, and of `%by`: `all` less what `mask`
+/// leaves of an argument.
+fn shifted(all: u32, mask: u32, uses: &str) -> String {
+    let blocks = format!(
+        r#"  %x = "pcode.load"(%p) : (i64) -> i32
+  %all = "pcode.const"() <{{value = {all} : i32}}> : () -> i32
+  %mask = "pcode.const"() <{{value = {mask} : i32}}> : () -> i32
+  %less = "pcode.int_and"(%n, %mask) : (i32, i32) -> i32
+  %by = "pcode.int_sub"(%all, %less) : (i32, i32) -> i32
+{uses}  "pcode.return"(%y) : (i32) -> ()
+"#
+    );
+    small(&blocks, Language::C).unwrap()
+}
+
+#[test]
+fn a_shift_that_may_go_by_all_bits_takes_two_steps() {
+    let once = |all, mask, op| {
+        let uses = format!("  %y = \"pcode.{op}\"(%x, %by) : (i32, i32) -> i32\n");
+        shifted(all, mask, &uses)
+    };
+    let x = "*(uint32_t *)param_1";
+    for (op, sign) in [("int_right", ">>"), ("int_left", "<<")] {
+        let c = once(32, 31, op);
+        let wanted = format!("return ({x} {sign} 1) {sign} (31 - (param_2 & 0x1f));");
+        assert!(c.contains(&wanted), "{c}");
+    }
+    // Two read how far it goes, so it has a variable.
+    let twice = "  %z = \"pcode.int_right\"(%x, %by) : (i32, i32) -> i32
+  %y = \"pcode.int_xor\"(%z, %by) : (i32, i32) -> i32\n";
+    let c = shifted(32, 31, twice);
+    assert!(c.contains(&format!("({x} >> 1) >> (local_2 - 1)")), "{c}");
+    // It never goes by all bits, or may go by more, or it is no shift.
+    for (all, mask, op, sign) in [
+        (16, 31, "int_right", ">>"),
+        (32, 63, "int_right", ">>"),
+        (32, 31, "int_div", "/"),
+    ] {
+        let c = once(all, mask, op);
+        let wanted = format!("return {x} {sign} ({all} - (param_2 & {mask:#x}));");
+        assert!(c.contains(&wanted), "{c}");
+    }
+}
+
 #[test]
 fn an_argument_without_a_name_is_read_as_wide_as_it_is_needed() {
     let blocks = r#"  "pcode.store"(%p, %n) : (i64, i32) -> ()
