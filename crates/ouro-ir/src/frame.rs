@@ -490,6 +490,10 @@ impl Slots {
                 taken.push(read);
             }
         }
+        if taken.is_empty() {
+            // Nobody gets an address, so there is nothing that could be an object.
+            return Ok(slots);
+        }
         slots.known.kept.extend(look.kept(calls)?);
         let used = slots.direct.iter();
         let used = used.map(|(start, size)| start.saturating_add(i64::from(*size)));
@@ -621,6 +625,9 @@ impl Slots {
     /// The objects left in memory, once the function is looked through for
     /// what it says of them.
     fn frame(&self, look: &Look<'_>, calls: &mut dyn Calls) -> Result<Vec<(i64, i64)>, Stop> {
+        if self.escaped.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut goes_on = self.cleared_on(look)?;
         goes_on.append(&mut self.read_on(look));
         let objects = self.objects(&Signs {
