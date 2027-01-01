@@ -464,11 +464,17 @@ mod tests {
         let looks = |code: &[Vec<PcodeOp>]| {
             let (ground, jumps) = (ground(&constants), Jumps::default());
             let (body, mut settled) = (body(&ground, &jumps, code), Settled::default());
-            [(); 2].map(|()| find(ground.job(CODE, &jumps), &body, &mut settled).len())
+            let found = [(); 2].map(|()| find(ground.job(CODE, &jumps), &body, &mut settled).len());
+            (found, settled.len())
         };
-        assert_eq!(looks(&[test("2"), jump(CONSTANTS)]), [1, 0]);
+        assert_eq!(looks(&[test("2"), jump(CONSTANTS)]), ([1, 0], 1));
         // Where this table ends is told by all that the function names.
-        assert_eq!(looks(&[jump(CONSTANTS)]), [1, 1]);
+        assert_eq!(looks(&[jump(CONSTANTS)]), ([1, 1], 0));
+        // No instruction starts in the middle of one that is known.
+        assert_eq!(looks(&pick(way(3), way(1))), ([1, 1], 0));
+        // The last of these places are of another function, as far as is known.
+        let row = jump_in_row(op(IntAnd, "r8:8", "r38:8 #7f:8"));
+        assert_eq!(looks(&[row]), ([0, 0], 0));
     }
 
     #[test]
@@ -527,14 +533,17 @@ mod tests {
         assert_eq!(found, Some((vec![1, 2, 3], false)));
     }
 
-    /// Where a jump goes for which a condition that nobody knows picks one of
-    /// two addresses.
+    /// Jump to one of two addresses. A condition that nobody knows picks it.
+    fn pick(one: u64, other: u64) -> [Vec<PcodeOp>; 3] {
+        let set = |address: u64| op(Copy, "r8:8", &format!("#{address:x}:8"));
+        let other = vec![op(CBranch, "", "#2:4 r38:1"), set(other)];
+        [vec![set(one)], other, vec![op(BranchInd, "", "r8:8")]]
+    }
+
+    /// Where such a jump goes.
     fn between(one: u64, other: u64) -> Option<Vec<u64>> {
         let (ground, jumps) = (ground(&[0; 16]), Jumps::default());
-        let set = |address: u64| op(Copy, "r8:8", &format!("#{address:x}:8"));
-        let pick = vec![op(CBranch, "", "#2:4 r38:1"), set(other)];
-        let code = [vec![set(one)], pick, vec![op(BranchInd, "", "r8:8")]];
-        let body = body(&ground, &jumps, &code);
+        let body = body(&ground, &jumps, &pick(one, other));
         let mut found = find(ground.job(CODE, &jumps), &body, &mut Settled::default());
         let (jump, cases) = found.pop()?;
         assert_eq!((jump, cases.unguarded), (CODE + 8, None));
@@ -686,7 +695,7 @@ mod tests {
         let any = jump_in_row(op(Copy, "r8:8", "r38:8"));
         assert_eq!(found(b"", &[], &[any]), None);
         // The last places are those of another function.
-        let far = jump_in_row(op(IntAnd, "r8:8", "r38:8 #ff:8"));
+        let far = jump_in_row(op(IntAnd, "r8:8", "r38:8 #7f:8"));
         assert_eq!(found(b"", &[], &[far]), None);
     }
 
