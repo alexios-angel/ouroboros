@@ -19,6 +19,10 @@ use ouro_core::number::{Number, signed};
 /// How deep `weights` looks into what an index is worked out from.
 const DEPTH: u32 = 12;
 
+/// How many terms a sum is taken apart into. Where each sum is twice the one before,
+/// a few lines of code make more of them than there is memory for.
+const TERMS: usize = 1000;
+
 /// The least and the most of the steps an address moves on by, when it moves
 /// at all.
 pub(crate) type Steps = Option<(i64, i64)>;
@@ -28,13 +32,6 @@ pub(crate) fn both(a: Steps, b: Steps) -> Steps {
     match (a, b) {
         (Some((low, high)), Some((least, most))) => Some((low.min(least), high.max(most))),
         _ => a.or(b),
-    }
-}
-
-/// `value` among `values`, once.
-fn add_once(values: &mut Vec<ValueId>, value: ValueId) {
-    if !values.contains(&value) {
-        values.push(value);
     }
 }
 
@@ -48,13 +45,15 @@ fn known(function: &Function, value: ValueId) -> Result<Option<i64>, Stop> {
     }
 }
 
-/// The terms a sum is of, and the constants among them.
+/// The terms a sum is of, and the constants among them. Of a sum with more than
+/// [`TERMS`] some are sums themselves.
 fn terms_of(function: &Function, value: ValueId) -> Result<(Vec<ValueId>, Vec<i64>), Stop> {
     let (mut terms, mut numbers, mut waiting) = (Vec::new(), Vec::new(), vec![value]);
     while let Some(term) = waiting.pop() {
+        let has_room = terms.len() + numbers.len() + waiting.len() < TERMS;
         if let Some(number) = known(function, term)? {
             numbers.push(number);
-        } else if let Some(sides) = inputs_of(function, term, IntAdd) {
+        } else if let Some(sides) = inputs_of(function, term, IntAdd).filter(|_| has_room) {
             waiting.extend(sides.iter().rev());
         } else {
             terms.push(term);
@@ -68,29 +67,28 @@ fn total_of(numbers: &[i64]) -> i64 {
     numbers.iter().copied().fold(0, i64::wrapping_add)
 }
 
-/// The sums with `value` in them that something else than another sum reads.
+/// The sums with `value` in them that something else than another sum reads, each
+/// after those that it is in.
 fn sums_with(function: &Function, value: ValueId) -> Vec<ValueId> {
-    let mut found = Vec::new();
-    function.add_sums(value, &mut found);
-    found.retain(|total| *total != value);
-    found
-}
-
-impl Function {
-    /// Put those into `found`, and `value` where something else reads that.
-    fn add_sums(&self, value: ValueId, found: &mut Vec<ValueId>) {
-        let is_sum = |reader: &Use| self[reader.op].kind == IntAdd;
-        let mut sums = Vec::new();
-        for sum in self.readers(value).filter(is_sum) {
-            add_once(&mut sums, self.result(sum.op));
+    let is_sum = |reader: &Use| function[reader.op].kind == IntAdd;
+    let (mut found, mut seen) = (Vec::new(), FxHashSet::default());
+    let mut waiting = vec![(value, false)];
+    while let Some((one, is_found)) = waiting.pop() {
+        if is_found {
+            found.push(one);
+            continue;
         }
-        for total in sums {
-            self.add_sums(total, found);
+        if !seen.insert(one) {
+            continue;
         }
-        if !self.readers(value).all(|reader| is_sum(&reader)) {
-            add_once(found, value);
+        let (sums, others): (Vec<_>, Vec<_>) = function.readers(one).partition(is_sum);
+        if one != value && !others.is_empty() {
+            waiting.push((one, true));
         }
+        let sums = sums.iter().rev().map(|sum| function.result(sum.op));
+        waiting.extend(sums.map(|sum| (sum, false)));
     }
+    found
 }
 
 /// The stack pointer as the function was entered, wherever that is read.
@@ -178,17 +176,16 @@ pub(crate) fn moved_on(
 
 /// Take out a sum that nothing reads any more, and those it was made of.
 fn forget(function: &mut Function, op: OpId) -> Result<(), Stop> {
-    let is_sum = function[op].kind == IntAdd && function.is_in_a_block(op);
-    if !is_sum || function.is_read(function.result(op)) {
-        return Ok(());
+    let mut waiting = vec![op];
+    while let Some(op) = waiting.pop() {
+        let is_sum = function[op].kind == IntAdd && function.is_in_a_block(op);
+        if is_sum && !function.is_read(function.result(op)) {
+            let sides = function[op].operands.iter().rev();
+            waiting.extend(sides.filter_map(|side| function.maker(*side)));
+            function.erase_op(op, true)?;
+        }
     }
-    let sides = function[op].operands.clone();
-    function.erase_op(op, true)?;
-    let mut makers = sides.into_iter();
-    makers.try_for_each(|side| match function.maker(side) {
-        Some(maker) => forget(function, maker),
-        None => Ok(()),
-    })
+    Ok(())
 }
 
 /// How many bytes one more of each index is that is added to an address, and
@@ -443,7 +440,65 @@ const fn counts_of(opcode: Opcode) -> &'static [i64] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::function::testing::Build;
     use crate::testing::{RSP, back, printed, x86, x86_function};
+
+    /// Sums in a row, after what the first is of. In each is the one before, and that
+    /// twice if so asked.
+    fn in_a_row(count: usize, twice: bool) -> (Function, Vec<ValueId>) {
+        let mut build = Build::new(&[64]);
+        let entry = build.block(&[0, 0, 0]);
+        let [first, x, y] = [0, 1, 2].map(|index| build.argument(entry, index));
+        let mut sums = vec![first];
+        for place in 0..count {
+            let mut add = |one, other| build.op(entry, IntAdd, &[one, other], 0);
+            let mut sum = add(sums[place], x);
+            if twice {
+                let other = add(sums[place], y);
+                sum = add(sum, other);
+            }
+            sums.push(sum);
+        }
+        build.other(entry, &[sums[count]], &[]);
+        (build.done(), sums)
+    }
+
+    #[test]
+    fn a_sum_is_found_after_those_that_it_is_in() {
+        let mut build = Build::new(&[64]);
+        let entry = build.block(&[0, 0]);
+        let [value, x] = [0, 1].map(|index| build.argument(entry, index));
+        let mut add = |one, other| build.op(entry, IntAdd, &[one, other], 0);
+        let (read, unread) = (add(value, x), add(value, x));
+        let (both, more) = (add(read, unread), add(read, x));
+        build.other(entry, &[value, read, both, more], &[]);
+        assert_eq!(sums_with(&build.done(), value), [both, more, read]);
+    }
+
+    #[test]
+    fn however_long_a_sum_is_it_is_followed_and_taken_out() {
+        for (count, twice) in [(100_000, false), (64, true)] {
+            let (mut function, sums) = in_a_row(count, twice);
+            let (first, last) = (sums[0], sums[count]);
+            assert_eq!(sums_with(&function, first), [last]);
+            assert!(terms_of(&function, last).unwrap().0.len() <= TERMS + 1);
+
+            function.replace_all_uses_with(last, first);
+            let maker = function.maker(last).unwrap();
+            forget(&mut function, maker).unwrap();
+            assert_eq!(function.ops_in_order().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_sum_that_is_worked_out_from_itself_has_an_end() {
+        // Only in code that never runs is there such a circle.
+        let (mut function, sums) = in_a_row(3, false);
+        let first = function.maker(sums[1]).unwrap();
+        function.set_operand(first, 0, sums[3]);
+        assert_eq!(sums_with(&function, sums[1]), [sums[3]]);
+        assert!(terms_of(&function, sums[3]).unwrap().0.len() <= TERMS + 1);
+    }
 
     fn number(name: &str, value: i64) -> String {
         format!("%{name} = \"pcode.const\"() <{{value = {value} : i64}}> : () -> i64\n")
