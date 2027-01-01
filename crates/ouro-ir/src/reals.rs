@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use ouro_core::Opcode::{Copy, IntZExt, SubPiece};
 use ouro_core::floating;
+use ouro_core::number::Number;
 use rustc_hash::FxHashSet;
 
 use crate::Stop;
@@ -122,9 +123,45 @@ fn cut_by(function: &Function, reader: Use) -> Option<ValueId> {
     low_part(function, cut).map(|_| cut)
 }
 
+/// The value that hands on the bytes of another where `reader` reads that: as they
+/// are, widened, or below others.
+fn carried(function: &Function, value: ValueId, reader: Use) -> Option<ValueId> {
+    let made = function.results(reader.op).next();
+    let below = made.filter(|made| low_part(function, *made) == Some(value));
+    function.handed_on_as(reader).or(below)
+}
+
+/// Whether an operation uses the low `size` bytes of what it reads. What only hands
+/// them on does not, nor does what cuts something from above them.
+fn is_use(function: &Function, op: OpId, size: Number) -> bool {
+    let held = &function[op];
+    let start = held.operands.get(1);
+    let start = start.and_then(|start| function.constant(*start));
+    let is_above = held.kind == SubPiece && start.is_some_and(|start| start >= size);
+    !is_above && !hands_on(&held.kind)
+}
+
+/// Whether something uses the bytes of a value, here or where it is handed on to.
+fn is_used(function: &Function, value: ValueId) -> Result<bool, Stop> {
+    let size = Number::from(function.size_of(value)?);
+    let mut handed = Values::from(value);
+    let mut is_used = false;
+    while !is_used && let Some(value) = handed.next() {
+        for reader in function.readers(value) {
+            let on = carried(function, value, reader);
+            is_used |= on.is_none() && is_use(function, reader.op, size);
+            handed.add(on);
+        }
+    }
+    Ok(is_used)
+}
+
 /// How many of a value's low bytes are read as a number by themselves. None
 /// when none are, or when more are than a floating-point number has.
 pub(crate) fn read_width(function: &Function, value: ValueId) -> Result<Option<u32>, Stop> {
+    if !is_used(function, value)? {
+        return Ok(None);
+    }
     let mut widest = None;
     let mut handed = Values::from(value);
     while let Some(value) = handed.next() {

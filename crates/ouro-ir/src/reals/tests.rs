@@ -6,7 +6,6 @@ use crate::pairs::Second;
 use crate::prototype::{Signature, recover_signature};
 use crate::testing::{RAX, RDI, RSI, RSP, XMM0, XMM1, back, printed, untrimmed, x86, x86_function};
 use crate::web::{Stored, opcode_of};
-use ouro_core::number::Number;
 
 const LOW: &str = "%x = \"pcode.subpiece\"(%xmm0, %zero) : (i128, i32) -> i64\n";
 const TWICE: &str = "%r = \"pcode.float_add\"(%x, %x) : (i64, i64) -> i64\n";
@@ -424,6 +423,23 @@ fn a_value_is_read_as_a_number_where_something_works_with_it() {
     assert_eq!(read("", "rdi"), [None, None]);
     assert_eq!(read(next, "x"), [None, None]);
     assert_eq!(read(&(next.to_owned() + TWICE), "r"), [Some(8), None]);
+}
+
+#[test]
+fn a_number_that_only_lies_below_others_in_a_register_is_not_read() {
+    let read = |last: &str| {
+        let wide = "%h = \"pcode.subpiece\"(%xmm0, %eight) : (i128, i64) -> i64\n\
+                    %w = \"pcode.piece\"(%h, %rdi) : (i64, i64) -> i128\n\
+                    %u = \"pcode.subpiece\"(%w, %eight) : (i128, i64) -> i64\n\
+                    %l = \"pcode.subpiece\"(%w, %zero) : (i128, i32) -> i64\n";
+        let function = x86_function(&[wide, last, &back(&["l"])].concat());
+        read_width(&function, value(&function, RDI_AT)).unwrap()
+    };
+    assert_eq!(read(""), None);
+    assert_eq!(read(&store("rsi", "u")), None);
+    assert_eq!(read(&store("rsi", "l")), Some(8));
+    let all = "\"pcode.store\"(%rsi, %w) : (i64, i128) -> ()\n";
+    assert_eq!(read(all), Some(8));
 }
 
 #[test]
