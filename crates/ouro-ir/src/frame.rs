@@ -28,10 +28,10 @@ use crate::kinds::{High, Kind, Pcode};
 use crate::make::{Before, write_of};
 use crate::place::Place;
 use crate::ssa::{Variables, cover, promote};
-use crate::worklist::Values;
 use ouro_core::Opcode::{IntAdd, IntEqual, IntLess, IntLessEqual, IntNotEqual};
 use ouro_core::number::{self, Number};
 
+use began::Beginnings;
 use reaches::Reached;
 
 /// Where an object above the return address is taken to end: `FAR`. Such an
@@ -309,34 +309,16 @@ impl Look<'_> {
 
     /// Where a loop began that goes on until its pointer is the address that
     /// is read. What is past the end of an array is the address of nothing.
-    fn ended(&self, read: Read) -> Result<Option<i64>, Stop> {
+    /// `began` keeps what is found, for the other readers.
+    fn ended(&self, read: Read, began: &mut Beginnings) -> Result<Option<i64>, Stop> {
         let op = &self.function[read.by.op];
         let Kind::Compute(IntEqual | IntNotEqual | IntLess | IntLessEqual) = op.kind else {
             return Ok(None);
         };
         let other = at(&op.operands, usize::from(read.by.index == 0))?;
-        let began = self.walked_from(other)?;
+        let at = |value| self.addresses.offset(value);
+        let began = began.of(other, at, |value| came_from(self.function, value))?;
         Ok(began.filter(|began| *began < read.offset))
-    }
-
-    /// Where in the frame a pointer began that a loop moves on by constants.
-    /// None when it may have begun in more than one place, or outside the
-    /// frame.
-    fn walked_from(&self, value: ValueId) -> Result<Option<i64>, Stop> {
-        let mut began = Vec::new();
-        let mut reached = Values::from(value);
-        while let Some(one) = reached.next() {
-            if let Some(offset) = self.addresses.offset(one) {
-                began.push(offset);
-            } else if let Some(from) = came_from(self.function, one)? {
-                reached.add(from);
-            } else {
-                return Ok(None);
-            }
-        }
-        began.dedup();
-        let first = began.pop();
-        Ok(first.filter(|_| began.is_empty()))
     }
 
     /// How many bytes from each offset on a loop fills, or an index begins past.
@@ -495,9 +477,9 @@ impl Slots {
 
     fn of(look: &Look<'_>, known: Known, calls: &dyn Calls) -> Result<Self, Stop> {
         let mut slots = Self::new(look.conventions, known);
-        let mut taken = Vec::new();
+        let (mut taken, mut began) = (Vec::new(), Beginnings::default());
         for read in look.reads() {
-            if !slots.sees(look, read)? {
+            if !slots.sees(look, read, &mut began)? {
                 taken.push(read);
             }
         }
@@ -515,11 +497,11 @@ impl Slots {
     /// Whether a reader of a stack address takes that for no purpose of its
     /// own: it loads from there or stores to it, asks whether a loop is there
     /// yet, or makes another stack address of it.
-    fn sees(&mut self, look: &Look<'_>, read: Read) -> Result<bool, Stop> {
+    fn sees(&mut self, look: &Look<'_>, read: Read, began: &mut Beginnings) -> Result<bool, Stop> {
         if let Some(size) = direct_access(look.function, read.by)? {
             let widest = self.direct.entry(read.offset).or_insert(0);
             *widest = size.max(*widest);
-        } else if let Some(began) = look.ended(read)? {
+        } else if let Some(began) = look.ended(read, began)? {
             let far = self.walked.entry(began).or_insert(read.offset);
             *far = read.offset.max(*far);
             self.ends.push(End { read, began });
@@ -1064,6 +1046,7 @@ pub(crate) fn recover_frame(
     Ok(frame)
 }
 
+mod began;
 pub(crate) mod reaches;
 #[cfg(test)]
 mod shapes;

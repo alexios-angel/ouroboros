@@ -16,25 +16,27 @@ pub(crate) struct Edge {
 impl Function {
     /// The edges into a block, newest first: `predecessors`.
     pub(crate) fn predecessors(&self, block: BlockId) -> Result<Vec<Edge>, Stop> {
-        self.branches_to(block)
-            .map(|branch| {
-                let source = self[branch.op].block.ok_or(Stop::NotRepeated(
-                    "an operation in no block leads to a block",
-                ))?;
-                Ok(Edge {
-                    source,
-                    index: branch.index as usize,
-                })
+        self.edges_into(block).collect()
+    }
+
+    fn edges_into(&self, block: BlockId) -> impl Iterator<Item = Result<Edge, Stop>> {
+        self.branches_to(block).map(|branch| {
+            let source = self[branch.op].block.ok_or(Stop::NotRepeated(
+                "an operation in no block leads to a block",
+            ))?;
+            Ok(Edge {
+                source,
+                index: branch.index as usize,
             })
-            .collect()
+        })
     }
 
     /// The values that branches hand a block for one of its arguments.
     pub(crate) fn arriving(&self, block: BlockId, index: u32) -> Result<Vec<ValueId>, Stop> {
-        let edges = self.predecessors(block)?.into_iter();
-        edges
+        self.edges_into(block)
             .map(|edge| {
-                let handed = self.edge_operands(edge)?;
+                let (op, first, count) = self.span(edge?)?;
+                let handed = &self[op].operands[first..first + count];
                 let value = handed.get(index as usize).copied();
                 value.ok_or(Stop::Malformed(
                     "a branch that hands on less than its block takes",

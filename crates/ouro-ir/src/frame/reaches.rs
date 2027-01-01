@@ -4,7 +4,7 @@
 //! of parts of that too, and nothing in its own code says then that they are
 //! parts of one object. The function that is given the address says so.
 
-use super::{Addresses, Look, direct_access};
+use super::{Addresses, Beginnings, Look, direct_access};
 use crate::Stop;
 use crate::calls::Calls;
 use crate::conventions::Conventions;
@@ -133,13 +133,13 @@ impl Look<'_> {
     /// at least, if it is not where an array ends.
     fn used(&self, calls: &dyn Calls) -> Result<i64, Stop> {
         let filled = self.filled()?;
-        let mut most = 0;
+        let (mut most, mut began) = (0, Beginnings::default());
         for read in self.reads() {
             let size = match direct_access(self.function, read.by)? {
                 Some(size) => size.into(),
                 None => match self.written_by(read.by, calls) {
                     Some(size) => size,
-                    None => i64::from(self.ended(read)?.is_none()),
+                    None => i64::from(self.ended(read, &mut began)?.is_none()),
                 },
             };
             let size = filled.get(&read.offset).copied().unwrap_or(0).max(size);
