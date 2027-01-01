@@ -180,7 +180,7 @@ impl<'a> Shared<'_, 'a> {
         node.exits = smallvec![Edge {
             to: place,
             values: &[],
-            numbers: smallvec![],
+            numbers: Vec::new(),
         }];
         self.entering[place] += 1;
     }

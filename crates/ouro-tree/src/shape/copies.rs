@@ -15,6 +15,9 @@ const MOST: usize = 3;
 /// whether there was one.
 pub(super) fn copy_passed(graph: &mut Graph<'_>) -> bool {
     let is_passed = passed(graph);
+    if !is_passed.contains(&true) {
+        return false;
+    }
     let count = graph.nodes.len();
     for at in 0..count {
         let mut exits = std::mem::take(&mut graph.nodes[at].exits);
@@ -25,7 +28,7 @@ pub(super) fn copy_passed(graph: &mut Graph<'_>) -> bool {
         }
         graph.nodes[at].exits = exits;
     }
-    graph.nodes.len() > count
+    true
 }
 
 /// Which nodes are short and gone past, by a way that stays in their loop.

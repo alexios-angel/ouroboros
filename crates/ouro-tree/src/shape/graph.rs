@@ -56,7 +56,7 @@ impl Test {
 pub(super) struct Edge<'a> {
     pub to: usize,
     pub values: &'a [ValueId],
-    pub numbers: SmallVec<[i128; 2]>,
+    pub numbers: Vec<i128>,
 }
 
 impl Edge<'_> {
@@ -118,7 +118,7 @@ impl<'a> Node<'a> {
         let ways = function.ways(last).map(|(to, values)| Edge {
             to: at[to.index()],
             values,
-            numbers: smallvec![],
+            numbers: Vec::new(),
         });
         self.exits.extend(ways);
         match function[last].kind() {
@@ -216,10 +216,18 @@ impl<'a> Node<'a> {
     }
 }
 
-/// What can be reached from the first node, in the order in which a walk in
-/// depth comes to it, and in the order in which the walk is done with it.
-fn walked(nodes: &[Node<'_>]) -> (Vec<usize>, Vec<usize>) {
-    let (mut preorder, mut postorder) = (vec![0], Vec::new());
+/// What can be reached from the first node.
+struct Walk {
+    /// In the order in which a walk in depth comes to it.
+    preorder: Vec<usize>,
+    /// In the order in which the walk is done with it.
+    postorder: Vec<usize>,
+}
+
+fn walked(nodes: &[Node<'_>]) -> Walk {
+    let mut preorder = Vec::with_capacity(nodes.len());
+    let mut postorder = Vec::with_capacity(nodes.len());
+    preorder.push(0);
     let mut is_seen = vec![false; nodes.len()];
     is_seen[0] = true;
     // A node, and how many of its ways on were looked at.
@@ -237,7 +245,10 @@ fn walked(nodes: &[Node<'_>]) -> (Vec<usize>, Vec<usize>) {
             stack.push((edge.to, 0));
         }
     }
-    (preorder, postorder)
+    Walk {
+        preorder,
+        postorder,
+    }
 }
 
 /// The blocks of a function in their order, each as a node.
@@ -254,17 +265,21 @@ fn nodes_of<'a>(raiser: &Raiser<'a>, settled: &'a Settled<'a>) -> Vec<Node<'a>> 
     nodes
 }
 
-/// Join the tests that share a way out, the last ones first.
-fn join_tests(nodes: &mut [Node<'_>], postorder: &[usize]) {
+/// Join the tests that share a way out, the last ones first. Says whether any
+/// do.
+fn join_tests(nodes: &mut [Node<'_>], postorder: &[usize]) -> bool {
     let mut entering = vec![0_u32; nodes.len()];
     for edge in postorder.iter().flat_map(|node| &nodes[*node].exits) {
         entering[edge.to] += 1;
     }
+    let mut is_joined = false;
     for node in postorder {
         while let Some(shared) = join_test(nodes, *node, &entering) {
             entering[shared] -= 1;
+            is_joined = true;
         }
     }
+    is_joined
 }
 
 /// Join to the test of a node that of one it leads to, where there is one
@@ -309,21 +324,27 @@ pub(super) struct Graph<'a> {
 impl<'a> Graph<'a> {
     pub(super) fn of(raiser: &Raiser<'a>, settled: &'a Settled<'a>) -> Self {
         let mut nodes = nodes_of(raiser, settled);
-        let (_, mut postorder) = walked(&nodes);
-        if share_tests(raiser, &mut nodes, &postorder) {
-            postorder = walked(&nodes).1;
+        let mut walk = walked(&nodes);
+        // One test alone has none to be joined with.
+        if nodes.iter().filter(|node| node.test.is_some()).count() > 1 {
+            if share_tests(raiser, &mut nodes, &walk.postorder) {
+                walk = walked(&nodes);
+            }
+            if join_tests(&mut nodes, &walk.postorder) {
+                walk = walked(&nodes);
+            }
         }
-        join_tests(&mut nodes, &postorder);
-        let mut graph = Self::new(nodes);
+        let mut graph = Self::new(nodes, walk);
         graph.find_ends();
         if copy_passed(&mut graph) {
-            graph = Self::new(graph.nodes);
+            let walk = walked(&graph.nodes);
+            graph = Self::new(graph.nodes, walk);
         }
         graph
     }
 
-    fn new(mut nodes: Vec<Node<'a>>) -> Self {
-        let preorder = renumber(&mut nodes);
+    fn new(mut nodes: Vec<Node<'a>>, walk: Walk) -> Self {
+        let preorder = renumber(&mut nodes, walk);
         let before = before(&nodes);
         let children = gates(&before, &preorder);
         let count = nodes.len();
@@ -446,24 +467,45 @@ impl<'a> Graph<'a> {
     }
 }
 
-/// Have the nodes that are reached in the order their numbers are to have,
-/// and give them those. Gives back the order in which a walk in depth comes
-/// to them.
-fn renumber(nodes: &mut Vec<Node<'_>>) -> Vec<usize> {
-    let (mut preorder, postorder) = walked(nodes);
-    let mut numbers = vec![0; nodes.len()];
-    for (number, node) in postorder.iter().rev().enumerate() {
+/// Have only the nodes that are reached, in the order their numbers are to
+/// have, and give them those. Gives back the order in which a walk in depth
+/// comes to them.
+fn renumber(nodes: &mut Vec<Node<'_>>, walk: Walk) -> Vec<usize> {
+    let mut preorder = walk.preorder;
+    let in_order = walk.postorder.iter().rev();
+    if in_order.clone().copied().eq(0..nodes.len()) {
+        return preorder;
+    }
+    let mut numbers = vec![usize::MAX; nodes.len()];
+    for (number, node) in in_order.enumerate() {
         numbers[*node] = number;
     }
-    let mut held: Vec<_> = nodes.drain(..).map(Some).collect();
-    nodes.extend(postorder.iter().rev().filter_map(|node| held[*node].take()));
     for edge in nodes.iter_mut().flat_map(|node| &mut node.exits) {
         edge.to = numbers[edge.to];
     }
     for node in &mut preorder {
         *node = numbers[*node];
     }
+    let reached = preorder.len();
+    let others = numbers.iter_mut().filter(|number| **number == usize::MAX);
+    for (number, last) in others.zip(reached..) {
+        *number = last;
+    }
+    move_to(nodes, &mut numbers);
+    nodes.truncate(reached);
     preorder
+}
+
+/// Have each of some things stand at the place that is given for it. No two
+/// have the same.
+fn move_to<T>(things: &mut [T], places: &mut [usize]) {
+    for at in 0..places.len() {
+        while places[at] != at {
+            let to = places[at];
+            things.swap(at, to);
+            places.swap(at, to);
+        }
+    }
 }
 
 /// The nodes that lead to each.

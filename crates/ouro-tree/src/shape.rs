@@ -23,6 +23,7 @@ mod shared;
 
 use ouro_ir::OpId;
 use ouro_ir::kinds::Kind;
+use smallvec::SmallVec;
 
 use crate::raise::{Apart, Raiser, Settled};
 use crate::tree::{Arm, BlockId, ExprId, Label, StmtKind, SwitchId};
@@ -395,7 +396,7 @@ impl<'g, 'a> Shaper<'g, 'a> {
                 let stop = self.raiser.tree.stmt(StmtKind::Break);
                 self.raiser.tree[body].push(stop);
             }
-            let numbers = edge.numbers.clone();
+            let numbers = SmallVec::from_slice(&edge.numbers);
             arms.push(Arm { numbers, body });
         }
         let default = arms.pop().map(|arm| arm.body);
