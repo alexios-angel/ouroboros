@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 use rustc_hash::FxHashMap;
 
 use super::{CAST, Pointers, Use, Way};
-use crate::layouts::Part;
-use crate::text::Text;
+use crate::layouts::{Part, PartName};
 use crate::tree::{Expr, ExprKind, VarId};
 use crate::ty::{Ty, Type};
 
@@ -32,7 +31,7 @@ impl Seen {
     }
 
     /// The part of a structure that it is under a name.
-    pub(super) const fn named(&self, name: Text) -> Part {
+    pub(super) const fn named(&self, name: PartName) -> Part {
         Part {
             place: self.place,
             width: self.width,
@@ -99,7 +98,7 @@ impl Pointers<'_> {
 
     /// What is at the places that uses of a variable reach: the things that most
     /// of them do, as far as no two share a byte.
-    pub(super) fn parts_of(&mut self, uses: &[Use]) -> Vec<Part> {
+    pub(super) fn parts_of(&self, uses: &[Use]) -> Vec<Part> {
         let mut taken: BTreeMap<u32, Seen> = BTreeMap::new();
         for one in self.seen_in(uses) {
             // None of them share a byte, so the last one before its end is the
@@ -109,9 +108,10 @@ impl Pointers<'_> {
                 taken.insert(one.place, one);
             }
         }
-        let tree = &mut *self.edit.tree;
-        let named = |one: &Seen| one.named(tree.part_name(one.place, one.ty));
-        taken.values().map(named).collect()
+        let types = &self.edit.tree.types;
+        let parts = taken.values();
+        let parts = parts.map(|one| one.named(PartName::of(types, one.place, one.ty)));
+        parts.collect()
     }
 
     /// The one thing that a use reads or writes at a place that is known.
@@ -269,7 +269,8 @@ impl Pointers<'_> {
             ExprKind::Address(object) => object,
             _ => tree.expr(ExprKind::Deref(start), structure),
         };
-        let field = tree.expr(ExprKind::Member(whole, part.name), part.ty);
+        let name = tree.texts.format(format_args!("{part}"));
+        let field = tree.expr(ExprKind::Member(whole, name), part.ty);
         let ty = tree.types.pointer(part.ty);
         tree[used.value] = Expr {
             kind: ExprKind::Address(field),

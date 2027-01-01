@@ -48,6 +48,11 @@ impl Ty {
         Self(bits << 2 | REAL)
     }
 
+    /// Whether the value itself tells it: it is a number, or nothing.
+    pub(crate) const fn is_plain(self) -> bool {
+        self.0 & 3 != LISTED
+    }
+
     /// How many bits a whole number has, and whether it is signed. None for
     /// what is none, or is one under a name of its own.
     #[must_use]

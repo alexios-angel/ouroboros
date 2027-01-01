@@ -61,7 +61,13 @@ impl Texts {
 
     /// The text of these letters.
     pub fn add(&mut self, letters: &str) -> Text {
-        self.format(format_args!("{letters}"))
+        let hashed = hash(letters);
+        let same = |text: &Text| self.get(*text) == letters;
+        if let Some(found) = self.known.find(hashed, same) {
+            return *found;
+        }
+        self.letters.push_str(letters);
+        self.keep_last(hashed)
     }
 
     /// The text that `write!` would make of this.
@@ -76,6 +82,11 @@ impl Texts {
             self.letters.truncate(start);
             return found;
         }
+        self.keep_last(hashed)
+    }
+
+    /// Have the letters after those of all texts be one more.
+    fn keep_last(&mut self, hashed: u64) -> Text {
         let made = Text(self.ends.len() as u32);
         self.ends.push(self.letters.len() as u32);
         let (letters, ends) = (&self.letters, &self.ends);

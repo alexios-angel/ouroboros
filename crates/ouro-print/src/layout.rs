@@ -102,9 +102,10 @@ impl Fields<'_> {
 
     fn field(&mut self, part: &Part) {
         let kinds = self.kinds;
-        let name = kinds.texts.get(part.name);
         self.line(|out| {
-            kinds.declare(out, part.ty, |out| out.push_str(name));
+            kinds.declare(out, part.ty, |out| {
+                let _ = write!(out, "{part}");
+            });
             out.push(';');
         });
     }
@@ -137,7 +138,7 @@ const fn even(part: &Part) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use ouro_tree::{Ty, Type};
+    use ouro_tree::{PartName, Ty, Type};
 
     use super::*;
 
@@ -151,7 +152,7 @@ mod tests {
         let parts = parts.iter().map(|(place, ty)| Part {
             place: *place,
             width: ty.bytes().unwrap_or(8),
-            name: tree.texts.add(&format!("field_{place:x}")),
+            name: PartName::Place,
             ty: if *ty == Ty::VOID { next } else { *ty },
         });
         let layout = Layout {

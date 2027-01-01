@@ -1,10 +1,13 @@
 //! What is known of the program around a function, as the Python wrote it down.
 
+mod spelled;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ouro_ir::Place;
 use ouro_print::{Language, Names, fitting};
 use ouro_tree::{Called, Prototype, Widths};
+use serde::{Deserialize, Deserializer, de::Error as _};
 
 /// What is known of the program around a function.
 #[derive(serde::Deserialize)]
@@ -16,7 +19,7 @@ pub struct Around {
     #[serde(default)]
     never_back: BTreeSet<u64>,
     /// What its own functions take and give.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "prototypes")]
     prototypes: BTreeMap<u64, Prototype>,
     /// How many bytes an address has.
     word: u32,
@@ -26,6 +29,15 @@ pub struct Around {
     pub entry: u64,
     #[serde(default)]
     pub is_cxx: bool,
+}
+
+fn prototypes<'de, D: Deserializer<'de>>(from: D) -> Result<BTreeMap<u64, Prototype>, D::Error> {
+    let texts = BTreeMap::<u64, String>::deserialize(from)?;
+    let all = texts.into_iter().map(|(address, text)| {
+        let found = spelled::prototype(&text).ok_or_else(|| D::Error::custom(text))?;
+        Ok((address, found))
+    });
+    all.collect()
 }
 
 impl Around {

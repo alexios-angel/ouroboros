@@ -5,8 +5,7 @@ use std::{cmp, iter};
 
 use super::fields::Seen;
 use super::{Pointers, Use, Way};
-use crate::layouts::Part;
-use crate::text::Text;
+use crate::layouts::{Part, PartName};
 use crate::tree::{BlockId, ExprId, StmtId};
 
 /// No source has a number that is wider than this and has others in it. That is
@@ -27,7 +26,7 @@ type Stand = (BlockId, usize);
 
 impl Pointers<'_> {
     /// Add to the parts of an object what shares bytes with them.
-    pub(super) fn add_nested(&mut self, mut uses: Vec<Use>, parts: &mut Vec<Part>) {
+    pub(super) fn add_nested(&self, mut uses: Vec<Use>, parts: &mut Vec<Part>) {
         // No number lies in two of these, so each is looked at by itself.
         let word = |used: &Use| used.offset.map(|offset| offset.div_euclid(WIDEST.into()));
         uses.sort_by_key(word);
@@ -41,7 +40,7 @@ impl Pointers<'_> {
 
     /// What some uses reach that may share its bytes with these parts, the most
     /// used first.
-    fn nested_in(&mut self, uses: &[Use], parts: &[Part]) -> Vec<Part> {
+    fn nested_in(&self, uses: &[Use], parts: &[Part]) -> Vec<Part> {
         let mut nested: Vec<Part> = Vec::new();
         let seen = self.seen_in(uses).into_iter();
         for one in seen.filter(|one| one.count >= LEAST) {
@@ -58,14 +57,13 @@ impl Pointers<'_> {
         nested
     }
 
-    /// What a thing is called. The second one that begins at a place says how
-    /// many bytes it has.
-    fn name_of(&mut self, one: &Seen, is_second: bool) -> Text {
-        let (tree, Seen { place, width, .. }) = (&mut *self.edit.tree, one);
+    /// What a thing is called after. The second one that begins at a place says
+    /// how many bytes it has.
+    fn name_of(&self, one: &Seen, is_second: bool) -> PartName {
         if is_second {
-            tree.texts.format(format_args!("field_{place:x}_{width}"))
+            PartName::Width
         } else {
-            tree.part_name(*place, one.ty)
+            PartName::of(&self.edit.tree.types, one.place, one.ty)
         }
     }
 

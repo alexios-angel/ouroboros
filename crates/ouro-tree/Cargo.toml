@@ -9,11 +9,11 @@ publish.workspace = true
 
 [dependencies]
 hashbrown.workspace = true
-logos.workspace = true
 num-integer.workspace = true
 ouro-core.workspace = true
 ouro-ir.workspace = true
 ouro-library.workspace = true
+postcard.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 smallvec.workspace = true

@@ -623,6 +623,7 @@ dependencies = [
 name = "ouro-print"
 version = "0.1.0"
 dependencies = [
+ "logos",
  "ouro-core",
  "ouro-ir",
  "ouro-tree",
@@ -687,11 +688,11 @@ name = "ouro-tree"
 version = "0.1.0"
 dependencies = [
  "hashbrown 0.17.2",
- "logos",
  "num-integer",
  "ouro-core",
  "ouro-ir",
  "ouro-library",
+ "postcard",
  "rustc-hash",
  "serde",
  "smallvec",

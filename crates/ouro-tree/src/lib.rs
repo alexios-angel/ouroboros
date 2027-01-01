@@ -62,7 +62,7 @@ pub use around::Around;
 pub use digits::Digits;
 pub use editor::Editor;
 pub use language::{Language, UNNAMED, is_unset};
-pub use layouts::{Layout, Part};
+pub use layouts::{Layout, Part, PartName};
 pub use ouro_library::printf::Widths;
 pub use prototype::Prototype;
 pub use raise::{Called, raise};

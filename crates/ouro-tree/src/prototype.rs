@@ -2,210 +2,190 @@
 //!
 //! Whoever calls a function writes the arguments by this, and the function's
 //! own tree is gone by then. A program has hundreds of thousands of functions,
-//! so this is small: one text, in which a type is a letter, the number or the
-//! name that belongs to it, and then the types it is made of. What the
-//! function gives comes first, and after it what it takes.
-//!
-//! | Written        | The type                                             |
-//! |----------------|------------------------------------------------------|
-//! | `v`            | nothing                                              |
-//! | `i32`, `u8`    | a whole number with a sign, and one without          |
-//! | `f64`          | a floating-point number                              |
-//! | `*u8`          | the address of a byte                                |
-//! | `[16u8`        | 16 bytes, one after another                          |
-//! | `(2v*u8u64`    | a function that gives nothing and takes two things   |
-//! | `s4:stat`      | a structure whose name has 4 letters                 |
-//! | `s1:a{1+8,4u32`| the same with what is in it: one thing, 8 bytes on, |
-//! |                | which has 4 bytes                                   |
-//! | `n6:size_tu64` | a type by a name of its own                          |
+//! so this is small: a few bytes that say what each type is, and after that the
+//! types it is made of. What the function gives comes first, and after it what
+//! it takes.
 
-use std::fmt::Write as _;
 use std::iter;
 
-use logos::{Lexer, Logos};
 use serde::{Deserialize, Serialize};
 
 use crate::declared::Declared;
-use crate::layouts::{Layout, Part};
+use crate::layouts::{Layout, Part, PartName};
 use crate::text::Text;
 use crate::tree::Tree;
 use crate::ty::{Ty, Type};
 
-/// No structure is told any more after so many letters. Each call reads all of
+/// No structure is told any more after so many bytes. Each call reads all of
 /// it, and one structure may lead to thousands of others.
 const LONGEST: usize = 1 << 12;
 
 /// What a function takes and gives.
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
-pub struct Prototype(Box<str>);
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Prototype(Box<[u8]>);
 
 impl Prototype {
     /// What the function that a tree is takes and gives.
     #[must_use]
     pub fn of(tree: &Tree) -> Self {
-        let mut text = String::new();
+        let mut writer = Writer {
+            tree,
+            out: Vec::new(),
+            told: Vec::new(),
+        };
         let takes = tree.params.iter().map(|param| tree[*param].ty);
         for ty in iter::once(tree.gives).chain(takes) {
-            write(tree, ty, &mut text);
+            writer.ty(ty);
         }
-        Self(text.into())
+        Self(writer.out.into())
     }
 
-    /// The same in the types of another tree. None where the text is none that
+    /// The same in the types of another tree. None where these are no bytes that
     /// [`Self::of`] wrote.
     pub(crate) fn put_into(&self, tree: &mut Tree) -> Option<Declared> {
-        let mut pieces = Piece::lexer(&self.0);
-        let gives = read(&mut pieces, tree)?;
-        let mut found = Declared::giving(gives);
-        while !pieces.remainder().is_empty() {
-            found.takes.push(read(&mut pieces, tree)?);
+        let mut reader = Reader {
+            left: &self.0,
+            tree,
+        };
+        let mut found = Declared::giving(reader.ty()?);
+        while !reader.left.is_empty() {
+            found.takes.push(reader.ty()?);
         }
         Some(found)
     }
 }
 
-/// What the text of a type begins with.
-#[derive(Logos)]
+/// What a type is, but for the types it is made of: those come after it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum Piece<'a> {
-    #[token("v")]
-    Void,
-    #[regex("i[0-9]+", number)]
-    Signed(u32),
-    #[regex("u[0-9]+", number)]
-    Unsigned(u32),
-    #[regex("f[0-9]+", number)]
-    Real(u32),
-    #[token("*")]
+    /// A number, or nothing.
+    Plain(Ty),
     Pointer,
-    #[regex(r"\[[0-9]+", number)]
+    /// So many of one type.
     Array(u64),
-    #[regex(r"\([0-9]+", number)]
+    /// A function that takes so many things. What it gives comes first.
     Function(u32),
-    #[regex("s[0-9]+:", name)]
+    /// A structure of this name.
     Struct(&'a str),
-    #[regex("n[0-9]+:", name)]
+    /// The same with so many parts, which come after it.
+    Told(&'a str, u32),
+    /// What is so many bytes from the start of a structure, and how many it has.
+    Part(u32, u32),
+    /// A type by a name of its own.
     Named(&'a str),
-    #[regex(r"\{[0-9]+", number)]
-    Layout(u32),
-    #[regex(r"\+[0-9]+,[0-9]+", numbers)]
-    Part((u32, u32)),
 }
 
-fn number<'a, T: std::str::FromStr>(piece: &mut Lexer<'a, Piece<'a>>) -> Option<T> {
-    piece.slice()[1..].parse().ok()
+struct Writer<'t> {
+    tree: &'t Tree,
+    out: Vec<u8>,
+    /// The structures that were told.
+    told: Vec<Text>,
 }
 
-fn numbers<'a>(piece: &mut Lexer<'a, Piece<'a>>) -> Option<(u32, u32)> {
-    let (place, width) = piece.slice()[1..].split_once(',')?;
-    Some((place.parse().ok()?, width.parse().ok()?))
-}
+impl<'t> Writer<'t> {
+    fn put(&mut self, piece: Piece<'_>) {
+        let out = std::mem::take(&mut self.out);
+        self.out = postcard::to_extend(&piece, out).expect("a list takes all");
+    }
 
-/// The name after a piece, which says how many bytes it has.
-fn name<'a>(piece: &mut Lexer<'a, Piece<'a>>) -> Option<&'a str> {
-    let count = piece.slice()[1..].trim_end_matches(':').parse().ok()?;
-    let name = piece.remainder().get(..count)?;
-    piece.bump(count);
-    Some(name)
-}
-
-fn read<'a>(pieces: &mut Lexer<'a, Piece<'a>>, tree: &mut Tree) -> Option<Ty> {
-    let found = match pieces.next()?.ok()? {
-        Piece::Void => Type::Void,
-        Piece::Signed(bits) => Type::Int { bits, signed: true },
-        Piece::Unsigned(bits) => Type::Int {
-            bits,
-            signed: false,
-        },
-        Piece::Real(bits) => Type::Real(bits),
-        Piece::Pointer => Type::Pointer(read(pieces, tree)?),
-        Piece::Array(count) => Type::Array(read(pieces, tree)?, count),
-        Piece::Struct(name) => {
-            let name = tree.texts.add(name);
-            if pieces.remainder().starts_with('{') {
-                read_layout(pieces, tree, name)?;
+    fn ty(&mut self, ty: Ty) {
+        let Tree { types, texts, .. } = self.tree;
+        match types.get(ty) {
+            Type::Void | Type::Int { .. } | Type::Real(_) => self.put(Piece::Plain(ty)),
+            Type::Pointer(under) => {
+                self.put(Piece::Pointer);
+                self.ty(under);
             }
-            Type::Struct(name)
+            Type::Array(under, count) => {
+                self.put(Piece::Array(count));
+                self.ty(under);
+            }
+            Type::Named(name, under) => {
+                self.put(Piece::Named(texts.get(name)));
+                self.ty(under);
+            }
+            Type::Function(gives, takes) => {
+                let takes = types.list(takes);
+                self.put(Piece::Function(takes.len() as u32));
+                for ty in iter::once(&gives).chain(takes) {
+                    self.ty(*ty);
+                }
+            }
+            Type::Struct(name) => match self.untold(ty, name) {
+                Some(layout) => self.layout(texts.get(name), layout),
+                None => self.put(Piece::Struct(texts.get(name))),
+            },
         }
-        Piece::Named(name) => {
-            let name = tree.texts.add(name);
-            Type::Named(name, read(pieces, tree)?)
+    }
+
+    /// What is in a structure, where that is known and is to be told here. It is
+    /// told once: a structure may well hold the address of another one like it.
+    fn untold(&mut self, ty: Ty, name: Text) -> Option<&'t Layout> {
+        let is_told = self.out.len() >= LONGEST || self.told.contains(&name);
+        let layout = self.tree.layout(ty).filter(|_| !is_told)?;
+        self.told.push(name);
+        Some(layout)
+    }
+
+    fn layout(&mut self, name: &str, layout: &Layout) {
+        self.put(Piece::Told(name, layout.parts.len() as u32));
+        for part in &layout.parts {
+            self.put(Piece::Part(part.place, part.width));
+            self.ty(part.ty);
         }
-        Piece::Function(count) => {
-            let gives = read(pieces, tree)?;
-            let takes: Option<Vec<_>> = (0..count).map(|_| read(pieces, tree)).collect();
-            return Some(tree.types.function(gives, &takes?));
-        }
-        Piece::Layout(_) | Piece::Part(_) => return None,
-    };
-    Some(tree.types.add(found))
+    }
 }
 
-/// Read what is in a structure, and add it to a tree.
-fn read_layout<'a>(pieces: &mut Lexer<'a, Piece<'a>>, tree: &mut Tree, name: Text) -> Option<()> {
-    let Piece::Layout(count) = pieces.next()?.ok()? else {
-        return None;
-    };
-    let mut parts = Vec::new();
-    for _ in 0..count {
-        let Piece::Part((place, width)) = pieces.next()?.ok()? else {
+struct Reader<'a, 't> {
+    left: &'a [u8],
+    tree: &'t mut Tree,
+}
+
+impl<'a> Reader<'a, '_> {
+    fn next(&mut self) -> Option<Piece<'a>> {
+        let (piece, left) = postcard::take_from_bytes(self.left).ok()?;
+        self.left = left;
+        Some(piece)
+    }
+
+    fn ty(&mut self) -> Option<Ty> {
+        let found = match self.next()? {
+            Piece::Plain(ty) => return ty.is_plain().then_some(ty),
+            Piece::Pointer => Type::Pointer(self.ty()?),
+            Piece::Array(count) => Type::Array(self.ty()?, count),
+            Piece::Function(count) => {
+                let gives = self.ty()?;
+                let takes: Option<Vec<_>> = (0..count).map(|_| self.ty()).collect();
+                return Some(self.tree.types.function(gives, &takes?));
+            }
+            Piece::Struct(name) => Type::Struct(self.tree.texts.add(name)),
+            Piece::Told(name, count) => {
+                let name = self.tree.texts.add(name);
+                let parts: Option<_> = (0..count).map(|_| self.part()).collect();
+                let (parts, size) = (parts?, None);
+                self.tree.add_layout(Layout { name, parts, size });
+                Type::Struct(name)
+            }
+            Piece::Named(name) => {
+                let name = self.tree.texts.add(name);
+                Type::Named(name, self.ty()?)
+            }
+            Piece::Part(..) => return None,
+        };
+        Some(self.tree.types.add(found))
+    }
+
+    fn part(&mut self) -> Option<Part> {
+        let Piece::Part(place, width) = self.next()? else {
             return None;
         };
-        let ty = read(pieces, tree)?;
-        let name = tree.part_name(place, ty);
-        parts.push(Part {
+        let ty = self.ty()?;
+        Some(Part {
             place,
             width,
-            name,
+            name: PartName::of(&self.tree.types, place, ty),
             ty,
-        });
-    }
-    tree.add_layout(Layout {
-        name,
-        parts,
-        size: None,
-    });
-    Some(())
-}
-
-fn write(tree: &Tree, ty: Ty, out: &mut String) {
-    let (types, texts) = (&tree.types, &tree.texts);
-    // Writing to a string never fails.
-    let _ = match types.get(ty) {
-        Type::Void => write!(out, "v"),
-        Type::Int { bits, signed: true } => write!(out, "i{bits}"),
-        Type::Int { bits, .. } => write!(out, "u{bits}"),
-        Type::Real(bits) => write!(out, "f{bits}"),
-        Type::Pointer(_) => write!(out, "*"),
-        Type::Array(_, count) => write!(out, "[{count}"),
-        Type::Function(_, takes) => write!(out, "({}", types.list(takes).len()),
-        Type::Struct(name) => write!(out, "s{}:{}", texts.get(name).len(), texts.get(name)),
-        Type::Named(name, _) => write!(out, "n{}:{}", texts.get(name).len(), texts.get(name)),
-    };
-    match types.get(ty) {
-        Type::Pointer(under) | Type::Array(under, _) | Type::Named(_, under) => {
-            write(tree, under, out);
-        }
-        Type::Function(gives, takes) => {
-            for ty in iter::once(&gives).chain(types.list(takes)) {
-                write(tree, *ty, out);
-            }
-        }
-        Type::Struct(name) => write_layout(tree, ty, texts.get(name), out),
-        _ => {}
-    }
-}
-
-/// Write what is in a structure after its name, where that is known. It is
-/// written once: a structure may well hold the address of another one like it.
-fn write_layout(tree: &Tree, ty: Ty, name: &str, out: &mut String) {
-    let is_told = out.len() < LONGEST && !out.contains(&format!("{name}{{"));
-    let Some(layout) = tree.layout(ty).filter(|_| is_told) else {
-        return;
-    };
-    let _ = write!(out, "{{{}", layout.parts.len());
-    for part in &layout.parts {
-        let _ = write!(out, "+{},{}", part.place, part.width);
-        write(tree, part.ty, out);
+        })
     }
 }
 
@@ -213,6 +193,7 @@ fn write_layout(tree: &Tree, ty: Ty, name: &str, out: &mut String) {
 mod tests {
     use super::*;
     use crate::tree::VarName;
+    use Piece::{Array, Function, Named, Plain, Pointer, Struct, Told};
 
     /// A function that gives the first of these and takes the others.
     fn function(tree: &mut Tree, types: &[Ty]) -> Prototype {
@@ -224,14 +205,19 @@ mod tests {
         Prototype::of(tree)
     }
 
+    /// What a function takes and gives, piece by piece.
+    fn pieces(made: &Prototype) -> Vec<Piece<'_>> {
+        let (left, tree) = (&*made.0, &mut Tree::default());
+        let mut reader = Reader { left, tree };
+        iter::from_fn(|| reader.next()).collect()
+    }
+
     #[test]
-    fn a_function_of_numbers_is_a_few_letters() {
-        let made = function(
-            &mut Tree::default(),
-            &[Ty::int(32, true), Ty::BYTE, Ty::real(64)],
-        );
-        assert_eq!(&*made.0, "i32u8f64");
-        assert_eq!(size_of::<Prototype>(), 16);
+    fn a_function_of_numbers_is_a_few_bytes() {
+        let types = [Ty::int(32, true), Ty::BYTE, Ty::real(64)];
+        let made = function(&mut Tree::default(), &types);
+        assert_eq!(pieces(&made), types.map(Piece::Plain));
+        assert_eq!((made.0.len(), size_of::<Prototype>()), (8, 16));
     }
 
     #[test]
@@ -244,8 +230,24 @@ mod tests {
         let called = tree.types.function(Ty::VOID, &[size, bytes]);
         let (called, status) = (tree.types.pointer(called), tree.types.pointer(status));
         let made = function(&mut tree, &[Ty::VOID, called, status, Ty::CODE, Ty::INT]);
-        let text = "v*(2vn6:size_tu64[16u8*s5:st\u{e4}t*n4:codevn3:inti32";
-        assert_eq!(&*made.0, text);
+        let told = [
+            Plain(Ty::VOID),
+            Pointer,
+            Function(2),
+            Plain(Ty::VOID),
+            Named("size_t"),
+            Plain(Ty::unsigned(64)),
+            Array(16),
+            Plain(Ty::BYTE),
+            Pointer,
+            Struct("st\u{e4}t"),
+            Pointer,
+            Named("code"),
+            Plain(Ty::VOID),
+            Named("int"),
+            Plain(Ty::int(32, true)),
+        ];
+        assert_eq!(pieces(&made), told);
 
         let mut other = Tree::default();
         other.texts.add("another");
@@ -266,7 +268,7 @@ mod tests {
         let parts = [(0, 8, next), (12, 4, Ty::real(32))].map(|(place, width, ty)| Part {
             place,
             width,
-            name: tree.part_name(place, ty),
+            name: PartName::of(&tree.types, place, ty),
             ty,
         });
         let parts = parts.to_vec();
@@ -282,13 +284,25 @@ mod tests {
     fn what_is_in_a_structure_goes_with_it() {
         let (mut tree, next) = with_a_list();
         let made = function(&mut tree, &[Ty::VOID, next, next]);
-        assert_eq!(&*made.0, "v*s4:node{2+0,8*s4:node+12,4f32*s4:node");
+        let told = [
+            Plain(Ty::VOID),
+            Pointer,
+            Told("node", 2),
+            Piece::Part(0, 8),
+            Pointer,
+            Struct("node"),
+            Piece::Part(12, 4),
+            Plain(Ty::real(32)),
+            Pointer,
+            Struct("node"),
+        ];
+        assert_eq!(pieces(&made), told);
 
         let mut other = Tree::default();
         let found = made.put_into(&mut other).unwrap();
         let node = other.types.pointee(found.takes[0]).unwrap();
         let parts = other.layout(node).unwrap().parts.iter();
-        let names: Vec<_> = parts.map(|part| other.texts.get(part.name)).collect();
+        let names: Vec<_> = parts.map(Part::to_string).collect();
         assert_eq!(names, ["field_0", "field_c"]);
         let types: Vec<_> = iter::once(found.gives).chain(found.takes).collect();
         assert_eq!(function(&mut other, &types), made);
@@ -306,7 +320,7 @@ mod tests {
             let part = Part {
                 place: 8,
                 width: 8,
-                name: tree.part_name(8, next),
+                name: PartName::of(&tree.types, 8, next),
                 ty: next,
             };
             let parts = vec![part];
@@ -325,19 +339,26 @@ mod tests {
 
     #[test]
     fn what_nobody_wrote_is_no_function() {
-        let texts = ["", "x", "i", "*", "i32*", "s9:stat", "(2vv", "i99999999999"];
-        let broken = [
-            "s1:a{",
-            "s1:a{1",
-            "s1:a{1v",
-            "s1:a{1+0,4",
-            "s1:a{1+0u8",
-            "{0",
-            "+0,4v",
+        // One thing that takes two structures and has what is in the first.
+        let (mut tree, next) = with_a_list();
+        let called = tree.types.function(Ty::VOID, &[next, next]);
+        let whole = function(&mut tree, &[called]).0;
+        let cut = (0..whole.len()).map(|end| whole[..end].to_vec());
+        let wrong = [
+            &[Plain(Ty::BYTE), Pointer][..],
+            &[Told("a", 1), Plain(Ty::VOID)],
+            &[Piece::Part(0, 4), Plain(Ty::BYTE)],
+            // The place of a type in one tree says nothing in another.
+            &[Plain(Ty::CODE)],
         ];
-        for text in texts.into_iter().chain(broken) {
-            let made = Prototype(text.into()).put_into(&mut Tree::default());
-            assert!(made.is_none(), "{text}");
+        let wrong = wrong.map(|pieces| {
+            let each = pieces.iter().map(postcard::to_allocvec);
+            each.flat_map(Result::unwrap).collect()
+        });
+        let strange = [vec![99], vec![0, 255, 255, 255, 255, 255]];
+        for bytes in cut.chain(wrong).chain(strange) {
+            let made = Prototype(bytes.as_slice().into()).put_into(&mut Tree::default());
+            assert!(made.is_none(), "{bytes:?}");
         }
     }
 }

@@ -13,6 +13,7 @@ ouro-tree.workspace = true
 plimsoll-number.workspace = true
 
 [dev-dependencies]
+logos.workspace = true
 ouro-ir.workspace = true
 rayon.workspace = true
 serde.workspace = true

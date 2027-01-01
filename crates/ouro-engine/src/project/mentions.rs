@@ -226,7 +226,7 @@ fn size_of(tree: &Tree, ty: Ty) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use ouro_tree::{Part, StmtKind, VarName};
+    use ouro_tree::{Part, PartName, StmtKind, VarName};
 
     use super::*;
     use crate::testing::{CODE, CONSTANTS, ground};
@@ -280,7 +280,7 @@ mod tests {
         let part = Part {
             place: 0,
             width: 8,
-            name: tree.texts.add("field_0"),
+            name: PartName::Place,
             ty: tree.types.pointer(other),
         };
         let taken = tree.new_layout((CODE, 1), vec![part], None);

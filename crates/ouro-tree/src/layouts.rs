@@ -1,10 +1,12 @@
 //! What is in the structures that the types of a tree name.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::text::Text;
 use crate::tree::{ExprId, ExprKind, Tree};
-use crate::ty::{Ty, Type};
+use crate::ty::{Ty, Type, Types};
 
 /// What is in a structure, as far as a function has to know.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -18,17 +20,52 @@ pub struct Layout {
     pub size: Option<u32>,
 }
 
-/// One thing in a structure.
+/// One thing in a structure. It is written as what it is called.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Part {
     /// How many bytes from the start it is.
     pub place: u32,
     /// How many bytes it has.
     pub width: u32,
-    /// What it is called.
-    pub name: Text,
+    /// What it is called after.
+    pub name: PartName,
     /// What it holds.
     pub ty: Ty,
+}
+
+/// What a part of a structure is called after, where nobody knows its name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum PartName {
+    /// Its place: `field_8`.
+    Place,
+    /// Its width as well, as another one begins there: `field_8_4`.
+    Width,
+    /// What it is: an object with virtual functions begins with the address of
+    /// theirs, its `vtable`.
+    Table,
+}
+
+impl PartName {
+    /// That of what is so many bytes from the start and has this type.
+    #[must_use]
+    pub fn of(types: &Types, place: u32, ty: Ty) -> Self {
+        if place == 0 && types.pointee(ty) == Some(Ty::CODE) {
+            Self::Table
+        } else {
+            Self::Place
+        }
+    }
+}
+
+impl fmt::Display for Part {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { place, width, .. } = self;
+        match self.name {
+            PartName::Place => write!(out, "field_{place:x}"),
+            PartName::Width => write!(out, "field_{place:x}_{width}"),
+            PartName::Table => out.write_str("vtable"),
+        }
+    }
 }
 
 impl Part {
@@ -69,8 +106,9 @@ impl Tree {
         let ExprKind::Member(whole, name) = self[member].kind else {
             return None;
         };
-        let parts = self.layout(self[whole].ty)?.parts.iter();
-        parts.copied().find(|part| part.name == name)
+        let (parts, name) = (&self.layout(self[whole].ty)?.parts, self.texts.get(name));
+        let mut parts = parts.iter().copied();
+        parts.find(|part| part.to_string() == name)
     }
 
     /// The structures that the function at an address has itself.
@@ -128,15 +166,5 @@ impl Tree {
         if known.all(|known| known.name != layout.name) {
             self.layouts.push(layout);
         }
-    }
-
-    /// The name of what is so many bytes from the start of a structure and has
-    /// this type, where nobody knows another. An object with virtual functions
-    /// begins with the address of theirs.
-    pub(crate) fn part_name(&mut self, place: u32, ty: Ty) -> Text {
-        if place == 0 && self.types.pointee(ty) == Some(Ty::CODE) {
-            return self.texts.add("vtable");
-        }
-        self.texts.format(format_args!("field_{place:x}"))
     }
 }
