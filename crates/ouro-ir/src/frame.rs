@@ -730,6 +730,50 @@ fn next_of(offsets: &BTreeSet<i64>, offset: i64) -> i64 {
     later.copied().unwrap_or(end)
 }
 
+/// A variable in the frame: a slot, and all others that it shares bytes with or that
+/// share some with one of those.
+struct Variable {
+    /// The first of them.
+    slot: Place,
+    /// Where the last byte of them all ends.
+    stop: u128,
+    /// Whether any is loaded from.
+    is_loaded: bool,
+    /// Whether any has other bytes than the first.
+    has_parts: bool,
+}
+
+impl Variable {
+    /// Whether it needs a value. What is stored in a part of it is put together with
+    /// the rest of it, which reads that.
+    fn is_needed(&self) -> bool {
+        self.is_loaded || self.has_parts
+    }
+}
+
+/// The variables that these loads and stores are of, in order.
+fn variables_of(function: &Function, mut found: Vec<(OpId, Place)>) -> Vec<Variable> {
+    found.sort_unstable_by_key(|(_, slot)| (slot.offset, slot.size));
+    let mut variables: Vec<Variable> = Vec::new();
+    for (op, slot) in found {
+        let (stop, is_loaded) = (slot.end(), function[op].kind == Pcode::Load);
+        match variables.last_mut() {
+            Some(last) if u128::from(slot.offset) < last.stop => {
+                last.stop = stop.max(last.stop);
+                last.is_loaded |= is_loaded;
+                last.has_parts |= slot != last.slot;
+            }
+            _ => variables.push(Variable {
+                slot,
+                stop,
+                is_loaded,
+                has_parts: false,
+            }),
+        }
+    }
+    variables
+}
+
 /// The objects that spans are, in order, each as where it starts and how many
 /// bytes it is. Where two overlap they are one.
 fn as_objects(mut spans: Vec<Span>) -> Vec<(i64, i64)> {
@@ -828,15 +872,27 @@ struct Naming<'f> {
 
 impl Naming<'_> {
     /// Slots nothing else can reach become variables: a load from one becomes a
-    /// read of its place in the frame, and a store to one a write of it.
-    fn name_variables(&mut self, slots: &Slots) -> Result<(), Stop> {
-        let reads: Vec<Read> = self.addresses.reads(self.function).collect();
-        for read in reads {
+    /// read of its place in the frame, and a store to one a write of it. What is
+    /// stored in one that nobody loads from is for nobody, and goes. Gives the
+    /// variables that are left.
+    fn name_variables(&mut self, slots: &Slots) -> Result<Vec<Variable>, Stop> {
+        let mut found = Vec::new();
+        for read in self.addresses.reads(self.function) {
             if let Some(place) = self.variable_at(read, slots)? {
-                self.name_variable(read.by.op, place)?;
+                found.push((read.by.op, place));
             }
         }
-        Ok(())
+        let mut variables = variables_of(self.function, found.clone());
+        for (op, place) in found {
+            let at = variables.partition_point(|one| one.stop <= place.offset.into());
+            if variables[at].is_needed() {
+                self.name_variable(op, place)?;
+            } else {
+                self.function.erase_op(op, true)?;
+            }
+        }
+        variables.retain(Variable::is_needed);
+        Ok(variables)
     }
 
     /// What a load or a store reads or writes, where nothing else can reach
@@ -973,9 +1029,15 @@ fn with_variables(
         function,
         addresses: &addresses,
     };
-    naming.name_variables(&slots)?;
-    let places = cover(function, Variables::stack(conventions))?;
-    promote(function, conventions, &places)?;
+    let variables = naming.name_variables(&slots)?;
+    let places = if variables.iter().any(|one| one.has_parts) {
+        cover(function, Variables::stack(conventions))?
+    } else {
+        variables.iter().map(|one| one.slot).collect()
+    };
+    if !places.is_empty() {
+        promote(function, conventions, &places)?;
+    }
     Ok((addresses, slots))
 }
 
@@ -1047,6 +1109,8 @@ pub(crate) fn recover_frame(
 }
 
 mod began;
+#[cfg(test)]
+mod chances;
 pub(crate) mod reaches;
 #[cfg(test)]
 mod shapes;
