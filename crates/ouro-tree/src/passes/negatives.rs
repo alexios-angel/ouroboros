@@ -10,7 +10,6 @@
 //! | `x = 0xffffffff`                   | `x = -1`         |
 //! | `return 0xfffffffe`                | `return -2`      |
 
-use crate::editor::Editor;
 use crate::tree::{ExprId, ExprKind, Operator, StmtId, StmtKind, Tree};
 use crate::ty::Ty;
 
@@ -23,32 +22,79 @@ const LEAST: i128 = -4095;
 /// This comes right before [`c_convert`](super::c_convert), which writes a cast
 /// where C would make something else of what is left.
 pub fn c_negatives(tree: &mut Tree) {
-    let edit = Editor::new(tree);
-    for stmt in edit.uses.stmts() {
-        edit.tree.sign_given(*stmt);
+    // Few functions have anything to write so, and a walk takes long. What is no
+    // part of the function any more is asked too, which does no harm.
+    let mut stmts = (0..tree.stmt_count()).map(StmtId::new);
+    let mut exprs = (0..tree.expr_count()).map(ExprId::new);
+    if !stmts.any(|stmt| tree.may_sign_given(stmt)) && !exprs.any(|expr| tree.may_sign_in(expr)) {
+        return;
     }
-    for expr in edit.uses.exprs() {
-        edit.tree.sign_beside(*expr);
+    for stmt in tree.all_stmts() {
+        if let Some((value, ty)) = tree.given(stmt) {
+            tree.sign(value, ty);
+        }
+    }
+    for expr in tree.all_exprs() {
+        tree.sign_in(expr);
+    }
+}
+
+/// What may get a sign.
+impl Tree {
+    fn may_sign_given(&self, stmt: StmtId) -> bool {
+        let given = self.given(stmt);
+        given.is_some_and(|(value, ty)| self.signed_for(value, ty).is_some())
+    }
+
+    fn may_sign_in(&self, expr: ExprId) -> bool {
+        let may_sign = |value, beside: ExprId| self.signed_for(value, self[beside].ty).is_some();
+        match self[expr].kind {
+            ExprKind::Assign(None, place, value) => may_sign(value, place),
+            ExprKind::Binary(Operator::Equal | Operator::NotEqual, left, right) => {
+                let mut sides = [left, right].into_iter();
+                let is_cast = sides.any(|side| self.same_bits(side).is_some());
+                is_cast || may_sign(left, right) || may_sign(right, left)
+            }
+            _ => false,
+        }
+    }
+
+    /// What a statement gives back or starts a variable as, and the type of
+    /// what that goes to.
+    fn given(&self, stmt: StmtId) -> Option<(ExprId, Ty)> {
+        match self[stmt].kind {
+            StmtKind::Return(value) => Some((value?, self.gives)),
+            StmtKind::Local(var) => Some((self[var].first?, self[var].ty)),
+            _ => None,
+        }
+    }
+
+    /// What is cast to a number of the same bits. One that is narrower than an
+    /// `int` counts as one, so there the sign makes a difference.
+    fn same_bits(&self, side: ExprId) -> Option<ExprId> {
+        let inner = self.before_cast(side)?;
+        let (bits, held) = (self.whole_bits(side), self.whole_bits(inner));
+        (bits >= 32 && bits == held).then_some(inner)
+    }
+
+    /// The type with a sign of a constant, where that makes it a small number
+    /// below zero, and it goes where a number just as wide does.
+    fn signed_for(&self, value: ExprId, ty: Ty) -> Option<Ty> {
+        let number = self.number_of(value)?;
+        let bits = self.whole_bits(value);
+        let is_as_wide = self.types.bare(ty).whole().map(|(bits, _)| bits) == Some(bits);
+        if !is_as_wide || !matches!(bits, 32 | 64) {
+            return None;
+        }
+        let is_below = (LEAST..0).contains(&(number - (1 << bits)));
+        is_below.then(|| Ty::int(bits, true))
     }
 }
 
 impl Tree {
-    /// Give the number that a statement gives back its sign, or the one that it
-    /// starts a variable as.
-    fn sign_given(&mut self, stmt: StmtId) {
-        let given = match self[stmt].kind {
-            StmtKind::Return(value) => value.map(|value| (value, self.gives)),
-            StmtKind::Local(var) => self[var].first.map(|first| (first, self[var].ty)),
-            _ => None,
-        };
-        if let Some((value, ty)) = given {
-            self.sign(value, ty);
-        }
-    }
-
     /// Give a number its sign that a place is set to, or that something is
     /// compared with.
-    fn sign_beside(&mut self, expr: ExprId) {
+    fn sign_in(&mut self, expr: ExprId) {
         match self[expr].kind {
             ExprKind::Assign(None, place, value) => self.sign(value, self[place].ty),
             ExprKind::Binary(Operator::Equal | Operator::NotEqual, left, right) => {
@@ -61,29 +107,18 @@ impl Tree {
         }
     }
 
-    /// Take away the casts that keep the bits of a number which is asked
-    /// whether it is the same as another. One that is narrower than an `int`
-    /// counts as one, so there the sign makes a difference.
+    /// Take away the casts of a number which is asked whether it is the same as
+    /// another, where that says the same without them.
     fn uncast_compared(&mut self, side: ExprId) {
-        while let Some(inner) = self.before_cast(side)
-            && self.whole_bits(side) >= 32
-            && self.whole_bits(side) == self.whole_bits(inner)
-        {
+        while let Some(inner) = self.same_bits(side) {
             self.put(side, inner);
         }
     }
 
-    /// Give a constant a sign, where that makes it a small number below zero,
-    /// and it goes where a number just as wide does.
+    /// Give a constant a sign that goes where something of a type does.
     fn sign(&mut self, value: ExprId, ty: Ty) {
-        let bits = self.whole_bits(value);
-        let is_as_wide = self.types.bare(ty).whole().map(|(bits, _)| bits) == Some(bits);
-        if !is_as_wide || !matches!(bits, 32 | 64) {
-            return;
-        }
-        let below = self.number_of(value).map(|number| number - (1 << bits));
-        if below.is_some_and(|below| (LEAST..0).contains(&below)) {
-            self[value].ty = Ty::int(bits, true);
+        if let Some(signed) = self.signed_for(value, ty) {
+            self[value].ty = signed;
         }
     }
 }
