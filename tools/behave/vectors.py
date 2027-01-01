@@ -200,16 +200,24 @@ class Instruction:
 
     name: str
     size: int
-    steps: tuple[Step, ...]
+    steps: tuple[Step, ...] = ()
     # Whether it is one of the `QUESTIONS`. What comes back is where the steps find `ANSWER`.
     asks: bool = False
 
 
 # Where the flags are, and what the processor answered.
 FLAGS, ANSWER = Place(32, "eflags"), Place(64, "answer")
-# Those that ask it for something.
+# The time is given in two halves.
+HALVES = (
+    Step(Place(64, "rax"), (ANSWER,), cut(32)),
+    Step(Place(64, "rdx"), (ANSWER,), lambda ticks: ticks >> 32),
+)
+# Those that ask it for something, or tell it something.
 ASKS = {
-    b"\x0f\x01\xd6": Instruction("xtest", 3, (Step(FLAGS, (FLAGS, ANSWER), only_zero),), asks=True)
+    b"\x0f\x01\xd6": Instruction("xtest", 3, (Step(FLAGS, (FLAGS, ANSWER), only_zero),), asks=True),
+    b"\x0f\x01\xd5": Instruction("xend", 3, asks=True),
+    b"\x0f\x31": Instruction("rdtsc", 2, HALVES, asks=True),
+    b"\x0f\x0b": Instruction("invalidInstructionException", 2, asks=True),
 }
 
 

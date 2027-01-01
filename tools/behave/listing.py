@@ -141,9 +141,12 @@ class Another:
 # glibc's header says that `atoi(s)` is `(int)strtol(s, NULL, 10)`. Its `printf` that checks
 # what it is given takes a flag before that. The C says `atoi` and `printf` for both.
 ANOTHER = {"atoi": Another("strtol", fixed=(0, 10)), "__printf_chk": Another("printf", (0,))}
-# What an instruction asks the processor, and no code can know, with what comes back. The C has a
-# function for each, and to ask is as good as to call it.
-QUESTIONS = {"xtest": Kind(1)}
+# What an instruction asks the processor or tells it, and no code can work out, with what comes
+# back. The C has a function for each, and to ask is as good as to call it. The last one is there
+# to stop the program.
+QUESTIONS = {
+    "xtest": Kind(1), "xend": NOTHING, "rdtsc": WORD, "invalidInstructionException": NOTHING,
+}  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)

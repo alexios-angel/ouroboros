@@ -191,6 +191,10 @@ __attribute__((target("rtm"))) uint64_t asks(uint64_t a)
     return xtest() && !_xtest() ? a : carry;
 }
 void insists(void) { for (;;) xtest(); }
+/* These ask what time it is, say that a transaction is over, and stop the program. */
+uint64_t asks_the_time(void) { return __builtin_ia32_rdtsc(); }
+__attribute__((target("rtm"))) void ends(uint8_t *to) { *to = 1; _xend(); }
+void stops(uint8_t *to, uint8_t a) { if (a > 5) __builtin_trap(); *to = a; }
 
 #pragma GCC target("avx512bw,avx512vl")
 /* Which bytes are looked at is a mask, what comes of it is one, and one is asked whether it is
@@ -262,6 +266,19 @@ RIGHT = {
         "    xtest();\n    if (!xtest()) return 0;\n    return xtest() ? a : 0;\n}\n",
         ("!xtest()", "xtest()"),
     ),
+    "a question that a number answers": (
+        "uint64_t asks_the_time(void)\n{\n    return rdtsc();\n}\n",
+        ("rdtsc()", "(uint32_t)rdtsc()"),
+    ),
+    "something that the processor is told": (
+        "void ends(uint8_t *to)\n{\n    *to = 1;\n    xend();\n}\n",
+        ("xend();", ""),
+    ),
+    "an instruction that stops the program": (
+        "void stops(uint8_t *to, uint8_t a)\n{\n"
+        "    if (a > 5) ((void (*)(void))invalidInstructionException())();\n    *to = a;\n}\n",
+        ("> 5", "< 5"),
+    ),
     "masks": (
         "uint64_t masks(const uint256_t *a, const uint256_t *b)\n{\n"
         "    uint32_t less = vptestmb_avx512vl(*a, *a) & vpcmpub_avx512vl(*a, *b, 1);\n\n"
@@ -275,6 +292,12 @@ RIGHT = {
         ("if (which >> i & 1) ", ""),
     ),
 }
+# What `ouro` declares where it writes one of these, as its header does not have them.
+DECLARED = """
+uint64_t rdtsc(ANYTHING);
+void xend(ANYTHING);
+uint64_t invalidInstructionException(ANYTHING);
+"""
 # What nothing can be told of, and why.
 NOT_TOLD = {
     "an instruction that nobody knows": (
@@ -327,7 +350,7 @@ def told(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., pair.Verdict
         name = text.partition("(")[0].split()[-1]
         if not alone:
             shutil.copy(HEADER, folder)
-            text = f'#include "ouro.h"\n\n{text}'
+            text = f'#include "ouro.h"\n{DECLARED}\n{text}'
         (folder / "one.c").write_text(text, encoding="utf-8")
         return judged(Job(built, folder, scratch / "small.ouro"), name)
 

@@ -47,8 +47,9 @@ started: one function runs at a time, and what it calls never runs.
   its number. The name alone is the library's function, which gives back something else.
 - The emulator does not know the instructions of AVX and AVX-512. What those do is worked out
   here (`vectors.py`), and each was held against a real processor (`ask_processor.py`).
-- What an instruction asks the processor, such as whether a transaction is running (`xtest`), is
-  a call too. So the code is run for one answer and for the other.
+- What an instruction asks the processor, such as whether a transaction is running (`xtest`) or
+  what time it is (`rdtsc`), is a call too. So the code is run for one answer and for the other.
+  One that is there to stop the program (`ud2`) is a call that nobody comes back from.
 - A start at which the original touches the lowest addresses, divides by zero, runs for more
   than 100,000 steps, comes to an instruction that nobody here knows, or needs more than 2 MiB
   says nothing, and the next one is taken. So it is where the two differ but the original read

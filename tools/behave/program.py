@@ -37,7 +37,7 @@ SERVICE, KERNEL = "syscall", "sys_"
 CHOSEN = (37).to_bytes(8, "little")
 # What nobody comes back from.
 NEVER = {"abort", "exit", "_exit", "longjmp", "__longjmp", "__stack_chk_fail", "__assert_fail"}
-NEVER |= {"sys_exit", "sys_exit_group"}
+NEVER |= {"sys_exit", "sys_exit_group", "invalidInstructionException"}
 # Where a block leads to, by a jump and by going on behind it.
 LEADS_TO = """
 SELECT target FROM xrefs WHERE source >= ?1 AND source < ?2 AND kind = 'jump'

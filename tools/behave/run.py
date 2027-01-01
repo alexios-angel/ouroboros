@@ -440,10 +440,10 @@ class Run:
         if self.uc.reg_read(x86.UC_X86_REG_RIP) != address:
             # A function starts with it, and who called that has been given its result.
             return
-        if not one.steps:
-            self._stop(f"stops: nobody says what `{one.name}` does")
         if one.asks:
             self._ask(one.name)
+        elif not one.steps:
+            self._stop(f"stops: nobody says what `{one.name}` does")
         for step in one.steps:
             numbers = [self._held(place) for place in step.takes]
             if not self.end:
@@ -534,7 +534,10 @@ class Run:
         """The code asks the processor for something. That is a call too, but what comes back is
         for the instruction, and not where a function would give it back."""
         call = self._call(question, Passed((), (), ()))
-        (self.beside["answer"],) = self._made_up(call).values()
+        for answer in self._made_up(call).values():
+            self.beside["answer"] = answer
+        if question in NEVER:
+            self._stop(STAYS)
 
     def _called(self, call: Call) -> None:
         self._note(call)
@@ -577,7 +580,9 @@ class Run:
         if call.who in self.setting.silent:
             return ()
         answer = QUESTIONS.get(str(call.who))
-        return [answer] if answer else given_back(self.setting.sites_of(call.plain))
+        if answer is None:
+            return given_back(self.setting.sites_of(call.plain))
+        return [answer] if answer.bits else ()
 
     def _goes_on(self, call: Call) -> bool:
         """Whether something comes after a call. What follows one that never returns is no
