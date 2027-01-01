@@ -112,33 +112,43 @@ fn reach(numbers: &[i128]) -> i128 {
 }
 
 /// Which things turned out to belong together, by their numbers.
-struct Joined(Vec<u32>);
+struct Joined {
+    /// Another one that each belongs to, or the thing itself.
+    above: Vec<u32>,
+    /// Those that were joined with another one: few of them all.
+    joined: Vec<u32>,
+}
 
 impl Joined {
     fn find(&mut self, mut key: u32) -> u32 {
-        while self.0[key as usize] != key {
-            let above = self.0[key as usize];
-            self.0[key as usize] = self.0[above as usize];
+        while self.above[key as usize] != key {
+            let above = self.above[key as usize];
+            self.above[key as usize] = self.above[above as usize];
             key = above;
         }
         key
     }
 
-    fn join(&mut self, one: u32, other: u32) {
-        let (one, other) = (self.find(one), self.find(other));
-        self.0[one as usize] = other;
+    fn join(&mut self, pairs: &[(u32, u32)]) {
+        for (one, other) in pairs {
+            self.joined.extend([one, other]);
+            let (one, other) = (self.find(*one), self.find(*other));
+            self.above[one as usize] = other;
+        }
     }
 
     /// Every key that belongs together with one of `keys`.
     fn spread(&mut self, keys: &[u32]) -> Vec<bool> {
-        let count = self.0.len();
-        let mut roots = vec![false; count];
+        let mut found = vec![false; self.above.len()];
         for key in keys {
-            roots[self.find(*key) as usize] = true;
+            found[*key as usize] = true;
+            found[self.find(*key) as usize] = true;
         }
-        (0..count as u32)
-            .map(|key| roots[self.find(key) as usize])
-            .collect()
+        for index in 0..self.joined.len() {
+            let key = self.joined[index];
+            found[key as usize] = found[self.find(key) as usize];
+        }
+        found
     }
 }
 
@@ -173,7 +183,10 @@ pub(super) struct Signs<'a> {
     things: FxHashMap<Thing, u32>,
     /// How many numbers were given out.
     count: u32,
+    /// By these numbers: what is read as a signed number, what as an unsigned
+    /// one, and what holds floating-point numbers.
     signed: Vec<bool>,
+    unsigned: Vec<bool>,
     real: Vec<bool>,
 }
 
@@ -184,6 +197,7 @@ impl<'a> Signs<'a> {
             things: FxHashMap::default(),
             count: function.value_count() as u32,
             signed: Vec::new(),
+            unsigned: Vec::new(),
             real: Vec::new(),
         };
         let mut said = Said::default();
@@ -220,19 +234,19 @@ impl<'a> Signs<'a> {
 
     /// Give every variable what the ones it is copied to and from have.
     fn settle(&mut self, said: &Said) {
-        let mut webs = Joined((0..self.count).collect());
-        for (one, other) in &said.handed {
-            webs.join(*one, *other);
-        }
-        let (signed, unsigned) = (webs.spread(&said.signed), webs.spread(&said.unsigned));
-        for (one, other) in &said.whole {
-            webs.join(*one, *other);
-        }
+        let mut webs = Joined {
+            above: (0..self.count).collect(),
+            joined: Vec::new(),
+        };
+        webs.join(&said.handed);
+        self.signed = webs.spread(&said.signed);
+        self.unsigned = webs.spread(&said.unsigned);
+        webs.join(&said.whole);
         self.real = webs.spread(&said.reals);
-        let kept = signed.iter().zip(&unsigned).zip(&self.real);
-        self.signed = kept
-            .map(|((signed, unsigned), real)| *signed && !unsigned && !real)
-            .collect();
+    }
+
+    fn holds_signed(&self, key: usize) -> bool {
+        self.signed[key] && !self.unsigned[key] && !self.real[key]
     }
 
     fn thing(&mut self, thing: Thing) -> u32 {
@@ -269,13 +283,13 @@ impl<'a> Signs<'a> {
 
     /// Whether a value lives in a variable that is signed.
     pub(super) fn is_signed(&self, value: ValueId) -> bool {
-        self.signed[self.known_key(value)]
+        self.holds_signed(self.known_key(value))
     }
 
     /// Whether what comes in at a place is read as a signed number.
     pub(super) fn is_signed_input(&self, place: Place) -> bool {
         let key = self.things.get(&Thing::Input(place.space, place.offset));
-        key.is_some_and(|key| self.signed[*key as usize])
+        key.is_some_and(|key| self.holds_signed(*key as usize))
     }
 
     /// Whether a value lives in a variable that holds floating-point numbers.
