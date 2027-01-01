@@ -33,7 +33,13 @@ mod simplify;
 mod valuesets;
 mod whole;
 
+use mimalloc::MiMalloc;
 use pyo3::prelude::*;
+
+/// Gives out the memory of the compiled part. What Python itself needs comes
+/// from elsewhere.
+#[global_allocator]
+static MEMORY: MiMalloc = MiMalloc;
 
 #[pymodule(name = "_ouro")]
 mod module {

@@ -18,6 +18,9 @@ test = false
 doctest = false
 
 [dependencies]
+# Python loads the module late, and then there may be no room left for what each thread has of
+# its own in the faster place.
+mimalloc = { workspace = true, features = ["local_dynamic_tls"] }
 num-bigint.workspace = true
 ouro-analysis.workspace = true
 ouro-core.workspace = true

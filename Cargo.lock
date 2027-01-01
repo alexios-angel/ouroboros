@@ -643,6 +643,7 @@ dependencies = [
 name = "ouro-python"
 version = "0.1.0"
 dependencies = [
+ "mimalloc",
  "num-bigint",
  "ouro-analysis",
  "ouro-core",
