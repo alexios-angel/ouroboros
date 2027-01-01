@@ -6,12 +6,13 @@
 use ouro_core::Opcode::{self, IntAnd, IntRight, IntSExt, IntSRight, IntZExt, Piece, SubPiece};
 use ouro_core::evaluate;
 use ouro_core::number::{Number, ZERO, mask};
+use rustc_hash::FxHashSet;
 
 use crate::Stop;
 use crate::function::{Function, NewOp, OpId, Use, ValueId};
 use crate::inputs::{inputs_of, sides};
 use crate::kinds::{High, Kind, Pcode};
-use crate::known::Known;
+use crate::known::{Context, Known};
 use crate::make::{Before, int_type};
 use crate::place::Place;
 use crate::prototype::Signature;
@@ -33,20 +34,14 @@ enum Shows {
     /// A call gave fewer bytes. What is above them means nothing, so that they
     /// were made wider in this way only says whether the callee's has a sign.
     Called(Widened),
-    /// So many of the lowest bytes were set, and those above are as something
-    /// else left them.
-    Low(u32),
     /// Nothing: all of it may be meant.
     Whole,
 }
 
 impl Shows {
-    /// What two of them say together. Where one way out sets only the lowest
-    /// bytes, nobody can read more, whatever the others give.
+    /// What two of them say together.
     fn and(self, other: Self) -> Self {
         match (self, other) {
-            (Self::Low(one), Self::Low(other)) => Self::Low(one.min(other)),
-            (low @ Self::Low(_), _) | (_, low @ Self::Low(_)) => low,
             _ if self == other => self,
             (Self::Called(one), Self::Widened(other))
             | (Self::Widened(other), Self::Called(one))
@@ -172,15 +167,13 @@ impl Naming<'_, '_> {
 }
 
 /// A function whose own parameters and result are given the widths it uses.
-pub(crate) struct Narrowing<'f> {
-    pub known: &'f dyn Known,
+pub(crate) struct Narrowing<'f, 'k> {
+    pub context: &'f Context<'k>,
     pub function: &'f mut Function,
     pub signature: &'f mut Signature,
-    /// Whether the most significant byte of a register comes first.
-    pub bigendian: bool,
 }
 
-impl Narrowing<'_> {
+impl Narrowing<'_, '_> {
     /// The operations that take the low bytes of a value, each with how many it
     /// takes. None where something else reads the value as well, or nothing
     /// does.
@@ -201,7 +194,7 @@ impl Narrowing<'_> {
     /// The low `width` bytes of a register, or those that hold them where the
     /// most significant comes first.
     const fn low(&self, register: Place, width: u32) -> Place {
-        let skipped = if self.bigendian {
+        let skipped = if self.context.conventions.bigendian {
             register.size - width
         } else {
             0
@@ -310,50 +303,88 @@ impl Narrowing<'_> {
         Ok((is_above && is_given && self.is_left_over(from)?).then_some(size))
     }
 
-    /// Whether a value is what a call gives, and all that the function itself
-    /// reads of it, as in a test before it is given back, is an `int`. Single
-    /// bits are read of the low half of a longer number too.
-    fn is_read_as_int(&self, value: ValueId) -> bool {
+    /// What reads a value, or an argument of a block that it is handed on as,
+    /// for more than to give it back.
+    fn own_readers(&self, value: ValueId) -> Vec<Use> {
         let function = &*self.function;
+        let (mut own, mut values) = (Vec::new(), vec![value]);
+        let mut seen = FxHashSet::from_iter([value]);
+        while let Some(value) = values.pop() {
+            for reader in function.readers(value) {
+                match function.handed_on_as(reader) {
+                    Some(argument) => values.extend(seen.insert(argument).then_some(argument)),
+                    None if is_way_out(function, reader) => {}
+                    None => own.push(reader),
+                }
+            }
+        }
+        own
+    }
+
+    /// How many bytes of what a call gives the function itself reads, as in a
+    /// test before that is given back, where this is all that means something.
+    /// An `int` is, as a longer result would be made of it by an operation.
+    /// Less is where the callee gives no more. Single bits are read of a longer
+    /// number too.
+    fn read_of_call(&self, value: ValueId) -> Result<Option<u32>, Stop> {
+        let function = &*self.function;
+        let call = function.maker(value).map(|call| &function[call].kind);
+        let Some(call) = call.filter(|kind| kind.is_call()) else {
+            return Ok(None);
+        };
         let is_of_bits = |reader: Use| {
             let kind = &function[reader.op].kind;
             matches!(kind, Kind::Compute(IntAnd | IntRight | IntSRight))
         };
-        let is_int = |reader: Use| {
+        let mut widest = None;
+        for reader in self.own_readers(value) {
             let read = &function[reader.op];
             let is_low = read.kind == SubPiece && function.constant(read.operands[1]) == Some(ZERO);
-            is_low && {
-                let part = function.result(reader.op);
-                function.size_of(part) == Ok(INT) && !function.readers(part).any(is_of_bits)
+            if !is_low || function.readers(function.result(reader.op)).any(is_of_bits) {
+                return Ok(None);
             }
-        };
-        let own = function.readers(value);
-        let mut own = own
-            .filter(|reader| !is_way_out(function, *reader))
-            .peekable();
-        function.is_from_call(value) && own.peek().is_some() && own.all(is_int)
+            widest = widest.max(Some(function.size_of(function.result(reader.op))?));
+        }
+        let given = signature_of(self.context.known, call).and_then(|callee| callee.widened);
+        let is_all = |width: &u32| *width == INT || given.is_some_and(|(given, _)| given <= *width);
+        Ok(widest.filter(is_all))
+    }
+
+    /// How many of the lowest bytes of what is given back mean something, where
+    /// some way out sets no more of them or hands on no more that a call gave.
+    /// Nobody can read more then, whatever the other ways give.
+    fn lowest(&self, given: &[ValueId]) -> Result<Option<u32>, Stop> {
+        let function = &*self.function;
+        let mut lowest: Option<u32> = None;
+        for value in given.iter().copied() {
+            let mut ways = [IntZExt, IntSExt].into_iter();
+            let inner = ways.find_map(|way| inputs_of(function, value, way));
+            let mut found = vec![self.read_of_call(value)?];
+            for value in sources(function, vec![inner.map_or(value, |inputs| inputs[0])])? {
+                found.push(self.set_last(value)?);
+            }
+            lowest = found.into_iter().chain([lowest]).flatten().min();
+        }
+        Ok(lowest)
     }
 
     /// What a value that is given back says of how wide the result is.
     fn shows(&self, value: ValueId) -> Result<Shows, Stop> {
         let function = &*self.function;
         let maker = function.maker(value).map(|maker| &function[maker]);
-        let (inner, way) = match maker.map(|maker| (&maker.kind, &maker.operands[..])) {
-            Some((Kind::Compute(way @ (IntZExt | IntSExt)), [inner])) => (*inner, Some(*way)),
-            _ => (value, None),
-        };
-        for value in sources(function, vec![inner])? {
-            if let Some(low) = self.set_last(value)? {
-                return Ok(Shows::Low(low));
-            }
-        }
-        let width = function.size_of(inner)?;
-        Ok(match way {
-            Some(way) if called(function, value).is_some() => Shows::Called((width, way)),
-            Some(way) => Shows::Widened((width, way)),
-            None if self.is_read_as_int(value) => Shows::Widened((INT, IntZExt)),
-            None => Shows::Whole,
-        })
+        Ok(
+            match maker.map(|maker| (&maker.kind, &maker.operands[..])) {
+                Some((Kind::Compute(way @ (IntZExt | IntSExt)), [inner])) => {
+                    let widened = (function.size_of(*inner)?, *way);
+                    if called(function, value).is_some() {
+                        Shows::Called(widened)
+                    } else {
+                        Shows::Widened(widened)
+                    }
+                }
+                _ => Shows::Whole,
+            },
+        )
     }
 
     /// Whether a number is what its low bytes are widened to.
@@ -383,7 +414,6 @@ impl Narrowing<'_> {
                 .is_some_and(|one| one >> 31 != ZERO)
         };
         let ways = match shown.into_iter().reduce(Shows::and) {
-            Some(Shows::Low(width)) => return Ok(Some((width, IntZExt))),
             Some(Shows::Widened(way)) => vec![way],
             Some(Shows::Called(way)) => vec![way, (way.0, IntZExt)],
             None if numbers.iter().any(is_negative) => vec![(INT, IntZExt)],
@@ -408,16 +438,26 @@ impl Narrowing<'_> {
         let function = &*self.function;
         given.iter().all(|value| {
             let maker = called(function, *value).and_then(|given| function.maker(given));
-            let callee = maker.and_then(|maker| signature_of(self.known, &function[maker].kind));
+            let callee =
+                maker.and_then(|maker| signature_of(self.context.known, &function[maker].kind));
             function.constant(*value).is_some() || callee.is_some_and(|callee| callee.gives_signed)
         })
     }
 
-    /// Give back only as many bytes as the ways out show to be the result.
-    fn narrow_returns(&mut self) -> Result<bool, Stop> {
+    /// Give back only as many bytes as the ways out show to be the result. That
+    /// of a floating-point number was settled when its register was.
+    fn narrow_returns(&mut self, is_first: bool) -> Result<bool, Stop> {
+        if self.signature.real_result.is_some() || self.signature.widened.is_some() {
+            return Ok(false);
+        }
         let mut given = given_back(self.function)?;
         given.retain(|value| self.function.maker(*value).is_some());
-        let Some(way) = self.one_way(&given)? else {
+        let way = if is_first {
+            self.lowest(&given)?.map(|width| (width, IntZExt))
+        } else {
+            self.one_way(&given)?
+        };
+        let Some(way) = way else {
             return Ok(false);
         };
         self.signature.gives_signed = way.1 == IntSExt || self.gives_a_signed_result(&given);
@@ -433,14 +473,18 @@ impl Narrowing<'_> {
         Ok(true)
     }
 
+    /// Give back only the lowest bytes where some way out gives no more. To be
+    /// done before the calls are narrowed, as what is left over in the bytes
+    /// above is taken for zeros then. Says whether there were more.
+    pub(crate) fn narrow_to_the_lowest(&mut self) -> Result<bool, Stop> {
+        self.narrow_returns(true)
+    }
+
     /// Give the parameters and the result the widths that are used. Says
     /// whether one was wider.
     pub(crate) fn narrow(&mut self) -> Result<bool, Stop> {
         let changed = self.narrow_parameters()?;
-        // The width of a floating-point result was settled when its register
-        // was.
-        let is_real = self.signature.real_result.is_some();
-        Ok((!is_real && self.narrow_returns()?) || changed)
+        Ok(self.narrow_returns(false)? || changed)
     }
 }
 
@@ -636,6 +680,21 @@ mod tests {
         }
         // What was worked out for nothing else is a new number.
         assert_eq!(gives(low("a", "rdi", 32) + &widen("c", "zext", "a")), None);
+        // What is above the byte that `f` gives is no zero: it was never set.
+        let one = number("b", 1, 8) + &number("one", 1, 32) + &cut("u", ["c", "one"], 56);
+        let lines = [
+            call("c", "f", "rdi"),
+            one,
+            "%r = \"pcode.piece\"(%u, %b) : (i56, i8) -> i64\n".into(),
+            back(&["r"]),
+        ];
+        let mut known = program(&[]);
+        let callee = Signature {
+            widened: Some((1, IntZExt)),
+            ..Signature::default()
+        };
+        known.signatures = vec![("f", callee)];
+        assert_eq!(named(&known, &lines).1.widened, Some((1, IntZExt)));
     }
 
     #[test]
@@ -672,6 +731,40 @@ mod tests {
         }
         // What no call gave is as wide as it was read.
         assert_eq!(gives(&load("c", "rdi", 64), &[test(32)]), None);
+    }
+
+    /// How wide a result is that is what `f` gives or what was read, where so
+    /// many bits of the first are stored, and `f` gives so many bytes.
+    fn tested_or_read(bits: u32, given: u32, more: &str) -> Option<Widened> {
+        let mut known = program(&[]);
+        let widened = Some((given, IntZExt));
+        let callee = Signature {
+            widened,
+            ..Signature::default()
+        };
+        known.signatures = vec![("f", callee)];
+        let lines = [
+            call("r", "f", "rdi"),
+            load("n", "rsi", 64),
+            low("a", "r", bits),
+            store("rsi", "a", bits),
+            EITHER.into(),
+            more.into(),
+            back(&["g"]),
+        ];
+        named(&known, &lines).1.widened
+    }
+
+    #[test]
+    fn nobody_reads_more_of_a_result_than_a_call_gives_on_some_way() {
+        // A pointer on the other way is none, as what is above an `int` is left over.
+        assert_eq!(tested_or_read(32, 8, ""), Some((4, IntZExt)));
+        assert_eq!(tested_or_read(32, 1, ""), Some((4, IntZExt)));
+        // A byte may be one of a longer number, if the callee gives one.
+        assert_eq!(tested_or_read(8, 1, ""), Some((1, IntZExt)));
+        assert_eq!(tested_or_read(8, 4, ""), None);
+        // All of it is read where the two have met.
+        assert_eq!(tested_or_read(32, 8, &store("rsi", "g", 64)), None);
     }
 
     #[test]

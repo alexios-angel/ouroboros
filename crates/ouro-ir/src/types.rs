@@ -288,18 +288,18 @@ impl Function {
         context: &Context<'_>,
         signature: &mut Signature,
     ) -> Result<(), Stop> {
-        if Naming::of(self, context).name_all()? {
-            // The sums the addresses were made of have nothing left to do.
-            simplify_once(self)?;
-        }
         let mut narrowing = Narrowing {
-            known: context.known,
-            bigendian: context.conventions.bigendian,
+            context,
             function: self,
             signature,
         };
+        let is_narrowed = narrowing.narrow_to_the_lowest()?;
+        if Naming::of(narrowing.function, context).name_all()? || is_narrowed {
+            // The sums the addresses were made of have nothing left to do.
+            simplify_once(narrowing.function)?;
+        }
         if narrowing.narrow()? {
-            simplify_once(self)?;
+            simplify_once(narrowing.function)?;
         }
         Ok(())
     }
