@@ -48,7 +48,9 @@ def processor(path: Path, program: bytes) -> tuple[bytes, str]:
 
 
 def stand_in(program: bytes) -> bytes:
-    """An ELF file for the same processor with one empty segment and nothing else."""
+    """An ELF file for the same processor with one empty segment and nothing else. One that
+    is cut off in its header says no processor, which the loader of it says."""
+    program = program[:64].ljust(64, b"\0")
     order = "<" if program[5] == 1 else ">"
     size, word, entry = (64, "Q", 56) if program[4] == 2 else (52, "I", 32)
     head = bytearray(program[:size])

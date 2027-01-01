@@ -46,6 +46,16 @@ def test_a_size_that_is_none_is_an_error(
     assert "much" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("size", [4, 20, 60])
+def test_a_program_that_is_cut_off_in_its_header_is_an_error(
+    size: int, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cut = tmp_path / "cut"
+    cut.write_bytes(PROGRAM.read_bytes()[:size])
+    assert main(["source", str(cut), "-o", str(tmp_path / "out")]) == 1
+    assert "ELF" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "name", ["elf-x86_64/basic.O2", "elf-aarch64/basic.O1", "elf-i386/rawsys.O1"]
 )

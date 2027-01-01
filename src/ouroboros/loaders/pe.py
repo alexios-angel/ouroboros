@@ -71,22 +71,10 @@ class PeLoader:
         program.set_meta("pointer_size", word)
 
         strings = symbol_table + 18 * symbol_count if symbol_table else 0
-        sections = []
-        for index in range(count):
-            at = optional + optional_size + 40 * index
-            raw, vsize, rva, rsize, offset = buf.unpack_from("<8sIIII", at)
-            (flags,) = buf.unpack_from("<I", at + 36)
-            name = raw.rstrip(b"\0").decode("utf-8", "replace")
-            if name.startswith("/") and name[1:].isdigit() and strings:
-                # A name too long for the header lives in the symbol string table.
-                name = buf.read(strings + int(name[1:]), 64).split(b"\0", 1)[0].decode()
-            sections.append((rva, name))
-            size = vsize or rsize
-            if size:
-                program.add_segment(
-                    name, base + rva, size, offset, rsize,
-                    writable=bool(flags & SCN_WRITE), executable=bool(flags & SCN_EXECUTE),
-                )  # fmt: skip
+        headers = optional + optional_size
+        sections = self._sections(
+            buf, program, base, range(headers, headers + 40 * count, 40), strings
+        )
         if entry:
             program.set_meta("entry", base + entry)
             program.add_entry(base + entry, "entry")
@@ -97,6 +85,28 @@ class PeLoader:
             self._unwind(program, base, *directory(DIR_EXCEPTION))
         if symbol_table:
             self._coff_symbols(buf, program, base, sections, symbol_table, symbol_count, strings)
+
+    def _sections(
+        self, buf: BinaryBuffer, program: ProgramDB, base: int, headers: range, strings: int
+    ) -> list[tuple[int, str]]:
+        """Where each section starts and its name. What it holds becomes a segment."""
+        sections = []
+        for at in headers:
+            raw, vsize, rva, rsize, offset = buf.unpack_from("<8sIIII", at)
+            (flags,) = buf.unpack_from("<I", at + 36)
+            name = raw.rstrip(b"\0").decode("utf-8", "replace")
+            if name.startswith("/") and name[1:].isdigit() and strings:
+                # A name too long for the header lives in the symbol string table.
+                raw = buf.read(strings + int(name[1:]), 64).split(b"\0", 1)[0]
+                name = raw.decode("utf-8", "replace")
+            sections.append((rva, name))
+            size = vsize or rsize
+            if size:
+                program.add_segment(
+                    name, base + rva, size, offset, rsize,
+                    writable=bool(flags & SCN_WRITE), executable=bool(flags & SCN_EXECUTE),
+                )  # fmt: skip
+        return sections
 
     def _imports(self, program: ProgramDB, base: int, word: int, rva: int) -> None:
         if not rva:

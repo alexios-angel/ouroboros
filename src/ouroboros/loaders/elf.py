@@ -10,7 +10,7 @@ from ouroboros.core.bits import mask
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
 from ouroboros.db.program import LIBRARY, ProgramDB
-from ouroboros.loaders.common import LoaderError, made_by
+from ouroboros.loaders.common import DAMAGE, LoaderError, made_by
 from ouroboros.loaders.dwarf import read_dwarf
 
 MAGIC = b"\x7fELF"
@@ -370,7 +370,7 @@ class _Writer:
             return
         try:
             subprograms = read_dwarf(debug)
-        except ValueError:
+        except DAMAGE:
             return
         for function in subprograms:
             address, size = self.base + function.low, function.high - function.low

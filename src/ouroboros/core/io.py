@@ -9,6 +9,24 @@ from types import TracebackType
 from typing import Any, BinaryIO, Self
 
 
+class Work:
+    """How much may still be read of a file with `size` bytes while it is loaded.
+
+    What a file says can point at the same place again and again. Then a small
+    file would be as much work as a very large one, or work without an end.
+    """
+
+    __slots__ = ("left",)
+
+    def __init__(self, size: int) -> None:
+        self.left = 16 * size + (1 << 20)
+
+    def take(self, size: int) -> None:
+        self.left -= size
+        if self.left < 0:
+            raise ValueError("it says the same again and again")
+
+
 class BinaryBuffer:
     """A file opened for zero-copy reads.
 
@@ -18,13 +36,15 @@ class BinaryBuffer:
     handle are closed.
     """
 
-    __slots__ = ("_data", "_file", "_map", "path")
+    __slots__ = ("_data", "_file", "_map", "path", "work")
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
         self._file: BinaryIO | None = None
         self._map: mmap.mmap | None = None
         self._data: bytes | mmap.mmap = b""
+        # How much may still be read, where somebody counts it.
+        self.work: Work | None = None
 
     def __enter__(self) -> Self:
         self._file = self.path.open("rb")
@@ -70,12 +90,21 @@ class BinaryBuffer:
         """Up to `size` bytes from `offset`; shorter at the end of the file."""
         if offset < 0 or size < 0:
             raise ValueError(f"negative offset or size: {offset}, {size}")
-        return bytes(self._data[offset : offset + size])
+        data = bytes(self._data[offset : offset + size])
+        if self.work is not None:
+            self.work.take(len(data))
+        return data
 
     def unpack_from(self, fmt: str | struct.Struct, offset: int) -> tuple[Any, ...]:
+        if self.work is not None:
+            self.work.take(fmt.size if isinstance(fmt, struct.Struct) else struct.calcsize(fmt))
         if isinstance(fmt, struct.Struct):
             return fmt.unpack_from(self._data, offset)
         return struct.unpack_from(fmt, self._data, offset)
 
     def find(self, needle: bytes, start: int = 0, end: int | None = None) -> int:
-        return self._data.find(needle, start, len(self._data) if end is None else end)
+        end = len(self) if end is None else min(end, len(self))
+        found = self._data.find(needle, start, end)
+        if self.work is not None:
+            self.work.take(max((found if found >= 0 else end) - start, 0))
+        return found

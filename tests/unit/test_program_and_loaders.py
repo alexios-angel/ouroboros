@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from ouroboros.core.events import FUNCTION_CREATED
+from ouroboros.core.io import BinaryBuffer
 from ouroboros.db.program import LIBRARY, ProgramDB
 from ouroboros.db.schema import VERSION, SchemaError
 from ouroboros.loaders.common import LoaderError, load_binary, open_project
@@ -15,6 +16,7 @@ from ouroboros.loaders.elf import (
     SHF_TLS,
     SHF_WRITE,
     SHT_NOBITS,
+    Elf,
     Section,
     _note_thread_data,
     is_cold,
@@ -305,6 +307,53 @@ def test_a_damaged_count_of_commands_ends_where_they_do(tmp_path: Path) -> None:
         assert program.meta("entry") == whole.meta("entry")
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["elf-x86_64/data.O0", "elf-aarch64/data.O1", "pe-x86_64/data.O1.exe", "macho-arm64/data.O1"],
+)
+def test_a_program_that_was_cut_off_is_read_or_refused(name: str, tmp_path: Path) -> None:
+    whole = (CORPUS / name).read_bytes()
+    refused = set()
+    for size in (4, 20, 70, 200, 600, 1200, len(whole) // 2, len(whole) - 40):
+        (tmp_path / "cut").write_bytes(whole[:size])
+        try:
+            load_binary(tmp_path / "cut", tmp_path / f"{size}.ouro").close()
+        except LoaderError:
+            refused.add(size)
+            assert not (tmp_path / f"{size}.ouro").exists()
+    assert refused >= {4, 20, 70}
+
+
+def changed(tmp_path: Path, name: str, field: int, value: int) -> Path:
+    """The file `data.O0` with another number in the header of its section `name`, where
+    that has the field."""
+    held = bytearray((CORPUS / "elf-x86_64/data.O0").read_bytes())
+    with BinaryBuffer(CORPUS / "elf-x86_64/data.O0") as buf:
+        index = [section.name for section in Elf(buf).sections].index(name)
+    (start,) = struct.unpack_from("<Q", held, 40)
+    struct.pack_into("<Q", held, start + 64 * index + field, value)
+    (tmp_path / "changed").write_bytes(held)
+    return tmp_path / "changed"
+
+
+def test_an_address_that_no_program_has_is_an_error_of_the_file(tmp_path: Path) -> None:
+    with pytest.raises(LoaderError, match="damaged"):
+        load_binary(changed(tmp_path, ".data", 16, 1 << 63), tmp_path / "p.ouro")
+
+
+def test_a_file_that_says_the_same_again_and_again_is_refused(tmp_path: Path) -> None:
+    held = bytearray((CORPUS / "elf-x86_64/data.O0").read_bytes())
+    with BinaryBuffer(CORPUS / "elf-x86_64/data.O0") as buf:
+        index = [section.name for section in Elf(buf).sections].index(".symtab")
+    # 65,535 headers of sections with no length, and so all of them that of the symbols.
+    (start,) = struct.unpack_from("<Q", held, 40)
+    struct.pack_into("<Q", held, 40, start + 64 * index)
+    struct.pack_into("<HHH", held, 58, 0, 0xFFFF, 0)
+    (tmp_path / "again").write_bytes(held)
+    with pytest.raises(LoaderError, match="again and again"):
+        load_binary(tmp_path / "again", tmp_path / "p.ouro")
+
+
 def test_patches_are_kept_in_order_as_they_come(tmp_path: Path) -> None:
     with ProgramDB(tmp_path / "p.ouro") as program:
         program.add_segment("ram", 0, 4096, 0, 0)
@@ -366,7 +415,6 @@ def test_a_damaged_record_is_refused(tmp_path: Path) -> None:
 
 
 def test_records_in_any_order_and_an_entry_record() -> None:
-    from ouroboros.core.io import BinaryBuffer
     from ouroboros.loaders.hexfile import intel_hex, s_record
 
     hexed = b":020000040001F9\n:02001000BEEF41\n:0400000500010010E6\n:00000001FF\n"

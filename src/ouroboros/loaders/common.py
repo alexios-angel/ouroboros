@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 
+from ouroboros.core.io import Work
 from ouroboros.core.registry import registry
 from ouroboros.db.program import ProgramDB
 
@@ -11,6 +13,12 @@ from ouroboros.db.program import ProgramDB
 class LoaderError(Exception):
     """The file is not something this loader can read."""
 
+
+# What a loader runs into where a file is damaged: numbers that point to where nothing is, that
+# are too large for where they go, or that lead round in a circle.
+DAMAGE = (
+    struct.error, ValueError, IndexError, KeyError, OverflowError, RecursionError, MemoryError,
+)  # fmt: skip
 
 # The kind of finding that says what made the file: a compiler and its version.
 TOOLCHAIN = "toolchain"
@@ -42,6 +50,7 @@ def load_binary(
         for key, value in (options or {}).items():
             program.set_meta(f"option.{key}", value)
         buf = program.buffer
+        buf.work = Work(len(buf))
         if loader is None:
             best = max(registry.all("loaders"), key=lambda plugin: plugin.sniff(buf))
             if best.sniff(buf) <= 0:
@@ -50,12 +59,16 @@ def load_binary(
             best = registry.get("loaders", loader)
         program.set_meta("loader", best.name)
         best.load(buf, program)
+        buf.work = None
         program.commit()
-    except BaseException:
+    except BaseException as error:
         program.close()
         project.unlink(missing_ok=True)
         for suffix in ("-wal", "-shm"):
             Path(f"{project}{suffix}").unlink(missing_ok=True)
+        if isinstance(error, DAMAGE):
+            said = f"{type(error).__name__}: {error}"
+            raise LoaderError(f"{binary} cannot be read, it is damaged ({said})") from error
         raise
     return program
 
