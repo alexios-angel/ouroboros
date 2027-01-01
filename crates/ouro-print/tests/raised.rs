@@ -289,6 +289,57 @@ fn most_in_a_line(c: &str, sign: &str) -> Option<usize> {
     c.lines().map(|line| line.matches(sign).count()).max()
 }
 
+/// Statements that keep a block from being joined to another.
+const WORK: &str = "  \"pcode.store\"(%p, %n) : (i64, i32) -> ()\n";
+
+/// What a function of many blocks is written as. Each does its work and goes one
+/// of two ways, to the blocks of these numbers. The function ends after the last
+/// one.
+fn asking(each: impl Iterator<Item = (&'static str, [usize; 2])>) -> Result<String, Unshaped> {
+    let mut blocks = String::new();
+    for (at, (work, [one, other])) in each.enumerate() {
+        let next = at + 1;
+        let block = format!(
+            r#"{work}  "cf.cond_br"(%test)[^bb{one}, ^bb{other}] <{{operandSegmentSizes = array<i32: 1, 0, 0>}}> : (i1) -> ()
+^bb{next}:
+"#
+        );
+        blocks.push_str(&block);
+    }
+    blocks.push_str("  \"pcode.return\"() : () -> ()\n");
+    deep(blocks)
+}
+
+#[test]
+fn no_more_tests_are_joined_than_can_lie_one_in_another() {
+    // `if (a && b && ...) *p = n;`, 5,000 of them.
+    let tests = (1..=5_000).map(|next| ("", [next, 5_001]));
+    let c = asking(tests.chain([(WORK, [5_001; 2])])).unwrap();
+    assert_eq!(most_in_a_line(&c, " && "), Some(999));
+}
+
+#[test]
+fn a_function_with_too_many_blocks_one_in_another_is_refused() {
+    let nested = |count| asking((1..=count).map(|next| (WORK, [next, count])));
+    assert!(nested(20_000).is_ok());
+    assert_eq!(nested(20_001).unwrap_err(), Unshaped::Deep);
+    // As many that lie side by side are none too many.
+    let two = |at: usize| [2 * at + 1, 2 * at + 2].map(|to| to.min(20_001));
+    let side_by_side = asking((0..20_001).map(|at| (WORK, two(at))));
+    assert_eq!(side_by_side.err(), None);
+}
+
+#[test]
+fn a_function_with_too_many_loops_one_in_another_is_refused() {
+    // The blocks of the second half each go back to one of the first half.
+    let looped = |count| {
+        let back = |at| if 2 * at < count { at + 1 } else { count - at };
+        asking((0..count).map(|at| (WORK, [at + 1, back(at)])))
+    };
+    assert!(looped(200).is_ok());
+    assert_eq!(looped(1_000).unwrap_err(), Unshaped::Deep);
+}
+
 #[test]
 fn each_language_has_its_own_casts() {
     let blocks = r#"  "pcode.store"(%p, %n) : (i64, i32) -> ()

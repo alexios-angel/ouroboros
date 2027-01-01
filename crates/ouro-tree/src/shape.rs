@@ -31,12 +31,20 @@ use crate::ty::Ty;
 use graph::{Edge, Graph, Node, Test};
 use layout::Falls;
 
+/// How many nodes are written each from within the one before it at most, be
+/// it nested in that or what follows it. One that is calls `tree` again, and a
+/// program may have 200,000.
+const DEEPEST: usize = 20_000;
+
 /// Why a function is not written as statements.
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
 pub enum Unshaped {
     /// There is an operation in it that is not raised.
     #[error("`{0}` is not raised")]
     Operation(String),
+    /// More of its blocks follow one another than can be gone through.
+    #[error("too many of its blocks lie one in another")]
+    Deep,
 }
 
 impl Unshaped {
@@ -53,7 +61,7 @@ pub(crate) fn statements<'a>(
     raiser: &mut Raiser<'a>,
     settled: &'a Settled<'a>,
 ) -> Result<(BlockId, bool), Unshaped> {
-    let graph = Graph::of(raiser, settled);
+    let graph = Graph::of(raiser, settled)?;
     let count = graph.nodes.len();
     let mut starts = vec![None; count];
     for node in &graph.gone_back_to {
@@ -68,6 +76,7 @@ pub(crate) fn statements<'a>(
         is_begun: vec![false; count],
         starts,
         turns: vec![None; count],
+        depth: 0,
     };
     let made = shaper.collected(|shaper| shaper.tree(0, Where::default()))?;
     Ok((made, graph.nodes.iter().any(|node| node.hands_first)))
@@ -100,6 +109,8 @@ struct Shaper<'g, 'a> {
     starts: Vec<Option<Label>>,
     /// The label of where the next turn begins of the loop a node starts.
     turns: Vec<Option<Label>>,
+    /// How many nodes are being written now.
+    depth: usize,
 }
 
 impl<'g, 'a> Shaper<'g, 'a> {
@@ -114,6 +125,10 @@ impl<'g, 'a> Shaper<'g, 'a> {
 
     /// A node and everything only reached through it.
     fn tree(&mut self, node: usize, place: Where) -> Done {
+        self.depth += 1;
+        if self.depth > DEEPEST {
+            return Err(Unshaped::Deep);
+        }
         self.labelled(self.starts[node]);
         if self.graph.loops[node].is_empty() {
             self.onto(node, place, None)?;
@@ -122,6 +137,7 @@ impl<'g, 'a> Shaper<'g, 'a> {
         }
         // A loop's way back to its start asks for no second copy of it.
         self.is_reached[node] = false;
+        self.depth -= 1;
         Ok(())
     }
 

@@ -5,6 +5,7 @@ use ouro_ir::kinds::{Cf, Kind};
 use ouro_ir::{self as ir, OpId, ValueId};
 use smallvec::{SmallVec, smallvec};
 
+use super::Unshaped;
 use super::copies::copy_passed;
 use super::shared::share_tests;
 use crate::raise::{Raiser, Settled};
@@ -13,6 +14,13 @@ use crate::tree::Operator;
 /// The most statements of a way out of the function that is written again at
 /// each jump to it.
 const SHORT: usize = 4;
+
+/// The most tests that are joined to one: they come to lie one in another.
+const MOST: usize = 1_000;
+
+/// How many loops a node is in at most, all nodes taken together. The nodes of
+/// loops that lie one in another grow with the square of how many those are.
+const LOOPS: usize = 200;
 
 /// What is asked where control goes one of two ways.
 #[derive(Clone, PartialEq, Debug)]
@@ -25,6 +33,14 @@ pub(super) enum Test {
 }
 
 impl Test {
+    /// How many tests it is made of.
+    fn count(&self) -> usize {
+        match self {
+            Self::Truth { .. } => 1,
+            Self::Chain(_, parts) => parts.iter().map(Self::count).sum(),
+        }
+    }
+
     fn opposite(self) -> Self {
         match self {
             Self::Truth { value, turned } => Self::Truth {
@@ -194,7 +210,10 @@ impl<'a> Node<'a> {
         let shared = inner.exits.iter().position(|edge| edge.is_like(&other))?;
         // `&&` goes on where both hold, and `||` where either does.
         let rest = inner.exits[1 - shared].clone();
-        let test = inner.test.clone()?;
+        let (own, test) = (self.test.as_ref()?, inner.test.clone()?);
+        if own.count() + test.count() > MOST {
+            return None;
+        }
         let onward = if shared == side {
             test.opposite()
         } else {
@@ -322,7 +341,7 @@ pub(super) struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    pub(super) fn of(raiser: &Raiser<'a>, settled: &'a Settled<'a>) -> Self {
+    pub(super) fn of(raiser: &Raiser<'a>, settled: &'a Settled<'a>) -> Result<Self, Unshaped> {
         let mut nodes = nodes_of(raiser, settled);
         let mut walk = walked(&nodes);
         // One test alone has none to be joined with.
@@ -334,16 +353,16 @@ impl<'a> Graph<'a> {
                 walk = walked(&nodes);
             }
         }
-        let mut graph = Self::new(nodes, walk);
+        let mut graph = Self::new(nodes, walk)?;
         graph.find_ends();
         if copy_passed(&mut graph) {
             let walk = walked(&graph.nodes);
-            graph = Self::new(graph.nodes, walk);
+            graph = Self::new(graph.nodes, walk)?;
         }
-        graph
+        Ok(graph)
     }
 
-    fn new(mut nodes: Vec<Node<'a>>, walk: Walk) -> Self {
+    fn new(mut nodes: Vec<Node<'a>>, walk: Walk) -> Result<Self, Unshaped> {
         let preorder = renumber(&mut nodes, walk);
         let before = before(&nodes);
         let children = gates(&before, &preorder);
@@ -359,8 +378,8 @@ impl<'a> Graph<'a> {
             leave: vec![count; count],
         };
         graph.walk_gates();
-        graph.find_loops(&before);
-        graph
+        graph.find_loops(&before)?;
+        Ok(graph)
     }
 
     /// Find the short ways out of the function, the last blocks first.
@@ -393,14 +412,18 @@ impl<'a> Graph<'a> {
     }
 
     /// Count the ways to each node, and find what goes round.
-    fn find_loops(&mut self, before: &[SmallVec<[usize; 2]>]) {
+    fn find_loops(&mut self, before: &[SmallVec<[usize; 2]>]) -> Result<(), Unshaped> {
         let turns = self.count_ways();
         let mut is_inside = vec![false; self.nodes.len()];
+        let mut room = LOOPS * self.nodes.len();
         for (first, ends) in turns.into_iter().enumerate() {
             if !ends.is_empty() {
-                self.loops[first] = body_of(first, ends.into_vec(), before, &mut is_inside);
+                let body = body_of(first, ends.into_vec(), before, &mut is_inside);
+                room = room.checked_sub(body.len()).ok_or(Unshaped::Deep)?;
+                self.loops[first] = body;
             }
         }
+        Ok(())
     }
 
     /// Count the ways to each node but those back to the start of a loop. For
