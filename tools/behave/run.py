@@ -41,7 +41,7 @@ from .program import (
     Program,
     services,
 )
-from .start import STACK, STACK_END, TOP, Start, filled, made_up, places
+from .start import STACK, TOP, Start, filled, is_stack, made_up, places
 from .vectors import MASKS, OLDER, VECTORS, WIDEST, Instruction, Place, unknown_in
 
 # How long a code may run, how many calls it may make, and how many pages it may need.
@@ -213,7 +213,7 @@ class Setting:
     def plain(self, number: int) -> object:
         """A number, or what it leads to where two codes can have different addresses for the
         same thing: their own part of the stack, and a text."""
-        if STACK <= number < STACK_END:
+        if is_stack(number):
             return "the stack"
         text = self.built.text(number) if self.built else None
         text = self.program.text(number) if text is None else text
@@ -260,6 +260,8 @@ class Run:
         # After how many calls nothing comes any more.
         self.last = last
         self.calls: list[Call] = []
+        # The calls that it makes beside those of another code, which run in place.
+        self.inside: list[Call] = []
         # How often each call was made, by how it is written down.
         self.met = Counter[str]()
         # Where the stack was when the code of a function was entered.
@@ -404,7 +406,7 @@ class Run:
         if page in self.pages:
             return
         seed = self.start.seed
-        if STACK <= page < STACK_END:
+        if is_stack(page):
             data = self._unwritten(STACKED) * PAGE
         else:
             other = filled(seed, page, self.start.hints)
@@ -444,7 +446,7 @@ class Run:
             self.latest[page] = last if now == last else now
         held = {page: data for page, data in self.latest.items() if data != self.pages[page]}
         held = {**self.start.memory, **held}
-        stack = {page: data for page, data in held.items() if STACK <= page < STACK_END}
+        stack = {page: data for page, data in held.items() if is_stack(page)}
         return {page: data for page, data in held.items() if page not in stack}, stack
 
     # What the emulator does not know

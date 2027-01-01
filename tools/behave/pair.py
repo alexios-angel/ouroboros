@@ -43,7 +43,7 @@ from .run import (
     held_at,
     written,
 )
-from .start import Start, packed
+from .start import Start, is_stack, packed
 
 TRIES = 20
 # How many starts are tried for a function that gives back 0, which may be all it gives there.
@@ -270,11 +270,13 @@ class Pair:
 
     def _is_tied(self, setting: Setting, start: Start, old: Run) -> bool:
         """Whether the original differs from itself where only its stack is elsewhere. Then it
-        makes a number from an address there, and the C has its variables at other addresses."""
-        elsewhere, _ = self._begun(setting, replace(start, top=start.top - ELSEWHERE))
-        return bool(self._differs(old, Follower(setting, self.old, elsewhere, old)))
+        makes a number from an address there, and the C has its variables at other addresses. To
+        come to other memory is enough: what it writes there may be what was there before."""
+        _, other = self._begun(setting, replace(start, top=start.top - ELSEWHERE))
+        mine, its = ({page for page in run.pages if not is_stack(page)} for run in (old, other))
+        return mine != its or bool(self._differs(old, other))
 
-    def _differs(self, old: Run, new: Follower) -> str | None:
+    def _differs(self, old: Run, new: Run) -> str | None:
         together = Together(self.setting, old, new)
         if why := together.calls_differ():
             return why
@@ -349,11 +351,11 @@ class Pair:
 
 @dataclass(frozen=True, slots=True)
 class Together:
-    """A run of the original and one of the new code, from the same start."""
+    """A run of the original and another one, mostly of the new code, from the same start."""
 
     setting: Setting
     old: Run
-    new: Follower
+    new: Run
 
     def calls_differ(self) -> str | None:
         """The first call that the two do not both make. Where they make the same in another

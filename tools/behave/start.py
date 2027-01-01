@@ -25,6 +25,10 @@ STACK, TOP, STACK_END = 0x6F00_0000_0000, 0x7000_0080_0008, 0x7000_0081_0000
 ODD = (0x7F, 0x80, 0xFF, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF)
 
 
+def is_stack(address: int) -> bool:
+    return STACK <= address < STACK_END
+
+
 def word(dice: random.Random, hints: Sequence[int] = ()) -> int:
     """A number of 64 bits. Half of them are addresses, so that what is read can be followed.
     `hints` are numbers that the function compares something with, or so it seems."""

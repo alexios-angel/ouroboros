@@ -66,8 +66,6 @@ class Follower(Run):
         self.old = old
         # The calls of the original that no call of this code was found to be.
         self.apart = [*old.calls]
-        # The calls that it makes beside those of the original, which run in place.
-        self.inside: list[Call] = []
         # What cannot be known of what it passes, if there is something.
         self.doubt = ""
         # What a call of it would have to pass to be one of the original.

@@ -147,6 +147,9 @@ uint64_t packs(const char *from, uint32_t size)
     char of[64];
     return (char *)checked(of, from, size, 64) + size - of;
 }
+/* What these do hangs on where the stack is. */
+void tells_where(void) { volatile uint32_t a = 1; hook((uint32_t)(uintptr_t)&a ^ 0x1234); }
+void writes_far(void) { volatile char of[16]; of[0x8fffffffe] = 0; }
 uint32_t ends_before(uint64_t a, uint64_t b) { return a + (b | 0xffffffff00000000) < a; }
 uint64_t picked(const uint64_t *from, uint64_t a)
 {
@@ -370,6 +373,10 @@ RIGHT = {
         "uint32_t stops(uint32_t a)\n{\n    if (a >= 6) stop(a);\n    return a;\n}"
     ),
     "a stack where the caller has put it": "uint32_t aligned(void)\n{\n    return 0;\n}",
+    "a byte that is written far from the stack": (
+        "void writes_far(void)\n"
+        "{\n    uint8_t of[64];\n    *(uint8_t *)((uint64_t)of + 0x8fffffffe) = 0;\n}"
+    ),
     "a pointer that goes over the end of memory": (
         "uint32_t ends_before(uint8_t *a, uint64_t b)\n"
         "{\n    return a + (b | 0xffffffff00000000) < a;\n}"
@@ -501,6 +508,10 @@ NOT_TOLD = {
         "uint32_t where(void)\n"
         "{\n    volatile uint32_t a[9];\n    *a = 1;\n"
         "    return (uint32_t)(uintptr_t)a ^ 0x1234;\n}",
+        "mostly the original does something else when its stack is elsewhere",
+    ),
+    "a function that tells nobody knows whom where its stack is": (
+        "void tells_where(void)\n{\n    ((by_number *)hook)(0);\n}",
         "mostly the original does something else when its stack is elsewhere",
     ),
     "a function that needs much memory": (
