@@ -375,7 +375,7 @@ class Tested:
         self._declare(f"extern char {held}[];\n")
         begin = f" = *(__typeof__({name}) *){held}"
         if several:
-            fill = f"__builtin_memset({name}, *{held}, sizeof {name})"
+            fill = f"__builtin_memset(&{name}, *{held}, sizeof {name})"
             begin = f"; if (sizeof {name} <= {LARGEST}) {fill}"
         self.edits.append((stop, stop, begin.encode()))
 

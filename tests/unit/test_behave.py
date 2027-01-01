@@ -348,6 +348,11 @@ RIGHT = {
         "{\n    uint32_t of[3];\n    of[0] = 5;\n    of[1] = 6;\n    of[2] = 7;\n"
         "    count = 6;\n    return of[a % 3];\n}"
     ),
+    "the same in a structure": (
+        "uint32_t picks(int32_t a)\n"
+        "{\n    struct both of;\n    of.a = 0x600000005;\n    *(uint32_t *)&of.b = 7;\n"
+        "    count = 6;\n    return ((uint32_t *)&of)[a % 3];\n}"
+    ),
     "a call that never comes back": (
         "uint32_t stops(uint32_t a)\n{\n    if (a >= 6) stop(a);\n    return a;\n}"
     ),
