@@ -283,20 +283,20 @@ pub(crate) mod testing {
         pub decoded: Vec<(usize, u64)>,
     }
 
-    impl Program for Scripted {
+    impl<'held> Program<'held> for Scripted {
         fn pcode(
             &mut self,
             span: usize,
             address: u64,
             ops: &mut pcode::Pcode,
-        ) -> Result<u32, Stop> {
+        ) -> Result<(u32, Option<pcode::Ops<'held>>), Stop> {
             self.decoded.push((span, address));
             let found = self
                 .instructions
                 .get(&address)
                 .ok_or(Stop::NotRepeated("no instruction in this test"))?;
             *ops = found.iter().collect();
-            Ok(self.lengths.get(&address).copied().unwrap_or(4))
+            Ok((self.lengths.get(&address).copied().unwrap_or(4), None))
         }
 
         fn callee(&mut self, target: u64) -> Result<Callee, Stop> {

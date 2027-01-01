@@ -8,7 +8,7 @@
 use ouro_ir::{Callee, Conventions, Layout, Machine, Program, Stop, Upto, Userop};
 use ouro_sleigh::decoder::decode;
 use ouro_sleigh::image;
-use ouro_sleigh::pcode::{Pcode, Varnode};
+use ouro_sleigh::pcode::{Ops, Pcode, Varnode};
 use pyo3::call::PyCallArgs;
 use pyo3::exceptions::{PyLookupError, PyValueError};
 use pyo3::intern;
@@ -108,8 +108,13 @@ impl<'py> Shown<'_, 'py> {
     }
 }
 
-impl Program for Shown<'_, '_> {
-    fn pcode(&mut self, span: usize, address: u64, ops: &mut Pcode) -> Result<u32, Stop> {
+impl<'held> Program<'held> for Shown<'_, '_> {
+    fn pcode(
+        &mut self,
+        span: usize,
+        address: u64,
+        ops: &mut Pcode,
+    ) -> Result<(u32, Option<Ops<'held>>), Stop> {
         let (start, _, block) = &self.blocks[span];
         let read;
         let bytes = if let Some(block) = block {
@@ -121,7 +126,8 @@ impl Program for Shown<'_, '_> {
         };
         let shown = &bytes[..bytes.len().min(self.window)];
         let decoded = self.decoded(shown, address, ops);
-        decoded.map_err(|error| stopped(error, &mut self.raised))
+        let length = decoded.map_err(|error| stopped(error, &mut self.raised))?;
+        Ok((length, None))
     }
 
     fn callee(&mut self, target: u64) -> Result<Callee, Stop> {

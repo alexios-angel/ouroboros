@@ -198,7 +198,7 @@ impl ByBlock {
 /// from its first address to one past its last, in the order of where they
 /// start.
 pub(crate) fn of(
-    program: &mut dyn Program,
+    program: &mut dyn Program<'_>,
     machine: &Machine,
     (entry, spans): (u64, &[(u64, u64)]),
 ) -> Result<Flow, Stop> {
@@ -353,8 +353,8 @@ fn leaders(ops: Ops<'_>) -> Result<Vec<i128>, Stop> {
 }
 
 /// Reads a function's p-code, an instruction after the other.
-struct Reader<'a> {
-    program: &'a mut dyn Program,
+struct Reader<'a, 'held> {
+    program: &'a mut dyn Program<'held>,
     machine: &'a Machine,
     flow: Flow,
     /// The number of each place met so far.
@@ -373,7 +373,7 @@ struct Reader<'a> {
 }
 
 /// Blocks and steps.
-impl Reader<'_> {
+impl Reader<'_, '_> {
     /// The block of a label, made when it is first asked for.
     fn block(&mut self, label: Label) -> BlockId {
         let next = BlockId::new(self.filled.len());
@@ -502,7 +502,7 @@ impl Reader<'_> {
 }
 
 /// Operations that branch.
-impl Reader<'_> {
+impl Reader<'_, '_> {
     /// What calls the function at `target`, or what it passes control on to.
     fn call(&mut self, target: u64) -> Result<Does, Stop> {
         Ok(match self.program.callee(target)? {
@@ -607,7 +607,7 @@ impl Reader<'_> {
 }
 
 /// Every other operation.
-impl Reader<'_> {
+impl Reader<'_, '_> {
     /// `CALLOTHER`: what the language declares, or the system call it is.
     /// Gives whether the kernel was entered, when it is a system call.
     fn call_other(&mut self, op: Op<'_>) -> Result<Option<bool>, Stop> {
@@ -717,7 +717,7 @@ impl Reader<'_> {
 }
 
 /// Instructions, and what is around them.
-impl Reader<'_> {
+impl Reader<'_, '_> {
     /// Read the p-code of one instruction, where control gets.
     fn instruction(&mut self, first: Here, ops: Ops<'_>) -> Result<(), Stop> {
         let leaders = leaders(ops)?;
@@ -757,7 +757,7 @@ impl Reader<'_> {
         self.enter((start, 0))?;
         let mut address = start;
         while address < stop {
-            let length = self.program.pcode(number, address, ops)?;
+            let (length, held) = self.program.pcode(number, address, ops)?;
             let following = address
                 .checked_add(u64::from(length))
                 .filter(|following| *following > address)
@@ -769,7 +769,7 @@ impl Reader<'_> {
             }
             if self.current.is_some() {
                 self.address = address;
-                let ops = ops.all();
+                let ops = held.unwrap_or_else(|| ops.all());
                 let calls = |opcode| matches!(opcode, Opcode::Call | Opcode::CallInd);
                 let first = Here {
                     address,

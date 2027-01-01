@@ -10,7 +10,7 @@ use ouro_library::printf::{self, Reads};
 use ouro_library::scanf;
 use ouro_print::Names;
 use ouro_program::Format;
-use ouro_sleigh::pcode::{Op, Pcode, Varnode};
+use ouro_sleigh::pcode::{Op, Ops, Pcode, Varnode};
 use ouro_tree::{Around, Prototype, Structure, There, Widths};
 
 use crate::body::Body;
@@ -27,17 +27,22 @@ pub(crate) struct Decoded<'a> {
     pub next: usize,
 }
 
-impl Program for Decoded<'_> {
-    fn pcode(&mut self, _span: usize, address: u64, ops: &mut Pcode) -> Result<u32, Stop> {
-        let rows = &self.body.rows;
-        if rows.get(self.next).is_none_or(|row| row.address != address) {
+impl<'a> Program<'a> for Decoded<'a> {
+    fn pcode(
+        &mut self,
+        _span: usize,
+        address: u64,
+        _ops: &mut Pcode,
+    ) -> Result<(u32, Option<Ops<'a>>), Stop> {
+        let body = self.body;
+        let next = body.rows.get(self.next);
+        if next.is_none_or(|row| row.address != address) {
             let missing = Stop::NotRepeated("an address has no instruction");
-            self.next = self.body.index_of(address).ok_or(missing)?;
+            self.next = body.index_of(address).ok_or(missing)?;
         }
-        let row = &rows[self.next];
+        let row = &body.rows[self.next];
         self.next += 1;
-        ops.set(self.body.ops_of(row));
-        Ok(row.length.into())
+        Ok((row.length.into(), Some(body.ops_of(row))))
     }
 
     fn callee(&mut self, target: u64) -> Result<Callee, Stop> {

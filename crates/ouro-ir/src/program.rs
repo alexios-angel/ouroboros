@@ -1,6 +1,6 @@
 //! The program that a function is read from, as this crate sees it.
 
-use ouro_sleigh::pcode::{Pcode, Varnode};
+use ouro_sleigh::pcode::{Ops, Pcode, Varnode};
 
 use crate::Stop;
 use crate::attribute::Name;
@@ -42,16 +42,21 @@ pub enum Userop {
     },
 }
 
-/// What lifting asks of the program.
-pub trait Program {
-    /// Put the p-code of the instruction at `address` into `ops`, in place of
-    /// what is there, and give the instruction's length. `span` says which of
-    /// the function's blocks the address is in.
+/// What lifting asks of the program. What was decoded before stays for `'held`.
+pub trait Program<'held> {
+    /// Give the length of the instruction at `address`, and its p-code if it was decoded
+    /// before. If not, put that into `ops`, in place of what is there. `span` says which
+    /// of the function's blocks the address is in.
     ///
     /// # Errors
     ///
     /// When there is no instruction at the address.
-    fn pcode(&mut self, span: usize, address: u64, ops: &mut Pcode) -> Result<u32, Stop>;
+    fn pcode(
+        &mut self,
+        span: usize,
+        address: u64,
+        ops: &mut Pcode,
+    ) -> Result<(u32, Option<Ops<'held>>), Stop>;
 
     /// Where a call of `target` really goes.
     ///

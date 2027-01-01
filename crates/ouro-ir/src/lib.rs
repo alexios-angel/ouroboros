@@ -391,7 +391,7 @@ pub struct Layout<'a> {
 /// A [`Stop`], when `program` gives one, when its p-code is not such as an
 /// instruction has, or when a step cannot go on.
 pub fn lift_by_steps(
-    program: &mut dyn Program,
+    program: &mut dyn Program<'_>,
     machine: &Machine,
     layout: Layout<'_>,
     conventions: &Conventions,
@@ -411,7 +411,7 @@ pub fn lift_by_steps(
 ///
 /// As [`lift_by_steps`].
 pub fn lift(
-    program: &mut dyn Program,
+    program: &mut dyn Program<'_>,
     machine: &Machine,
     layout: Layout<'_>,
     conventions: &Conventions,
