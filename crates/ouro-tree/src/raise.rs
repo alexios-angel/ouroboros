@@ -391,7 +391,18 @@ impl<'a> Raiser<'a> {
 
     /// Set the variable of each target to its source, all at once as far as
     /// anyone can tell.
-    pub(super) fn copies(&mut self, pairs: &[(ValueId, ValueId)]) -> Result<(), Unshaped> {
+    pub(super) fn copies(
+        &mut self,
+        mut pairs: impl ExactSizeIterator<Item = (ValueId, ValueId)>,
+    ) -> Result<(), Unshaped> {
+        if pairs.len() < 2 {
+            let pair = pairs.next();
+            let copy = pair.map(|(target, source)| self.copy_to(target, source));
+            if let Some((var, value)) = copy.transpose()?.flatten() {
+                self.set(var, value);
+            }
+            return Ok(());
+        }
         let mut pending = self.pending(pairs)?;
         let mut parked = Vec::new();
         while !pending.is_empty() {
@@ -416,38 +427,50 @@ impl<'a> Raiser<'a> {
     }
 
     /// The copies worth making.
-    fn pending(&mut self, pairs: &[(ValueId, ValueId)]) -> Result<Vec<Copy>, Unshaped> {
+    fn pending(
+        &mut self,
+        pairs: impl ExactSizeIterator<Item = (ValueId, ValueId)>,
+    ) -> Result<Vec<Copy>, Unshaped> {
         let mut pending = Vec::with_capacity(pairs.len());
         for (target, source) in pairs {
-            if !self.is_unset(*source) {
-                pending.extend(self.copy_to(*target, *source)?);
+            if let Some((var, value)) = self.copy_to(target, source)? {
+                pending.push(Copy {
+                    var,
+                    value,
+                    reads: self.read_in(value),
+                    onward: self.onward(target),
+                });
             }
         }
         Ok(pending)
     }
 
-    /// The copy that has the variable of `target` hold `source`. None where
-    /// it does already.
-    fn copy_to(&mut self, target: ValueId, source: ValueId) -> Result<Option<Copy>, Unshaped> {
+    /// The variables that an expression uses.
+    fn read_in(&self, value: ExprId) -> Vec<VarId> {
+        let mut found = Vec::new();
+        self.tree.each_under(value, &mut |expr| {
+            if let ExprKind::Var(var) = self.tree[expr].kind {
+                found.push(var);
+            }
+        });
+        found
+    }
+
+    /// The variable of `target`, and what it is set to to hold `source`. None
+    /// where it does already, and for a value nobody set.
+    fn copy_to(
+        &mut self,
+        target: ValueId,
+        source: ValueId,
+    ) -> Result<Option<(VarId, ExprId)>, Unshaped> {
+        if self.is_unset(source) {
+            return Ok(None);
+        }
         let var = self.variable(target);
         let value = self.copied(var, source)?;
         let is_read = matches!(self.tree[value].kind, ExprKind::Read(_));
-        if is_read && self.tree.var_of(value) == Some(var) {
-            return Ok(None);
-        }
-        let mut reads = Vec::new();
-        self.tree.each_under(value, &mut |expr| {
-            if let ExprKind::Var(read) = self.tree[expr].kind {
-                reads.push(read);
-            }
-        });
-        let onward = self.onward(target);
-        Ok(Some(Copy {
-            var,
-            value,
-            reads,
-            onward,
-        }))
+        let holds = is_read && self.tree.var_of(value) == Some(var);
+        Ok((!holds).then_some((var, value)))
     }
 
     /// An `if` on what `test` makes, the other way round when it is told so.

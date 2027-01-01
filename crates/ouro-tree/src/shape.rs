@@ -130,7 +130,7 @@ impl<'g, 'a> Shaper<'g, 'a> {
     fn onto(&mut self, at: usize, place: Where, side: Option<usize>) -> Done {
         let node = &self.graph.nodes[at];
         self.work(node.work)?;
-        self.raiser.copies(&node.hands)?;
+        self.raiser.copies(node.hands.iter().copied())?;
         let meets = self.meets(at);
         if node.exits.len() > 1 && node.test.is_none() {
             return self.cases(at, &meets, place);
@@ -230,8 +230,7 @@ impl<'g, 'a> Shaper<'g, 'a> {
     fn hand_on(&mut self, edge: &Edge<'a>) -> Done {
         let block = self.graph.nodes[edge.to].block;
         let taking = self.raiser.function[block].args().iter().copied();
-        let pairs: Vec<_> = taking.zip(edge.values.iter().copied()).collect();
-        self.raiser.copies(&pairs)
+        self.raiser.copies(taking.zip(edge.values.iter().copied()))
     }
 
     /// Have what an edge leads to get variables of its own, but for what was set
