@@ -46,12 +46,12 @@ impl Function {
     /// The argument of a block that a branch hands one of its operands on as.
     /// None for what a branch goes by, and for what others read.
     pub(crate) fn handed_on_as(&self, reader: Use) -> Option<ValueId> {
-        let spans = self.spans(reader.op)?;
-        let mut ways = spans.iter().zip(&self[reader.op].successors);
+        let spans = self.each_span(reader.op)?;
+        let mut ways = spans.zip(&self[reader.op].successors);
         // A block takes as many as it is handed: what comes after those goes
         // another way.
         let taken = ways.find_map(|((first, _), block)| {
-            let at = (reader.index as usize).checked_sub(*first)?;
+            let at = (reader.index as usize).checked_sub(first)?;
             self[*block].args.get(at)
         });
         taken.copied()
@@ -65,24 +65,31 @@ impl Function {
 
     /// Where among its operands a branch keeps what it hands each successor,
     /// as (first, how many). None for what is no branch of `cf`.
-    pub(crate) fn spans(&self, op: OpId) -> Option<SmallVec<[(usize, usize); 2]>> {
+    pub(crate) fn each_span(
+        &self,
+        op: OpId,
+    ) -> Option<impl Iterator<Item = (usize, usize)> + Clone> {
         let held = &self[op];
-        let handed = match &held.kind {
-            Kind::Cf(Cf::Branch) => {
-                return Some(SmallVec::from_slice(&[(0, held.operands.len())]));
-            }
-            Kind::Cf(Cf::CondBranch { handed }) => &handed[..],
-            Kind::Cf(Cf::Switch { handed, .. }) => &handed[..],
+        // A branch that leads one way hands on all that it reads. The first operand of any
+        // other is what it goes by.
+        let (all, handed) = match &held.kind {
+            Kind::Cf(Cf::Branch) => (Some(held.operands.len()), &[][..]),
+            Kind::Cf(Cf::CondBranch { handed }) => (None, &handed[..]),
+            Kind::Cf(Cf::Switch { handed, .. }) => (None, &handed[..]),
             _ => return None,
         };
-        // The first operand is what the branch goes by.
-        let mut first = 1;
-        let spans = handed.iter().map(|count| {
-            let count = *count as usize;
-            first += count;
-            (first - count, count)
-        });
-        Some(spans.collect())
+        let handed = handed.iter().map(|count| *count as usize);
+        let counts = all.into_iter().chain(handed);
+        Some(counts.scan(usize::from(all.is_none()), |next, count| {
+            let first = *next;
+            *next += count;
+            Some((first, count))
+        }))
+    }
+
+    /// The same in a list.
+    pub(crate) fn spans(&self, op: OpId) -> Option<SmallVec<[(usize, usize); 2]>> {
+        self.each_span(op).map(Iterator::collect)
     }
 
     /// The same, where the clean-ups follow what is handed on:
@@ -97,12 +104,12 @@ impl Function {
     /// block takes. What is no such branch hands on nothing that could be amiss.
     pub(crate) fn hands_what_is_taken(&self, op: OpId) -> bool {
         let held = &self[op];
-        let Some(spans) = self.spans(op) else {
+        let Some(spans) = self.each_span(op) else {
             return true;
         };
         let taken = held.successors.iter().map(|block| self[*block].args.len());
-        let reads = spans.last().map_or(0, |span| span.0 + span.1);
-        spans.iter().map(|span| span.1).eq(taken) && reads == held.operands.len()
+        let reads = spans.clone().last().map_or(0, |span| span.0 + span.1);
+        spans.map(|span| span.1).eq(taken) && reads == held.operands.len()
     }
 
     /// The operation an edge belongs to and where it keeps the edge's values:
@@ -111,8 +118,8 @@ impl Function {
         let stop = Stop::NotRepeated("an edge of an operation that is no branch of `cf`");
         let missing = Stop::NotRepeated("an edge its branch does not have");
         let op = self[edge.source].last_op.ok_or(stop.clone())?;
-        let spans = self.spans(op).ok_or(stop)?;
-        let (first, count) = *spans.get(edge.index).ok_or(missing)?;
+        let mut spans = self.each_span(op).ok_or(stop)?;
+        let (first, count) = spans.nth(edge.index).ok_or(missing)?;
         if first + count > self[op].operands.len() {
             return Err(Stop::NotRepeated(
                 "a branch that says it hands more than it reads",
