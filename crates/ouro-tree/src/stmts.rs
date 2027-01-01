@@ -172,7 +172,10 @@ impl Editor<'_> {
         for stmt in stmts {
             nested += usize::from(self.nests(*stmt));
             tree.each_below(*stmt, |below| match below {
-                Below::Expr(expr) => tree.each_under(expr, &mut add_choice),
+                Below::Expr(expr) if self.uses.has_choice() => {
+                    tree.each_under(expr, &mut add_choice);
+                }
+                Below::Expr(_) => {}
                 Below::First(first) => nested += self.holding(&[first]),
                 Below::Block(block) => nested += self.holding(&tree[block]),
             });

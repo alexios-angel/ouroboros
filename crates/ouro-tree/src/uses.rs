@@ -36,6 +36,8 @@ pub struct Uses {
     declared: Vec<VarId>,
     declared_by: Vec<Option<StmtId>>,
     has_address: Vec<bool>,
+    /// Whether there was a `?:`. No pass but the first makes one.
+    has_choice: bool,
 }
 
 /// Have a list be so long and say nothing yet, in the room it has.
@@ -115,6 +117,7 @@ impl Uses {
         blank(&mut self.holder_of, tree.block_count());
         blank(&mut self.declared_by, vars);
         blank(&mut self.has_address, vars);
+        self.has_choice = false;
     }
 
     fn add_block(&mut self, tree: &Tree, block: BlockId) {
@@ -164,6 +167,7 @@ impl Uses {
                     self.has_address[var.index()] = true;
                 }
             }
+            ExprKind::Choose(..) => self.has_choice = true,
             _ => {}
         }
     }
@@ -307,6 +311,11 @@ impl Uses {
     #[must_use]
     pub(crate) fn has_address(&self, var: VarId) -> bool {
         self.has_address[var.index()]
+    }
+
+    /// Whether the function may choose between two values by a `?:`.
+    pub(crate) fn has_choice(&self) -> bool {
+        self.has_choice
     }
 
     /// The variables of the function: its parameters, and the others in the
