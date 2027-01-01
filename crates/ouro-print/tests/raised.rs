@@ -357,6 +357,45 @@ fn a_shift_that_may_go_by_all_bits_takes_two_steps() {
     }
 }
 
+/// The C of a shift of a number by `(n <= most) * (all - n)`.
+fn cleared(op: &str, most: u32, all: u32) -> String {
+    let blocks = format!(
+        r#"  %x = "pcode.load"(%p) : (i64) -> i32
+  %most = "pcode.const"() <{{value = {most} : i32}}> : () -> i32
+  %all = "pcode.const"() <{{value = {all} : i32}}> : () -> i32
+  %fits = "pcode.int_lessequal"(%n, %most) : (i32, i32) -> i32
+  %less = "pcode.int_sub"(%all, %n) : (i32, i32) -> i32
+  %by = "pcode.int_mult"(%fits, %less) : (i32, i32) -> i32
+  %y = "pcode.{op}"(%x, %by) : (i32, i32) -> i32
+  "pcode.return"(%y) : (i32) -> ()
+"#
+    );
+    small(&blocks, Language::C).unwrap()
+}
+
+#[test]
+fn a_shift_by_nothing_or_all_bits_has_room_for_both() {
+    let x = "*(uint32_t *)param_1";
+    let by = "(param_2 <= 32) * (32 - param_2)";
+    for (op, wanted) in [
+        ("int_left", format!("(uint64_t){x} << ({by})")),
+        ("int_right", format!("(uint64_t){x} >> ({by})")),
+        (
+            "int_sright",
+            format!("(int64_t)(int32_t){x} >> ((int32_t)({by}))"),
+        ),
+    ] {
+        let c = cleared(op, 32, 32);
+        assert!(c.contains(&wanted), "{c}");
+    }
+    // It goes by fewer bits than all, or this says nothing of how far.
+    for (most, all) in [(32, 31), (31, 32)] {
+        let c = cleared("int_left", most, all);
+        let wanted = format!("return {x} << ((param_2 <= {most}) * ({all} - param_2));");
+        assert!(c.contains(&wanted), "{c}");
+    }
+}
+
 #[test]
 fn the_first_way_out_that_gives_anything_says_what_is_given() {
     let blocks = r#"  "cf.cond_br"(%test)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()

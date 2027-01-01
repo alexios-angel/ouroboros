@@ -10,7 +10,7 @@ use super::memory::number;
 use super::signs::reads_reals;
 use crate::language::UNNAMED;
 use crate::shape::Unshaped;
-use crate::tree::{ExprId, ExprKind, Intrinsic, Operator, Prefix};
+use crate::tree::{Expr, ExprId, ExprKind, Intrinsic, Operator, Prefix};
 use crate::ty::{Ty, Type};
 
 type Made = Result<ExprId, Unshaped>;
@@ -399,9 +399,13 @@ impl Raiser<'_> {
                 return Ok(self.tree.binary(op, left, right, ty));
             }
         }
-        let made = self.sides(op, signed, inputs, ty)?;
-        if matches!(op, Operator::Left | Operator::Right) && self.may_go_by_all(inputs, bits) {
-            self.in_two_steps(made);
+        let mut made = self.sides(op, signed, inputs, ty)?;
+        if matches!(op, Operator::Left | Operator::Right) {
+            if self.may_go_by_all(inputs, bits) {
+                self.in_two_steps(made);
+            } else if self.is_none_to_all(inputs[1], bits) {
+                made = self.in_twice_the_width(made);
+            }
         }
         if signed && matches!(op, Operator::Div | Operator::Rem | Operator::Right) {
             // The result goes back to being an unsigned value.
@@ -460,6 +464,38 @@ impl Raiser<'_> {
             by = tree.binary(Operator::Sub, by, less, tree[by].ty);
         }
         tree[shift].kind = ExprKind::Binary(op, first, by);
+    }
+
+    /// Whether a number is `(n <= bits) * (bits - n)`, which is how far `bzhi`
+    /// shifts up and down again: by nothing, by all bits, or by what lies
+    /// between.
+    fn is_none_to_all(&self, by: ValueId, bits: u32) -> bool {
+        let function = self.function;
+        let is_all = |value| function.constant(value) == Some(Number::from(bits));
+        let sides = |value, opcode| {
+            let maker = &function[function.maker(value)?];
+            (*maker.kind() == opcode).then_some(maker.operands())
+        };
+        let Some([fits, less]) = sides(by, Opcode::IntMult) else {
+            return false;
+        };
+        let fits = sides(*fits, Opcode::IntLessEqual);
+        let less = sides(*less, Opcode::IntSub);
+        fits.zip(less)
+            .is_some_and(|(fits, less)| fits[0] == less[1] && is_all(fits[1]) && is_all(less[0]))
+    }
+
+    /// A shift worked out in a number twice as wide. C says what one by all
+    /// bits leaves of that.
+    fn in_twice_the_width(&mut self, shift: ExprId) -> ExprId {
+        let Expr { kind, ty } = self.tree[shift];
+        let (ExprKind::Binary(op, value, by), Some((bits, signed))) = (kind, ty.whole()) else {
+            return shift;
+        };
+        let wide = Ty::int(2 * bits, signed);
+        let value = self.tree.cast(wide, value);
+        let made = self.tree.binary(op, value, by, wide);
+        self.tree.cast(ty, made)
     }
 
     /// A value moved down by so many bytes, before it is cut to a narrower
