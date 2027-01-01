@@ -3,6 +3,7 @@
 use ouro_core::Opcode;
 use ouro_ir::objects::Reference;
 use ouro_sleigh::pcode::{CONST_SPACE, Op, Varnode};
+use rayon::prelude::*;
 
 use super::{Body, Row};
 use crate::ground::Ground;
@@ -156,12 +157,39 @@ pub(crate) fn join_same(names: &mut Vec<Reference>) {
     names.dedup_by(|later, first| {
         let is_same = later.address == first.address;
         if is_same {
-            first.is_taken |= later.is_taken;
-            first.is_reached |= later.is_reached;
-            first.written = first.written.max(later.written);
+            join(first, later);
         }
         is_same
     });
+}
+
+/// Note what is done with an address besides.
+fn join(named: &mut Reference, other: &Reference) {
+    named.is_taken |= other.is_taken;
+    named.is_reached |= other.is_reached;
+    named.written = named.written.max(other.written);
+}
+
+/// Add the names of one list to another. Both name each address once, the
+/// lowest first.
+pub(crate) fn add_names(names: &mut Vec<Reference>, others: &[Reference]) {
+    let place = |other: &Reference| names.binary_search_by_key(&other.address, |one| one.address);
+    let places: Vec<_> = others.par_iter().map(place).collect();
+    let mut new = Vec::new();
+    for (other, place) in others.iter().zip(places) {
+        match place {
+            Ok(at) => join(&mut names[at], other),
+            Err(at) => new.push((at, *other)),
+        }
+    }
+    let mut end = names.len();
+    names.extend(new.iter().map(|(_, other)| *other));
+    // The last goes to its place first, and what comes after it moves up.
+    for (before, (at, other)) in new.iter().enumerate().rev() {
+        names.copy_within(*at..end, at + before + 1);
+        names[at + before] = *other;
+        end = *at;
+    }
 }
 
 /// Whether an instruction of `AArch64` is `adrp`, which makes the address of a
@@ -177,7 +205,9 @@ mod tests {
 
     use super::*;
     use crate::ground::Jumps;
-    use crate::testing::{CODE, CONSTANTS, body, ground, ground_in_parts, ground_with, op, put};
+    use crate::testing::{
+        CODE, CONSTANTS, body, ground, ground_in_parts, ground_with, named, op, put,
+    };
 
     #[test]
     fn it_names_the_addresses_in_the_program() {
@@ -207,6 +237,42 @@ mod tests {
             named(CONSTANTS + 0x30, false, false, 0),
         ];
         assert_eq!(body.names(&ground), names);
+    }
+
+    /// Those of the addresses 0 to 5 that have their bit set here.
+    fn those(bits: u64, name: impl Fn(u64) -> Reference) -> Vec<Reference> {
+        let chosen = (0..6).filter(|address| bits >> address & 1 == 1);
+        chosen.map(name).collect()
+    }
+
+    #[test]
+    fn names_are_added_as_if_all_were_put_in_order_again() {
+        let taken = |address| Reference {
+            is_taken: true,
+            written: address as u32,
+            ..named(address)
+        };
+        let reached = |address| Reference {
+            is_reached: true,
+            written: 3,
+            ..named(address)
+        };
+        for (one, other) in (0..64).flat_map(|one| (0..64).map(move |other| (one, other))) {
+            let (mut names, others) = (those(one, taken), those(other, reached));
+            let mut expected = [&names[..], &others].concat();
+            expected.sort_by_key(|named| named.address);
+            join_same(&mut expected);
+            add_names(&mut names, &others);
+            assert_eq!(names, expected);
+        }
+        // One that both have is all that either says of it.
+        let mut names = vec![taken(5)];
+        add_names(&mut names, &[reached(5)]);
+        let both = Reference {
+            is_reached: true,
+            ..taken(5)
+        };
+        assert_eq!(names, [both]);
     }
 
     #[test]

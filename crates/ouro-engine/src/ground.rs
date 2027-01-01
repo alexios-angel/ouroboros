@@ -8,7 +8,7 @@ use ouro_program::{Format, Pointer, Program};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::body::join_same;
+use crate::body::{add_names, join_same};
 use crate::library::{Header, Library};
 use crate::maker::Look;
 use crate::names::Renamed;
@@ -162,9 +162,10 @@ impl<'a> Ground<'a> {
         let new = found
             .par_iter()
             .flat_map_iter(|(_, look)| look.names.iter().chain(&look.names_beyond));
-        self.named.par_extend(new.copied());
-        self.named.par_sort_unstable_by_key(|named| named.address);
-        join_same(&mut self.named);
+        let mut new: Vec<_> = new.copied().collect();
+        new.par_sort_unstable_by_key(|named| named.address);
+        join_same(&mut new);
+        add_names(&mut self.named, &new);
     }
 
     /// Note for each place that is filled when the program starts what may come
@@ -303,9 +304,11 @@ mod tests {
             names_beyond: vec![named(0x10)],
             ..Look::default()
         };
+        // What was known before is still known.
+        ground.named = vec![named(0x18)];
         ground.learn_names(&[(CODE, look)]);
         let learned: Vec<_> = ground.named.iter().map(|named| named.address).collect();
-        assert_eq!(learned, [0x10, 0x20]);
+        assert_eq!(learned, [0x10, 0x18, 0x20]);
     }
 
     #[test]

@@ -24,7 +24,7 @@ mod refers;
 mod walk;
 
 use marks::{LED_TO, Marks};
-pub(crate) use refers::{Refers, join_same};
+pub(crate) use refers::{Refers, add_names, join_same};
 use walk::Walk;
 
 /// One instruction of a function.
