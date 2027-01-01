@@ -302,9 +302,9 @@ def test_what_a_listing_declares_follows_its_names_and_its_language(tmp_path: Pa
 @pytest.mark.parametrize(
     ("emitter", "line"),
     [
-        ("c", "gcc -fwrapv -fno-strict-aliasing FILE.c -lz-1.2 -lm"),
-        ("c-high", "gcc -fwrapv -fno-strict-aliasing FILE.c -lz-1.2 -lm"),
-        ("c++", "g++ -fwrapv -fno-strict-aliasing FILE.cpp -lz-1.2 -lm"),
+        ("c", "gcc -fno-strict-overflow -fno-strict-aliasing FILE.c -lz-1.2 -lm"),
+        ("c-high", "gcc -fno-strict-overflow -fno-strict-aliasing FILE.c -lz-1.2 -lm"),
+        ("c++", "g++ -fno-strict-overflow -fno-strict-aliasing FILE.cpp -lz-1.2 -lm"),
         ("rust", ""),
     ],
 )

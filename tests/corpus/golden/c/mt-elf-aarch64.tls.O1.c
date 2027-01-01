@@ -1,7 +1,7 @@
 /* Left out as start-up code the C library and the linker add: entry, FUN_0101065c,
    __libc_csu_init, __libc_csu_fini, FUN_01010770, FUN_01010774. */
 
-/* Compile with: gcc -fwrapv -fno-strict-aliasing FILE.c -lpthread */
+/* Compile with: gcc -fno-strict-overflow -fno-strict-aliasing FILE.c -lpthread */
 
 #include <pthread.h>
 #include <stdbool.h>

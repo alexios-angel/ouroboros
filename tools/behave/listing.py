@@ -33,7 +33,7 @@ AT_ONCE += [
     for size in ("", "f", "l")
 ]
 CLANG = (
-    "clang", "-O1", "-ffreestanding", "-fwrapv", "-fno-strict-aliasing", "-w",
+    "clang", "-O1", "-ffreestanding", "-fno-strict-overflow", "-fno-strict-aliasing", "-w",
     "-fno-asynchronous-unwind-tables", "-mllvm", "-disable-loop-idiom-all",
     # Any address can be reached, and none is asked of a table that a linker makes.
     "-mcmodel=large", "-fno-pic", "-fno-pie", "-fno-stack-protector",

@@ -134,6 +134,7 @@ uint32_t aligned(void)
     return at & 15;
 }
 CALLED void *memcpy(void *to, const void *from, uint64_t size) { count++; return to; }
+uint32_t ends_before(uint64_t a, uint64_t b) { return a + (b | 0xffffffff00000000) < a; }
 uint64_t picked(const uint64_t *from, uint64_t a)
 {
     uint64_t of[8];
@@ -268,7 +269,7 @@ def program(scratch: Path) -> Iterator[Program]:
     source, second, built = scratch / "small.c", scratch / "second.c", scratch / "small"
     source.write_text(ORIGINAL, encoding="utf-8")
     second.write_text(SECOND, encoding="utf-8")
-    options = ["-O1", "-w", "-fwrapv", "-nostdlib", "-static", "-fno-stack-protector"]
+    options = ["-O1", "-w", "-fno-strict-overflow", "-nostdlib", "-static", "-fno-stack-protector"]
     subprocess.run(["gcc", *options, "-o", built, source, second, "-lgcc"], check=True)
     with analysed(scratch, built) as analysis:
         square, leaps = map(analysis.program.function_named, ("square", "leaps"))
@@ -351,6 +352,10 @@ RIGHT = {
         "uint32_t stops(uint32_t a)\n{\n    if (a >= 6) stop(a);\n    return a;\n}"
     ),
     "a stack where the caller has put it": "uint32_t aligned(void)\n{\n    return 0;\n}",
+    "a pointer that goes over the end of memory": (
+        "uint32_t ends_before(uint8_t *a, uint64_t b)\n"
+        "{\n    return a + (b | 0xffffffff00000000) < a;\n}"
+    ),
     "a pointer to a structure that is set later": (
         "void stores(uint32_t *to, uint32_t a)\n"
         "{\n    struct both *b;\n    b = (struct both *)to;\n    *((uint32_t *)&b->a + 1) = a;\n}"

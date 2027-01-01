@@ -1,4 +1,4 @@
-/* Compile with: gcc -fwrapv -fno-strict-aliasing FILE.c */
+/* Compile with: gcc -fno-strict-overflow -fno-strict-aliasing FILE.c */
 
 #define _GNU_SOURCE
 #include <stdbool.h>

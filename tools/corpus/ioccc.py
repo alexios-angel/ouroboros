@@ -281,7 +281,7 @@ def checked(folder: Path, route: str) -> dict[str, Any]:
     return {"compiles": True, "same": True, "why": ""}
 
 
-FLAGS = ("-fwrapv", "-fno-strict-aliasing")
+FLAGS = ("-fno-strict-overflow", "-fno-strict-aliasing")
 
 
 def inside(route: str, names: list[str]) -> None:

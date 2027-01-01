@@ -95,7 +95,7 @@ STRICT = ("-Werror=incompatible-pointer-types", "-Werror=int-conversion")
 
 def printed(folder: Path, name: str, *more: str) -> str:
     """What gcc's build of a file prints."""
-    flags = ["-fwrapv", "-fno-strict-aliasing", "-O1", *more]
+    flags = ["-fno-strict-overflow", "-fno-strict-aliasing", "-O1", *more]
     made = subprocess.run(
         ["gcc", *flags, "-o", name, f"{name}.c", "-lm"],
         cwd=folder, capture_output=True, text=True, check=False,

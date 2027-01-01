@@ -181,7 +181,9 @@ def compile_with(program: ProgramDB, language: str) -> str:
     files = [name for name, _ in program.libraries() if name.startswith("lib") and ".so" in name]
     names = [name.removeprefix("lib").partition(".so")[0] for name in files]
     linked = "".join(f" -l{name}" for name in names if name != "c")
-    return f"/* Compile with: {compiler} -fwrapv -fno-strict-aliasing {file}{linked} */\n"
+    # In a processor numbers wrap around, and so do addresses. `-fwrapv` tells of numbers only.
+    options = "-fno-strict-overflow -fno-strict-aliasing"
+    return f"/* Compile with: {compiler} {options} {file}{linked} */\n"
 
 
 def demangled(analysis: Analysis, function: Function, text: str, language: str) -> str:

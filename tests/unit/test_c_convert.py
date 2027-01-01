@@ -180,7 +180,7 @@ def ran(tmp_path: Path, text: str) -> list[int]:
     head = "#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n"
     wide = "typedef unsigned __int128 uint128_t;\n"
     (tmp_path / "f.c").write_text(head + wide + text)
-    made = ["gcc", "-w", "-fwrapv", "-o", tmp_path / "f", tmp_path / "f.c"]
+    made = ["gcc", "-w", "-fno-strict-overflow", "-o", tmp_path / "f", tmp_path / "f.c"]
     subprocess.run(made, check=True)
     done = subprocess.run([tmp_path / "f"], capture_output=True, text=True, check=True)
     return [int(line) for line in done.stdout.split()]

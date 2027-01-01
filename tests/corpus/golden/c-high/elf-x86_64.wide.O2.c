@@ -2,7 +2,7 @@
    FUN_00101030, entry, deregister_tm_clones, register_tm_clones, __do_global_dtors_aux,
    frame_dummy, _fini. Left out as code the compiler adds to do arithmetic: __udivti3. */
 
-/* Compile with: gcc -fwrapv -fno-strict-aliasing FILE.c */
+/* Compile with: gcc -fno-strict-overflow -fno-strict-aliasing FILE.c */
 
 #include <stdbool.h>
 #include <stdint.h>

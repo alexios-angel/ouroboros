@@ -185,6 +185,11 @@ they want you to see.
 
 Rather read C++ or Rust? Add `--to c++` or `--to rust`.
 
+Want to compile that C again? Give `gcc` or `clang` the options
+`-fno-strict-overflow -fno-strict-aliasing`, as the comment at the top says. In a
+processor, a number or an address that gets too big starts again from zero. C
+leaves open what happens then, and a compiler may make something else of it.
+
 ## 🥷 Compilers are sneaky
 
 Processors are slow at dividing, so compilers avoid it. You write

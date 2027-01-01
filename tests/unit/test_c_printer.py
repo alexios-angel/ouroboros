@@ -362,7 +362,7 @@ int main(void)
     }}
 }}
 """)
-    options = ["-fwrapv", "-fno-strict-aliasing", "-w"]
+    options = ["-fno-strict-overflow", "-fno-strict-aliasing", "-w"]
     subprocess.run(["gcc", *options, "-o", folder / "works", source], check=True)
     ran = subprocess.run([folder / "works"], capture_output=True, text=True, check=True)
     return [int(line) for line in ran.stdout.split()]

@@ -1,4 +1,5 @@
-/* What the C of a decompiled program uses that C itself does not have. */
+/* What the C of a decompiled program uses that C itself does not have.
+   Compile with -fno-strict-overflow -fno-strict-aliasing: the program counts on both. */
 #pragma once
 
 /* The headers of the system show all they have only to who asks for it. */
