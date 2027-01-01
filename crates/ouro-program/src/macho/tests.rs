@@ -103,23 +103,26 @@ impl Form {
     }
 }
 
-/// A program with four slots in one chain. `kind` is the form of a slot.
-fn chained(kind: u32, slots: [u64; 4]) -> Vec<u8> {
+/// A program with slots in one chain. `kind` is the form of a slot. They can
+/// ask for a name, and the file says it so many times.
+fn chained(kind: u32, slots: &[u64], name: &str, times: u32) -> Vec<u8> {
     let table = [
-        // Where the other parts are, and that there is one name.
-        &[0, 28, 64, 68, 1, 1, 0][..],
+        // Where the other parts are, and how many names there are.
+        &[0, 28, 64, 64 + 4 * times, times, 1, 0][..],
         // Of two segments the second one has a chain, in its first page.
         &[2, 0, 12, 24, kind << 16 | 0x1000, 0x400, 0, 0, 1],
-        &[1 << 9 | 1],
+        &vec![1 << 9 | 1; times as usize],
     ];
-    let table = [bytes(&table.concat()), b"\0_puts\0".to_vec()].concat();
+    let name = format!("\0{name}\0").into_bytes();
+    let table = [bytes(&table.concat()), name].concat();
+    let size = 8 * slots.len() as u32;
     let commands = [
         WIDE.segment(CODE),
-        WIDE.segment(DATA),
-        command(macho::LC_DYLD_CHAINED_FIXUPS, &[0x500, table.len() as u32]),
+        WIDE.segment(Part { size, ..DATA }),
+        command(macho::LC_DYLD_CHAINED_FIXUPS, &[0x2000, table.len() as u32]),
     ];
-    let slots = slots.map(u64::to_le_bytes).concat();
-    WIDE.file(&commands, &[(0x400, &slots), (0x500, &table)])
+    let slots: Vec<u8> = slots.iter().flat_map(|slot| slot.to_le_bytes()).collect();
+    WIDE.file(&commands, &[(0x400, &slots), (0x2000, &table)])
 }
 
 #[test]
@@ -135,7 +138,7 @@ fn a_chain_is_followed_from_slot_to_slot() {
             7,
             from | 16,
         ];
-        let data = chained(kind, slots);
+        let data = chained(kind, &slots, "_puts", 1);
         let program = Program::read(&data).unwrap();
         let import = &program.imports()[0];
         assert_eq!((&*import.name, import.added), ("puts", 24));
@@ -151,7 +154,7 @@ fn a_chain_is_followed_from_slot_to_slot() {
 
 #[test]
 fn a_chain_that_asks_for_no_name_of_the_file_is_refused() {
-    let data = chained(6, [1 << 63 | 1, 0, 0, 0]);
+    let data = chained(6, &[1 << 63 | 1, 0, 0, 0], "_puts", 1);
     let error = Program::read(&data).unwrap_err();
     assert_eq!(
         error,
@@ -271,6 +274,62 @@ fn a_table_that_many_sections_have_is_refused() {
         let error = Program::read(&WIDE.file(&commands, &[])).unwrap_err();
         let overlap = "its tables lie over one another";
         assert_eq!(error, Unreadable::Damaged(overlap.into()));
+    }
+}
+
+/// A program that says one long name so many times: for its symbols, for the
+/// slots that a table has, and for those that a list has.
+fn repeating([symbols, slots, listed]: [usize; 3]) -> Vec<u8> {
+    let name = &[b'a'; 5000][..];
+    let names = [b"\0", name, b"\0"].concat();
+    let list = [b"\x11\x40", name, b"\0\x51\x72\0", &vec![0x90; listed]].concat();
+    let size = |count: usize| 8 * count as u32;
+    let in_table = Part {
+        kind: macho::S_NON_LAZY_SYMBOL_POINTERS.into(),
+        size: size(slots),
+        ..DATA
+    };
+    let in_list = Part {
+        place: 0x2000,
+        size: size(listed),
+        ..DATA
+    };
+    let place = [0, 0, 0x6400, list.len() as u32];
+    let commands = [
+        WIDE.segment(CODE),
+        WIDE.segment(in_table),
+        WIDE.segment(in_list),
+        command(macho::LC_SYMTAB, &[0x4400, symbols as u32, 0x3000, 5002]),
+        indirect(0x5d00, slots as u32),
+        command(macho::LC_DYLD_INFO, &[&place[..], &[0; 6]].concat()),
+    ];
+    // Another program has what each of the symbols names.
+    let symbols = bytes(&[1, 1, 0, 0].repeat(symbols));
+    let held = [(0x3000, &names[..]), (0x4400, &symbols), (0x6400, &list)];
+    WIDE.file(&commands, &held)
+}
+
+#[test]
+fn a_long_name_that_is_said_again_and_again_is_refused() {
+    let name = "a".repeat(5000);
+    let slots = |count| [vec![1 << 63 | 2 << 51; count], vec![1 << 63]].concat();
+    let files = |count| {
+        [
+            repeating([count, 1, 1]),
+            repeating([1, count, 1]),
+            repeating([1, 1, count]),
+            chained(6, &slots(count), &name, 1),
+            chained(6, &slots(1), &name, count as u32),
+        ]
+    };
+    for file in files(8) {
+        let program = Program::read(&file).unwrap();
+        assert_eq!(program.imports()[0].name.len(), 5000);
+    }
+    for (what, file) in files(400).iter().enumerate() {
+        let again = "it says the same again and again";
+        let error = Program::read(file).unwrap_err();
+        assert_eq!(error, Unreadable::Damaged(again.into()), "{what}");
     }
 }
 

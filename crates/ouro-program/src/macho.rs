@@ -14,6 +14,7 @@ mod tests;
 use object::Endianness;
 use object::macho::{self, CpuType, LoadCommandType};
 use object::pod::Pod;
+use object::read::StringTable;
 use object::read::macho::{
     FatArch, LoadCommandData, MachHeader, MachOFatFile, Section as _, Segment as _, SymbolTable,
 };
@@ -30,6 +31,8 @@ struct Reader<'data, Mach: MachHeader> {
     /// The sections of all segments, in the order of the file.
     sections: Vec<&'data Mach::Section>,
     symbols: SymbolTable<'data, Mach>,
+    /// What the symbols are called.
+    names: StringTable<'data>,
     unread: Unread,
     program: Program<'data>,
 }
@@ -90,6 +93,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
             segments: Vec::new(),
             sections: Vec::new(),
             symbols: SymbolTable::default(),
+            names: StringTable::default(),
             unread: Unread::of(data),
             program: Program::new(Format::MachO, language),
         })

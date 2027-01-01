@@ -27,13 +27,17 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
         for section in self.sections.clone() {
             let entries = section.indirect_symbols(self.endian, table)?;
             self.unread.take(size_of_val(entries))?;
-            self.slots_of(section, entries);
+            self.slots_of(section, entries)?;
         }
         Ok(())
     }
 
     /// The slots or the stubs of a section, with an entry of the table for each.
-    fn slots_of(&mut self, section: &Mach::Section, entries: &[U32<Endianness, IndirectSymbol>]) {
+    fn slots_of(
+        &mut self,
+        section: &Mach::Section,
+        entries: &[U32<Endianness, IndirectSymbol>],
+    ) -> Result<(), Unreadable> {
         let start: u64 = section.addr(self.endian).into();
         let stub = section.symbol_stub_size(self.endian);
         let size = if stub == 0 {
@@ -45,6 +49,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
             let Some((name, own)) = self.symbol_for(entry.get(self.endian)) else {
                 continue;
             };
+            let name = self.unread.name(name)?;
             let address = start.wrapping_add(place);
             if stub > 0 {
                 self.stub(address, address.wrapping_add(size.into()), name);
@@ -52,6 +57,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
                 self.import(address, name, 0);
             }
         }
+        Ok(())
     }
 
     /// The name of the symbol that an entry is for, and whether the program has
@@ -60,7 +66,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
     fn symbol_for(&self, entry: IndirectSymbol) -> Option<(&'data [u8], bool)> {
         let index = SymbolIndex(entry.index()? as usize);
         let symbol = self.symbols.symbol(index).ok()?;
-        let name = self.symbols.symbol_name(self.endian, symbol).ok()?;
+        let name = symbol.name(self.endian, self.names).ok()?;
         Some((name, symbol.n_type().typ() == macho::N_SECT))
     }
 
@@ -117,7 +123,8 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
         for bind in first.chain(lists.lazy_binds(endian, data, size)?) {
             let bind = bind?;
             let slot = self.slot(bind.segment_index.into(), bind.segment_offset)?;
-            self.import(slot, bind.symbol, bind.addend);
+            let name = self.unread.name(bind.symbol)?;
+            self.import(slot, name, bind.addend);
         }
         Ok(())
     }
@@ -139,9 +146,11 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
             return Ok(());
         };
         let table = table.chained_fixups(self.endian, self.data)?;
-        let imports = table.imports(self.endian)?;
-        let names = imports.map(|import| import.map(|import| (import.name, import.addend)));
-        let names: Vec<_> = names.collect::<Result<_, _>>()?;
+        let mut names = Vec::new();
+        for import in table.imports(self.endian)? {
+            let import = import?;
+            names.push((self.unread.name(import.name)?, import.addend));
+        }
         for chains in table.segments(self.endian)? {
             self.chains_of(&chains?, &names)?;
         }
@@ -167,6 +176,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
                 }
                 Fixup::Bind(to) => {
                     let (name, added) = numbered(names, to.ordinal)?;
+                    let name = self.unread.name(name)?;
                     self.import(slot, name, added.wrapping_add(to.addend.into()));
                 }
                 _ => {}
