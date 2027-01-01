@@ -153,7 +153,7 @@ const fn is_data(named: &Reference) -> bool {
 
 /// Make those of a list that name the same address one. They are next to each
 /// other.
-pub(crate) fn join_same(names: &mut Vec<Reference>) {
+fn join_same(names: &mut Vec<Reference>) {
     names.dedup_by(|later, first| {
         let is_same = later.address == first.address;
         if is_same {
@@ -161,6 +161,15 @@ pub(crate) fn join_same(names: &mut Vec<Reference>) {
         }
         is_same
     });
+}
+
+/// What all of these do with the address that they name.
+pub(crate) fn joined(same: &[Reference]) -> Reference {
+    let mut all = same[0];
+    for one in same {
+        join(&mut all, one);
+    }
+    all
 }
 
 /// Note what is done with an address besides.

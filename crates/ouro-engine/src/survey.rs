@@ -125,6 +125,7 @@ impl<'a> Survey<'a> {
     /// known, whoever calls them is looked at only once.
     fn look_at_all(&mut self, mut wanted: Vec<u64>) {
         wanted.sort_unstable();
+        self.looks.reserve(wanted.len());
         self.longer = wanted;
         for longest in LONGEST {
             let wanted = self.no_longer_than(longest);

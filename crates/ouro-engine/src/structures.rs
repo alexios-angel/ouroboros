@@ -260,6 +260,19 @@ mod tests {
     }
 
     #[test]
+    fn a_later_table_may_have_an_earlier_function() {
+        let code = [
+            function(&[puts(0, 0)]),
+            function(&[puts(1, 0)]),
+            function(&[]),
+            function(&[]),
+        ];
+        let structures = told(&[&[3], &[2]], &code);
+        let wanted = [0, 1, 1, 0].map(Some);
+        assert_eq!(taken(&structures, &code, 0), wanted);
+    }
+
+    #[test]
     fn what_stands_in_many_tables_is_of_the_class_they_all_come_from() {
         let code = [
             // There are objects of two other classes in this one.

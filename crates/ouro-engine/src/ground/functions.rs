@@ -49,9 +49,10 @@ impl Functions {
     }
 
     /// Add functions that start at these addresses.
+    #[expect(clippy::stable_sort_primitive, reason = "it merges what is in order")]
     pub fn add(&mut self, starts: &[u64]) {
         self.starts.extend(starts);
-        self.starts.sort_unstable();
+        self.starts.sort();
         self.starts.dedup();
         self.found.resize_with(self.starts.len(), OnceLock::new);
     }

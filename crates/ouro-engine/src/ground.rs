@@ -8,7 +8,7 @@ use ouro_program::{Format, Pointer, Program};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::body::{add_names, join_same};
+use crate::body::{add_names, joined};
 use crate::library::{Header, Library};
 use crate::maker::Look;
 use crate::names::Renamed;
@@ -164,7 +164,8 @@ impl<'a> Ground<'a> {
             .flat_map_iter(|(_, look)| look.names.iter().chain(&look.names_beyond));
         let mut new: Vec<_> = new.copied().collect();
         new.par_sort_unstable_by_key(|named| named.address);
-        join_same(&mut new);
+        let same = new.par_chunk_by(|one, other| one.address == other.address);
+        let new: Vec<_> = same.map(joined).collect();
         add_names(&mut self.named, &new);
     }
 
@@ -309,6 +310,23 @@ mod tests {
         ground.learn_names(&[(CODE, look)]);
         let learned: Vec<_> = ground.named.iter().map(|named| named.address).collect();
         assert_eq!(learned, [0x10, 0x18, 0x20]);
+    }
+
+    #[test]
+    fn what_all_functions_do_with_an_address_counts() {
+        let mut ground = ground(b"");
+        let does = |is_taken, written| Reference {
+            is_taken,
+            written,
+            ..named(0x10)
+        };
+        let look = |named| Look {
+            names: vec![named],
+            ..Look::default()
+        };
+        let looks = [does(false, 4), does(true, 0)].map(|named| (CODE, look(named)));
+        ground.learn_names(&looks);
+        assert_eq!(ground.named, [does(true, 4)]);
     }
 
     #[test]
