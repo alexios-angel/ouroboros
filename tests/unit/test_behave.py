@@ -134,6 +134,19 @@ uint32_t aligned(void)
     return at & 15;
 }
 CALLED void *memcpy(void *to, const void *from, uint64_t size) { count++; return to; }
+void *checked(void *to, const void *from, uint64_t size, uint64_t room) __asm__("__memcpy_chk");
+CALLED void *checked(void *to, const void *from, uint64_t size, uint64_t room) { return 0; }
+uint64_t packs_for(const char *from, uint32_t size, uint64_t (*told)(uint64_t))
+{
+    char of[64];
+    checked(of, from, size, 64);
+    return told(size);
+}
+uint64_t packs(const char *from, uint32_t size)
+{
+    char of[64];
+    return (char *)checked(of, from, size, 64) + size - of;
+}
 uint32_t ends_before(uint64_t a, uint64_t b) { return a + (b | 0xffffffff00000000) < a; }
 uint64_t picked(const uint64_t *from, uint64_t a)
 {
@@ -664,6 +677,18 @@ BARE_RIGHT |= {
         "void FUN_{keeps_text}(void)\n"
         '{\n    *(uint64_t *)(0x{kept} + 5) = (uint64_t)"a text to keep";\n}'
     ),
+    "a checked copy with a call through a pointer behind it": (
+        "uint64_t FUN_{packs_for}(uint64_t *param_1, uint32_t param_2, uint64_t param_3)\n"
+        "{\n    uint8_t frame_58[64];\n\n"
+        "    __memcpy_chk(frame_58, param_1, (uint64_t)param_2, 64);\n"
+        "    return ((uint64_t (*)(uint64_t))param_3)((uint64_t)param_2);\n}"
+    ),
+    "how long a copy is that was checked": (
+        "uint64_t FUN_{packs}(uint64_t *param_1, uint32_t param_2)\n"
+        "{\n    uint8_t frame_58[64];\n\n"
+        "    return (uint64_t)__memcpy_chk(frame_58, param_1, (uint64_t)param_2, 64)"
+        " + param_2 - (uint64_t)frame_58;\n}"
+    ),
     "a piece that goes by the guard of its function": piece("cleans_up", "FUN_{stop}(in_R15)"),
     "a piece that has the guard above it": piece("cleans_up_above", "FUN_{stop}(in_R15)"),
     "a piece with the guard where an argument would be": piece(
@@ -697,6 +722,20 @@ BARE_WRONG = {
         "uint32_t FUN_{leads_over}(uint32_t param_1)\n"
         "{\n    FUN_{runs_over}(param_1 | 3);\n    return param_1;\n}",
         "call 1: the original has runs_over(1), and the C runs_over(3)",
+    ),
+    "how long a checked copy is, from a wrong place": (
+        "uint64_t FUN_{packs}(uint64_t *param_1, uint32_t param_2)\n"
+        "{\n    uint8_t frame_58[64];\n\n"
+        "    return (uint64_t)__memcpy_chk(frame_58, param_1, (uint64_t)param_2, 64)"
+        " + param_2 - (uint64_t)frame_58 - 4;\n}",
+        "gives back 0, and the C 0xfffffffffffffffc",
+    ),
+    "a copy that is checked for less room": (
+        "uint64_t FUN_{packs}(uint64_t *param_1, uint32_t param_2)\n"
+        "{\n    uint8_t frame_58[64];\n\n"
+        "    return (uint64_t)__memcpy_chk(frame_58, param_1, (uint64_t)param_2, 0)"
+        " + param_2 - (uint64_t)frame_58;\n}",
+        "only the C goes on to call __chk_fail(",
     ),
     "a real number that is left out": (
         "float FUN_{third}(float param_1)\n{\n    return param_1 / 3;\n}\n\n"

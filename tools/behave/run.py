@@ -29,6 +29,7 @@ from .listing import (
 )
 from .program import (
     CALLED,
+    CHECKED,
     DIVISIONS,
     DONE_HERE,
     KERNEL,
@@ -220,6 +221,10 @@ class Setting:
 
     def arguments(self, call: Call, takes: Sequence[Kind | None]) -> list[object]:
         """What is passed to the plain function that is called, or that this one stands for."""
+        if not call.passed.words:
+            # An instruction asks, or a copy that is done here ends the program. Neither passes
+            # anything, and no call in the C says what would be passed.
+            return []
         another = ANOTHER.get(call.who, Another(""))
         kinds = another.own(takes)
         found = [
@@ -630,11 +635,14 @@ class Run:
             self._give(DIVISIONS[name](first | second << 64, by), Kind(128))
             self._return()
             return
+        if name in CHECKED and third > fourth:
+            self._called(self._call("__chk_fail", Passed((), (), ())))
+            return
         if third > MOST:
             self._stop(f"copies more than {MOST:,} bytes")
             return
         self._put(
-            first, bytes([second & 0xFF]) * third if name == "memset" else self._get(second, third)
+            first, bytes([second & 0xFF]) * third if "memset" in name else self._get(second, third)
         )
         self._give(first)
         self._return()

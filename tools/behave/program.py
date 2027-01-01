@@ -102,7 +102,10 @@ DIVISIONS = {
     "__divti3": divided,
     "__modti3": lambda one, other: one - divided(one, other) * other & (1 << 128) - 1,
 }
-DONE_HERE = [*DIVISIONS, "memcpy", "memmove", "memset"]
+COPIES = ["memcpy", "memmove", "memset"]
+# Who calls one of these says how much room there is. If that is too little, it ends the program.
+CHECKED = [f"__{name}_chk" for name in COPIES]
+DONE_HERE = [*DIVISIONS, *COPIES, *CHECKED]
 
 
 class Program:
