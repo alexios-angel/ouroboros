@@ -64,4 +64,10 @@ A variable that the C never set would let the compiler leave out all that comes 
 read. Here it begins with something that no code can count on: what the stack holds, if others
 are told where it is. One named `in_RAX` begins with what that register held. The C that may read
 a variable nobody has set is told of beside the verdict, and counted: it is no C one can rely on.
+
+What is on the stack is not held against each other, as each code puts its variables where it
+likes. But behind an address there that both pass, the C may have left something else for who is
+called. If that one's own code makes something of it, this is told of beside the verdict too, and
+counted. No difference is what the original has not written there itself, and where an object of
+the stack lies. Nothing is said of who has no code here.
 """

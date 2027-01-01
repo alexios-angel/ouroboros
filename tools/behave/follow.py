@@ -5,20 +5,25 @@ from __future__ import annotations
 import random
 import struct
 from bisect import bisect_left
-from collections.abc import Callable, Iterator, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import takewhile
 
 from ouroboros.abi.libraries import interfaces
 
-from .listing import ANOTHER, WORD, Another, Kind, Site, given_back
+from .handed import Frame, Handed
+from .listing import ANOTHER, STACKED, WORD, Another, Kind, Site, given_back
 from .program import KERNEL, SERVICE, Program, services
 from .run import (
     CALLS,
+    GUARD,
     INTEGER,
+    OTHER,
     REAL,
     REGISTERS,
+    RETURN,
     RETURNS,
     RSP,
     STAYS,
@@ -27,6 +32,7 @@ from .run import (
     Passed,
     Run,
     Setting,
+    held_at,
 )
 from .start import STACK_END, Start, made_up, places
 
@@ -136,6 +142,8 @@ class Follower(Run):
         self.doubt = ""
         # What a call of it would have to pass to be one of the original.
         self.needs: Callable[[], Sequence[Kind | None]] | None = None
+        # What somebody makes something else of that it hands over on the stack, if there is such.
+        self.handed = ""
         super().__init__(setting, code, start, len(old.calls) if old.end == STAYS else CALLS)
 
     def _called(self, call: Call) -> None:
@@ -144,6 +152,7 @@ class Follower(Run):
         call = replace(call, needs=self.needs if twin is None else None)
         if twin is not None:
             self.apart = [one for one in self.apart if one is not twin]
+            self.handed = self.handed or self._hands_over(twin, call)
             call = replace(call, passed=twin.passed)
         elif call.who in self.code.holds and not self._awaited(self._key(call)):
             self.inside.append(call)
@@ -151,6 +160,45 @@ class Follower(Run):
             self._go_to(int(call.who))
             return
         super()._called(call)
+
+    def _hands_over(self, one: Call, call: Call) -> str:
+        """What is behind an address on the stack that both pass and that who is called makes
+        something else of with the C. Nothing is said of who goes by what nobody has written."""
+        handed = self._handed(one, call)
+        if not handed.differences:
+            return ""
+        gives = given_back([call.site] if call.site else [], EITHER)
+        both = Followed(self.setting, self.start, one, one, self.old.code.start, gives, there=True)
+        # Who reads on over what nobody has written comes to what is not meant for it. With zeros
+        # in its place it comes to an end.
+        emptied = handed.one.replaced(handed.one.blank, b"\0")
+        if not all(both.minds(each, handed.differences) for each in (handed.one, emptied)):
+            return ""
+        alone = (word for word in handed.words() if both.minds(handed.one, word))
+        found = handed.told(next(alone, handed.differences))
+        return f"call {len(self.calls) + 1}: {self.setting.program.name_of(one.who)} finds {found}"
+
+    def _handed(self, one: Call, call: Call) -> Handed:
+        """What is behind the addresses on the stack that both pass."""
+        takes = call.site.takes if call.site else ()
+        passed = {
+            at: (one.passed.value(place, WORD), call.passed.value(place, WORD))
+            for at, place in enumerate(places(takes), 1)
+        }
+        blank = self._unwritten(STACKED)
+        mine, its = (Frame(each.stack, blank) for each in (one, call))
+        for number in self._own():
+            mine = mine.replaced(number, blank * 8)
+        return Handed(mine, its, passed, self.setting.plain)
+
+    def _own(self) -> Iterator[bytes]:
+        """What a code puts on the stack for itself alone: the guard, where to go back to, and
+        what registers held in which nobody passes anything. The C does that in its own way."""
+        yield RETURN.to_bytes(8, "little")
+        yield self._get(GUARD, 8)
+        names = [name for name, register in REGISTERS.items() if register in OTHER]
+        for place in filter(None, map(held_at, names)):
+            yield bytes(self.uc.mem_read(place, 8))
 
     def _awaited(self, key: str) -> bool:
         """Whether the original makes a call that this code has yet to make."""
@@ -265,6 +313,8 @@ class Followed:
     leaves_out: bool = False
     # The runs from calls of the original, which many others are held against.
     runs: dict[int, Run] = field(default_factory=dict)
+    # Whether they differ in what is handed over on the stack.
+    there: bool = False
 
     def same(self) -> bool:
         """Whether nobody can tell the two apart."""
@@ -283,7 +333,8 @@ class Followed:
             [*one.passed.words, one.stack], [*other.passed.words, other.stack], strict=True
         )
         apart = [(self.caller, one.who, at) for at, (mine, its) in enumerate(places) if mine != its]
-        ignored = self.setting.program.ignored
+        # Who did not look at one object is not believed to look at no other.
+        ignored = Counter() if self.there else self.setting.program.ignored
         if all(ignored[asked] >= CONVINCED for asked in apart):
             return True
         if id(one) not in self.runs:
@@ -292,7 +343,7 @@ class Followed:
         if not self._alike(mine, self._run(code, other)) and not self._alike(
             self._run(code, one, Spoiling), self._run(code, other, Spoiling)
         ):
-            if self.leaves_out and mine.end not in (RETURNS, STAYS):
+            if (self.leaves_out or self.there) and mine.end not in (RETURNS, STAYS):
                 # From a made-up number it can run on through memory that is not its own, and
                 # then it makes something of every word there.
                 raise EndlessError(self._unknown())
@@ -303,6 +354,21 @@ class Followed:
             raise UnknownError(self._unknown())
         ignored.update(apart)
         return True
+
+    def minds(self, frame: Frame, places: Mapping[int, int]) -> bool:
+        """Whether it makes a difference to who is called if other bytes are in some places of
+        the stack."""
+        one, other = map(self._with, (frame, frame.changed(places)))
+        try:
+            return not replace(self, one=one, other=other, runs={}).same()
+        except UnknownError:
+            return False
+
+    def _with(self, frame: Frame) -> Call:
+        """The call of the original, with this on the stack."""
+        above = struct.unpack("<32Q", frame.at(self.one.top + 8, 256))
+        passed = replace(self.one.passed, above=above)
+        return replace(self.one, stack=dict(frame.pages), passed=passed)
 
     def misses(self, places: Sequence[tuple[str, int]]) -> bool:
         """Whether who is called makes something of what is in one of some places. If nobody

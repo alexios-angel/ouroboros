@@ -117,8 +117,67 @@ uint32_t squares(uint32_t a) { return square(a + 1); }
 uint32_t leads_over(uint32_t a) { runs_over(a | 1); return a; }
 CALLED uint32_t adds(const uint32_t *a) { return last = a[0] + a[1] + a[2] + a[3]; }
 uint32_t shows(uint32_t a) { uint32_t of[4] = {a, a, a, a}; return adds(of); }
+uint32_t shows_three(uint32_t a) { uint32_t of[4]; of[0] = of[1] = of[2] = a; return adds(of); }
+uint32_t shows_far(uint32_t a)
+{
+    uint32_t of[100];
+    of[90] = of[91] = of[92] = of[93] = a;
+    return adds(&of[90]);
+}
+CALLED uint32_t second_of(const uint64_t *a) { return last = a[1]; }
+uint32_t shows_two(uint32_t a) { uint64_t of[2] = {a, a}; return second_of(of); }
 CALLED uint32_t is_at(const uint64_t *a, uint64_t b) { return last = *a == b; }
+CALLED uint32_t follows(uint32_t **a) { return last = **a; }
+uint32_t leads(uint32_t a) { uint32_t of = a, *to = &of; return note(follows(&to)); }
+CALLED uint32_t both_of(const uint64_t *a, uint32_t **b) { return last = *a + **b; }
+uint32_t leads_near(uint32_t a)
+{
+    uint64_t of[3] = {1, (uint64_t)&of[2], a};
+    return both_of(of, (uint32_t **)&of[1]);
+}
+CALLED uint32_t first_of_two(const uint32_t *a, const uint32_t *b) { return last = *a; }
+uint32_t passes_twice(uint32_t a) { return first_of_two(&a, &a); }
+CALLED uint32_t at_last(const uint32_t *a, uint32_t b) { return last = b == 29 ? *a : 0; }
+uint32_t repeats(uint32_t a) { for (uint32_t at = 0; at < 30; at++) at_last(&a, at); return 0; }
 CALLED uint64_t length_of(const char *a) { uint64_t at = 0; while (a[at]) at++; return at; }
+uint64_t unfilled(uint32_t a)
+{
+    uint32_t next[4] = {a, a, a, 0}, of[4];
+    leaves_unset(of);
+    leaves_unset(next);
+    return length_of((char *)of);
+}
+CALLED uint32_t first_of(const uint32_t *a) { while (!*a) a++; return last = *a; }
+uint32_t all_unset(uint32_t a)
+{
+    uint32_t next[4] = {a, a, a, 0}, of[4];
+    leaves_unset(of);
+    leaves_unset(next);
+    return first_of(of);
+}
+CALLED void seeks(const volatile uint32_t *a) { while (*a != 0x1234) last += *a++; }
+void unmarked(uint32_t a)
+{
+    uint32_t next[4] = {a, a, a, 0}, of[4];
+    leaves_unset(of);
+    leaves_unset(next);
+    seeks(of);
+}
+/* Goes on while all bytes of a number are the same, as they are where nobody has written. */
+CALLED uint32_t uneven(const uint32_t *a)
+{
+    while (*a == (*a >> 8 | *a << 24)) a++;
+    return last = *a;
+}
+uint32_t keeps_guard(void)
+{
+    uint64_t guard;
+    __asm__("mov %%fs:0x28, %0" : "=r"(guard));
+    volatile uint64_t kept = guard;
+    uint32_t of[4];
+    leaves_unset(of);
+    return uneven(of);
+}
 void *chooses(void) { return length_of; }
 uint64_t length(const char *a) __attribute__((ifunc("chooses")));
 uint64_t measures(const char *a) { return length(a + 1); }
@@ -1023,6 +1082,93 @@ UNSET = {
 }  # fmt: skip
 
 
+def shows(name: str, last: str, size: int = 4, first: int = 0) -> str:
+    """The C of a function that passes on an array from its first number on. `last` is what it
+    puts into it in the end."""
+    told = "".join(f"    frame_28[{first + at}] = param_1;\n" for at in range(3))
+    return (
+        f"uint32_t FUN_{{{name}}}(uint32_t param_1)\n{{\n    uint32_t frame_28[{size}];\n\n"
+        f"{told}    {last};\n    return FUN_{{adds}}(&frame_28[{first}]);\n}}"
+    )
+
+
+def leads(of: str, to: str = "(uint64_t)&frame_14") -> str:
+    """The C of a function that passes on where there is the address of a number."""
+    return (
+        "uint32_t FUN_{leads}(uint32_t param_1)\n{\n"
+        "    uint32_t frame_14;\n    uint64_t frame_10;\n\n"
+        f"    frame_14 = {of};\n    frame_10 = {to};\n"
+        "    return FUN_{note}(FUN_{follows}(&frame_10));\n}"
+    )
+
+
+def unset(name: str, who: str) -> str:
+    """The C of a function with two arrays, one of them longer than it must be. Both are passed
+    to somebody who should write there, and then the long one to another."""
+    return (
+        f"uint64_t FUN_{{{name}}}(uint32_t param_1)\n{{\n    uint32_t frame_48[12];\n"
+        "    uint32_t frame_18[4] = {param_1, param_1, param_1};\n\n"
+        "    FUN_{leaves_unset}(frame_48);\n    FUN_{leaves_unset}(frame_18);\n"
+        f"    return FUN_{{{who}}}(frame_48);\n}}"
+    )
+
+
+# C that makes the same calls, and what is said of what it hands over on the stack there.
+HANDED = {
+    "another number in an array": (
+        shows("shows", "frame_28[3] = param_1 + 1"), "call 1: adds finds ",
+    ),
+    "another number at one start alone": (
+        shows("shows", "frame_28[3] = param_1 ? param_1 : 1"), "param_1 = 0: call 1: adds finds ",
+    ),
+    "an array that is too short": (
+        shows("shows", "frame_28[2] = param_1", size=3), " 0x8 behind argument 1, ",
+    ),
+    "another number far up on the stack": (
+        shows("shows_far", "frame_28[93] = param_1 + 1", size=100, first=90),
+        " 0x8 behind argument 1, ",
+    ),
+    "another number behind one that nobody looks at": (
+        "uint32_t FUN_{shows_two}(uint32_t param_1)\n{\n    uint64_t frame_18[2];\n\n"
+        "    frame_18[0] = 7;\n    frame_18[1] = param_1 + 1;\n"
+        "    return FUN_{second_of}(frame_18);\n}",
+        " 0x8 behind argument 1, ",
+    ),
+    "another number behind an address that is there": (
+        leads("param_1 + 1"), " 0x0 behind an address there, ",
+    ),
+    "no address where there is one": (leads("param_1", "0"), " 0x0 behind argument 1, "),
+    "the same behind an address that is there": (leads("param_1"), ""),
+    "another number that only the last of many calls looks at": (
+        "uint32_t FUN_{repeats}(uint32_t param_1)\n{\n    uint32_t frame_1c;\n\n"
+        "    frame_1c = param_1 + 1;\n    for (uint32_t local_1 = 0; local_1 < 30; local_1++) {\n"
+        "        FUN_{at_last}(&frame_1c, local_1);\n    }\n    return 0;\n}",
+        "call 30: at_last finds ",
+    ),
+    "two addresses that could be the one that is there": (
+        "uint32_t FUN_{leads_near}(uint32_t param_1)\n{\n    uint64_t frame_38[5];\n\n"
+        "    frame_38[0] = 1;\n    frame_38[1] = (uint64_t)&frame_38[3];\n"
+        "    frame_38[2] = (uint64_t)&frame_38[4];\n    frame_38[3] = 7;\n"
+        "    frame_38[4] = param_1;\n    return FUN_{both_of}(frame_38, &frame_38[2]);\n}",
+        "",
+    ),
+    "an address that is passed twice, and once by the C": (
+        "uint32_t FUN_{passes_twice}(uint32_t param_1)\n{\n"
+        "    return FUN_{first_of_two}(&param_1, 0);\n}",
+        "",
+    ),
+    "a number where the program has put none": (shows("shows_three", "frame_28[3] = 7"), ""),
+    "what is behind a text that nobody has written": (unset("unfilled", "length_of"), ""),
+    "what is behind numbers that nobody has written": (unset("all_unset", "first_of"), ""),
+    "what is behind an array without its mark": (unset("unmarked", "seeks"), ""),
+    "the guard, a register and where to go back to": (
+        "uint32_t FUN_{keeps_guard}(void)\n{\n    uint32_t frame_28[12];\n\n"
+        "    FUN_{leaves_unset}(frame_28);\n    return FUN_{uneven}(frame_28);\n}",
+        "",
+    ),
+}  # fmt: skip
+
+
 @pytest.fixture
 def told_bare(program: Program, tmp_path: Path) -> Told:
     """What the tool says of one function whose C is in a folder, with nothing before it."""
@@ -1044,7 +1190,7 @@ def told_bare(program: Program, tmp_path: Path) -> Told:
 @pytest.mark.parametrize("case", RIGHT)
 def test_what_does_the_same_is_the_same(told: Told, case: str) -> None:
     verdict = told(RIGHT[case])
-    assert (verdict.said, verdict.why) == (pair.SAME, "")
+    assert (verdict.said, verdict.why, verdict.handed) == (pair.SAME, "", "")
     assert verdict.tries > 3 and verdict.share > 0.9
 
 
@@ -1067,7 +1213,7 @@ def test_what_cannot_be_told_has_a_reason(told: Told, case: str) -> None:
 @pytest.mark.parametrize("case", BARE_RIGHT)
 def test_bare_c_that_does_the_same_is_the_same(told_bare: Told, case: str) -> None:
     verdict = told_bare(BARE_RIGHT[case])
-    assert (verdict.said, verdict.why) == (pair.SAME, "")
+    assert (verdict.said, verdict.why, verdict.handed) == (pair.SAME, "", "")
     assert verdict.tries > 3 and verdict.share > 0.9
 
 
@@ -1093,6 +1239,14 @@ def test_a_variable_that_nobody_has_set_is_told_of(told_bare: Told, case: str) -
     told = "    uint32_t local_1;\n    uint64_t in_RAX;\n\n"
     verdict = told_bare(f"uint32_t FUN_{{twice}}(uint32_t param_1)\n{{\n{told}{text}}}")
     assert verdict.unset == unset, verdict
+
+
+@pytest.mark.parametrize("case", HANDED)
+def test_what_is_handed_over_on_the_stack_is_told_of(told_bare: Told, case: str) -> None:
+    text, handed = HANDED[case]
+    verdict = told_bare(text)
+    assert (verdict.said, verdict.why) == (pair.SAME, "")
+    assert handed in verdict.handed and bool(verdict.handed) == bool(handed), verdict
 
 
 def test_a_function_that_the_program_chooses_is_known(told_bare: Told, program: Program) -> None:
@@ -1452,4 +1606,14 @@ def test_the_command_tells_of_each_function(scratch: Path, program: Program) -> 
     assert said[7:] == [
         "100.0% of the code of the first two was run",
         "reads a variable nobody set: 1 functions",
+        "hands over something else on the stack: 0 functions",
     ]
+
+
+def test_the_command_tells_of_what_is_handed_over(scratch: Path, program: Program) -> None:
+    told = "{\n    uint32_t of[4] = {a, a, a};\n    return adds(of);\n}"
+    text = f"{UNSET_ONE}\n\nuint32_t adds(uint32_t *a);\n\nuint32_t shows(uint32_t a)\n{told}"
+    said = printed(scratch, text, "--project", scratch / "small.ouro")
+    shows = f"  shows at {program.places['shows']:#x}: same in 20 tries, 100% of its code run; "
+    assert said[2].startswith(f"{shows}hands over something else on the stack: seed ")
+    assert said[-1] == "hands over something else on the stack: 1 functions"

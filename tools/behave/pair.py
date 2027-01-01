@@ -151,6 +151,8 @@ class Verdict:
     place: int | None = None
     # Whether the C has a variable that it may read before anybody has set it.
     unset: bool = False
+    # What the C hands over on the stack that is something else to who is called, if there is such.
+    handed: str = ""
 
     @property
     def share(self) -> float:
@@ -165,7 +167,7 @@ class Pair:
         entry = program.place_of(name)
         if entry is None or not program.own(entry):
             raise NotToldError("the program has no function of this name")
-        self.unset = False
+        self.unset, self.handed = False, ""
         alone = listing.alone(name)
         tested = understood(alone, scratch)
         self.source = scratch / "tested.c"
@@ -267,6 +269,8 @@ class Pair:
         why = self._differs(old, new)
         if doubt := self._doubt(setting, start, old, new) if why else new.doubt:
             raise WorthlessError(doubt)
+        if new.handed and not self.handed:
+            self.handed = f"{self._start(start)}: {new.handed}"
         return why
 
     def _doubt(self, setting: Setting, start: Start, old: Run, new: Run) -> str:
@@ -310,7 +314,7 @@ class Pair:
         spans = self.program.db.spans(self.old.start)
         every = {at for start, stop in spans for at in range(start, stop)}
         ran = len(every & self.seen)
-        return Verdict(said, why, tries, len(every), ran, unset=self.unset)
+        return Verdict(said, why, tries, len(every), ran, unset=self.unset, handed=self.handed)
 
     # The search
 

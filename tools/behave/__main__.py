@@ -22,6 +22,7 @@ from .pair import DIFFERENT, NOT_TOLD, SAME, TRIES, Verdict
 
 # What else is said of a function.
 UNSET = "reads a variable nobody set"
+HANDED = "hands over something else on the stack"
 
 
 def asked() -> argparse.Namespace:
@@ -55,6 +56,7 @@ def line(name: str, verdict: Verdict) -> str:
     """What is printed of one function."""
     where = f"  {name}" if verdict.place is None else f"  {name} at {verdict.place:#x}"
     more = f"; {UNSET}" if verdict.unset else ""
+    more += f"; {HANDED}: {verdict.handed}" if verdict.handed else ""
     if verdict.said != SAME:
         return f"{where}: {verdict.said}: {verdict.why}{more}"
     return f"{where}: same in {verdict.tries} tries, {verdict.share:.0%} of its code run{more}"
@@ -86,6 +88,7 @@ def main() -> int:
     size = max(sum(one.size for one in found), 1)
     print(f"{sum(one.ran for one in found) / size:.1%} of the code of the first two was run")
     print(f"{UNSET}: {sum(one.unset for one in found):,} functions")
+    print(f"{HANDED}: {sum(bool(one.handed) for one in found):,} functions")
     return 1 if counts[DIFFERENT] else 0
 
 
