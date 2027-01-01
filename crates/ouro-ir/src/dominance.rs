@@ -12,6 +12,7 @@ use crate::function::{BlockId, Function, RegionId};
 
 /// The blocks that can be reached from the first, in the two orders a walk
 /// in depth meets them.
+#[derive(Clone)]
 pub(crate) struct Walk {
     /// Each block when the walk first comes to it.
     pub preorder: Vec<BlockId>,
@@ -19,6 +20,19 @@ pub(crate) struct Walk {
     pub postorder: Vec<BlockId>,
     /// Whether the walk came to a block, by the block's number.
     pub reached: Vec<bool>,
+}
+
+impl Function {
+    /// The walk from the first of the function's own blocks. It is made once for
+    /// all who ask, until a block leads elsewhere.
+    pub(crate) fn walk_from(&self, entry: BlockId) -> &Walk {
+        let found = self.walked.get_or_init(|| walk(self, entry));
+        debug_assert!(
+            found.postorder == walk(self, entry).postorder,
+            "a block leads elsewhere, and nobody was told"
+        );
+        found
+    }
 }
 
 /// Walk the blocks in depth from `entry`, taking the successors of each in

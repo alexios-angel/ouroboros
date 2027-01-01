@@ -10,7 +10,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::Stop;
-use crate::dominance::walk;
 use crate::function::{BlockId, Edge, Function, Use, ValueId};
 use crate::liveness::drop_unwanted;
 use crate::merge_blocks::merge_identical_blocks;
@@ -51,7 +50,7 @@ pub(crate) fn erase_unreachable_blocks(function: &mut Function) -> Result<bool, 
     if function[entry].next.is_none() {
         return Ok(false);
     }
-    let reached = walk(function, entry).reached;
+    let reached = &function.walk_from(entry).reached;
     let dead: Vec<BlockId> = function
         .blocks_in_order()
         .filter(|block| !reached[block.index()])

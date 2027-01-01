@@ -91,7 +91,8 @@ impl Function {
     }
 
     /// A block leads elsewhere than before, or is new, or is gone.
-    pub(super) const fn leads_anew(&mut self) {
+    pub(super) fn leads_anew(&mut self) {
+        self.walked.take();
         self.due.repeats = true;
         self.due.ways = true;
         self.due.ends = true;

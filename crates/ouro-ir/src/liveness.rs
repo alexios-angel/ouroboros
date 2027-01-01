@@ -29,8 +29,9 @@ pub(crate) struct Liveness {
 /// but for a way back.
 fn in_reach(function: &Function, region: RegionId) -> Vec<BlockId> {
     match function[region].first_block {
-        Some(entry) if function[entry].next.is_some() => walk(function, entry).postorder,
-        only => only.into_iter().collect(),
+        Some(entry) if function[entry].next.is_none() => vec![entry],
+        Some(entry) if region == RegionId::TOP => function.walk_from(entry).postorder.clone(),
+        entry => entry.map_or_else(Vec::new, |entry| walk(function, entry).postorder),
     }
 }
 
@@ -556,6 +557,36 @@ mod tests {
                 "^1(v2): scf.if(v1) { ^3(): store(v0, v2); scf.yield() } \
                  { ^4(): scf.yield() }; return()",
                 "^2(): return()",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_region_of_two_blocks_is_walked_by_itself() {
+        // The function has two blocks as well. Nobody reads the second of the
+        // two values that the region's first block hands on.
+        let written = r#"
+            func.func @f() {
+              %n = "pcode.const"() <{value = 7 : i32}> : () -> i32
+              %flag = "pcode.bool"(%n) : (i32) -> i1
+              cf.br ^next
+            ^next:
+              "scf.if"(%flag) ({
+                cf.br ^last(%n, %n : i32, i32)
+              ^last(%a: i32, %b: i32):
+                "pcode.store"(%n, %a) : (i32, i32) -> ()
+                "scf.yield"() : () -> ()
+              }, {
+                "scf.yield"() : () -> ()
+              }) : (i1) -> ()
+              "pcode.return"() : () -> ()
+            }"#;
+        assert_eq!(
+            left(written),
+            [
+                "^0(): v0 = const 7; v1 = bool(v0); br() -> ^1",
+                "^1(): scf.if(v1) { ^2(): br(v0) -> ^3 | ^3(v2): store(v0, v2); scf.yield() } \
+                 { ^4(): scf.yield() }; return()",
             ]
         );
     }

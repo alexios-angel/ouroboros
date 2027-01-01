@@ -1,6 +1,7 @@
 //! Reading a function.
 
 use std::ops::{Index, IndexMut};
+use std::sync::OnceLock;
 
 use ouro_core::number::Number;
 use rustc_hash::FxHashMap;
@@ -119,6 +120,7 @@ impl Function {
             maybe_unwanted: Vec::new(),
             wanted: 0,
             searched: None,
+            walked: OnceLock::new(),
             due: Due {
                 narrow: true,
                 repeats: true,

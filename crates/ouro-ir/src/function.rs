@@ -13,8 +13,11 @@
 //! Nothing here is ever freed. An operation that is erased only leaves its
 //! block, and what is left in a block when the work is done is the function.
 
+use std::sync::OnceLock;
+
 use rustc_hash::FxHashMap;
 
+use crate::dominance::Walk;
 use crate::place::Place;
 use crate::repeats::Searched;
 
@@ -75,6 +78,8 @@ pub struct Function {
     /// What the last search for repeats left for the next. None as long as there was
     /// none.
     pub(crate) searched: Option<Searched>,
+    /// The walk over its own blocks, if one was made since a block last led elsewhere.
+    pub(crate) walked: OnceLock<Walk>,
     pub(crate) due: Due,
     /// The register that is the stack pointer, where that is known. The objects
     /// of the frame are so far from what it holds as the function is entered.
