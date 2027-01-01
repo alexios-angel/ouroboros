@@ -10,12 +10,16 @@ again, not kept, so the file holds no code of this tool.
 ponytail: a kept machine is read by a later version only while the models keep
 the shape of what they save; a field added to a record gets its default, any
 other change is refused with the error it raises, and the run is done from the
-start. A file is only as trustworthy as whoever wrote it: only classes of this
-package are read from it.
+start.
+
+A file may be a stranger's, and pickle makes whatever a file names and calls it. So
+a file may name nothing but what is listed in `NAMED`: the records a machine holds,
+which are data and do nothing when they are made.
 """
 
 from __future__ import annotations
 
+import io
 import pickle
 from dataclasses import MISSING, fields, is_dataclass
 from pathlib import Path
@@ -29,14 +33,26 @@ if TYPE_CHECKING:
 
 # A checkpoint this often, and one at least this far before the end is the one kept.
 EVERY, MARGIN = 200_000, 2_000
-PLAIN = {("builtins", "set"), ("builtins", "frozenset"), ("builtins", "bytearray")}
+# All that a kept machine may name, by the module it is written in.
+NAMED = {
+    "builtins": {"bytearray", "frozenset", "set"},
+    "ouroboros.emulation.cpu": {"Held"},
+    "ouroboros.emulation.engine": {"Event"},
+    "ouroboros.emulation.os.descriptors": {
+        "Channel", "Counter", "Descriptors", "Device", "File", "Folder", "Never", "Socket",
+        "Stream", "Terminal", "Timer", "Watch",
+    },
+    "ouroboros.emulation.os.threads": {"Again", "Waitable"},
+    "ouroboros.emulation.os.windows.cng": {"Provider"},
+    "ouroboros.emulation.os.windows.crypt": {"Hash", "Key"},
+    "ouroboros.emulation.os.windows.model": {"Store"},
+}  # fmt: skip
 
 
 class _Reader(pickle.Unpickler):
     def find_class(self, module: str, name: str) -> Any:
-        found = super().find_class(module, name) if module.startswith("ouroboros.") else None
-        if isinstance(found, type) or (module, name) in PLAIN:
-            return found or super().find_class(module, name)
+        if name in NAMED.get(module, ()):
+            return super().find_class(module, name)
         raise pickle.UnpicklingError(f"a kept machine may not name {module}.{name}")
 
 
@@ -69,10 +85,13 @@ def write(engine: Engine, process: Process, path: Path) -> int | None:
             "gates": gates,
         }
         try:
-            path.write_bytes(pickle.dumps(kept, protocol=4))
-        except (pickle.PicklingError, AttributeError, TypeError):
+            data = pickle.dumps(kept, protocol=4)
+            # What a later run would refuse is not worth keeping.
+            _Reader(io.BytesIO(data)).load()
+        except (pickle.PickleError, AttributeError, TypeError):
             # A moment that holds a function of this run (a wait's answer) cannot be kept.
             continue
+        path.write_bytes(data)
         return taken
     return None
 
