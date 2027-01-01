@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import dis
 import importlib.util
 import json
 import marshal
 import shutil
 import struct
 import subprocess
+from dataclasses import replace
 from pathlib import Path
+from time import process_time
 
 import pytest
 from tests.support import CORPUS
@@ -152,6 +155,37 @@ def test_another_pythons_file_is_refused_and_says_why(tmp_path: Path) -> None:
 def test_marshalled_data_nested_too_deep_is_refused() -> None:
     with pytest.raises(LoaderError):
         pyc.Marshal(b"(\x01\x00\x00\x00" * 500 + b"N").value()
+
+
+def test_marshalled_references_are_counted_as_what_they_stand_for() -> None:
+    # Each tuple holds the one before it a hundred times.
+    first = b"\xe1\x01\x00\x00\x00a"
+    tuples = [b"\xa9\x64" + (b"r" + struct.pack("<i", level)) * 100 for level in range(8)]
+    with pytest.raises(LoaderError, match="too much"):
+        pyc.Marshal(b")\x09" + first + b"".join(tuples)).value()
+    assert pyc.Marshal(b")\x02" + first + tuples[0]).value() == ("a", ("a",) * 100)
+
+
+def test_a_marshalled_number_is_read_at_once() -> None:
+    for number in (0, 1 << 15, 7**3000, -(7**3000)):
+        assert pyc.Marshal(marshal.dumps(number)).value() == number
+    began = process_time()
+    pyc.Marshal(b"l" + struct.pack("<i", 500_000) + b"\x01\x00" * 500_000).value()
+    assert process_time() - began < 5
+    with pytest.raises(LoaderError, match="not one that Python writes"):
+        pyc.Marshal(b"l\x01\x00\x00\x00\xff\xff").value()
+
+
+@needs_this_python
+def test_a_constant_is_not_written_out_without_an_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    with BinaryBuffer(PYC) as buf:
+        whole = pyc.module_code(buf)
+    load = bytes([dis.opmap["LOAD_CONST"], 0, dis.opmap["POP_TOP"], 0])
+    code = pyc.real(replace(whole, code=load * 50, consts=("a" * 100,)))
+    assert len(list(pyc.decoded(code))) == 100
+    monkeypatch.setattr(pyc, "LARGEST", 1000)
+    with pytest.raises(LoaderError, match="too long"):
+        list(pyc.decoded(code))
 
 
 def loaded(tmp_path: Path, path: Path) -> Analysis:

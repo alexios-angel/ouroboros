@@ -32,9 +32,13 @@ from ouroboros.loaders.common import LoaderError, made_by
 HEADER = 16
 THIS_PYTHON = f"CPython {sys.version_info.major}.{sys.version_info.minor}"
 REF_FLAG = 0x80
-# How deep constants may nest, and how large a file is read.
+# How deep constants may nest, and how large a file is read. The texts of the instructions of
+# one function are no longer than that either.
 DEPTH = 100
 LARGEST = 64 << 20
+# How many times the file all that it refers to again may be, written out in each place. In
+# what Python writes that is about once.
+AGAIN = 16
 # Kinds of a code object's fast locals (CPython's `CO_FAST_*`).
 LOCAL, CELL, FREE = 0x20, 0x40, 0x80
 NULL = object()
@@ -92,7 +96,10 @@ class Marshal:
     def __init__(self, data: bytes) -> None:
         self.data = data
         self.at = 0
-        self.refs: list[Any] = []
+        # Each value that can be referred to, and how many bytes it takes written out.
+        self.refs: list[tuple[Any, int]] = []
+        # How many bytes all references take so far, written out.
+        self.referred = 0
 
     def take(self, size: int) -> bytes:
         if size < 0 or self.at + size > len(self.data):
@@ -118,51 +125,61 @@ class Marshal:
             raise LoaderError("the marshalled data nests too deeply")
         byte = self.take(1)[0]
         kind = chr(byte & ~REF_FLAG)
-        slot = None
+        slot, start = None, self.at + self.referred
         if byte & REF_FLAG:
             # A value that others refer back to gets its number before its parts are read.
             slot = len(self.refs)
-            self.refs.append(None)
+            self.refs.append((None, 0))
         made = self.one(kind, depth + 1)
         if slot is not None:
-            self.refs[slot] = made
+            self.refs[slot] = made, self.at + self.referred - start
         return made
 
     def one(self, kind: str, depth: int) -> Any:
         simple = {"0": NULL, "N": None, "F": False, "T": True, "S": StopIteration, ".": Ellipsis}
         if kind in simple:
             return simple[kind]
+        if kind in "iIlgfy":
+            return self.number(kind)
+        if kind in "stuaAzZ":
+            return self.letters(kind)
+        if kind == "r":
+            return self.reference()
+        if kind == "c":
+            return self.code(depth)
+        return self.container(kind, depth)
+
+    def number(self, kind: str) -> complex:
         if kind == "i":
             return self.i32()
         if kind == "I":
             return int(struct.unpack("<q", self.take(8))[0])
         if kind == "l":
-            count = self.i32()
-            digits = struct.unpack(f"<{abs(count)}H", self.take(2 * abs(count)))
-            number = sum(digit << (15 * index) for index, digit in enumerate(digits))
-            return -number if count < 0 else number
+            return self.long()
         if kind == "g":
-            return struct.unpack("<d", self.take(8))[0]
+            return float(struct.unpack("<d", self.take(8))[0])
         if kind == "f":
             return float(self.take(self.take(1)[0]).decode("ascii"))
-        if kind == "y":
-            return complex(*struct.unpack("<dd", self.take(16)))
+        return complex(*struct.unpack("<dd", self.take(16)))
+
+    def long(self) -> int:
+        count = self.i32()
+        digits = struct.unpack(f"<{abs(count)}H", self.take(2 * abs(count)))
+        if max(digits, default=0) >> 15:
+            raise LoaderError("a marshalled number is not one that Python writes")
+        # Each has 15 bits: five digits to the base 8, which Python reads in one go.
+        number = int("".join(f"{digit:05o}" for digit in reversed(digits)) or "0", 8)
+        return -number if count < 0 else number
+
+    def letters(self, kind: str) -> str | bytes:
+        size = self.take(1)[0] if kind in "zZ" else self.i32()
         if kind == "s":
-            return self.take(self.i32())
-        if kind in "tu":
-            return self.text(self.i32(), "utf-8")
-        if kind in "aA":
-            return self.text(self.i32(), "ascii")
-        if kind in "zZ":
-            return self.text(self.take(1)[0], "ascii")
-        if kind == "(":
-            return tuple(self.many(self.i32(), depth))
+            return self.take(size)
+        return self.text(size, "utf-8" if kind in "tu" else "ascii")
+
+    def container(self, kind: str, depth: int) -> Any:
         if kind == ")":
             return tuple(self.many(self.take(1)[0], depth))
-        if kind == "[":
-            return self.many(self.i32(), depth)
-        if kind in "<>":
-            return frozenset(self.many(self.i32(), depth))
         if kind == "{":
             pairs = {}
             while (key := self.value(depth)) is not NULL:
@@ -170,24 +187,31 @@ class Marshal:
             return pairs
         if kind == ":":
             return slice(*self.many(3, depth))
-        if kind == "r":
-            index = self.i32()
-            if not 0 <= index < len(self.refs):
-                raise LoaderError("a marshalled reference points nowhere")
-            return self.refs[index]
-        if kind == "c":
-            numbers = [self.i32() for _ in range(5)]
-            parts = self.many(8, depth)
-            first = self.i32()
-            tables = self.many(2, depth)
-            shapes = (bytes, tuple, tuple, tuple, bytes, str, str, str, int, bytes, bytes)
-            fields: list[Any] = [*numbers, *parts, first, *tables]
-            if not all(
-                isinstance(part, shape) for part, shape in zip(fields[5:], shapes, strict=True)
-            ):
-                raise LoaderError("a code object's fields are not what a code object holds")
-            return Code(*fields)
-        raise LoaderError(f"unknown marshal type {kind!r}")
+        makers = {"(": tuple, "[": list, "<": frozenset, ">": frozenset}
+        if kind not in makers:
+            raise LoaderError(f"unknown marshal type {kind!r}")
+        return makers[kind](self.many(self.i32(), depth))
+
+    def reference(self) -> Any:
+        index = self.i32()
+        if not 0 <= index < len(self.refs):
+            raise LoaderError("a marshalled reference points nowhere")
+        made, size = self.refs[index]
+        self.referred += size
+        if self.referred > AGAIN * len(self.data):
+            raise LoaderError("the marshalled data refers to too much")
+        return made
+
+    def code(self, depth: int) -> Code:
+        numbers = [self.i32() for _ in range(5)]
+        parts = self.many(8, depth)
+        first = self.i32()
+        tables = self.many(2, depth)
+        shapes = (bytes, tuple, tuple, tuple, bytes, str, str, str, int, bytes, bytes)
+        fields: list[Any] = [*numbers, *parts, first, *tables]
+        if not all(isinstance(part, shape) for part, shape in zip(fields[5:], shapes, strict=True)):
+            raise LoaderError("a code object's fields are not what a code object holds")
+        return Code(*fields)
 
 
 def module_code(buf: BinaryBuffer) -> Code:
@@ -224,8 +248,19 @@ def real(code: Code) -> types.CodeType:
     )  # fmt: skip
 
 
+def listed(code: types.CodeType) -> Iterator[dis.Instruction]:
+    """What `dis` says of the code. Each instruction has a text of its own, also where many
+    load the same long constant."""
+    letters = 0
+    for one in dis.get_instructions(code):
+        letters += len(one.argrepr)
+        if letters > LARGEST:
+            raise LoaderError(f"{code.co_qualname}: its instructions are too long to write out")
+        yield one
+
+
 def decoded(code: types.CodeType) -> Iterator[Instruction]:
-    found = list(dis.get_instructions(code))
+    found = list(listed(code))
     for index, one in enumerate(found):
         stop = found[index + 1].offset if index + 1 < len(found) else len(code.co_code)
         target = one.argval if one.opcode in JUMPS else None
