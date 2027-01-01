@@ -247,20 +247,22 @@ impl<'a> Data<'a> {
         str::from_utf8(text).ok().filter(|_| is_text && is_ended)
     }
 
-    /// Whether nothing of the program writes to an address. What is sealed
-    /// before it starts, the loader has written. A program that needs no loader
-    /// does both itself.
-    fn is_constant(&self, address: u64) -> bool {
+    /// Whether something stays as it is defined. What is sealed before the program
+    /// starts, the loader has written. A program that needs no loader does both
+    /// itself. What a function chooses then is not known here, whoever seals it.
+    fn is_constant(&self, global: Global) -> bool {
         let program = self.ground().program;
         let has_loader = !program.imports().is_empty();
-        let segment = program.segment_at(address);
+        let segment = program.segment_at(global.address);
+        let mut held = self.held_in(global);
         segment.is_some_and(|segment| !segment.writable || segment.sealed && has_loader)
+            && !held.any(|(_, held)| matches!(held, Held::Chosen(_)))
     }
 
     /// How something is declared, after a word such as `static `.
     pub fn declaration(&self, word: &str, global: Global) -> String {
         let ty = global.holds.unwrap_or(Ty::BYTE);
-        let is_constant = self.is_constant(global.address);
+        let is_constant = self.is_constant(global);
         let mut out = word.to_owned() + if is_constant { "const " } else { "" };
         write_type(&self.numbers, ty, &mut out);
         out.push(' ');
@@ -691,6 +693,16 @@ static const uint64_t DAT_00002000[9] = {
         let chosen = filled_in("basic.static", |held| matches!(held, Pointer::Chosen(_)));
         let wanted = "uint64_t DAT_004aa000 = 0 /* chosen by strcpy_ifunc */;";
         assert_eq!(chosen, wanted);
+    }
+
+    #[test]
+    fn nobody_may_count_on_the_zero_of_what_is_chosen() {
+        // The loader seals it, but asks a function for it first.
+        let bytes = relinked(37, 0x1100);
+        let program = Program::read(&bytes).unwrap();
+        let written = definition(&unseen(&program), "", global(0x10_3FC8, 8));
+        let wanted = "uint64_t DAT_00103fc8 = 0 /* chosen by FUN_00101100 */;";
+        assert_eq!(written, wanted);
     }
 
     #[test]
