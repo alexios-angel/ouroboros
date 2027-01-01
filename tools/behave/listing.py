@@ -367,7 +367,9 @@ class Tested:
         there, and any other as what no code can count on. If it had nothing, a compiler could
         leave out all that comes to where it is used."""
         name, stop, kind = node["name"], self._stop(node), type_of(node)
-        several = kind.endswith("]") or kind.startswith(("struct ", "union "))
+        # A pointer to a structure is one word, and nobody may write to where it leads.
+        whole = kind.startswith(("struct ", "union ")) and not kind.endswith("*")
+        several = whole or kind.endswith("]")
         nobody = STACKED if node["id"] in self.shown else HOLLOW if several else UNSET
         held = f"{REGISTER}{name.removeprefix('in_') if name.startswith('in_') else nobody}"
         self._declare(f"extern char {held}[];\n")

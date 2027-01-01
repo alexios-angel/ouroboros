@@ -351,6 +351,10 @@ RIGHT = {
         "uint32_t stops(uint32_t a)\n{\n    if (a >= 6) stop(a);\n    return a;\n}"
     ),
     "a stack where the caller has put it": "uint32_t aligned(void)\n{\n    return 0;\n}",
+    "a pointer to a structure that is set later": (
+        "void stores(uint32_t *to, uint32_t a)\n"
+        "{\n    struct both *b;\n    b = (struct both *)to;\n    *((uint32_t *)&b->a + 1) = a;\n}"
+    ),
     "a copy": (
         "void copies(uint64_t *to, uint64_t *from)\n"
         "{\n    for (int i = 0; i != 9; i++) {\n        to[i] = from[i];\n    }\n}"
