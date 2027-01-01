@@ -695,6 +695,26 @@ fn a_return_reads_no_register_that_surely_holds_no_result() {
     }
 }
 
+#[test]
+fn a_return_shows_what_lies_beside_a_number_that_somebody_takes() {
+    let [address, real] = [16, 40].map(|offset| Varnode {
+        space: REGISTER,
+        size: 8,
+        offset,
+    });
+    let call = || op(Opcode::Call, None, &[memory(0x2000, 8)]);
+    let store = || op(Opcode::Store, None, &[IN_RAM, address, real]);
+    let clear = || op(Opcode::IntXor, Some(real), &[real, real]);
+    for (before, count) in [
+        (vec![call(), store()], 2),
+        // What is stored here is no longer what a call left there, or not yet.
+        (vec![call(), clear(), store(), call()], 1),
+        (vec![store(), store(), call()], 1),
+    ] {
+        assert_eq!(returned(&[before], false), count);
+    }
+}
+
 /// A made-up function whose returns read only what may be a result, and the same one where
 /// they read all registers for results. None if an address is further away than 64 bits hold.
 fn returned_both_ways(

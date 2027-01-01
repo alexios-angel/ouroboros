@@ -203,7 +203,7 @@ impl<'a> Used<'a> {
 }
 
 /// The place that a spot is, when it is one.
-fn place_of(spot: &Spot) -> Option<u32> {
+pub(super) fn place_of(spot: &Spot) -> Option<u32> {
     match spot {
         Spot::Place(place) => Some(*place),
         Spot::Number(..) | Spot::Memory(..) => None,

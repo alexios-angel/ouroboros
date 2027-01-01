@@ -9,9 +9,9 @@
 use std::ops::Range;
 
 use fixedbitset::FixedBitSet;
-use ouro_core::Opcode::IntZExt;
+use ouro_core::Opcode::{IntXor, IntZExt};
 
-use super::used::Used;
+use super::used::{Used, place_of};
 use crate::flow::{Does, Step};
 use crate::function::{BlockId, Function};
 use crate::pairs::SECOND;
@@ -27,8 +27,39 @@ pub(super) fn returned(function: &Function, used: &Used) -> Range<u32> {
     }
     // What the caller had there does not show that it is a number.
     let mut steps = put_into(1).into_iter().flatten();
-    let is_real = steps.any(|step| used.gives_real(step));
+    let is_real = steps.any(|step| used.gives_real(step))
+        || is_taken((function, used), used.part(up_to(1).end).of);
     up_to(if is_real { SECOND } else { 1 })
+}
+
+/// Whether an instruction takes what a call left in a variable. The call gave it then, and
+/// what it has beside that up to a return is only left over, which the return shows.
+fn is_taken((function, used): (&Function, &Used), variable: usize) -> bool {
+    let mut places = 0..used.flow.places.len() as u32;
+    places.any(|place| used.part(place).of == variable)
+        && (function.blocks_in_order()).any(|block| takes(used, block, variable))
+}
+
+/// Whether that is so within one block.
+fn takes(used: &Used, block: BlockId, variable: usize) -> bool {
+    let steps = used.steps.of(block).iter().rev();
+    let mut is_read = false;
+    let mut steps = steps.map(|number| &used.flow.steps[*number]);
+    steps.any(|step| {
+        let is_taken = is_read && matches!(step.does, Does::Call(_));
+        is_read &= !used.changes(step, variable);
+        is_read |= reads(used, step, variable);
+        is_taken
+    })
+}
+
+/// Whether an instruction reads a variable. What is cleared by itself is not read.
+fn reads(used: &Used, step: &Step, variable: usize) -> bool {
+    let inputs = used.flow.inputs(step);
+    let is_same = matches!(inputs, [one, other] if one == other);
+    let mut places = inputs.iter().filter_map(place_of);
+    !(is_same && step.does == Does::Compute(IntXor))
+        && places.any(|place| used.part(place).of == variable)
 }
 
 /// Whether what a step puts into a register may be the upper half of a number, which is
