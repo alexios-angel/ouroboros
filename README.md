@@ -124,7 +124,12 @@ Another version of `gcc` may give slightly different numbers.
 
 ## 🚀 Try it yourself
 
-You need three things: [git](https://git-scm.com/downloads),
+In a hurry? The [releases page](https://github.com/alexios-angel/ouroboros/releases)
+has `ouro` ready to install for Linux, macOS and Windows, with one command and
+without Rust.
+
+To build it yourself, with the practice programs beside it, you need three things:
+[git](https://git-scm.com/downloads),
 [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches
 Python and everything else for you, and [Rust](https://rustup.rs) 1.95 or newer,
 which the fast parts are written in. The first start takes a few minutes, because
@@ -530,8 +535,9 @@ with the Python it replaces over the whole test corpus.
   computed jump leads, SSA form, tidying up, and the solver. Each exists once, in
   Rust.
 - **Being built:** `ouro-engine`, the whole way in Rust. It writes C for a
-  stripped Chromium, 802,698 functions, in 33 seconds with 24 threads. `ouro` does
-  not use it yet: its C has no structures so far, and some passes are only in Python.
+  stripped Chromium, 802,698 functions, in 33 seconds with 24 threads, and
+  `ouro source` uses it. `ouro decompile` does not yet: its C has no structures
+  so far, and some passes are only in Python.
 - **Still Python in `ouro`:** types, the C printer, the loaders and the emulator.
 - **Staying in Python:** the command line, everything that speaks Ghidra, the
   readers for C, Java and JavaScript source, and the place to try out a new pass.
