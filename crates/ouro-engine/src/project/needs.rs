@@ -114,9 +114,9 @@ impl Headers {
         }
     }
 
-    /// Add those that have the types which a heading names.
-    pub fn add_heading(&mut self, kept: &Kept) {
-        let words: BTreeSet<&str> = words(&kept.heading).collect();
+    /// Add those that have the types which a text names that is of a function.
+    pub fn add_named(&mut self, text: &str, kept: &Kept) {
+        let words: BTreeSet<&str> = words(text).collect();
         let types = kept.mentions.types.iter();
         let types = types.filter(|ty| words.contains(&***ty));
         types.for_each(|ty| self.add_type(ty));

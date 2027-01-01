@@ -40,6 +40,7 @@ pub(crate) use draft::discard;
 use mentions::Mentions;
 use plan::Plan;
 use source::Writer;
+use structures::COMMON;
 
 /// What every file includes: what the C uses that C itself does not have.
 pub(crate) const OURO: &str = include_str!("project/ouro.h");
@@ -148,15 +149,22 @@ impl<'a> Project<'a> {
     pub fn write(self, files: Files, known: &Surveyed<'_>) -> io::Result<Written> {
         let kept = self.kept.into_iter().map(OnceLock::into_inner);
         let mut kept: Vec<Option<Kept>> = kept.collect();
-        structures::share(&mut kept, &files);
+        let structures = structures::share(&mut kept, &files, self.ground);
         let data = Data::of(known);
-        let plan = Plan::of(files, &kept, &data);
+        let plan = Plan {
+            structures,
+            ..Plan::of(files, &kept, &data)
+        };
         let writer = Writer {
             data: &data,
             plan: &plan,
             kept: &kept,
         };
         self.draft.put("ouro.h", OURO)?;
+        let common = writer.common();
+        if !common.is_empty() {
+            self.draft.put(COMMON, common.as_bytes())?;
+        }
         let files = (0..plan.files.names.len()).into_par_iter();
         let written = files.map(|file| {
             let paths = [&plan.files.names[file], &plan.headers[file]];
@@ -170,7 +178,7 @@ impl<'a> Project<'a> {
         self.draft.finish()?;
         Ok(written.and(Written {
             sources: 0,
-            headers: 1,
+            headers: 1 + usize::from(!common.is_empty()),
         }))
     }
 }
@@ -217,7 +225,7 @@ mod tests {
     use ouro_ir::objects::Reference;
     use ouro_program::Program;
     use ouro_sleigh::pcode::PcodeOp;
-    use ouro_tree::{Callee, ExprKind, StmtKind, Tree, Ty, Type};
+    use ouro_tree::{Callee, ExprKind, StmtKind, Tree, Ty, Type, VarName};
 
     use super::*;
     use crate::limits::Limits;
@@ -487,18 +495,63 @@ static uint64_t FUN_00001800(struct s_00001000_1 *param_1)
     return param_1->field_8 + param_1->field_10;
 }
 ";
-        let both = [&reads_two()[..], &reads_two()];
-        let found = written("same", both, ["a.c", "a.c"]);
+        let two = reads_two();
+        let found = written("same", [&two, &two], ["a.c", "a.c"]);
         assert_eq!(found[0].1, wanted);
-        // Each of two files has its own, and so has what is not the same.
+        // What is not the same has its own.
         let mut other = reads_two();
         other[0][0] = op(IntAdd, "u10:8", "r38:8 #18:8");
-        let apart = written("apart", both, ["a.c", "b.c"]);
-        let unlike = written("unlike", [both[0], &other], ["a.c", "a.c"]);
-        for found in [apart, unlike] {
-            let own = "struct s_00001800_1 {";
-            assert!(found.iter().any(|(_, text)| text.contains(own)));
-        }
+        let found = written("unlike", [&two, &other], ["a.c", "a.c"]);
+        assert!(found[0].1.contains("struct s_00001800_1 {"));
+    }
+
+    #[test]
+    fn what_several_files_have_stands_in_a_header_of_its_own() {
+        let wanted = "\
+=== a.c
+#include \"ouro.h\"
+#include \"a.h\"
+
+#include \"structures.h\"
+
+uint64_t FUN_00001000(struct s_00001000_1 *param_1)
+{
+    return param_1->field_8 + param_1->field_10;
+}
+=== a.h
+#pragma once
+
+#include \"ouro.h\"
+
+struct s_00001000_1;
+
+uint64_t FUN_00001000(struct s_00001000_1 *param_1);
+=== b.c
+#include \"ouro.h\"
+
+#include \"structures.h\"
+
+static uint64_t FUN_00001800(struct s_00001000_1 *param_1)
+{
+    return param_1->field_8 + param_1->field_10;
+}
+=== structures.h
+#pragma once
+
+#include \"ouro.h\"
+
+// Structures that functions of several files have. Two things that only look
+// alike may share one.
+
+struct s_00001000_1 {
+    uint8_t gap_0[8];
+    uint64_t field_8;
+    uint32_t field_10;
+};
+";
+        let two = reads_two();
+        let found = written("common", [&two, &two], ["a.c", "b.c"]);
+        assert_eq!(found, files(wanted));
     }
 
     #[test]
@@ -758,6 +811,47 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
             });
         }
         made
+    }
+
+    /// Keep a function as if it was made that gives the file which is in a
+    /// structure of its own.
+    fn keep_holder(project: &Project<'_>, name: &str) {
+        let entry = address(project.ground.program, name);
+        let own = format!("s_{entry:08x}_1");
+        let mut tree = Tree::default();
+        let types = ["FILE", &own].map(|name| {
+            let name = tree.texts.add(name);
+            let there = tree.types.add(Type::Struct(name));
+            tree.types.pointer(there)
+        });
+        let param = tree.declare(VarName::Param(1), types[1]);
+        tree.params.push(param);
+        tree.gives = types[0];
+        let text = format!("FILE *{name}(struct {own} *param_1)\n{{\n}}\n\n");
+        project.keep(&Made {
+            index: project.ground.functions.index_of(entry).unwrap(),
+            entry,
+            structures: &format!("struct {own} {{\n    FILE *field_0;\n}};\n\n"),
+            text: Ok(&text),
+            tree: &tree,
+        });
+    }
+
+    #[test]
+    fn the_header_for_structures_includes_what_they_need() {
+        let bytes = corpus("basic.O2");
+        let program = Program::read(&bytes).unwrap();
+        let given = unseen(&program);
+        let folder = Folder::new("needs");
+        let project = Project::new(draft(&folder), &given, &[]);
+        keep_holder(&project, "main");
+        keep_holder(&project, "fib");
+        let fib = given.functions.index_of(address(&program, "fib")).unwrap();
+        write(project, apart(given.functions.starts().len(), fib));
+        let (path, text) = found(&folder).pop().unwrap();
+        assert_eq!(path, COMMON);
+        let start = "#pragma once\n\n#include \"ouro.h\"\n\n#include <stdio.h>\n\n//";
+        assert!(text.starts_with(start), "{text}");
     }
 
     /// Two files, one function of so many being alone in the second.

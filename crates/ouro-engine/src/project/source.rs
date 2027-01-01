@@ -12,6 +12,9 @@ use super::mentions::Mentions;
 use super::needs::{Headers, Needs};
 use super::plan::{Placed, Plan};
 
+/// What each header begins with.
+pub(super) const START: &str = "#pragma once\n\n#include \"ouro.h\"\n";
+
 /// The word before what is defined somewhere else.
 const BORROWED: &str = "extern ";
 
@@ -51,15 +54,18 @@ impl Writer<'_> {
         }
         let functions = self.plan.functions.of(file).iter();
         let shared = functions.filter(|number| self.plan.shared[**number as usize]);
+        let structures = self.structures(file, true);
         let mut headers = Headers::default();
         let kept = shared.clone();
         let kept = kept.filter_map(|number| self.kept(*number));
-        kept.for_each(|kept| headers.add_heading(kept));
+        kept.for_each(|kept| headers.add_named(&kept.heading, kept));
+        let named = structures.iter();
+        named.for_each(|(kept, text)| headers.add_named(text, kept));
         let globals = self.defined(file).filter(|placed| placed.is_shared);
-        let mut out = "#pragma once\n\n#include \"ouro.h\"\n".to_owned();
+        let mut out = START.to_owned();
         put_block(&mut out, headers.lines());
         put_block(&mut out, self.named(file, shared.clone()).into_iter());
-        self.put_structures(&mut out, file, true);
+        put_structures(&mut out, structures);
         put_block(
             &mut out,
             globals.map(|placed| self.data.declaration(BORROWED, placed.global) + ";"),
@@ -87,7 +93,7 @@ impl Writer<'_> {
                 .iter()
                 .map(|name| format!("#include \"{name}\"")),
         );
-        self.put_structures(&mut out, file, false);
+        put_structures(&mut out, self.structures(file, false));
         put_block(&mut out, needs.told.into_values());
         put_block(
             &mut out,
@@ -221,13 +227,6 @@ impl Writer<'_> {
         }
     }
 
-    /// Write the structures of a file, each after an empty line.
-    fn put_structures(&self, out: &mut String, file: usize, are_shared: bool) {
-        for structure in self.structures(file, are_shared) {
-            put_block(out, std::iter::once(structure));
-        }
-    }
-
     pub(super) fn kept(&self, function: u32) -> Option<&Kept> {
         self.kept[function as usize].as_ref()
     }
@@ -267,8 +266,15 @@ impl Writer<'_> {
     }
 }
 
+/// Write structures, each after an empty line.
+pub(super) fn put_structures(out: &mut String, all: Vec<(&Kept, String)>) {
+    for (_, structure) in all {
+        put_block(out, std::iter::once(structure));
+    }
+}
+
 /// Put lines after an empty one, if there are any.
-fn put_block(out: &mut String, lines: impl Iterator<Item = String>) {
+pub(super) fn put_block(out: &mut String, lines: impl Iterator<Item = String>) {
     for (at, line) in lines.enumerate() {
         out.push_str(if at == 0 { "\n" } else { "" });
         out.push_str(&line);

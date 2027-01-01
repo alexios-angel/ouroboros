@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use super::Kept;
 use super::data::Data;
 use super::mentions::{Global, Mentions};
-use super::structures::{self, Shared};
+use super::structures::{COMMON, Shared};
 use crate::ground::Ground;
 use crate::order::Lists;
 
@@ -20,7 +20,8 @@ const ASKED_FOR: Sources = Sources::ENTRY.with(Sources::EXPORT);
 /// Where everything in a program goes.
 pub(crate) struct Plan {
     pub files: Files,
-    /// The path of the header that each file has if others use something of it.
+    /// The path of the header that each file has if others use something of it,
+    /// and last that of the one for the structures that several have.
     pub headers: Vec<String>,
     /// The functions of each file, by their numbers.
     pub functions: Lists,
@@ -45,14 +46,17 @@ pub(crate) struct Placed {
 }
 
 impl Plan {
+    /// Where all goes that there is of these functions, but for the structures.
     pub fn of(files: Files, kept: &[Option<Kept>], data: &Data<'_>) -> Self {
         let globals = with_named(placed(&uses(kept, &files.of)), data);
+        let mut headers = files.headers(&["ouro.h", COMMON]);
+        headers.push(COMMON.to_owned());
         Self {
-            headers: files.headers(&["ouro.h"]),
+            headers,
             functions: gathered(files.of.iter().copied(), files.names.len()),
             shared: shared(kept, &globals, &files.of, data.ground()),
             defined: gathered(globals.iter().map(|one| one.file), files.names.len()),
-            structures: structures::shared(kept, &files, data.ground()),
+            structures: Shared::default(),
             globals,
             files,
         }
@@ -70,7 +74,7 @@ impl Plan {
         let mut defined = self.defined.of(file).iter();
         functions.any(|function| self.shared[*function as usize])
             || defined.any(|global| self.globals[*global as usize].is_shared)
-            || self.structures.contains_key(&file)
+            || self.structures.others.contains_key(&file)
     }
 }
 
@@ -316,9 +320,10 @@ mod tests {
             defined: none(),
             structures,
         };
-        assert!(!plan(Shared::new()).is_used(0));
-        let used = [(0, ["s_1_1".into()].into())];
-        assert!(plan(used.into()).is_used(0));
+        let mut shared = Shared::default();
+        shared.others.insert(0, ["s_1_1".into()].into());
+        assert!(plan(shared).is_used(0));
+        assert!(!plan(Shared::default()).is_used(0));
     }
 
     #[test]
