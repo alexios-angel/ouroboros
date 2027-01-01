@@ -1,5 +1,8 @@
 <p align="center">
-  <img src=".github/ouroboros.svg" width="100%" alt="Ouroboros: a green snake made of machine code, wearing sunglasses and biting its own tail. Machine code goes in, readable C comes out.">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset=".github/ouroboros.png">
+    <img src=".github/ouroboros.gif" width="100%" alt="Ouroboros turns machine code back into C you can read. A round, spotted snake sleeps with its chin on its tail and is a zero. It wakes up, lifts its head and is a C, and 31 c0 c3 becomes return 0;">
+  </picture>
 </p>
 
 # Feed it a program. Get back C you can read. 😎
