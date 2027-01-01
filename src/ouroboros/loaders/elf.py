@@ -141,6 +141,10 @@ class Elf:
         )
         return name, kind, flags, address, offset, size, link, entsize, align
 
+    def held(self, section: Section) -> int:
+        """How many bytes of a section the file has, which may be fewer than it says."""
+        return len(self.buf.read(section.offset, section.size))
+
     def string(self, table: Section | tuple[int | str, ...], at: int) -> str:
         offset = table.offset if isinstance(table, Section) else int(table[4])
         size = table.size if isinstance(table, Section) else int(table[5])
@@ -317,7 +321,7 @@ class _Writer:
             # A 32-bit x86 file says an entry is 4 bytes long; no stub is under 8, and
             # its stubs are 16 like the rest.
             stride = section.entsize if section.entsize >= 8 else 16
-            for offset in range(0, section.size, stride):
+            for offset in range(0, self.elf.held(section), stride):
                 self.program.add_entry(self.base + section.address + offset, "")
 
     def makers(self) -> None:
@@ -417,7 +421,8 @@ class _Writer:
         """The functions that run before `main` and after it."""
         word = self.elf.word
         arrays = [s for s in self.elf.sections if s.type in STARTERS and s.flags & SHF_ALLOC]
-        slots = (s.address + at for s in arrays for at in range(0, s.size - word + 1, word))
+        held = ((s.address, self.elf.held(s)) for s in arrays)
+        slots = (start + at for start, size in held for at in range(0, size - word + 1, word))
         for slot in slots:
             pointer = self.program.read_int(self.base + slot, word, bigendian=self.elf.big)
             if pointer and self.program.segment_at(pointer) is not None:

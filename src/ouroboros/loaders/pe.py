@@ -26,7 +26,10 @@ def _pe_offset(buf: BinaryBuffer) -> int:
 
 
 def _cstring(program: ProgramDB, address: int, limit: int = 512) -> str:
-    data = program.read(address, limit)
+    data = program.read(address, 64)
+    # Few names are longer, and the program may have many thousands.
+    if len(data) == 64 and b"\0" not in data:
+        data += program.read(address + 64, limit - 64)
     return data.split(b"\0", 1)[0].decode("utf-8", "replace")
 
 
@@ -152,7 +155,8 @@ class PeLoader:
         )
         first, count = (int.from_bytes(table[at : at + 4], "little") for at in (16, 20))
         named: dict[int, str] = {}
-        for index in range(names):
+        # Each has six bytes in the file, whatever the table says.
+        for index in range(min(names, len(program.buffer) // 6)):
             name_rva = program.read_int(base + names_at + 4 * index, 4)
             ordinal = program.read_int(base + ordinals_at + 2 * index, 2)
             if name_rva is None or ordinal is None:
@@ -175,8 +179,8 @@ class PeLoader:
             program.add_export(base + target, name)
 
     def _unwind(self, program: ProgramDB, base: int, rva: int, size: int) -> None:
-        """Function starts from the x64 exception table."""
-        for at in range(base + rva, base + rva + size, 12):
+        """Function starts from the x64 exception table, which is no longer than the file."""
+        for at in range(base + rva, base + rva + min(size, len(program.buffer)), 12):
             row = program.read(at, 12)
             if len(row) < 12:
                 return

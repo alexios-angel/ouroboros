@@ -1,6 +1,7 @@
 import shutil
 import sqlite3
 import struct
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from ouroboros.loaders.elf import (
     _note_thread_data,
     is_cold,
 )
+from ouroboros.loaders.pe import PeLoader
 
 CORPUS = Path(__file__).resolve().parents[1] / "corpus"
 
@@ -341,6 +343,20 @@ def test_an_address_that_no_program_has_is_an_error_of_the_file(tmp_path: Path) 
         load_binary(changed(tmp_path, ".data", 16, 1 << 63), tmp_path / "p.ouro")
 
 
+@pytest.mark.parametrize("name", [".plt", ".init_array"])
+def test_a_section_has_no_more_entries_than_the_file_has_bytes(name: str, tmp_path: Path) -> None:
+    file = changed(tmp_path, name, 32, 1 << 22)
+    reads = []
+    with pytest.MonkeyPatch.context() as patch:
+        whole = ProgramDB.read_int
+        patch.setattr(
+            ProgramDB, "read_int", lambda *given, **more: reads.append(1) or whole(*given, **more)
+        )
+        program = load_binary(file, tmp_path / "p.ouro")
+    with program:
+        assert len(list(program.entries())) + len(reads) < file.stat().st_size // 4
+
+
 def test_a_file_that_says_the_same_again_and_again_is_refused(tmp_path: Path) -> None:
     held = bytearray((CORPUS / "elf-x86_64/data.O0").read_bytes())
     with BinaryBuffer(CORPUS / "elf-x86_64/data.O0") as buf:
@@ -352,6 +368,24 @@ def test_a_file_that_says_the_same_again_and_again_is_refused(tmp_path: Path) ->
     (tmp_path / "again").write_bytes(held)
     with pytest.raises(LoaderError, match="again and again"):
         load_binary(tmp_path / "again", tmp_path / "p.ouro")
+
+
+@pytest.mark.parametrize(
+    "table", [partial(PeLoader()._exports, size=40), partial(PeLoader()._unwind, size=1 << 20)]
+)
+def test_a_windows_table_is_no_longer_than_the_file(
+    table: Callable[..., None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "small").write_bytes(bytes(600))
+    with ProgramDB(tmp_path / "p.ouro", tmp_path / "small") as program:
+        asked = []
+        # Each number that the program holds is 65,536.
+        monkeypatch.setattr(
+            ProgramDB, "read", lambda _, at, size: asked.append(at) or (b"\0\0\1\0" * 128)[:size]
+        )
+        monkeypatch.setattr(ProgramDB, "add_entry", lambda *_: None)
+        table(program, base=0, rva=0x1000)
+    assert len(asked) < 5000
 
 
 def test_patches_are_kept_in_order_as_they_come(tmp_path: Path) -> None:
