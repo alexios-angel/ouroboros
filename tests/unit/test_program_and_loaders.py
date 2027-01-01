@@ -1,3 +1,4 @@
+import shutil
 import sqlite3
 from functools import partial
 from pathlib import Path
@@ -7,7 +8,7 @@ import pytest
 from ouroboros.core.events import FUNCTION_CREATED
 from ouroboros.db.program import LIBRARY, ProgramDB
 from ouroboros.db.schema import VERSION, SchemaError
-from ouroboros.loaders.common import LoaderError, load_binary
+from ouroboros.loaders.common import LoaderError, load_binary, open_project
 from ouroboros.loaders.elf import (
     SHF_ALLOC,
     SHF_TLS,
@@ -378,6 +379,49 @@ def test_the_command_line_passes_loader_settings(tmp_path: Path, capsys) -> None
     assert main(["analyze", blob, *project, "--language", "x86:LE:64:default"]) == 0
     assert main(["describe", blob, "0x4000", *project]) == 0
     assert "function entry, 0x0 from its entry" in capsys.readouterr().out
+
+
+def test_a_project_reads_the_program_that_is_named_or_one_beside_it(tmp_path: Path) -> None:
+    (tmp_path / "note").write_text("private")
+    program = tmp_path / "sent" / "prog"
+    program.parent.mkdir()
+    shutil.copy(CORPUS / "elf-x86_64" / "basic.O0", program)
+    project = program.with_name("prog.ouro")
+    with load_binary(program, project) as made:
+        made.set_meta("binary", "../note")
+    with pytest.raises(LoaderError, match="note, which is not beside it"):
+        open_project(project)
+    with open_project(program) as opened:
+        assert opened.binary_path == program and opened.buffer.read(0, 4) == b"\x7fELF"
+    # From then on the project knows, and it goes along when both are moved.
+    open_project(project).close()
+    moved = program.parent.rename(tmp_path / "moved")
+    with pytest.raises(LoaderError, match="not beside it"):
+        open_project(moved / "prog.ouro")
+    with open_project(moved / "prog") as opened:
+        assert opened.binary_path == moved / "prog"
+    # One that is kept elsewhere is opened by the name of its program.
+    far = (moved / "prog.ouro").rename(tmp_path / "far.ouro")
+    with pytest.raises(LoaderError, match="name that file, and the project with --project"):
+        open_project(far)
+    with open_project(moved / "prog", far) as opened:
+        assert opened.buffer.read(0, 4) == b"\x7fELF"
+
+
+def test_a_program_that_is_a_link_is_the_one_its_project_was_made_for(tmp_path: Path) -> None:
+    link = tmp_path / "prog"
+    link.symlink_to(CORPUS / "elf-x86_64" / "basic.O0")
+    for _ in range(2):  # It is made, and then opened.
+        open_project(link).close()
+    (tmp_path / "note").write_text("private")
+    link.unlink()
+    link.symlink_to("note")
+    with pytest.raises(LoaderError, match="prog is a link, and not to the file"):
+        open_project(link)
+    with ProgramDB(tmp_path / "prog.ouro") as made:
+        made.set_meta("binary", "note")
+    with pytest.raises(LoaderError, match="prog is a link, and not to the file"):
+        open_project(link)
 
 
 def test_existing_project_is_not_overwritten(tmp_path: Path) -> None:

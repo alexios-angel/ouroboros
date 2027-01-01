@@ -89,14 +89,14 @@ def remove(project: Path) -> None:
 
 def copy_program(path: Path, copy: Path) -> str:
     """Copy the program `path` to `copy`, which reads the program's bytes where they are;
-    the name of those bytes beside `path`."""
+    the name of those bytes beside `path`. They are nowhere else, whatever the file says."""
+    beside = path.with_suffix("").absolute()
+    if beside.is_symlink():
+        raise ValueError(f"{beside} is a link, and the programs of a project are files of its own")
     with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(copy)) as target:
         source.backup(target)
-        kept = target.execute("SELECT value FROM meta WHERE key = 'binary'").fetchone()[0]
-        beside = str((path.parent / kept).absolute())
-        target.execute("UPDATE meta SET value = ? WHERE key = 'binary'", (beside,))
-        target.commit()
-    return kept
+    name_bytes(copy, str(beside))
+    return beside.name
 
 
 def name_bytes(path: Path, kept: str) -> None:

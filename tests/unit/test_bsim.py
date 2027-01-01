@@ -471,7 +471,9 @@ def test_updates_bring_names_up_to_date(
     assert run("generatesigs", program, "--bsim", url) == 0
     capsys.readouterr()
     assert run("generateupdates", program, "--bsim", url) == 0
-    assert lines(capsys.readouterr().err) == ["Generating metadata for: basic.O0", "No changes"]
+    assert capsys.readouterr().err == (
+        f"going on with {program}.ouro\nGenerating metadata for: basic.O0\nNo changes\n"
+    )
     with closing(sqlite3.connect(tmp_path / "basic.O0.ouro")) as project:
         project.execute("UPDATE functions SET name = 'greatest' WHERE name = 'gcd'")
         project.commit()
@@ -488,7 +490,7 @@ def test_updates_bring_names_up_to_date(
     # A program read from elsewhere is recorded there.
     moved = copied(program, tmp_path / "moved")
     assert run("generateupdates", moved, "--bsim", url) == 0
-    assert lines(capsys.readouterr().err)[1:] == ["Updated 1 executables"]
+    assert lines(capsys.readouterr().err)[2:] == ["Updated 1 executables"]
     assert rows(url, "SELECT path FROM executables") == [(moved.parent.resolve().as_posix(),)]
     # The functions the database does not have are named, three at most.
     known = rows(url, "SELECT entry, name FROM functions ORDER BY entry")

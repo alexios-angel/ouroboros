@@ -82,6 +82,31 @@ def open_project(
 ) -> ProgramDB:
     """The project of `target`, made by loading it when there is none yet."""
     where = project_path(target, project)
-    if where.exists():
-        return ProgramDB(where)
-    return load_binary(target, where, loader, options)
+    if not where.exists():
+        return load_binary(target, where, loader, options)
+    program = ProgramDB(where)
+    try:
+        _settle_bytes(program, target if where != target and target.exists() else None)
+    except BaseException:
+        program.close()
+        raise
+    return program
+
+
+def _settle_bytes(program: ProgramDB, named: Path | None) -> None:
+    """Whose bytes a project reads: those of the program that the user names, or else of one
+    beside the project. What the project says may be old, where both were moved, or a trap, where
+    somebody else made it: any file of the user could go into what he exports and sends back."""
+    says = program.binary_path.resolve()
+    if named is None:
+        if says.parent != program.path.resolve().parent:
+            raise LoaderError(
+                f"{program.path} is about {says}, which is not beside it; if that is right,"
+                f" name that file, and the project with --project"
+            )
+    elif named.is_symlink() and program.meta("binary") != str(named.resolve()):
+        # It came with the project, or it leads elsewhere now.
+        raise LoaderError(f"{named} is a link, and not to the file that {program.path} is about")
+    elif says != named.resolve():
+        program.set_meta("binary", str(named.resolve()))
+        program.commit()

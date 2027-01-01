@@ -28,8 +28,8 @@ import itertools
 import json
 import os
 import sqlite3
-from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
-from contextlib import contextmanager, nullcontext
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, NoReturn
@@ -52,10 +52,10 @@ from ouroboros.api.bsim_database import (
     say,
     set_metadata,
 )
-from ouroboros.api.command import shown
+from ouroboros.api.command import opened, shown
 from ouroboros.api.headless import MARK, SUFFIX
 from ouroboros.core.registry import PluginError
-from ouroboros.loaders.common import LoaderError, open_project
+from ouroboros.loaders.common import LoaderError
 
 # The exit status of a command the user interrupted.
 INTERRUPTED = 130
@@ -169,17 +169,6 @@ def _programs(folder: Path) -> Iterator[Path]:
             yield from _programs(entry)
         elif entry.suffix == SUFFIX and entry.with_suffix("").is_file():
             yield entry
-
-
-@contextmanager
-def opened(source: Source) -> Generator[Analysis]:
-    program = open_project(source.target)
-    analysis = Analysis(program)
-    try:
-        yield analysis
-    finally:
-        analysis.close()
-        program.close()
 
 
 def executable(analysis: Analysis, source: Source) -> dict[str, str]:
@@ -391,7 +380,7 @@ def generate(args: argparse.Namespace, prefix: str) -> int:
     with connected(args.bsim) if args.bsim is not None else nullcontext() as db:
         adding = db if commit else None
         for source in sources(args.source):
-            with opened(source) as analysis:
+            with opened(argparse.Namespace(target=source.target)) as analysis:
                 record = executable(analysis, source)
                 name = record["name"]
                 path = None if directory is None else directory / f"{prefix}{record['md5']}"
@@ -642,7 +631,7 @@ def query(args: argparse.Namespace) -> int:
     asked = 0
     with connected(args.url) as db:
         for source in sources(args.program):
-            with opened(source) as analysis:
+            with opened(argparse.Namespace(target=source.target)) as analysis:
                 for function in signatures(analysis):
                     if args.function not in (None, function["name"], f"{function['entry']:#x}"):
                         continue

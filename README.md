@@ -169,7 +169,9 @@ uv run ouro decompile path/to/program --high
 
 Big programs take a while. Press Ctrl+C whenever you like: the work so far is
 kept in `program.ouro`, next to the program, and the same command carries on
-from there.
+from there. It tells you so: `going on with program.ouro`. If somebody sent you
+that file together with the program, delete it first, because it shows you what
+they want you to see.
 
 (`pip install ouroboros` gets you somebody else's project with the same name.)
 

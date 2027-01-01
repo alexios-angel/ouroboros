@@ -329,6 +329,28 @@ def test_a_file_named_as_one_of_the_projects_is_not_imported(
         assert program.meta("loader") == "elf"
 
 
+def test_a_program_of_a_project_reads_no_file_but_the_one_beside_it(
+    tmp_path: Path, scripts: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "note").write_text("private")
+    assert headless(tmp_path, "p", "-import", BASIC, "-noanalysis") == 0
+    with ProgramDB(tmp_path / "p" / "basic.O0.ouro") as program:
+        program.set_meta("binary", str(tmp_path / "note"))
+    (scripts / "Where.py").write_text("println(str(getProgramFile()))\n")
+    capsys.readouterr()
+    run = ("-process", "-noanalysis", "-scriptPath", scripts, "-postScript", "Where.py")
+    assert headless(tmp_path, "p", *run) == 0
+    assert capsys.readouterr().out == f"{tmp_path / 'p' / 'basic.O0'}\n"
+    with ProgramDB(tmp_path / "p" / "basic.O0.ouro") as program:
+        assert program.meta("binary") == "basic.O0"
+    (tmp_path / "p" / "basic.O0").unlink()
+    (tmp_path / "p" / "basic.O0").symlink_to(tmp_path / "note")
+    assert headless(tmp_path, "p", *run) == 1
+    said = capsys.readouterr()
+    assert "basic.O0 is a link, and the programs of a project are files of its own" in said.err
+    assert not said.out
+
+
 def test_the_folder_above_is_imported_under_its_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

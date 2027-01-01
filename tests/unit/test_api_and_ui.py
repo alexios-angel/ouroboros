@@ -104,6 +104,22 @@ def test_a_name_is_kept_as_one_line_that_steers_nothing(tmp_path: Path) -> None:
     assert kept == dict.fromkeys(kept, SHOWN)
 
 
+def test_a_project_that_is_used_again_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    program = tmp_path / "prog"
+    shutil.copy(CORPUS / "elf-x86_64" / "basic.O0", program)
+    there = f"{program}.ouro"
+    for given, said in (
+        ([program], ""),  # It is made here,
+        ([program], f"going on with {there}\n"),
+        ([there], ""),  # and here the user names it.
+        ([program, "--project", there], ""),
+    ):
+        assert main(["report", *map(str, given)]) == 0
+        assert capsys.readouterr().err == said
+
+
 def test_a_project_of_somebody_else_steers_nothing(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

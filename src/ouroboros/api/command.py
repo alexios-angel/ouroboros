@@ -11,7 +11,7 @@ from typing import Any, TextIO, cast
 
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.text import visible
-from ouroboros.loaders.common import open_project
+from ouroboros.loaders.common import open_project, project_path
 
 
 @contextmanager
@@ -23,9 +23,12 @@ def opened(args: argparse.Namespace) -> Generator[Analysis]:
         for name in ("os_build", "language", "base", "entry")
         if (value := getattr(args, name, None)) is not None
     }
-    program = open_project(
-        args.target, getattr(args, "project", None), getattr(args, "loader", None), options
-    )
+    project = getattr(args, "project", None)
+    where = project_path(args.target, project)
+    if where not in (args.target, project) and where.exists():
+        # Somebody else may have made it, and then it shows what they want to be seen.
+        say(f"going on with {where}")
+    program = open_project(args.target, where, getattr(args, "loader", None), options)
     analysis = Analysis(program)
     try:
         yield analysis
