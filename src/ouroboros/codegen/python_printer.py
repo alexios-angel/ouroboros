@@ -224,7 +224,8 @@ class Function(Values):
             names = ast.literal_eval(self.take(passed.pop()))
         texts = self.given(passed)
         first = len(texts) - len(names)
-        texts[first:] = [f"{key}={text}" for key, text in zip(names, texts[first:], strict=True)]
+        named = zip(map(identifier, names), texts[first:], strict=True)
+        texts[first:] = [f"{key}={text}" for key, text in named]
         return f"{callee}({', '.join(texts)})"
 
     def expression(self, op: StackInstruction) -> None:

@@ -127,6 +127,25 @@ def test_every_printed_function_is_python(printed: str) -> None:
         ast.parse(part)
 
 
+def test_a_name_that_python_could_not_have_is_no_piece_of_the_program(tmp_path: Path) -> None:
+    whole = compile("def f(a):\n    return a.b(c=1)\n", "x.py", "exec")
+    inner = whole.co_consts[0].replace(
+        co_name="f",
+        co_qualname="f\nhi()",
+        co_varnames=("a): hi()\ndef g(a",),
+        co_names=("b; hi()",),
+        co_consts=(1, ("c=hi(), c",)),
+    )
+    file, out = tmp_path / "x.pyc", tmp_path / "out.py"
+    made = marshal.dumps(whole.replace(co_consts=(inner, None)))
+    file.write_bytes(importlib.util.MAGIC_NUMBER + bytes(12) + made)
+    assert main(["decompile", str(file), "--to", "python", "-o", str(out)]) == 0
+    text = out.read_text()
+    assert "hi()" not in text and "return" in text
+    (function,) = [one for one in ast.parse(text).body if isinstance(one, ast.FunctionDef)]
+    assert len(function.args.args) == len(function.body) == 1
+
+
 def test_another_pythons_table_is_not_used(tmp_path: Path) -> None:
     from ouroboros.db.program import ProgramDB
 

@@ -20,7 +20,7 @@ import struct
 import sys
 import types
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from ouroboros.core.io import BinaryBuffer
@@ -112,6 +112,12 @@ class Code:
             and given <= len(self.co_varnames)
             and all(isinstance(name, str) for name in (*self.co_names, *self.localsplus))
         )
+
+    def spelled(self) -> Code:
+        """The same with every name as Python could have it."""
+        names, slots = (tuple(map(named, names)) for names in (self.co_names, self.localsplus))
+        own, whole = named(self.co_name), named(self.co_qualname)
+        return replace(self, co_names=names, localsplus=slots, co_name=own, co_qualname=whole)
 
     def _varname_from_oparg(self, index: int) -> str:
         return self.localsplus[index]
@@ -247,7 +253,7 @@ class Marshal:
         fit = all(isinstance(part, shape) for part, shape in zip(fields[5:], shapes, strict=True))
         if not fit or not (code := Code(*fields)).is_sound():
             raise LoaderError("a code object's fields are not what a code object holds")
-        return code
+        return code.spelled()
 
 
 def module_code(buf: BinaryBuffer) -> Code:
@@ -265,6 +271,15 @@ def module_code(buf: BinaryBuffer) -> Code:
     if not isinstance(code, Code):
         raise LoaderError("the file does not hold a code object")
     return code
+
+
+def named(name: str) -> str:
+    """A name as Python can write it. A file can have any text for one, a piece of a program
+    too: each sign that no name has is written as its number. `<lambda>` is one it makes."""
+    if name.isidentifier():
+        return name
+    fits = {sign for sign in name if f"_{sign}".isidentifier() or sign in "<.>"}
+    return "".join(sign if sign in fits else f"u{ord(sign):04x}" for sign in name)
 
 
 def listed(code: types.CodeType) -> Iterator[dis.Instruction]:
