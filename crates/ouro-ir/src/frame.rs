@@ -723,10 +723,11 @@ fn name_return_address(function: &mut Function, conventions: &Conventions) -> Re
 }
 
 /// The first of `offsets` after `offset`, or where the frame's own part of the
-/// stack ends.
+/// stack ends. Never before `offset`, however far away that is.
 fn next_of(offsets: &BTreeSet<i64>, offset: i64) -> i64 {
     let later = offsets.range((Excluded(offset), Unbounded)).next();
-    later.copied().unwrap_or(if offset < 0 { 0 } else { FAR })
+    let end = if offset < 0 { 0 } else { FAR.max(offset) };
+    later.copied().unwrap_or(end)
 }
 
 /// The objects that spans are, in order, each as where it starts and how many
@@ -1596,14 +1597,18 @@ mod tests {
 
     #[test]
     fn an_address_stored_at_itself_is_of_an_object_of_that_size() {
-        let (mut build, block, pointer) = entered();
-        let far = slot(&mut build, block, pointer, FAR);
-        let stored = store(&mut build, block, far, far);
-        ret(&mut build, block, &[]);
-        let mut function = build.done();
-        // The store reads the address to store to after the one it stores.
-        function.set_operand(stored, 0, far);
-        assert_eq!(recovered(&mut function, &conventions()), Ok(vec![(FAR, 8)]));
+        // The second one lies past where any may reach.
+        for offset in [FAR, FAR + 8] {
+            let (mut build, block, pointer) = entered();
+            let far = slot(&mut build, block, pointer, offset);
+            let stored = store(&mut build, block, far, far);
+            ret(&mut build, block, &[]);
+            let mut function = build.done();
+            // The store reads the address to store to after the one it stores.
+            function.set_operand(stored, 0, far);
+            let frame = recovered(&mut function, &conventions());
+            assert_eq!(frame, Ok(vec![(offset, 8)]));
+        }
     }
 
     /// A loop that moves on by 8 from `begun` and asks by `kind` whether it
