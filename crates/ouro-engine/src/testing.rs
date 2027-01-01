@@ -241,31 +241,25 @@ fn elf(constants: &[u8]) -> Vec<u8> {
     file
 }
 
+/// Where the words of a language begin that tell its instructions: after its header and the
+/// masks of its five spaces.
+pub(crate) const DECODER: i64 = 21;
+
 /// A processor that knows no instruction. Its functions take what they need in
 /// the registers 38 and 30, give back what is in 0, or in 0 and 10, or a number
 /// with a fraction in 80, and keep 18.
 pub(crate) fn target() -> Target {
-    let words = [
-        0x4F55_524F_494D_4731_i64,
-        3,
-        19,
-        0,
-        64,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1,
-        16,
-        17,
-        0,
-        0,
-        0,
-        -1,
-        2,
-        0,
-    ];
+    target_with(&[2, 0])
+}
+
+/// The same processor with these words, from [`DECODER`] on, for how its instructions are
+/// told from one another and what they do.
+pub(crate) fn target_with(decoder: &[i64]) -> Target {
+    let mut words = vec![0x4F55_524F_494D_4731_i64, 3, 0, 0, 64, 0, 0, 0, 0, 0];
+    words.extend([5, 16, DECODER, 0, 0, 0]);
+    words.extend([-1; 5]);
+    words.extend(decoder);
+    words[2] = words.len() as i64;
     let image: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
     let told = json!({
         "ram": 3, "pointer_size": 8, "context": null,

@@ -273,7 +273,7 @@ mod tests {
 
     use super::*;
     use crate::ground::Jumps;
-    use crate::testing::{CODE, LENGTH, body, ground, op, put};
+    use crate::testing::{CODE, DECODER, LENGTH, body, ground, op, put, target_with};
 
     /// The address where the other function of the program starts.
     const NEXT: u64 = CODE + 0x800;
@@ -298,6 +298,41 @@ mod tests {
         assert_eq!(last, Some(op(Branch, "", "@1800:8")));
         assert_eq!(body.calls, [NEXT]);
         assert!(body.comes_back(), "as the other one does");
+    }
+
+    /// A program whose processor takes any four bytes for an instruction that puts this
+    /// number into register 0.
+    fn putting(number: i64) -> Ground<'static> {
+        let (constructor, template) = (DECODER + 8, DECODER + 18);
+        let leaf = [2, 1, constructor, 0, 0, 0, 0, 0];
+        let constructor = [4, -1, -1, 0, constructor, 0, 0, 0, 0, template];
+        let copy = Copy as i64;
+        let effect = [copy, 1, 1, 0, 7, 4, 0, 0, 0, 8, 7, 0, 0, number, 0, 8];
+        let words = [&leaf[..], &constructor, &[0, 0, 1], &effect].concat();
+        Ground {
+            target: Box::leak(Box::new(target_with(&words))),
+            ..ground(&[0; 64])
+        }
+    }
+
+    #[test]
+    fn what_the_last_instruction_does_comes_before_the_jump_into_the_next_function() {
+        let mut body = Body::default();
+        body.follow(putting(1).job(NEXT - 4, &Jumps::default()));
+        let made = body.ops_of(&body.rows[0]).iter().map(PcodeOp::from);
+        let wanted = [op(Copy, "r0:8", "#1:8"), op(Branch, "", "@1800:8")];
+        assert_eq!(made.collect::<Vec<_>>(), wanted);
+    }
+
+    #[test]
+    fn what_stands_after_a_call_that_never_comes_back_gets_its_p_code_too() {
+        let (mut ground, jumps) = (putting(0x2010), Jumps::default());
+        ground.functions.end_with(&[0x1900].into_iter().collect());
+        let mut body = body(&ground, &jumps, &[[op(Call, "", "@1900:8")]]);
+        body.look_beyond(ground.job(CODE, &jumps));
+        let names = body.names_beyond(&ground);
+        let named: Vec<u64> = names.iter().map(|named| named.address).collect();
+        assert_eq!(named, [0x2010]);
     }
 
     #[test]
