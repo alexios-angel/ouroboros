@@ -76,6 +76,14 @@ def _ar_files(path: Path) -> Files:
             yield name.decode("utf-8", "replace"), partial(_copy_run, path, start, length)
 
 
+def _number(digits: bytes, path: Path) -> int:
+    """A number of an `ar` header. It has no sign: one would lead back to where a member
+    began, and that member would come again for ever."""
+    if not digits.isdigit():
+        raise LoaderError(f"{path} is not a whole ar archive")
+    return int(digits)
+
+
 def _ar_runs(handle: IO[bytes], path: Path) -> Iterator[tuple[bytes, int, int]]:
     """Each file from where `handle` stands on, by its GNU or BSD long name if it has one:
     where its bytes start, and how many they are."""
@@ -83,11 +91,11 @@ def _ar_runs(handle: IO[bytes], path: Path) -> Iterator[tuple[bytes, int, int]]:
     while len(header := handle.read(60)) == 60:
         if header[58:60] != b"`\n":
             raise LoaderError(f"{path} is not a whole ar archive")
-        name, size = header[:16].rstrip(b" "), int(header[48:58])
+        name, size = header[:16].rstrip(b" "), _number(header[48:58].rstrip(b" "), path)
         start, length = handle.tell(), size
         if name.startswith(b"#1/"):
             # BSD's: the name is the first bytes of the member.
-            skip = int(name[3:])
+            skip = _number(name[3:], path)
             name = handle.read(skip).rstrip(b"\0")
             start, length = start + skip, size - skip
         elif name == b"//":

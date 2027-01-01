@@ -4,6 +4,7 @@ and what they may change of a program."""
 from __future__ import annotations
 
 import io
+import itertools
 import random
 import shutil
 import stat
@@ -16,11 +17,13 @@ import pytest
 from tests.support import CORPUS
 
 from ouroboros.__main__ import main
+from ouroboros.api.archives import members
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.ghidra.errors import MemoryAccessException
 from ouroboros.api.script import HeadlessContinuationOption as Option
 from ouroboros.api.script import read_properties
 from ouroboros.db.program import ProgramDB
+from ouroboros.loaders.common import LoaderError
 
 BASIC = CORPUS / "elf-x86_64" / "basic.O0"
 
@@ -258,6 +261,19 @@ def ar(*members: tuple[bytes, bytes]) -> bytes:
         out += b"%-16s%-12s%-6s%-6s%-8s%-10d`\n" % (name, b"0", b"0", b"0", b"644", len(data))
         out += data + b"\n" * (len(data) & 1)
     return bytes(out)
+
+
+@pytest.mark.parametrize(
+    ("name", "size"), [(b"x/", b"-60"), (b"x/", b"+0"), (b"x/", b""), (b"#1/-9", b"0")]
+)
+def test_an_archive_with_a_number_that_is_none_is_refused(
+    tmp_path: Path, name: bytes, size: bytes
+) -> None:
+    whole = ar((name, b""))
+    (tmp_path / "x.a").write_bytes(whole[:56] + b"%-10s" % size + whole[66:])
+    with pytest.raises(LoaderError, match="not a whole ar archive"):
+        # A few at most: the one of such a file may come again and again.
+        list(itertools.islice(members(tmp_path / "x.a", "ar"), 3))
 
 
 def test_archives_are_gone_into_and_nothing_reaches_out(tmp_path: Path) -> None:
