@@ -13,9 +13,9 @@
 
 use ouro_core::Opcode::{
     self, Branch, BranchInd, CBranch, Call, CallInd, IntEqual, IntLess, IntNotEqual, IntSBorrow,
-    IntSLess, IntSub, IntXor, Return, Store,
+    IntSLess, IntSub, IntXor, Load, Return, Store,
 };
-use ouro_sleigh::pcode::Op;
+use ouro_sleigh::pcode::{Op, Varnode};
 use smallvec::{SmallVec, smallvec};
 
 use crate::body::{Body, Row};
@@ -86,6 +86,9 @@ pub(crate) struct Passed {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) struct Open {
     pub address: u64,
+    /// Those that were written for it, as nothing read them before it. All of them
+    /// if more was put on the stack.
+    pub written: u8,
     /// Where the function leaves by it, those that are as its own caller left them
     /// and that it did not read on the way, and the first even if it did: that is the
     /// object it is a function of, which it has often looked at.
@@ -106,6 +109,8 @@ enum Step {
     /// It puts them on the stack, which need not be a use of them: they may
     /// only be kept there, or fill up the place.
     Push(Registers),
+    /// It puts a number there, or something from memory. That is for a call.
+    Pass,
     Write(Registers),
     /// It writes them, but may jump over that.
     MayWrite(Registers),
@@ -146,6 +151,8 @@ struct Held {
     written: Registers,
     /// Those that it can have read since.
     used: Registers,
+    /// Whether something can be on the stack for the next call.
+    is_passed_more: bool,
     /// The functions that can have left some as they are, each once.
     left: SmallVec<[(u32, Registers); 2]>,
 }
@@ -153,11 +160,12 @@ struct Held {
 impl Held {
     /// Take in what they can hold on another way. Says whether that is new.
     fn join(&mut self, other: &Self) -> bool {
-        let all = |held: &Self| (held.found, held.written, held.used);
+        let all = |held: &Self| (held.found, held.written, held.used, held.is_passed_more);
         let before = all(self);
         self.found |= other.found;
         self.written |= other.written;
         self.used |= other.used;
+        self.is_passed_more |= other.is_passed_more;
         let mut is_new = before != all(self);
         for (callee, registers) in &other.left {
             let known = self.left.iter_mut().find(|one| one.0 == *callee);
@@ -188,7 +196,13 @@ impl Held {
                     ..Self::default()
                 };
             }
-            Step::Read(registers) | Step::Push(registers) => self.used |= registers,
+            Step::Read(registers) => self.used |= registers,
+            Step::Push(registers) => {
+                // What it wrote itself it does not keep there for its caller.
+                self.is_passed_more |= self.written & registers != 0;
+                self.used |= registers;
+            }
+            Step::Pass => self.is_passed_more = true,
             Step::Away(_) | Step::Leave(_) | Step::Return | Step::Lose => {}
         }
     }
@@ -291,11 +305,11 @@ impl<'a> Flow<'a> {
     /// Note what an instruction does.
     fn step_through(&mut self, row: &Row) {
         let ops = self.body.ops_of(row);
-        let read_as = if self.is_push(row) {
-            Step::Push
-        } else {
-            Step::Read
-        };
+        let is_push = self.is_push(row);
+        let read_as = if is_push { Step::Push } else { Step::Read };
+        if is_push && self.is_from_no_register(row) {
+            self.steps.push(Step::Pass);
+        }
         // What a jump within the instruction may go over need not happen. And to see
         // what it has made, as it does for the flags, is no use of that.
         let (mut jumped_over, mut made_here) = (0, 0);
@@ -359,6 +373,16 @@ impl<'a> Flow<'a> {
         };
         let does = |opcode: Opcode| ops.opcodes().any(|other| other == opcode);
         does(Store) && !does(Call) && !does(CallInd) && ops.iter().any(moves)
+    }
+
+    /// Whether what an instruction puts on the stack is a number or comes from memory.
+    fn is_from_no_register(&self, row: &Row) -> bool {
+        let pointer = self.job.ground.target.conventions.pointer;
+        let is_other =
+            |held: &Varnode| held.space == pointer.space && held.offset != pointer.offset;
+        let ops = self.body.ops_of(row);
+        ops.opcodes().any(|opcode| opcode == Load)
+            || !ops.iter().any(|op| op.inputs.iter().any(is_other))
     }
 
     /// The registers that an operation reads.
@@ -515,7 +539,7 @@ impl Told<'_> {
             Step::Return => self.give_back(held),
             Step::Lose => self.read(self.passing.results[0], held, false),
             Step::Away(index) => self.go_away(self.away[index as usize], held),
-            Step::Write(_) | Step::MayWrite(_) => {}
+            Step::Pass | Step::Write(_) | Step::MayWrite(_) => {}
         }
     }
 
@@ -562,6 +586,17 @@ impl Told<'_> {
         }
     }
 
+    /// The registers for arguments that were written for the next call. Only what
+    /// has no place in them goes on the stack.
+    fn meant(&self, held: &Held) -> u8 {
+        let meant = if held.is_passed_more {
+            Registers::MAX
+        } else {
+            held.meant()
+        };
+        (meant & self.passing.arguments) as u8
+    }
+
     /// Note what is there for a call or jump if nobody knows how many arguments that
     /// takes.
     fn go_away(&mut self, away: Away, held: &Held) {
@@ -570,15 +605,16 @@ impl Told<'_> {
             let found = found & self.passing.arguments;
             self.open.push(Open {
                 address: away.address,
+                written: self.meant(held),
                 found: if away.is_jump { found as u8 } else { 0 },
             });
         }
     }
 
     fn call(&mut self, callee: u32, held: &Held) {
-        let arguments = self.passing.arguments;
+        let (arguments, meant) = (self.passing.arguments, self.meant(held));
         if let Some(made) = self.uses.get_mut(callee as usize) {
-            made.meant |= (held.meant() & arguments) as u8;
+            made.meant |= meant;
             made.unset |= (held.unset() & arguments) as u8;
             made.handed |= (held.handed() & arguments) as u8;
         }
@@ -866,6 +902,22 @@ mod tests {
     }
 
     #[test]
+    fn what_is_written_for_an_open_call_is_noted() {
+        let first = [op(Copy, "r38:8", "#1:8")];
+        let written = |last: &[PcodeOp]| {
+            let code = [&first, last, &[back()]];
+            let open = passed_in(&ground(b""), &code).open;
+            open.iter()
+                .map(|open| (open.address - CODE, open.written))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(written(&[op(CallInd, "", "r8:8")]), [(4, 1)]);
+        assert_eq!(written(&[op(CallInd, "", "r38:8")]), [(4, 0)]);
+        assert_eq!(written(&[op(BranchInd, "", "r8:8")]), [(4, 1)]);
+        assert_eq!(written(&[call(OTHER)]), []);
+    }
+
+    #[test]
     fn what_a_function_did_not_read_on_the_way_it_hands_on() {
         let found = |code: &[&[PcodeOp]]| {
             let open = passed_in(&ground(b""), code).open;
@@ -911,6 +963,43 @@ mod tests {
         let open = passed_in(&ground, &code).open;
         let open: Vec<_> = open.iter().map(|open| open.address).collect();
         assert_eq!(open, [CODE + 4]);
+    }
+
+    /// Put something on the stack.
+    fn push(value: &str) -> [PcodeOp; 2] {
+        let stored = op(Store, "", &format!("#3:8 r20:8 {value}"));
+        [op(IntSub, "r20:8", "r20:8 #8:8"), stored]
+    }
+
+    /// The registers that are written for a call through a pointer after this code.
+    fn written_by(code: &[&[PcodeOp]]) -> u8 {
+        let end: [&[_]; 2] = [&[op(CallInd, "", "r8:8")], &[back()]];
+        passed_in(&ground(b""), &[code, &end].concat()).open[0].written
+    }
+
+    #[test]
+    fn who_is_passed_more_on_the_stack_is_passed_all_registers() {
+        let read = op(Load, "u8:8", "#3:8 r18:8");
+        let loaded = [&[read], &push("u8:8")[..]].concat();
+        assert_eq!(written_by(&[&push("#1:8")]), 3);
+        assert_eq!(written_by(&[&loaded]), 3);
+        // It keeps these for its caller, but not what it wrote itself.
+        let kept = ["r18:8", "r38:8"].map(|kept| written_by(&[&push(kept)]));
+        assert_eq!(kept, [0; 2]);
+        let new = [op(Copy, "r38:8", "#1:8")];
+        assert_eq!(written_by(&[&new, &push("r38:8")]), 3);
+        assert_eq!(written_by(&[&new, &push("r18:8")]), 1);
+        // What was there for one call is gone with the next.
+        assert_eq!(written_by(&[&push("#1:8"), &[call(OTHER)]]), 0);
+    }
+
+    #[test]
+    fn who_can_be_passed_more_on_one_way_is_passed_all_registers() {
+        let over = [op(CBranch, "", "@100c:8 r8:1")];
+        let on = [op(Branch, "", "@1010:8")];
+        let (pushed, nothing) = (push("#1:8"), [op(Copy, "r8:8", "#1:8")]);
+        assert_eq!(written_by(&[&over, &pushed, &on, &nothing]), 3);
+        assert_eq!(written_by(&[&over, &nothing, &on, &pushed]), 3);
     }
 
     #[test]

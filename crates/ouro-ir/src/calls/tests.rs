@@ -204,6 +204,39 @@ fn what_comes_in_another_register_on_one_way_is_passed() {
     assert_eq!([8, 0].map(passed), [1, 0]);
 }
 
+/// How many registers a call passes where each can hold something for it.
+fn argument_count(
+    function: &Function,
+    calls: &mut dyn Calls,
+    count: Count,
+    values: &[ValueId],
+) -> Result<usize, Stop> {
+    super::argument_count(function, calls, count, (values, usize::MAX))
+}
+
+#[test]
+fn what_was_left_from_something_else_does_not_count() {
+    let (function, [made, unknown, _]) = three_values();
+    let mut calls = Callees::default();
+    let mut count = |way, most| {
+        let values = (&[made, made, made, unknown][..], most);
+        super::argument_count(&function, &mut calls, way, values).unwrap()
+    };
+    assert_eq!([0, 2, 9].map(|most| count(Count::AsSet, most)), [0, 2, 3]);
+    assert_eq!(
+        [0, 2, 9].map(|most| count(Count::Mangled(1), most)),
+        [1, 2, 2]
+    );
+    assert_eq!(count(Count::Exactly(4), 0), 4);
+    // Who takes any number of arguments may ask for each, so all count. Nothing is
+    // known of this format.
+    let format = Count::Formatted {
+        fixed: 1,
+        format: 0,
+    };
+    assert_eq!([Count::AtLeast(1), format].map(|way| count(way, 0)), [3; 2]);
+}
+
 /// How many values the first call of a function reads.
 fn read_by_call(function: &Function) -> usize {
     let mut ops = function.ops_in_order().into_iter();
@@ -258,6 +291,7 @@ fn the_object_whose_function_is_called_is_passed() {
     let passed = |held: [Option<u64>; 2], object: usize, offset: Option<u64>| {
         let calls = Callees {
             handed_on: 0b01,
+            written_for: Some(0),
             ..Callees::default()
         };
         passed_by_pointer(calls, &held, |build, block, held| {
@@ -275,14 +309,41 @@ fn the_object_whose_function_is_called_is_passed() {
 
 #[test]
 fn what_a_function_hands_on_counts_where_it_is_as_it_was_found() {
-    let passed = |handed_on| {
+    let passed = |handed_on, written_for: Option<u8>| {
         let calls = Callees {
             handed_on,
+            written_for,
             ..Callees::default()
         };
         passed_to_nobody(calls, &[Some(0), Some(8)])
     };
-    assert_eq!([0b00, 0b01, 0b11].map(passed), [0, 1, 2]);
+    assert_eq!(
+        [0b00, 0b01, 0b11].map(|handed| passed(handed, None)),
+        [0, 1, 2]
+    );
+    // It counts whether something was written for the call or not.
+    assert_eq!(
+        [0b00, 0b01, 0b11].map(|handed| passed(handed, Some(0))),
+        [0, 1, 2]
+    );
+}
+
+#[test]
+fn what_nothing_was_written_for_passes_the_first_alone() {
+    let passed = |held: &[Option<u64>]| {
+        [None, Some(0), Some(0b1), Some(0b10)].map(|written_for| {
+            let calls = Callees {
+                written_for,
+                ..Callees::default()
+            };
+            passed_to_nobody(calls, held)
+        })
+    };
+    assert_eq!(passed(&[None, None]), [2, 1, 1, 2]);
+    // That something was written says nothing where the register is as it was found.
+    assert_eq!(passed(&[None, Some(8)]), [1; 4]);
+    // What came in another register is there for nothing else.
+    assert_eq!(passed(&[None, Some(0)]), [2; 4]);
 }
 
 #[test]
@@ -783,6 +844,28 @@ fn a_call_passes_the_numbers_its_callee_takes() {
         let found = trimmed(&call("%a, %b", held), &x86(), &called, &[]);
         let expected = printed(&whole(&passing("", values, reals)));
         assert_eq!(found, Ok(expected), "{called:?} with {held:?}");
+    }
+}
+
+#[test]
+fn what_was_left_does_not_count_beside_a_number_either() {
+    let passed = |called: &Called, written_for| {
+        let mut function = whole(&call("%a, %b", ["n", "n", "r", "none"]));
+        let ops = function.ops_in_order();
+        let made = ops.iter().find(|op| function[**op].kind.is_call());
+        function[*made.unwrap()].at = Some(0x1000);
+        let mut calls = Callees {
+            written_for,
+            ..Callees::default()
+        };
+        calls.at.insert(4096, called.clone());
+        let conventions = (&x86(), &Changes::default());
+        trim_calls(&mut function, conventions, &mut calls).unwrap();
+        read_by_call(&function)
+    };
+    for called in [NOBODY, taking(Count::Mangled(2), &[1])] {
+        let found = [None, Some(0b1)].map(|written_for| passed(&called, written_for));
+        assert_eq!(found, [3, 2], "{called:?}");
     }
 }
 

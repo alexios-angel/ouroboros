@@ -274,6 +274,12 @@ pub trait Calls {
         0
     }
 
+    /// The registers for whole numbers that were written for the call or jump at
+    /// `address`, if nobody knows how many arguments it takes.
+    fn written_for(&self, _address: u64) -> Option<Registers> {
+        None
+    }
+
     /// How many arguments of the function have a name, if any number may
     /// follow them and the first of those come in registers. `None` for any
     /// other function.
@@ -299,6 +305,11 @@ pub const REAL: u32 = 0;
 /// Some of the registers for arguments that are whole numbers, one bit for each,
 /// the lowest for the first.
 pub type Registers = u8;
+
+/// How many registers there are up to the last of these.
+const fn up_to_last(registers: Registers) -> usize {
+    (Registers::BITS - registers.leading_zeros()) as usize
+}
 
 /// How many arguments a C compiler lets a call have. A project file may name
 /// any number.
@@ -380,13 +391,17 @@ fn address_of(function: &Function, value: ValueId) -> Option<u64> {
 }
 
 /// How many of `values`, the argument registers in their order, a call passes.
+/// Where nobody knows how many it takes, only the first `most` can count. One that
+/// takes any number of them does not mind more than it asks for, but would read
+/// anything in place of one that is missing. So all that were set count there.
 fn argument_count(
     function: &Function,
     calls: &mut dyn Calls,
     count: Count,
-    values: &[ValueId],
+    (values, most): (&[ValueId], usize),
 ) -> Result<usize, Stop> {
     let stated = count.stated();
+    let here = &values[..most.min(values.len())];
     let counted = match count {
         Count::Exactly(_) => stated,
         Count::Formatted { format, .. } => match values.get(format as usize) {
@@ -404,8 +419,8 @@ fn argument_count(
             }
         },
         Count::AtLeast(_) => stated.max(set_count(function, values)?),
-        Count::Mangled(_) => stated + usize::from(set_count(function, values)? > stated),
-        Count::AsSet => set_count(function, up_to_empty(function, values)?)?,
+        Count::Mangled(_) => stated + usize::from(set_count(function, here)? > stated),
+        Count::AsSet => set_count(function, up_to_empty(function, here)?)?,
     };
     Ok(counted.min(values.len()))
 }
@@ -433,6 +448,9 @@ struct Untrimmed {
     callee: Option<ValueId>,
     /// The registers it reads, each with what is in it.
     held: Vec<(Place, ValueId)>,
+    /// How many of those for whole numbers can hold something for it, where that
+    /// was set. What is in the others was left from something else.
+    most: usize,
 }
 
 impl Untrimmed {
@@ -462,6 +480,7 @@ impl Untrimmed {
             kind,
             callee,
             held: registers.into_iter().zip(values).collect(),
+            most: usize::MAX,
         }))
     }
 
@@ -547,7 +566,7 @@ impl Trimmer<'_> {
     /// registers of either kind.
     fn reals_passed(
         &mut self,
-        op: OpId,
+        call: &Untrimmed,
         called: &Called,
         whole: &[ValueId],
         real: &[ValueId],
@@ -569,9 +588,9 @@ impl Trimmer<'_> {
             ));
         }
         if matches!(called.count, Count::Mangled(_)) {
-            self.reals_by_name(called, reals, whole)
+            self.reals_by_name(call, called, reals, whole)
         } else {
-            self.reals_by_what_is_set(op, called, whole, real)
+            self.reals_by_what_is_set(call, called, whole, real)
         }
     }
 
@@ -579,6 +598,7 @@ impl Trimmer<'_> {
     /// object a member function is called on comes before what the name states.
     fn reals_by_name(
         &mut self,
+        call: &Untrimmed,
         called: &Called,
         reals: Widths,
         whole: &[ValueId],
@@ -587,6 +607,7 @@ impl Trimmer<'_> {
             return Ok((reals, 0));
         }
         let others = called.count.without(reals.len());
+        let whole = (whole, call.most);
         let count = argument_count(self.function, self.calls, others, whole)?;
         let object = usize::from(count > others.stated());
         let passed = count + reals.len();
@@ -598,19 +619,20 @@ impl Trimmer<'_> {
     /// The same for a callee nothing says it of: those the caller set count.
     fn reals_by_what_is_set(
         &mut self,
-        op: OpId,
+        call: &Untrimmed,
         called: &Called,
         whole: &[ValueId],
         real: &[ValueId],
     ) -> Result<(Widths, usize), Stop> {
-        let widths = self.widths_set(op, real)?;
+        let widths = self.widths_set(call.op, real)?;
         if widths.is_empty() {
             return Ok((widths, 0));
         }
         let others = called.count.without(called.reals.len());
+        let whole = (whole, call.most);
         let count = argument_count(self.function, self.calls, others, whole)?;
         if self.conventions.by_place {
-            return self.reals_by_place(widths, whole, count);
+            return self.reals_by_place(widths, whole.0, count);
         }
         let found = widths.last_key_value().map_or(0, |(index, _)| index + 1);
         // The numbers come first, as in a signature of the program's own
@@ -796,7 +818,7 @@ impl Trimmer<'_> {
         if real.is_empty() {
             return Ok(None);
         }
-        let (reals, count) = self.reals_passed(call.op, called, &whole, &real)?;
+        let (reals, count) = self.reals_passed(call, called, &whole, &real)?;
         if reals.is_empty() {
             return Ok(None);
         }
@@ -830,7 +852,7 @@ impl Trimmer<'_> {
             self.function,
             self.calls,
             called.count,
-            &values,
+            (&values, call.most),
         )?);
         if values.len() == registers
             && let Some(stack) = self.stack_of(call)
@@ -971,11 +993,18 @@ impl Trimmer<'_> {
     }
 
     /// Have a call read a copy of what was put into a register for it, where
-    /// it may be as the function found it. Then it counts as set.
+    /// it may be as the function found it. Then it counts as set. What is behind
+    /// the last of these, and of those that were written for the call, does not.
     fn copy_what_is_put(&mut self, call: &mut Untrimmed) -> Result<(), Stop> {
         let address = self.function[call.op].at;
         let handed_on = address.map_or(0, |address| self.calls.handed_on(address));
-        let handed_on = handed_on | self.second_object(call);
+        let object = self.second_object(call);
+        let handed_on = handed_on | object;
+        let written_for = address.and_then(|address| self.calls.written_for(address));
+        // The first counts whatever else was done with it, and so does an object: who
+        // calls a function of that has looked at it to find the function.
+        let meant = |written| up_to_last(written | object | 1);
+        call.most = written_for.map_or(usize::MAX, meant);
         for (place, value) in &mut call.held {
             let mut registers = self.conventions.integers.iter();
             let index = registers.position(|register| register == place);
@@ -986,6 +1015,7 @@ impl Trimmer<'_> {
                 let copy = compute(self.function, Copy, &[*value], place.size.into())?;
                 self.function.insert_before(copy, call.op)?;
                 *value = self.function.result(copy);
+                call.most = call.most.max(index + 1);
             }
         }
         Ok(())

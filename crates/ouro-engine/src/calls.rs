@@ -189,6 +189,7 @@ mod tests {
             open: addresses
                 .map(|address| Open {
                     address,
+                    written: 0,
                     found: address as u8,
                 })
                 .to_vec(),

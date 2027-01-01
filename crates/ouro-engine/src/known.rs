@@ -190,6 +190,12 @@ impl<'a> Surveyed<'a> {
         })
     }
 
+    /// The registers that were written for the call or jump at an address, if
+    /// nobody knows how many arguments that takes.
+    pub fn written_for(&self, address: u64) -> Option<u8> {
+        Some(self.calls.open_at(address)?.written)
+    }
+
     /// How many arguments a function takes, as far as the first looks at all
     /// of them tell. Where all registers are taken, more may be on the stack.
     pub fn arguments(&self, entry: u64) -> Option<Count> {
@@ -348,6 +354,7 @@ mod tests {
         let ground = ground(b"");
         let open = [0b111, 0b110].map(|found| Open {
             address: CODE + u64::from(found & 1),
+            written: found,
             found,
         });
         let passed = Passed {
@@ -362,6 +369,8 @@ mod tests {
         (known.given[0], known.needed[0]) = (Some(0b1011), 0);
         let handed_on = |known: &Surveyed<'_>| [0, 1, 2].map(|at| known.handed_on(CODE, CODE + at));
         assert_eq!(handed_on(&known), [0b11, 0b11, 0]);
+        let written_for = [0, 1, 2].map(|at| known.written_for(CODE + at));
+        assert_eq!(written_for, [Some(0b110), Some(0b111), None]);
         // Nobody is known to call it.
         known.given[0] = None;
         assert_eq!(handed_on(&known), [0b1, 0b11, 0]);

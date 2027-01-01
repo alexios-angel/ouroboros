@@ -300,6 +300,10 @@ impl Calls for Others<'_> {
         self.known.handed_on(self.job.entry, address)
     }
 
+    fn written_for(&self, address: u64) -> Option<u8> {
+        self.known.written_for(address)
+    }
+
     fn named(&self) -> Option<usize> {
         self.job.ground.named_arguments(self.job.entry)
     }
@@ -452,6 +456,7 @@ mod tests {
             reads: 0b1,
             open: vec![Open {
                 address: CODE,
+                written: 0b10,
                 found: 0,
             }],
             ..Passed::default()
@@ -464,6 +469,8 @@ mod tests {
             known: &Surveyed::of(&ground, &memory, &calls, &Order::of(&calls.lists)),
         };
         assert_eq!([CODE, CODE + 1].map(|at| others.handed_on(at)), [0b1, 0]);
+        let written = [CODE, CODE + 1].map(|at| others.written_for(at));
+        assert_eq!(written, [Some(0b10), None]);
     }
 
     /// Three functions that take any number of arguments, of which two come in

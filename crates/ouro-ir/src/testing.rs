@@ -99,8 +99,10 @@ pub(crate) struct Callees {
     pub depth: i64,
     pub gives_pair: bool,
     pub handed: Option<(usize, usize)>,
-    /// The registers that it hands on by each call.
+    /// The registers that it hands on by each call, and those that were written for
+    /// each.
     pub handed_on: u8,
+    pub written_for: Option<u8>,
     pub named: Option<usize>,
     pub jumps_out: Vec<u64>,
     /// What a function uses of what each argument leads to.
@@ -171,6 +173,10 @@ impl Calls for Callees {
 
     fn handed_on(&self, _address: u64) -> u8 {
         self.handed_on
+    }
+
+    fn written_for(&self, _address: u64) -> Option<u8> {
+        self.written_for
     }
 
     fn named(&self) -> Option<usize> {
