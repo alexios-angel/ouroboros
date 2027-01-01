@@ -34,12 +34,19 @@ impl<'a> Draft<'a> {
         })
     }
 
-    /// Write a file, and the folders it is in.
+    /// Write a file, and the folders it is in. Most often those are there, and
+    /// to ask for them first would keep all who write beside this one waiting.
     pub fn put(&self, path: &str, text: impl AsRef<[u8]>) -> io::Result<()> {
         self.count(text.as_ref().len() as u64)?;
         let path = self.hidden.join(path);
-        let folder = path.parent().map_or(Ok(()), fs::create_dir_all);
-        let written = folder.and_then(|()| fs::write(&path, text));
+        let write = || fs::write(&path, &text);
+        let written = write().or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound => {
+                path.parent().map_or(Ok(()), fs::create_dir_all)?;
+                write()
+            }
+            _ => Err(error),
+        });
         written.map_err(|error| about(&path, &error))
     }
 
