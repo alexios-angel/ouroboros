@@ -338,7 +338,7 @@ fn part_of_a_whole(b: &mut Builder<'_>, op: OpId) -> Answer {
     };
     let part = Part {
         opcode,
-        inner: function[maker].operands.clone(),
+        inner: Operands::from_slice(&function[maker].operands),
         skip,
         size,
     };

@@ -23,10 +23,16 @@ pub(crate) fn at(values: &[ValueId], index: usize) -> Result<ValueId, Stop> {
         .ok_or(Stop::NotRepeated("a computation with too few inputs"))
 }
 
+/// The inputs of the computation that made `value`, if it is of this kind,
+/// where they are.
+fn made_of(function: &Function, value: ValueId, opcode: Opcode) -> Option<&[ValueId]> {
+    let maker = &function[function.maker(value)?];
+    (maker.kind == opcode).then_some(&maker.operands[..])
+}
+
 /// The inputs of the computation that made `value`, if it is of this kind.
 pub(crate) fn inputs_of(function: &Function, value: ValueId, opcode: Opcode) -> Option<Operands> {
-    let maker = function.maker(value)?;
-    (function[maker].kind == opcode).then(|| function[maker].operands.clone())
+    made_of(function, value, opcode).map(Operands::from_slice)
 }
 
 /// The two inputs of the computation that made `value`, if it is of this kind.
@@ -35,10 +41,10 @@ pub(crate) fn sides(
     value: ValueId,
     opcode: Opcode,
 ) -> Result<Option<(ValueId, ValueId)>, Stop> {
-    let Some(found) = inputs_of(function, value, opcode) else {
+    let Some(found) = made_of(function, value, opcode) else {
         return Ok(None);
     };
-    Ok(Some((at(&found, 0)?, at(&found, 1)?)))
+    Ok(Some((at(found, 0)?, at(found, 1)?)))
 }
 
 /// A value as another one and the constant added to it.

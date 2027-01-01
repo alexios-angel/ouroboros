@@ -157,15 +157,15 @@ impl Function {
         self.changes += usize::from(new.kind.opcode().is_some());
         self.ops.push(Op {
             kind: new.kind,
-            operands: new.operands.into(),
+            operands: SmallVec::from_slice(new.operands),
             operand_uses,
-            successors: new.successors.into(),
+            successors: SmallVec::from_slice(new.successors),
             successor_uses,
             first_result,
             results: new.result_types.len() as u32,
             at: new.at,
             more: new.more,
-            regions: new.regions.into(),
+            regions: SmallVec::from_slice(new.regions),
             block: None,
             prev: None,
             next: None,

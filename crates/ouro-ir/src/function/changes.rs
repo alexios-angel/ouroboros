@@ -50,7 +50,7 @@ impl Function {
         for (value, slot) in new.iter().zip(fresh.iter()) {
             self.read(*value, slot);
         }
-        self[op].operands = new.into();
+        self[op].operands = SmallVec::from_slice(new);
         self[op].operand_uses = fresh;
         self.reads_anew(op);
     }
