@@ -236,13 +236,14 @@ impl Body {
     }
 
     /// How far below where it was on entry the first block puts the stack
-    /// pointer: a number below zero.
-    pub fn depth(&self, pointer: Place) -> i64 {
-        let Some((_, stop)) = self.spans.first() else {
+    /// pointer: a number below zero. `entry` is where the function starts, and
+    /// other blocks can stand before that.
+    pub fn depth(&self, entry: u64, pointer: Place) -> i64 {
+        let Ok(first) = self.spans.binary_search_by_key(&entry, |span| span.0) else {
             return 0;
         };
-        let first = self.rows.iter().take_while(|row| row.address < *stop);
-        let ops = first.flat_map(|row| self.ops_of(row).iter());
+        let rows = self.blocks().nth(first).into_iter().flatten();
+        let ops = rows.flat_map(|row| self.ops_of(row).iter());
         ops.filter_map(|op| moved(op, pointer)).sum()
     }
 }
@@ -341,6 +342,20 @@ mod tests {
         assert!(!body.rows[0].falls && !body.rows[0].jumps);
         assert_eq!(body.calls, [0x1900]);
         assert!(!body.comes_back());
+    }
+
+    #[test]
+    fn a_function_need_not_start_with_its_lowest_block() {
+        let (ground, jumps) = (ground(b""), Jumps::default());
+        let moves = |by: &str| [op(Opcode::IntAdd, "r20:8", &format!("r20:8 {by}"))];
+        let low = [moves("#10:8"), [op(Return, "", "r0:8")]];
+        let first = [moves("#fffffffffffffff0:8"), [op(Branch, "", "@1020:8")]];
+        put(&ground, &[(0x1020, &low), (0x1040, &first)]);
+        let mut body = Body::default();
+        body.follow(ground.job(0x1040, &jumps));
+        let pointer = ground.target.conventions.pointer;
+        assert_eq!(body.depth(0x1040, pointer), -16);
+        assert_eq!(body.depth(0x1020, pointer), 16);
     }
 
     #[test]

@@ -270,7 +270,7 @@ impl Calls for Others<'_> {
 
     fn depth(&mut self) -> Result<i64, Stop> {
         let pointer = self.job.ground.target.conventions.pointer;
-        Ok(self.body.depth(pointer))
+        Ok(self.body.depth(self.job.entry, pointer))
     }
 
     fn gives_pair(&mut self) -> Result<bool, Stop> {
