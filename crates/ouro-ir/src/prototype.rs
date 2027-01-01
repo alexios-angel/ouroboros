@@ -232,9 +232,11 @@ pub(crate) fn recover_signature(
     if real_result.is_some() || !found.is_empty() {
         simplify(function)?;
     }
+    // No number in two registers is given where nothing is.
+    let is_kept = signature.returns || second != Second::Pair;
     let signature = Signature {
         real_result,
-        second,
+        second: if is_kept { second } else { Second::Unsaid },
         registers: conventions.integers.clone(),
         ..signature
     };

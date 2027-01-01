@@ -402,10 +402,16 @@ fn what_a_function_that_is_jumped_to_gives_is_handed_back() {
 
 #[test]
 fn what_is_done_with_the_second_register_is_kept_with_the_signature() {
-    let mut function = x86_function(&back(&["rax", "rax"]));
-    let simplify = &mut |_: &mut Function| Ok(true);
-    let found = recover_signature(&mut function, &x86(), (Second::Kept, false), simplify);
-    assert_eq!(found.unwrap().second, Second::Kept);
+    let found = |values: &[&str], second| {
+        let mut function = x86_function(&back(values));
+        let simplify = &mut |_: &mut Function| Ok(true);
+        let found = recover_signature(&mut function, &x86(), (second, false), simplify);
+        found.unwrap().second
+    };
+    assert_eq!(found(&["rax", "rax"], Second::Kept), Second::Kept);
+    assert_eq!(found(&["rdi"], Second::Pair), Second::Pair);
+    // Where nothing is handed back, there are no halves of anything.
+    assert_eq!(found(&[], Second::Pair), Second::Unsaid);
 }
 
 /// The value the operation at `place` in a function makes.
