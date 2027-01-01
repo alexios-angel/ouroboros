@@ -686,6 +686,32 @@ void f(struct s_00001000_2 *param_1)
 }
 
 #[test]
+fn a_field_has_no_type_that_only_a_header_has() {
+    let text = typed(|tree, param| {
+        let first = uses_of(tree, (param, &[(&[0], Ty::unsigned(32))]));
+        let closed = [&[8][..], &[16, 0]].map(|places| {
+            let file = there(tree, param, places, ADDRESS);
+            call_of(tree, "fclose", &[file])
+        });
+        [&first[..], &closed].concat()
+    });
+    let wanted = "\
+struct s_00001000_1 {
+    uint32_t field_0;
+    void *field_8;
+    void **field_10;
+};
+void f(struct s_00001000_1 *param_1)
+{
+    use(param_1->field_0);
+    fclose((FILE *)param_1->field_8);
+    fclose(*(FILE **)param_1->field_10);
+}
+";
+    assert_eq!(text, wanted);
+}
+
+#[test]
 fn what_is_narrower_than_an_address_is_none() {
     let (word, half) = (Ty::unsigned(64), Ty::unsigned(32));
     let text = typed(|tree, param| {

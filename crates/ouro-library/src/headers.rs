@@ -70,6 +70,22 @@ pub fn user_of(ty: &str) -> Option<Function> {
     USERS.get(ty).copied()
 }
 
+/// Whether C has a type without any header: one of its own, or a structure by its
+/// name alone, which is enough for its address.
+#[must_use]
+pub fn is_plain(ty: &str) -> bool {
+    ty.contains("struct ") || names_in(ty).next().is_none()
+}
+
+/// The words of a type that are no words of C.
+fn names_in(ty: &str) -> impl Iterator<Item = &str> {
+    let words = ty.split(|letter: char| letter != '_' && !letter.is_ascii_alphanumeric());
+    words.filter(|word| {
+        let is_name = word.starts_with(|letter: char| !letter.is_ascii_digit());
+        is_name && !WORDS.contains(word)
+    })
+}
+
 /// The variable of this name that a library has for programs to read, such as
 /// `stdin`.
 #[must_use]
@@ -234,13 +250,7 @@ impl Type {
 
     /// The words in it that are no words of C.
     pub fn names(self) -> impl Iterator<Item = &'static str> {
-        let words = self
-            .0
-            .split(|letter: char| letter != '_' && !letter.is_ascii_alphanumeric());
-        words.filter(|word| {
-            let is_name = word.starts_with(|letter: char| !letter.is_ascii_digit());
-            is_name && !WORDS.contains(word)
-        })
+        names_in(self.0)
     }
 
     /// What the machine takes a value of this type for. None where no header
@@ -311,6 +321,17 @@ mod tests {
         assert_eq!(held("size_t"), Some(Held::Unsigned(8)));
         assert_eq!(held("div_t"), Some(Held::Struct(8)));
         assert_eq!(held("z_streamp"), None);
+    }
+
+    #[test]
+    fn a_type_is_plain_if_c_has_it_without_a_header() {
+        let plain = ["const char *", "long int", "const struct tm *", ""];
+        assert!(plain.iter().all(|ty| is_plain(ty)));
+        assert!(
+            !["FILE *", "const size_t", "gzFile"]
+                .iter()
+                .any(|ty| is_plain(ty))
+        );
     }
 
     #[test]

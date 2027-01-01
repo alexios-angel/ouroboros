@@ -132,9 +132,12 @@ impl Tree {
     pub fn new_layout(
         &mut self,
         (entry, number): (u64, u32),
-        parts: Vec<Part>,
+        mut parts: Vec<Part>,
         size: Option<u32>,
     ) -> Ty {
+        for part in &mut parts {
+            part.ty = self.without_header(part.ty);
+        }
         let name = format_args!("s_{entry:08x}_{number}");
         let name = self.texts.format(name);
         self.layouts.push(Layout { name, parts, size });
@@ -149,14 +152,32 @@ impl Tree {
     }
 
     /// Have a structure hold something else where it has a part of as many bytes.
-    pub(crate) fn put_part(&mut self, structure: Ty, part: Part) {
+    pub(crate) fn put_part(&mut self, structure: Ty, mut part: Part) {
         let Type::Struct(name) = self.types.get(structure) else {
             return;
         };
+        part.ty = self.without_header(part.ty);
         let of = self.layouts.iter_mut().filter(|layout| layout.name == name);
         let mut parts = of.flat_map(|layout| &mut layout.parts);
         if let Some(known) = parts.find(|known| known.place == part.place) {
             *known = part;
+        }
+    }
+
+    /// A type without the names that only a header has: `void **` for `FILE **`.
+    /// Who uses a structure may never have heard of the library of a field.
+    fn without_header(&mut self, ty: Ty) -> Ty {
+        match self.types.get(ty) {
+            Type::Pointer(to) => {
+                let to = self.without_header(to);
+                self.types.pointer(to)
+            }
+            // `ouro.h` has this one.
+            Type::Named(Text::CODE, _) => ty,
+            Type::Named(name, under) if !ouro_library::is_plain(self.texts.get(name)) => {
+                self.without_header(under)
+            }
+            _ => ty,
         }
     }
 
@@ -166,5 +187,24 @@ impl Tree {
         if known.all(|known| known.name != layout.name) {
             self.layouts.push(layout);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_structure_is_made_with_no_type_that_only_a_header_has() {
+        let mut tree = Tree::default();
+        let name = tree.texts.add("gzFile");
+        let part = Part {
+            place: 0,
+            width: 8,
+            name: PartName::Place,
+            ty: tree.types.add(Type::Named(name, Ty::unsigned(64))),
+        };
+        let made = tree.new_layout((0x1000, 1), vec![part], None);
+        assert_eq!(tree.layout(made).unwrap().parts[0].ty, Ty::unsigned(64));
     }
 }

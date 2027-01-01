@@ -913,7 +913,7 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
         }
     }
 
-    /// Keep a function as if it was made that gives the file which is in a
+    /// Keep a function as if it was made that gives the file whose address is in a
     /// structure of its own.
     fn keep_holder(project: &Project<'_>, name: &str) {
         let entry = address(project.ground.program, name);
@@ -931,14 +931,14 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
         project.keep(&Made {
             index: project.ground.functions.index_of(entry).unwrap(),
             entry,
-            structures: &format!("struct {own} {{\n    FILE *field_0;\n}};\n\n"),
+            structures: &format!("struct {own} {{\n    void *field_0;\n}};\n\n"),
             text: Ok(&text),
             tree: &tree,
         });
     }
 
     #[test]
-    fn the_header_for_structures_includes_what_they_need() {
+    fn the_header_for_structures_includes_no_other() {
         let bytes = corpus("basic.O2");
         let program = Program::read(&bytes).unwrap();
         let given = unseen(&program);
@@ -950,7 +950,7 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
         write(project, apart(given.functions.starts().len(), fib));
         let (path, text) = found(&folder).pop().unwrap();
         assert_eq!(path, COMMON);
-        let start = "#pragma once\n\n#include \"ouro.h\"\n\n#include <stdio.h>\n\n//";
+        let start = "#pragma once\n\n#include \"ouro.h\"\n\n//";
         assert!(text.starts_with(start), "{text}");
     }
 

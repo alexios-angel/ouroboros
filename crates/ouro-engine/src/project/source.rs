@@ -54,18 +54,15 @@ impl Writer<'_> {
         }
         let functions = self.plan.functions.of(file).iter();
         let shared = functions.filter(|number| self.plan.shared[**number as usize]);
-        let structures = self.structures(file, true);
         let mut headers = Headers::default();
         let kept = shared.clone();
         let kept = kept.filter_map(|number| self.kept(*number));
-        kept.for_each(|kept| headers.add_named(&kept.heading, kept));
-        let named = structures.iter();
-        named.for_each(|(kept, text)| headers.add_named(text, kept));
+        kept.for_each(|kept| headers.add_named(kept));
         let globals = self.defined(file).filter(|placed| placed.is_shared);
         let mut out = START.to_owned();
         put_block(&mut out, headers.lines());
         put_block(&mut out, self.named(file, shared.clone()).into_iter());
-        put_structures(&mut out, structures);
+        put_structures(&mut out, self.structures(file, true));
         put_block(
             &mut out,
             globals.map(|placed| self.data.declaration(BORROWED, placed.global) + ";"),
@@ -267,8 +264,8 @@ impl Writer<'_> {
 }
 
 /// Write structures, each after an empty line.
-pub(super) fn put_structures(out: &mut String, all: Vec<(&Kept, String)>) {
-    for (_, structure) in all {
+pub(super) fn put_structures(out: &mut String, all: Vec<String>) {
+    for structure in all {
         put_block(out, std::iter::once(structure));
     }
 }

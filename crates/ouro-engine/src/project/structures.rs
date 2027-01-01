@@ -18,8 +18,8 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use super::Kept;
-use super::needs::{Headers, words};
-use super::source::{START, Writer, put_block, put_structures};
+use super::needs::words;
+use super::source::{START, Writer, put_structures};
 use crate::ground::Ground;
 
 /// The header with the structures that several files have.
@@ -268,10 +268,10 @@ fn each(structures: &str) -> impl Iterator<Item = (&str, &str)> {
 fn defined<'a>(
     kept: impl Iterator<Item = &'a Kept>,
     is_wanted: impl Fn(&str) -> bool,
-) -> Vec<(&'a Kept, String)> {
-    let all = kept.flat_map(|kept| each(&kept.structures).map(move |each| (kept, each)));
-    let all = all.filter(|(_, (name, _))| is_wanted(name));
-    all.map(|(kept, (name, parts))| (kept, format!("struct {name} {parts}")))
+) -> Vec<String> {
+    let all = kept.flat_map(|kept| each(&kept.structures));
+    let all = all.filter(|(name, _)| is_wanted(name));
+    all.map(|(name, parts)| format!("struct {name} {parts}"))
         .collect()
 }
 
@@ -313,20 +313,15 @@ impl Writer<'_> {
         }
         let kept = self.kept.par_iter().flatten();
         let all = kept.flat_map_iter(|kept| defined(once(kept), |name| common.contains(name)));
-        let all: Vec<_> = all.collect();
-        let mut headers = Headers::default();
-        let named = all.iter();
-        named.for_each(|(kept, text)| headers.add_named(text, kept));
-        let mut out = START.to_owned();
-        put_block(&mut out, headers.lines());
-        out.push_str(HEADING);
+        let all: Vec<String> = all.collect();
+        let mut out = START.to_owned() + HEADING;
         put_structures(&mut out, all);
         out
     }
 
     /// The structures that only one file has: those that other files use, or
-    /// the rest. Each is with the function that has it.
-    pub(super) fn structures(&self, file: usize, are_shared: bool) -> Vec<(&Kept, String)> {
+    /// the rest.
+    pub(super) fn structures(&self, file: usize, are_shared: bool) -> Vec<String> {
         let Shared { common, others } = &self.plan.structures;
         let shared = others.get(&file);
         let functions = self.plan.functions.of(file).iter();
