@@ -38,6 +38,10 @@ class UnknownError(Exception):
     """Something else is passed to somebody, and nobody says whether that matters."""
 
 
+class EndlessError(UnknownError):
+    """What the C leaves out makes a difference, but only to somebody who comes to no end."""
+
+
 def asked(call: Call) -> tuple[str, int | None, tuple[int, ...]]:
     """The service that the system is asked for: its name, how much it takes, if that is known,
     and what is where that would be."""
@@ -125,9 +129,9 @@ class Follower(Run):
         try:
             if not replace(both, other=replace(one, passed=self._given(one, call))).same():
                 return None
+            needs = self._needs(both, call.site) if call.site else None
         except UnknownError as reason:
             return f"{reason}"
-        needs = self._needs(both, call.site) if call.site else None
         self.needs = self.needs or needs
         return None if needs else ""
 
@@ -189,6 +193,8 @@ class Followed:
     gives: Sequence[Kind] = EITHER
     # How many calls were followed to come to these.
     deep: int = 0
+    # Whether the other is the one without something that the C does not pass.
+    leaves_out: bool = False
     # The runs from calls of the original, which many others are held against.
     runs: dict[int, Run] = field(default_factory=dict)
 
@@ -216,6 +222,10 @@ class Followed:
             self.runs[id(one)] = self._run(code, one)
         mine = self.runs[id(one)]
         if not self._alike(mine, self._run(code, other)):
+            if self.leaves_out and mine.end not in (RETURNS, STAYS):
+                # From a made-up number it can run on through memory that is not its own, and
+                # then it makes something of every word there.
+                raise EndlessError(self._unknown())
             for asked in apart:
                 del ignored[asked]
             return False
@@ -236,7 +246,9 @@ class Followed:
         }
         other = replace(self.one, passed=Passed(**held))
         try:
-            return not replace(self, other=other).same()
+            return not replace(self, other=other, leaves_out=True).same()
+        except EndlessError:
+            raise
         except UnknownError:
             return False
 
@@ -244,9 +256,15 @@ class Followed:
         self, takes: Sequence[Kind | None], left: Sequence[tuple[str, int]]
     ) -> Sequence[Kind | None]:
         """What a call passes, with the first of the places left out that is missed."""
+
+        def missed(at: int) -> bool:
+            try:
+                return self.misses(left[: at + 1])
+            except EndlessError:
+                return False
+
         # The more is left out the more is missed, so this is found by halves.
-        ends = range(len(left) - 1)
-        last = left[bisect_left(ends, True, key=lambda at: self.misses(left[: at + 1]))]
+        last = left[bisect_left(range(len(left) - 1), True, key=missed)]
         more = EITHER[1] if last[0] == "real" else WORD
         whole = [*takes, *(more for _ in ALL)]
         at = [*places(whole)].index(last)

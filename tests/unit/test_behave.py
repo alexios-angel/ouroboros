@@ -50,6 +50,12 @@ CALLED float third(float a) { count++; return a / 3; }
 CALLED void leaves_unset(uint32_t *a) { count++; }
 CALLED uint32_t hardly_ever(uint64_t a) { count++; return a % 64 == 63; }
 CALLED uint64_t large(uint64_t a) { count++; return a * 0x123456789; }
+/* What it looks for is nowhere, so it goes on behind its array, over all that is on the stack. */
+CALLED void runs_over(uint32_t a)
+{
+    volatile uint16_t of[4] = {0};
+    for (uint64_t at = 0; of[at] != 0x1234; at++) *(volatile uint32_t *)&last += of[at] * a;
+}
 
 uint32_t twice(uint32_t a) { return a * 2; }
 uint32_t rare(uint32_t a) { return a == 0x12345 ? 7 : a; }
@@ -108,6 +114,7 @@ float thirds(float a) { return third(a + 1); }
 uint32_t gets(void) { uint32_t a; leaves_unset(&a); return a; }
 uint32_t ignored(uint32_t a) { leaves_unset(&last); return a; }
 uint32_t squares(uint32_t a) { return square(a + 1); }
+uint32_t leads_over(uint32_t a) { runs_over(a | 1); return a; }
 CALLED uint32_t adds(const uint32_t *a) { return last = a[0] + a[1] + a[2] + a[3]; }
 uint32_t shows(uint32_t a) { uint32_t of[4] = {a, a, a, a}; return adds(of); }
 CALLED uint64_t length_of(const char *a) { uint64_t at = 0; while (a[at]) at++; return at; }
@@ -617,6 +624,11 @@ BARE_WRONG = {
         "{\n    return FUN_{many}(1, 2, 3, 4, 5, 6);\n}",
         "call 1: the original has many(1, 2, 3, 4, 5, 6, 0), and the C many(1, 2, 3, 4, 5, 6)",
     ),
+    "what is passed to somebody who comes to no end": (
+        "uint32_t FUN_{leads_over}(uint32_t param_1)\n"
+        "{\n    FUN_{runs_over}(param_1 | 3);\n    return param_1;\n}",
+        "call 1: the original has runs_over(1), and the C runs_over(3)",
+    ),
     "a real number that is left out": (
         "float FUN_{third}(float param_1)\n{\n    return param_1 / 3;\n}\n\n"
         "float FUN_{thirds}(float param_1)\n{\n    return FUN_{third}();\n}",
@@ -705,6 +717,11 @@ BARE_NOT_TOLD = {
         "uint32_t FUN_{tells}(code *param_1, uint32_t param_2)\n"
         "{\n    (*param_1)(param_2, 7);\n    return param_2;\n}",
         "calls an address, the C passes something else, and nobody can say if that matters",
+    ),
+    "what is passed to somebody who comes to no end": (
+        "uint32_t FUN_{leads_over}(uint32_t param_1)\n"
+        "{\n    FUN_{runs_over}(param_1 | 1);\n    return param_1;\n}",
+        "calls runs_over, the C passes something else, and nobody can say if that matters",
     ),
 }
 # The C, and whether there is a way on which it reads a variable that nobody has set.
