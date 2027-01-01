@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import builtins
 import random
+import sys
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -206,6 +209,17 @@ def test_what_the_search_gives_up_on_is_asked_of_a_second_solver(
     assert check(question, 50, "zorn").status == UNKNOWN
     # What the search answers itself is never passed on.
     assert check(question).by == "zorn" and asked == [50]
+
+
+def test_z3_is_told_where_its_library_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On its own it begins in the current folder. A stand-in for it says what it was told."""
+    (tmp_path / "z3.py").write_text("import builtins\nraise ImportError(builtins.Z3_LIB_DIRS)\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.delitem(sys.modules, "z3", raising=False)
+    monkeypatch.delattr(builtins, "Z3_LIB_DIRS", raising=False)
+    with pytest.raises(ImportError) as said:
+        solve.registry.get("solvers", "z3").search([], 1)
+    assert all(Path(folder).is_absolute() for folder in said.value.args[0])
 
 
 def test_z3_and_zorn_agree() -> None:

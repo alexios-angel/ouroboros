@@ -8,7 +8,9 @@ not a time limit, and a fixed seed, so an answer repeats on any machine.
 
 from __future__ import annotations
 
+import builtins
 import importlib.util
+import sys
 from collections.abc import Sequence
 from functools import lru_cache
 from typing import Any
@@ -83,6 +85,10 @@ class Z3Solver:
         return _installed()
 
     def search(self, conditions: Sequence[Expr], budget: int) -> Answer:
+        # It would look for its own library in the current folder first, and what lies there may
+        # have come with the program.
+        folders = [*(f"{one}/z3/lib" for one in sys.path), f"{sys.prefix}/lib"]
+        vars(builtins)["Z3_LIB_DIRS"] = folders
         import z3  # ty: ignore[import-not-found]
 
         # A context of its own, so an earlier question cannot change this one's answer.
