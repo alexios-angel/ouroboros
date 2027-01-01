@@ -12,7 +12,8 @@ use crate::source_name::{is_of_other_language, is_source};
 /// A path below the folder that all files are put into, made from a name.
 ///
 /// No part of it is hidden, looks like an option, or is a name that Windows has
-/// for a device. No folder ends like a source file, so no file has its name.
+/// for a device. No folder ends like a source file or a header, so no file has
+/// its name.
 /// What is written into the files is C, and one of another language says so.
 pub(crate) fn clean(name: &str) -> String {
     let mut folders: Vec<String> = Vec::new();
@@ -39,7 +40,8 @@ pub(crate) fn clean(name: &str) -> String {
 fn folder(part: &str) -> String {
     let mut folder = safe(part.trim_end_matches('.'));
     let ending = folder.rsplit_once('.').map(|(_, ending)| ending);
-    if ending.is_some_and(|ending| is_source(&ending.to_ascii_lowercase())) {
+    let ending = ending.unwrap_or_default().to_ascii_lowercase();
+    if ending == "h" || is_source(&ending) {
         folder.push('_');
     }
     folder
@@ -133,6 +135,7 @@ mod tests {
             ("com/com10/lpt9.c", "com/com10/_lpt9.c"),
             ("lpt/lptx/comb.c", "lpt/lptx/comb.c"),
             ("x.c/y.CC./z.c", "x.c_/y.CC_/z.c"),
+            ("ouro.h/x.H/h/z.c", "ouro.h_/x.H_/h/z.c"),
             ("c++/v1.2/x.c", "c++/v1.2/x.c"),
         ];
         assert_eq!(cases.map(|(name, _)| clean(name)), cases.map(|c| c.1));
@@ -149,14 +152,16 @@ mod tests {
     #[test]
     fn any_name_becomes_a_safe_path() {
         let mut chance = Chance(3);
-        let signs = b"//\\...:-~@+_auxCcoN1";
+        let signs = b"//\\...:-~@+_auxCcoN1h";
         for _ in 0..50_000 {
             let sign = |_| char::from(signs[chance.below(signs.len() as u32) as usize]);
             let name: String = (0..20).map(sign).chain("n.c".chars()).collect();
             let path = clean(&name);
             assert!(path.split('/').all(is_safe), "{name} {path}");
+            assert!(path.ends_with("n.c"), "{name} {path}");
+            let small = path.to_ascii_lowercase();
             assert!(
-                path.ends_with("n.c") && !path.contains(".c/"),
+                !small.contains(".c/") && !small.contains(".h/"),
                 "{name} {path}"
             );
         }
