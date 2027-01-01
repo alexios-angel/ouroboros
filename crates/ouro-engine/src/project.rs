@@ -867,6 +867,98 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
         assert!(text.contains(defined), "{text}");
     }
 
+    /// The first test program, asking for something of this name in place of `strtol`.
+    fn asking_for(name: &str, mut bytes: Vec<u8>) -> Vec<u8> {
+        let old = b"\0strtol\0";
+        let at = bytes.windows(8).position(|part| part == old).unwrap() + 1;
+        let new = name.bytes().chain(std::iter::repeat(0)).take(6);
+        bytes.splice(at..at + 6, new);
+        bytes
+    }
+
+    /// The files of that program where these of its functions have other code. Each
+    /// is said with its file. All the others are in `rest.c`.
+    fn changed(
+        name: &str,
+        program: &Program<'_>,
+        code: &[(&str, &str, Vec<Vec<PcodeOp>>)],
+    ) -> Vec<(String, String)> {
+        let given = unseen(program);
+        let file_of = |start: &u64| {
+            let own = code.iter().find(|one| address(program, one.1) == *start);
+            own.map_or("rest.c", |one| one.0)
+        };
+        let mut names: Vec<&str> = code.iter().map(|one| one.0).chain(["rest.c"]).collect();
+        names.dedup();
+        let number = |file| names.iter().position(|name| *name == file).unwrap() as u32;
+        let starts = given.functions.starts().iter();
+        let files = Files {
+            of: starts.map(|start| number(file_of(start))).collect(),
+            names: names.iter().copied().map(str::to_owned).collect(),
+        };
+        let code = code.iter().map(|one| (address(program, one.1), &one.2[..]));
+        put_code(&given, &code.collect::<Vec<_>>());
+        divided(name, &given, files)
+    }
+
+    /// A file with the headers of the program that it includes.
+    fn with_headers(files: &[(String, String)], path: &str) -> String {
+        let text = |path| {
+            let found = files.iter().find(|file| file.0 == path);
+            found.map_or("", |file| &file.1)
+        };
+        let lines = text(path).lines();
+        let names = lines.filter_map(|line| line.strip_prefix("#include \"")?.strip_suffix('"'));
+        names.map(text).chain([text(path)]).collect()
+    }
+
+    /// Put an address in place of the first one that stands before a number.
+    fn move_to(bytes: &mut [u8], (old, next): (u64, u64), new: u64) {
+        let old = [old, next].map(u64::to_le_bytes).concat();
+        let at = bytes.windows(16).position(|part| part == old).unwrap();
+        bytes[at..at + 8].copy_from_slice(&new.to_le_bytes());
+    }
+
+    /// The files of a program into which the loader copies a variable of a library, and
+    /// the address of that. One reads the variable, one the half of it, one the address.
+    fn reading_a_variable(name: &str) -> Vec<(String, String)> {
+        let mut bytes = asking_for(name, relinked(5, 0));
+        // It comes to where something of the program's own was.
+        for size in [1, 0, 0, 0] {
+            move_to(&mut bytes, (0x4010, size), 0);
+        }
+        move_to(&mut bytes, (0x3FC8, 4 << 32 | 5), 0x4010);
+        move_to(&mut bytes, (0x4008, 0x3FD8), 0x4010);
+        let program = Program::read(&bytes).unwrap();
+        let read = |place, from: &str| op(Load, place, &format!("#3:4 #{from}:8"));
+        let half = vec![read("u10:4", "104010"), op(IntZExt, "r0:8", "u10:4")];
+        let code = [
+            ("a.c", "main", vec![vec![read("r0:8", "104010")], back()]),
+            ("b.c", "fib", vec![half, back()]),
+            ("c.c", "gcd", vec![vec![read("r0:8", "104008")], back()]),
+        ];
+        changed(name, &program, &code)
+    }
+
+    #[test]
+    fn what_a_library_keeps_as_data_is_declared_by_its_header() {
+        // The type of the second says nothing of its header.
+        for (name, header) in [("stdin", "stdio.h"), ("optarg", "unistd.h")] {
+            let files = reading_a_variable(name);
+            let wanted = [
+                ("a.c", format!("    return (uint64_t){name};\n")),
+                ("b.c", format!("    return *(uint32_t *)&{name};\n")),
+                ("c.c", format!(" = (uint64_t)&{name};\n")),
+            ];
+            for (path, line) in wanted {
+                let text = with_headers(&files, path);
+                assert!(text.contains(&format!("#include <{header}>\n")), "{text}");
+                assert!(text.contains(&line), "{text}");
+                assert_eq!(text.matches(name).count(), 1, "{text}");
+            }
+        }
+    }
+
     /// Write the files of a program of which nothing was looked at.
     fn write(project: Project<'_>, files: Files) {
         let (ground, looks) = (project.ground, files.of.iter().map(|_| None));

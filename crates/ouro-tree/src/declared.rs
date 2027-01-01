@@ -80,7 +80,7 @@ impl Tree {
 
     /// A type as a header writes it, with what is known of it: `size_t`,
     /// `const char *`.
-    fn header_type(&mut self, ty: ouro_library::Type) -> Ty {
+    pub(crate) fn header_type(&mut self, ty: ouro_library::Type) -> Ty {
         let text = ty.text();
         if text.contains('(') {
             return self.address_of_unknown(text, text);

@@ -58,6 +58,7 @@ impl Mentions {
                 ExprKind::Function(address) => found.function(address, ground),
                 ExprKind::Global(_) => found.globals.extend(global_of(tree, expr)),
                 ExprKind::Cast(from) => found.globals.extend(taken_for(tree, from, ty)),
+                ExprKind::Outside(name) => found.variable(tree.texts.get(name)),
                 ExprKind::Call(call) => match tree[call].callee {
                     Callee::Function(address) => found.function(address, ground),
                     Callee::Named(name) => found.named(tree, name, ty),
@@ -99,6 +100,14 @@ impl Found {
             size: whole.size,
             holds: None,
         });
+    }
+
+    /// What is known by its name, if that is a variable of a library. Any other is
+    /// declared nowhere.
+    fn variable(&mut self, name: &str) {
+        if ouro_library::variable(name).is_some() {
+            self.outside(name);
+        }
     }
 
     /// Something that a library has, of which nobody reads what it gives.

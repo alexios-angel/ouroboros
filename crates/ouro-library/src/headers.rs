@@ -273,6 +273,14 @@ impl Type {
     }
 }
 
+impl Variable<'static> {
+    /// Its type. An array has its brackets there.
+    #[must_use]
+    pub const fn ty(&self) -> Type {
+        Type(self.ty)
+    }
+}
+
 impl Constants<'_> {
     /// A number by its name, or by the names of its bits. None where there is
     /// no name for it, or for some bit of it.

@@ -164,6 +164,8 @@ impl<'a> Data<'a> {
         let is_code = self.ground().functions.is_start(whole.address);
         let target = if is_code {
             Target::Function(whole.address)
+        } else if let Some((name, _)) = self.ground().borrowed(whole.address) {
+            Target::Outside(name)
         } else {
             Target::Global(whole)
         };

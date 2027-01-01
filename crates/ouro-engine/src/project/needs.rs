@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use ouro_library::{Function, Type};
+use ouro_library::{Function, Type, Variable};
 use rustc_hash::FxHashSet;
 
 use super::mentions::Outside;
@@ -68,8 +68,8 @@ impl<'a> Needs<'a> {
             if is_taken || known.needs() == "checked" || known.name != name {
                 self.told.insert(name, declaration(name, known));
             }
-        } else if let Some(header) = self.header_of_variable(name) {
-            self.headers.plain.insert(header);
+        } else if let Some(known) = ouro_library::variable(name) {
+            self.variable(name, known);
         } else if let Some((_, header)) = generic {
             self.headers.plain.insert(header);
         } else if !ouro_library::is_built_in(name) && !is_in_ouro(name) {
@@ -81,11 +81,18 @@ impl<'a> Needs<'a> {
     }
 }
 
-impl Needs<'_> {
-    /// The header that has a variable of a library, where it can be included.
-    fn header_of_variable(&self, name: &str) -> Option<&'static str> {
-        let header = ouro_library::variable(name)?.header;
-        (!self.taken.contains(header)).then_some(header)
+impl<'a> Needs<'a> {
+    /// Add a variable of a library.
+    fn variable(&mut self, name: &'a str, known: &'static Variable<'static>) {
+        if !self.taken.contains(known.header) {
+            self.headers.plain.insert(known.header);
+            return;
+        }
+        self.headers.add_types_of([known.ty()]);
+        let of = known.ty.find('[').unwrap_or(known.ty.len());
+        let (of, count) = known.ty.split_at(of);
+        self.told
+            .insert(name, format!("extern {of} {name}{count};"));
     }
 }
 
@@ -104,8 +111,12 @@ impl Headers {
     /// Add those that have the types which a declaration of a function names,
     /// as far as they have nothing but types.
     fn add_plain(&mut self, known: Function) {
-        let types = known.takes().map(|one| one.ty).chain([known.gives()]);
-        let names = types.flat_map(Type::names);
+        self.add_types_of(known.takes().map(|one| one.ty).chain([known.gives()]));
+    }
+
+    /// The same for some types.
+    fn add_types_of(&mut self, types: impl IntoIterator<Item = Type>) {
+        let names = types.into_iter().flat_map(Type::names);
         let plain = names.filter_map(|name| PLAIN.iter().find(|(plain, _)| *plain == name));
         self.plain.extend(plain.map(|(_, header)| header));
     }
@@ -239,11 +250,16 @@ mod tests {
             (&["#include <stdio.h>".to_owned()][..], 0)
         );
         let mut needs = Needs {
-            taken: ["stdio.h"].into(),
+            taken: ["stdio.h", "time.h"].into(),
             ..Needs::default()
         };
-        needs.outside(&stdout);
-        assert_eq!((needs.headers.lines().count(), needs.unknown.len()), (0, 1));
+        let others = [stdout, outside("tzname", 64)];
+        for one in &others {
+            needs.outside(one);
+        }
+        let told: Vec<&str> = needs.told.values().map(String::as_str).collect();
+        assert_eq!(told, ["extern FILE * stdout;", "extern char * tzname[2];"]);
+        assert!(needs.unknown.is_empty());
     }
 
     #[test]

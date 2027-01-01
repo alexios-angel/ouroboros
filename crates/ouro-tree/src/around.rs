@@ -25,6 +25,12 @@ pub trait Around {
     /// to. None for one of the program's own.
     fn library(&self, address: u64) -> Option<&str>;
 
+    /// What the variable of a library at an address is called, and its type, as its
+    /// header has them. None for one that no header has, and for the program's own.
+    fn variable(&self, _: u64) -> Option<(&str, ouro_library::Type)> {
+        None
+    }
+
     /// What the program's own function at an address takes and gives. None
     /// where that is not known.
     fn prototype(&self, _: u64) -> Option<&Prototype> {

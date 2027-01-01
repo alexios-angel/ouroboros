@@ -139,11 +139,7 @@ impl Raiser<'_> {
             Kind::Upstream(Upstream::IndexCast) | Kind::High(High::PtrCast { .. }) => {
                 self.value(held.operands()[0])
             }
-            Kind::Pcode(Pcode::Load) => {
-                let is_real = self.signs.gives_real(self.in_place, op);
-                let place = self.place(held.operands()[0], number(bits, is_real))?;
-                Ok(self.tree.read(place))
-            }
+            Kind::Pcode(Pcode::Load) => self.loaded(op, bits),
             Kind::High(High::Member { size, .. }) => {
                 let place = self.member(op, Ty::unsigned(8 * *size as u32))?;
                 Ok(self.tree.address(place))
@@ -158,6 +154,18 @@ impl Raiser<'_> {
             kind if super::inline::is_call(kind) => self.call(op),
             _ => self.leaf(op, bits),
         }
+    }
+
+    /// What is read from a place, as a number. What a header declares is of the type
+    /// that this says.
+    fn loaded(&mut self, op: OpId, bits: u32) -> Made {
+        let ty = number(bits, self.signs.gives_real(self.in_place, op));
+        let place = self.place(self.function[op].operands()[0], ty)?;
+        let read = self.tree.read(place);
+        if self.tree[place].ty.bits().is_some() {
+            return Ok(read);
+        }
+        Ok(self.tree.cast(ty, read))
     }
 
     /// The address of an element of `scale` bytes: `base + index * scale`.

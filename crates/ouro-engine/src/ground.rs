@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use ouro_core::number::{Number, ZERO};
 use ouro_ir::objects::Reference;
+use ouro_library::Variable;
 use ouro_program::{Format, Pointer, Program};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -66,6 +67,14 @@ impl<'a> Ground<'a> {
     /// nothing but hand on to.
     pub fn header(&self, address: u64) -> Option<&Header> {
         self.library.behind(address)
+    }
+
+    /// What the variable of a library is called that the loader copies to an address,
+    /// and what its header says of it. None where no header has it.
+    pub fn borrowed(&self, address: u64) -> Option<(&str, &'static Variable<'static>)> {
+        let name = self.program.name_at(address)?;
+        let known = ouro_library::variable(name)?;
+        self.program.is_copied(address).then_some((name, known))
     }
 
     /// Whether a call through a place in memory comes back.

@@ -7,7 +7,7 @@ use ouro_core::number::Number;
 use ouro_ir::{Called, Callee, Calls, Count, Gives, Name, Place, Program, REAL, Reached, Runs};
 use ouro_ir::{Second, Signature, Stop, Userop};
 use ouro_library::printf::{self, Reads};
-use ouro_library::scanf;
+use ouro_library::{Type, scanf};
 use ouro_print::Names;
 use ouro_program::Format;
 use ouro_sleigh::pcode::{Op, Ops, Pcode, Varnode};
@@ -346,6 +346,11 @@ impl Around for Here<'_> {
 
     fn library(&self, address: u64) -> Option<&str> {
         self.ground.library_at(address)
+    }
+
+    fn variable(&self, address: u64) -> Option<(&str, Type)> {
+        let (name, known) = self.ground.borrowed(address)?;
+        Some((name, known.ty()))
     }
 
     fn prototype(&self, address: u64) -> Option<&Prototype> {

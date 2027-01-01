@@ -210,9 +210,19 @@ impl Raiser<'_> {
         self.sum(start, global.offset as u64, bits)
     }
 
+    /// The variable of a library that a global is, of the type that its header says.
+    fn borrowed(&mut self, global: Global) -> Option<ExprId> {
+        let (name, ty) = self.around.variable(global.start)?;
+        let (name, ty) = (self.tree.texts.add(name), self.tree.header_type(ty));
+        Some(self.tree.expr(ExprKind::Outside(name), ty))
+    }
+
     /// The address of a global, which is the name of an array and `&` and the
     /// name of one number.
     fn start_of(&mut self, global: Global) -> ExprId {
+        if let Some(place) = self.borrowed(global) {
+            return self.tree.address(place);
+        }
         let size = global.size.unwrap_or(1);
         if is_scalar(size) {
             let ty = Ty::unsigned(8 * size as u32);
@@ -224,9 +234,24 @@ impl Raiser<'_> {
         self.tree.read(place)
     }
 
+    /// Whether what is at a place has as many bits as a number.
+    fn has_bits_of(&self, place: ExprId, number: Ty) -> bool {
+        let types = &self.tree.types;
+        let held = types.bare(self.tree[place].ty);
+        let address = types.pointee(held).map(|_| self.around.widths().address);
+        held.bits().or(address) == number.bits()
+    }
+
     /// The thing of type `ty` at an address in a global.
     fn part(&mut self, op: OpId, ty: Ty) -> ExprId {
         let global = self.global_of(op).expect("it has no text");
+        if let Some(place) = self.borrowed(global) {
+            if global.offset == 0 && self.has_bits_of(place, ty) {
+                return place;
+            }
+            let address = self.symbol(op);
+            return self.at(address, ty);
+        }
         let width = i64::from(ty.bits().unwrap_or(0) / 8);
         let size = global.size.unwrap_or(width);
         if size == width && is_scalar(size) && ty.whole().is_some() {
