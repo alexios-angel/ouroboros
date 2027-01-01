@@ -19,13 +19,18 @@ pub(super) struct Walk<'a> {
     job: Job<'a>,
     /// The addresses from the start of the function up to the next one.
     pub own: Range<u64>,
+    /// The bytes from the start of the function on, as far as they go.
+    code: &'a [u8],
 }
 
 impl<'a> Walk<'a> {
     pub fn new(job: Job<'a>) -> Self {
         let next = job.ground.functions.next_start(job.entry);
-        let own = job.entry..next.unwrap_or(u64::MAX);
-        Self { job, own }
+        Self {
+            job,
+            own: job.entry..next.unwrap_or(u64::MAX),
+            code: job.ground.program.bytes_at(job.entry),
+        }
     }
 
     /// Whether another function starts at an address. None does at one of its
@@ -119,39 +124,52 @@ impl<'a> Walk<'a> {
             ops.extend(told);
             return Some(*length);
         }
-        let bytes = self.job.ground.program.bytes_at(address);
+        let bytes = self.bytes_at(address);
         let bytes = &bytes[..bytes.len().min(WINDOW)];
         target.forms.pcode(bytes, address, ops).ok()
     }
 
-    /// Read the instruction at an address, and where control can go from it.
-    fn read(&self, address: u64, body: &mut Body) -> Option<(Row, Flow)> {
+    /// The bytes of the program from an address on.
+    fn bytes_at(&self, address: u64) -> &'a [u8] {
+        let away = address.checked_sub(self.own.start);
+        let own = away.and_then(|away| self.code.get(away as usize..));
+        let own = own.filter(|bytes| !bytes.is_empty());
+        own.unwrap_or_else(|| self.job.ground.program.bytes_at(address))
+    }
+
+    /// Read the instruction at an address, as one that goes on to the next.
+    fn read(&self, address: u64, body: &mut Body) -> Option<Row> {
         let from = body.ops.count();
         let length = self.decode(address, &mut body.ops)?;
-        let to = body.ops.count();
-        let flow = Flow::of(body.ops.ops(from..to), self.job.ground.target.machine.ram);
         *body.marks.on(address) |= TAKEN;
-        let row = Row {
+        Some(Row {
             address,
             length,
             from: from as u32,
-            to: to as u32,
-            falls: flow.falls,
-            jumps: !flow.jumps.is_empty(),
+            to: body.ops.count() as u32,
+            falls: true,
+            jumps: false,
             is_last: false,
-        };
-        Some((row, flow))
+        })
+    }
+
+    /// Where else control can go from an instruction, if it says so.
+    fn flow(&self, row: &Row, body: &Body) -> Option<Flow> {
+        Flow::of(body.ops_of(row), self.job.ground.target.machine.ram)
     }
 
     /// Take the instruction at an address, and note where it goes.
     fn take(&self, address: u64, body: &mut Body) -> Option<Row> {
-        let (mut row, flow) = self.read(address, body)?;
-        if row.falls && !self.comes_back(&flow) {
-            row.falls = false;
-            body.behind.push(row.end());
+        let mut row = self.read(address, body)?;
+        if let Some(flow) = self.flow(&row, body) {
+            row.jumps = !flow.jumps.is_empty();
+            row.falls = flow.falls && self.comes_back(&flow);
+            if flow.falls && !row.falls {
+                body.behind.push(row.end());
+            }
+            self.note(address, &flow, body);
         }
         body.rows.push(row);
-        self.note(address, &flow, body);
         Some(row)
     }
 
@@ -159,12 +177,13 @@ impl<'a> Walk<'a> {
     /// More of these calls stand there, one after the other.
     pub fn run_beyond(&self, mut address: u64, body: &mut Body) {
         while *body.marks.on(address) & TAKEN == 0 && !self.is_other_function(address) {
-            let Some((row, flow)) = self.read(address, body) else {
+            let Some(row) = self.read(address, body) else {
                 return;
             };
             body.beyond.push(row);
-            body.work.extend(&flow.jumps);
-            if !row.falls {
+            let flow = self.flow(&row, body);
+            body.work.extend(flow.iter().flat_map(|flow| &flow.jumps));
+            if flow.is_some_and(|flow| !flow.falls) {
                 return;
             }
             address = row.end();

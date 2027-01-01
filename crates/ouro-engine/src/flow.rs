@@ -42,16 +42,16 @@ const fn is_jump(opcode: Opcode) -> bool {
 
 impl Flow {
     /// Read the flow of an instruction from its p-code. Memory is in the space
-    /// `ram`.
+    /// `ram`. None for an instruction that only goes on to the next, as nearly
+    /// all do.
     ///
     /// A branch may stay within the instruction, so the operations are walked
     /// as a small graph.
-    pub fn of(ops: Ops<'_>, ram: u32) -> Self {
-        let mut flow = Self::default();
+    pub fn of(ops: Ops<'_>, ram: u32) -> Option<Self> {
         if !ops.opcodes().any(is_jump) {
-            flow.falls = true;
-            return flow;
+            return None;
         }
+        let mut flow = Self::default();
         let mut seen: SmallVec<[bool; 32]> = smallvec![false; ops.count()];
         let mut work: SmallVec<[usize; 8]> = smallvec![0];
         while let Some(at) = work.pop() {
@@ -69,7 +69,7 @@ impl Flow {
                     .and_then(|away| at.checked_add_signed(away as isize)),
             );
         }
-        flow
+        Some(flow)
     }
 
     /// Note what one operation does.
@@ -114,7 +114,7 @@ mod tests {
     const RAM: u32 = 3;
 
     fn flow_of(ops: &[PcodeOp]) -> Flow {
-        Flow::of(ops.iter().collect::<Pcode>().all(), RAM)
+        Flow::of(ops.iter().collect::<Pcode>().all(), RAM).expect("a flow")
     }
 
     fn op(opcode: Opcode, space: u32, offset: u64) -> PcodeOp {
@@ -131,15 +131,9 @@ mod tests {
     }
 
     #[test]
-    fn an_instruction_that_only_computes_falls_through() {
-        let flow = flow_of(&[op(Opcode::Copy, RAM, 1)]);
-        assert_eq!(
-            flow,
-            Flow {
-                falls: true,
-                ..Flow::default()
-            }
-        );
+    fn an_instruction_that_only_computes_goes_on_to_the_next() {
+        let ops: Pcode = [&op(Opcode::Copy, RAM, 1)].into_iter().collect();
+        assert_eq!(Flow::of(ops.all(), RAM), None);
     }
 
     #[test]

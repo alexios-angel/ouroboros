@@ -197,11 +197,11 @@ impl Body {
     /// Whether the instruction at an address is a jump, and what it jumps to
     /// comes back, as far as anybody knows.
     pub fn jumps_out(&self, ground: &Ground<'_>, address: u64) -> bool {
-        let Some(index) = self.index_of(address) else {
+        let row = self.index_of(address).map(|index| &self.rows[index]);
+        let flow = row.and_then(|row| Flow::of(self.ops_of(row), ground.target.machine.ram));
+        let Some(flow) = flow else {
             return false;
         };
-        let ops = self.ops_of(&self.rows[index]);
-        let flow = Flow::of(ops, ground.target.machine.ram);
         let mut functions = flow.jumps.iter();
         let mut slots = flow.slots.iter();
         (flow.computes_jump || !flow.jumps.is_empty())

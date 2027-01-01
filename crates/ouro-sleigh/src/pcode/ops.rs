@@ -8,7 +8,10 @@ use super::{Head, Op, PcodeOp, Varnode};
 #[derive(Clone, Copy, Debug)]
 pub struct Ops<'a> {
     pub(super) heads: &'a [Head],
-    pub(super) varnodes: &'a [Varnode],
+    /// Those of the whole list. Where they are and how many is not copied: an
+    /// operation was often added just before, and the processor would have to
+    /// wait until both are written.
+    pub(super) varnodes: &'a Vec<Varnode>,
 }
 
 impl<'a> Ops<'a> {
