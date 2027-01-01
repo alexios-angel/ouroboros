@@ -202,6 +202,9 @@ impl Maker {
         let told = job.ground.functions.found(job.entry);
         let told = told.and_then(|found| found.signature.as_ref());
         signature.params = signature.params.max(told.map_or(0, |told| told.params));
+        // Those without a name are counted from behind all that have one.
+        let named = job.ground.varying.get(&job.entry).copied();
+        signature.params = signature.params.max(named.unwrap_or(0));
         self.body.refer(job.ground, &mut self.refers);
         let known = Nearby {
             known,

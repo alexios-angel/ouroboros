@@ -455,6 +455,21 @@ uint64_t FUN_00001000(uint64_t param_1)
     }
 
     #[test]
+    fn an_argument_with_a_name_stays_before_those_without() {
+        // It sees how many there are, and only puts the second one into the
+        // stack.
+        let second = [
+            vec![op(IntNotEqual, "u0:1", "r0:1 #0:1")],
+            vec![op(Store, "", "#3:8 r20:8 r30:8")],
+            back(),
+        ];
+        let first = [vec![op(Call, "", "@1800:8")], back()];
+        let text = decompiled(b"", &first, &second);
+        let wanted = " FUN_00001800(uint64_t param_1, ...)\n";
+        assert!(text.contains(wanted), "{text}");
+    }
+
+    #[test]
     fn a_function_that_calls_itself_passes_what_it_takes() {
         // The register for a second argument is used for something else.
         let first = [
