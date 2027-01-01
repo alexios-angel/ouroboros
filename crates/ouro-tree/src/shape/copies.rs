@@ -67,7 +67,7 @@ impl Graph<'_> {
             return None;
         };
         let more = (self.entering[at] as usize).checked_sub(1)?;
-        let added = more * (node.work + only.values.len()).max(1);
+        let added = more * (node.work + node.hands.len() + only.values.len()).max(1);
         let is_plain = only.to > at
             && self.loops[at].is_empty()
             && self.children[at].is_empty()

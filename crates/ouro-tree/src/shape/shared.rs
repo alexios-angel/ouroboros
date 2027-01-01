@@ -13,6 +13,10 @@ use smallvec::{SmallVec, smallvec};
 use super::graph::{Edge, Node, Test};
 use crate::raise::Raiser;
 
+/// The most values that a block sets before a test that it shares, where the
+/// other hands on other ones.
+const FEW: usize = 4;
+
 /// Have blocks that end with the same test go on to one place that asks it.
 /// `postorder` has each node after those that it leads to, but for the ways
 /// back of a loop. Says whether anything changed.
@@ -65,13 +69,17 @@ impl<'a> Shared<'_, 'a> {
         let Some(ways) = self.ways(at) else {
             return;
         };
-        let mut known = self.asking.get(&ways).into_iter().flatten().copied();
-        let same = known.find(|other| self.is_same(at, *other));
-        let Some(same) = same else {
+        let known = self.asking.entry(ways).or_default().clone();
+        let mut known = known.into_iter();
+        let (same, place) = if let Some(same) = known.clone().find(|other| self.is_same(at, *other))
+        {
+            (same, self.place_for(at, same))
+        } else if let Some(same) = known.find(|other| self.can_hand_first(at, *other)) {
+            (same, self.place_after(same))
+        } else {
             self.asking.entry(ways).or_default().push(at);
             return;
         };
-        let place = self.place_for(at, same);
         for node in [at, same].into_iter().filter(|node| *node != place) {
             self.lead(node, place);
         }
@@ -117,8 +125,56 @@ impl<'a> Shared<'_, 'a> {
         })
     }
 
+    /// Whether two nodes end with the same test and hand little to what that
+    /// leads to, so that each can set that before one test is asked.
+    fn can_hand_first(&self, at: usize, other: usize) -> bool {
+        let is_little = |at: usize| self.nodes[at].hands_first || self.handed(at).len() <= FEW;
+        let to = |at: usize| [0, 1].map(|side| self.past(&self.nodes[at].exits[side]).0);
+        let (one, two) = (to(at), to(other));
+        let is_turned = self.is_turned(&self.nodes[at], &self.nodes[other]);
+        // What takes two values has to be told which.
+        self.raiser.may_hand_first
+            && one[0] != one[1]
+            && is_turned.is_some_and(|is_turned| one[0] == two[usize::from(is_turned)])
+            && is_little(at)
+            && is_little(other)
+    }
+
+    /// Where the test of a node is asked once what it hands on is set.
+    fn place_after(&mut self, other: usize) -> usize {
+        if self.nodes[other].hands_first {
+            return other;
+        }
+        let mut made = self.nodes[other].only_test();
+        for edge in &mut made.exits {
+            (edge.to, edge.values) = (self.past(edge).0, &[]);
+        }
+        made.hands_first = true;
+        self.nodes.push(made);
+        self.rank.push(self.rank[other]);
+        self.entering.push(0);
+        self.nodes.len() - 1
+    }
+
+    /// What a node hands to each of what its test leads to, with what takes it.
+    fn handed(&self, at: usize) -> SmallVec<[(ValueId, ValueId); 2]> {
+        let function = self.raiser.function;
+        let ways = self.nodes[at].exits.iter().map(|edge| self.past(edge));
+        let pairs = ways.flat_map(|(to, values)| {
+            let taking = function[self.nodes[to].block].args().iter();
+            taking.copied().zip(values.iter().copied())
+        });
+        pairs
+            .filter(|(taking, _)| function.is_read(*taking))
+            .collect()
+    }
+
     /// Have a node go on to the place where its test is asked.
     fn lead(&mut self, node: usize, place: usize) {
+        if self.nodes[place].hands_first {
+            let handed = self.handed(node);
+            self.nodes[node].hand_first(handed);
+        }
         let node = &mut self.nodes[node];
         node.test = None;
         node.exits = smallvec![Edge {

@@ -71,17 +71,21 @@ impl Edge<'_> {
 #[derive(Debug)]
 pub(super) struct Node<'a> {
     pub block: ir::BlockId,
-    /// How many statements it is written as, but for how it goes on.
+    /// How many statements its block is written as, but for how it goes on.
     pub work: usize,
+    /// How many it is with what it is handed set before it.
+    size: usize,
     pub exits: SmallVec<[Edge<'a>; 2]>,
     pub test: Option<Test>,
-    /// Whether it is handed anything.
-    is_handed: bool,
     /// Whether it leaves the function after next to no work, what it is
     /// handed being set before that.
     pub is_short: bool,
     /// Whether its block is written elsewhere as well.
     pub is_copy: bool,
+    /// What it hands to nodes further on: what takes it, and the value.
+    pub hands: SmallVec<[(ValueId, ValueId); 2]>,
+    /// Whether what its ways on take is set before it.
+    pub hands_first: bool,
 }
 
 impl<'a> Node<'a> {
@@ -95,11 +99,13 @@ impl<'a> Node<'a> {
         let mut node = Self {
             block,
             work,
+            size: work,
             exits: smallvec![],
             test: None,
-            is_handed: !function[block].args().is_empty(),
             is_short: false,
             is_copy: false,
+            hands: smallvec![],
+            hands_first: false,
         };
         if let Some(last) = function[block].last() {
             node.exits = function
@@ -124,7 +130,8 @@ impl<'a> Node<'a> {
         }
         let arguments = function[block].args().iter();
         let handed = arguments.filter(|value| function.is_read(**value)).count();
-        node.is_short = node.exits.is_empty() && work + handed <= SHORT;
+        node.size += handed;
+        node.is_short = node.exits.is_empty() && node.size <= SHORT;
         node
     }
 
@@ -147,7 +154,7 @@ impl<'a> Node<'a> {
 
     /// Whether it does nothing but go on.
     pub(super) const fn is_bare(&self) -> bool {
-        self.work == 0 && !self.is_handed
+        self.size == 0
     }
 
     /// The test of this node in one of its own, with its ways on.
@@ -155,20 +162,30 @@ impl<'a> Node<'a> {
         Self {
             block: self.block,
             work: 0,
+            size: 0,
             exits: self.exits.clone(),
             test: self.test.clone(),
-            is_handed: false,
             is_short: false,
             is_copy: false,
+            hands: smallvec![],
+            hands_first: false,
         }
+    }
+
+    /// Have it set these for nodes further on once its own work is done.
+    pub(super) fn hand_first(&mut self, handed: SmallVec<[(ValueId, ValueId); 2]>) {
+        self.size += handed.len();
+        self.hands = handed;
     }
 
     /// This node once more, for one of the ways to it.
     pub(super) fn copied(&self) -> Self {
         Self {
             work: self.work,
-            is_handed: self.is_handed,
+            size: self.size,
             is_copy: true,
+            hands: self.hands.clone(),
+            hands_first: self.hands_first,
             ..self.only_test()
         }
     }

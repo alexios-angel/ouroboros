@@ -61,6 +61,9 @@ pub(crate) struct Raiser<'a> {
     only: Option<ir::BlockId>,
     /// Where statements go now.
     pub block: BlockId,
+    /// Whether blocks may set what comes after a test before it, to ask that
+    /// once for all of them.
+    pub may_hand_first: bool,
 }
 
 /// Raise a function to `tree`, which has to be empty.
@@ -76,11 +79,24 @@ pub fn raise(
     tree: &mut Tree,
 ) -> Result<(), Unshaped> {
     let ops = function.ops_in_order();
-    let mut raiser = Raiser::new(function, signature, around, tree, &ops);
-    raiser.make_parameters(&ops);
-    let statements = crate::shape::statements(&mut raiser)?;
-    let gives = raiser.gives(&ops);
-    raiser.finish(statements, gives);
+    let written = |tree: &mut Tree, may_hand_first| {
+        let mut raiser = Raiser::new(function, signature, around, tree, &ops);
+        raiser.may_hand_first = may_hand_first;
+        raiser.make_parameters(&ops);
+        let (statements, hands_first) = crate::shape::statements(&mut raiser)?;
+        let gives = raiser.gives(&ops);
+        raiser.finish(statements, gives);
+        Ok(hands_first)
+    };
+    if written(tree, true)? {
+        // That saves jumps in most functions, but it makes some where other
+        // ways go past such a test.
+        let mut plain = Tree::default();
+        written(&mut plain, false)?;
+        if plain.length() <= tree.length() {
+            *tree = plain;
+        }
+    }
     Ok(())
 }
 
@@ -112,6 +128,7 @@ impl<'a> Raiser<'a> {
             placed: Vec::new(),
             only,
             block,
+            may_hand_first: true,
         }
     }
 
@@ -216,11 +233,12 @@ impl<'a> Raiser<'a> {
         var
     }
 
-    /// Have the arguments of a block and what it works out get variables of
-    /// their own, until [`Self::put_back`] is given what this gives.
-    pub(crate) fn set_apart(&mut self, block: ir::BlockId) -> Apart {
-        let arguments = self.function[block].args().iter();
-        let kept = arguments.map(|value| (*value, self.places[value.index()].take()));
+    /// Have `taking`, arguments of a block, and what the block works out get
+    /// variables of their own, until [`Self::put_back`] is given what this
+    /// gives.
+    pub(crate) fn set_apart(&mut self, block: ir::BlockId, taking: &[ValueId]) -> Apart {
+        let kept = taking.iter();
+        let kept = kept.map(|value| (*value, self.places[value.index()].take()));
         Apart {
             block,
             kept: kept.collect(),

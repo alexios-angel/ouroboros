@@ -23,6 +23,9 @@ use random::{Random, least_wrong};
 /// The number that the question before the first block is asked with.
 const BEFORE: u64 = 99;
 
+/// What a variable holds before it is set: no answer, and not 0.
+const UNSET: u64 = 77;
+
 /// How many questions a run asks before it is cut off: a loop may go round
 /// for good.
 const ENOUGH: usize = 60;
@@ -454,7 +457,7 @@ impl Runner<'_> {
 fn run_statements(tree: &Tree, seed: u64) -> Option<Vec<(u64, u64)>> {
     let mut runner = Runner {
         tree,
-        held: vec![0; tree.var_count()],
+        held: vec![UNSET; tree.var_count()],
         asked: Asked::new(seed),
     };
     let flow = runner.block(tree.body.expect("it has a body"));
@@ -570,6 +573,24 @@ fn a_test_that_two_sides_make_is_asked_once() {
 }
 
 #[test]
+fn what_two_sides_set_before_the_same_test_is_set_first() {
+    // As above, but each side hands on what it was answered.
+    let mut blocks = [
+        block(&[1, 2], None, true),
+        block(&[3, 4], Some(Before::IsNot), true),
+        block(&[4, 3], Some(Before::IsZero), true),
+        block(&[4], None, true),
+        block(&[], None, true),
+    ];
+    for way in blocks[1..3].iter_mut().flat_map(|block| &mut block.ways) {
+        way.hands = Hands::Answer;
+    }
+    let c = right_c(&blocks);
+    assert!(!c.contains("goto"), "{c}");
+    assert_eq!(c.matches("if (").count(), 2, "{c}");
+}
+
+#[test]
 fn what_some_ways_go_past_is_written_on_the_others() {
     // Both 1 and 2 go on to 3 or past it.
     let c = right_c(&[
@@ -615,4 +636,81 @@ fn only_what_a_copied_block_alone_can_tell_is_set_before_the_loop_is_left() {
         let before = format!(" + 1;\n{}break;", " ".repeat(20));
         assert_eq!(!c.contains(&before), is_told, "{value} {c}");
     }
+}
+
+#[test]
+fn a_block_that_sets_values_for_a_test_is_not_gone_past() {
+    // 3 and 4 ask the same and set other values before, and so do 1 and 2, which
+    // lead to 3.
+    let (zero, answer) = (Hands::Zero, Hands::Answer);
+    let is_zero = Some(Before::IsZero);
+    right_c(&[
+        handing(&[(1, zero), (2, zero)], None, true),
+        handing(&[(3, zero), (5, zero)], is_zero, false),
+        handing(&[(3, zero), (5, answer)], is_zero, true),
+        handing(&[(6, zero), (7, zero)], is_zero, false),
+        handing(&[(6, answer), (7, zero)], is_zero, true),
+        handing(&[(4, zero), (8, zero)], None, true),
+        block(&[], None, true),
+        block(&[], None, true),
+        block(&[], None, true),
+    ]);
+}
+
+#[test]
+fn a_block_that_sets_values_for_a_test_is_not_short() {
+    // Three ways lead to 5, which asks and sets two values for what 6 asks too.
+    // Before that, 1 and 2 save a jump where their test is asked once.
+    let (zero, handed, answer) = (Hands::Zero, Hands::Handed, Hands::Answer);
+    let (is_zero, is_not) = (Some(Before::IsZero), Some(Before::IsNot));
+    let onto = [(8, handed), (7, zero)];
+    let c = right_c(&[
+        block(&[1, 2], None, true),
+        handing(&[(3, answer), (4, answer)], is_not, true),
+        handing(&[(4, answer), (3, answer)], is_zero, true),
+        block(&[4], None, true),
+        handing(
+            &[(5, handed), (6, handed), (5, zero), (5, answer)],
+            None,
+            true,
+        ),
+        handing(&onto, is_not, true),
+        handing(&onto, is_not, false),
+        block(&[], None, true),
+        block(&[], None, true),
+    ]);
+    assert_eq!(c.matches("ask(5").count(), 1, "{c}");
+}
+
+#[test]
+fn a_test_is_asked_twice_where_others_would_have_to_jump_past_it() {
+    // 3 and 4 ask the same, and hand on other values. 1 and 2 go past that.
+    let (zero, handed, answer) = (Hands::Zero, Hands::Handed, Hands::Answer);
+    let is_zero = Some(Before::IsZero);
+    let c = right_c(&[
+        handing(&[(1, answer), (2, answer)], None, true),
+        handing(&[(5, answer), (3, handed)], None, true),
+        handing(&[(5, answer), (4, handed)], None, true),
+        handing(&[(6, zero), (5, handed)], is_zero, false),
+        handing(&[(6, zero), (5, zero)], is_zero, false),
+        block(&[6], None, true),
+        block(&[], None, true),
+    ]);
+    assert!(!c.contains("goto"), "{c}");
+}
+
+#[test]
+fn a_test_that_three_blocks_ask_is_all_that_its_place_does() {
+    // 2 and 3 hand on the same, and 1 something else.
+    let (zero, handed) = (Hands::Zero, Hands::Handed);
+    let (is_zero, is_not) = (Some(Before::IsZero), Some(Before::IsNot));
+    let c = right_c(&[
+        handing(&[(2, zero), (3, zero), (1, zero)], None, true),
+        handing(&[(4, zero), (5, handed)], is_not, false),
+        handing(&[(5, zero), (4, zero)], is_zero, true),
+        handing(&[(4, zero), (5, zero)], is_not, true),
+        block(&[], None, true),
+        block(&[], None, true),
+    ]);
+    assert_eq!(c.matches("ask(2").count(), 1, "{c}");
 }

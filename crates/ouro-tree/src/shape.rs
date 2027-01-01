@@ -24,7 +24,7 @@ mod shared;
 use ouro_ir as ir;
 use ouro_ir::kinds::Kind;
 
-use crate::raise::Raiser;
+use crate::raise::{Apart, Raiser};
 use crate::tree::{Arm, BlockId, ExprId, Label, StmtKind, SwitchId};
 use crate::ty::Ty;
 use graph::{Edge, Graph, Node, Test};
@@ -46,8 +46,9 @@ impl Unshaped {
 
 type Done = Result<(), Unshaped>;
 
-/// All the blocks of a function as statements.
-pub(crate) fn statements(raiser: &mut Raiser<'_>) -> Result<BlockId, Unshaped> {
+/// All the blocks of a function as statements. Says too whether any of them
+/// sets what comes after a test before it.
+pub(crate) fn statements(raiser: &mut Raiser<'_>) -> Result<(BlockId, bool), Unshaped> {
     let graph = Graph::of(raiser);
     let count = graph.nodes.len();
     let mut starts = vec![None; count];
@@ -64,7 +65,8 @@ pub(crate) fn statements(raiser: &mut Raiser<'_>) -> Result<BlockId, Unshaped> {
         starts,
         turns: vec![None; count],
     };
-    shaper.collected(|shaper| shaper.tree(0, Where::default()))
+    let made = shaper.collected(|shaper| shaper.tree(0, Where::default()))?;
+    Ok((made, graph.nodes.iter().any(|node| node.hands_first)))
 }
 
 /// Where control goes from the end of the statements being made, by `break`
@@ -126,6 +128,7 @@ impl<'g, 'a> Shaper<'g, 'a> {
         if node.work > 0 {
             self.work(node.block)?;
         }
+        self.raiser.copies(&node.hands)?;
         let meets = self.meets(at);
         if node.exits.len() > 1 && node.test.is_none() {
             return self.cases(at, &meets, place);
@@ -234,10 +237,20 @@ impl<'g, 'a> Shaper<'g, 'a> {
         self.raiser.copies(&pairs)
     }
 
+    /// Have what an edge leads to get variables of its own, but for what was set
+    /// for it before.
+    fn set_apart(&mut self, edge: &Edge<'a>) -> Apart {
+        let block = self.graph.nodes[edge.to].block;
+        let taking = self.raiser.function[block].args();
+        let is_set = edge.values.len() < taking.len();
+        self.raiser
+            .set_apart(block, if is_set { &[] } else { taking })
+    }
+
     /// A short way out of the function, written with variables of its own.
     fn again(&mut self, edge: &Edge<'a>) -> Done {
         let block = self.graph.nodes[edge.to].block;
-        let kept = self.raiser.set_apart(block);
+        let kept = self.set_apart(edge);
         self.hand_on(edge)?;
         self.work(block)?;
         self.raiser.put_back(kept);
@@ -247,7 +260,7 @@ impl<'g, 'a> Shaper<'g, 'a> {
     /// A node whose block is written elsewhere as well, with variables of its
     /// own.
     fn copy(&mut self, edge: &Edge<'a>, place: Where) -> Done {
-        let kept = self.raiser.set_apart(self.graph.nodes[edge.to].block);
+        let kept = self.set_apart(edge);
         self.hand_on(edge)?;
         self.tree(edge.to, place)?;
         self.raiser.put_back(kept);

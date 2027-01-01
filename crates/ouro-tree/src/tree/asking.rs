@@ -1,6 +1,6 @@
 //! What a tree says of its parts.
 
-use super::{Call, Expr, ExprId, ExprKind, Tree, VarId};
+use super::{Call, Expr, ExprId, ExprKind, Stmt, StmtKind, Tree, VarId};
 use ouro_core::number::Number;
 
 impl Tree {
@@ -33,6 +33,15 @@ impl Tree {
     #[must_use]
     pub fn stmt_count(&self) -> usize {
         self.stmts.len()
+    }
+
+    /// How many jumps to a label were made and, where two trees have as many,
+    /// how many statements: of two ways to write a function the better one has
+    /// less.
+    pub(crate) fn length(&self) -> (usize, usize) {
+        let is_jump = |stmt: &&Stmt| matches!(stmt.kind, StmtKind::Goto(_));
+        let jumps = self.stmts.iter().filter(is_jump);
+        (jumps.count(), self.stmts.len())
     }
 
     /// The number an expression is, by its bits.
