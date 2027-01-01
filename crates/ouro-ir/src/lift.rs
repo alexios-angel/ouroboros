@@ -581,12 +581,18 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_branch_past_the_last_operation_goes_to_the_next_instruction() {
-        let over = vec![skip_if(2), copy(register(0, 8), register(8, 8))];
+    /// Lift a function whose first instruction skips so many operations from
+    /// its first of two, and say what came out.
+    fn skipping(steps: i32) -> Function {
+        let over = vec![skip_if(steps), copy(register(0, 8), register(8, 8))];
         let leave = vec![op(Opcode::Return, None, &[register(0, 8)])];
         let mut program = program(&[(0x1000, over), (0x1004, leave)]);
-        let function = lifted(&mut program, 0x1000, &[(0x1000, 0x1008)]);
+        lifted(&mut program, 0x1000, &[(0x1000, 0x1008)])
+    }
+
+    #[test]
+    fn a_branch_past_the_last_operation_goes_to_the_next_instruction() {
+        let function = skipping(2);
         assert_eq!(
             text(&function),
             [
@@ -599,6 +605,8 @@ mod tests {
         // The branch that was made last comes first: the one that falls in.
         assert_eq!(branches(&function, 3), [(6, 0), (2, 0)]);
         assert_eq!(branches(&function, 2), [(2, 1)]);
+        // However far past it is.
+        assert_eq!(text(&skipping(3)), text(&function));
     }
 
     #[test]
