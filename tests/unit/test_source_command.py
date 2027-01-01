@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,23 @@ def test_too_little_storage_is_an_error_and_leaves_nothing(
     assert main(["source", str(PROGRAM), "-o", str(out), "--storage", "1K"]) == 1
     assert "1000 bytes that may be written" in capsys.readouterr().err
     assert files(out) == {}
+
+
+def test_a_library_calls_its_own_functions_by_their_names(tmp_path: Path) -> None:
+    """Others may have one in their place, so each call is one of a stub that a linker writes."""
+    small, built = tmp_path / "small.c", tmp_path / "small"
+    small.write_text(
+        "__attribute__((noipa)) int further(int a, int b) { return a - b; }\n"
+        "int calls(int a, int b) { return further(a, b) + 1; }\n"
+        "int goes(int a, int b) { return further(b, a); }\n",
+        encoding="utf-8",
+    )
+    options = ["-O2", "-shared", "-fPIC", "-nostdlib"]
+    subprocess.run(["gcc", *options, "-o", built, small], check=True)
+    assert main(["source", str(built), "-o", str(tmp_path / "out")]) == 0
+    text = b"".join(files(tmp_path / "out").values()).decode()
+    assert "return further(param_1, param_2) + 1;" in text
+    assert "return further(param_2, param_1);" in text
 
 
 @pytest.mark.parametrize("kind", PROGRAMS)

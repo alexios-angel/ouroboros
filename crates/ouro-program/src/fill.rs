@@ -72,6 +72,7 @@ impl<'data> Program<'data> {
             origins: Vec::new(),
             pointers: Vec::new(),
             chosen: Vec::new(),
+            relays: Vec::new(),
             imports: Vec::new(),
             copies: Vec::new(),
             unwind: None,
@@ -109,11 +110,17 @@ impl<'data> Program<'data> {
         self.names.sort_by_key(|name| name.0);
         self.names.dedup_by_key(|name| name.0);
         self.copies.sort_unstable();
+        self.relays.sort_unstable();
         // Of two for one address the longer one counts.
         keep_last(&mut self.sizes, |size| size.0);
         self.settle_starts();
-        let starts = self.starts.drain(..);
-        (self.parts, self.starts) = starts.partition(Start::is_part);
+        // The table that tells how to leave functions says of the first stub that
+        // it is one, for all of them.
+        let is_relay = |start: &Start| {
+            start.said_by == Sources::UNWIND && self.behind(start.address).is_some()
+        };
+        let starts = self.starts.iter().filter(|start| !is_relay(start));
+        (self.parts, self.starts) = starts.copied().partition(Start::is_part);
         for start in &mut self.starts {
             start.said_by = start.said_by.without(Sources::PART);
         }
@@ -185,6 +192,19 @@ mod tests {
         let said_by = Sources::UNWIND.with(Sources::ENTRY).with(Sources::STUB);
         assert_eq!(program.functions(), [until(Some(16), said_by)]);
         assert!(!said_by.has(Sources::SYMBOL));
+    }
+
+    #[test]
+    fn a_stub_for_a_function_of_the_program_is_none_unless_another_says_so() {
+        let mut program = program();
+        program.relays = vec![(16, 32), (8, 32)];
+        program.starts = [8, 16, 24].map(|at| Start::at(at, Sources::UNWIND)).into();
+        program.starts.push(Start::at(16, Sources::SYMBOL));
+        program.settle();
+        let starts = program.functions().iter().map(|start| start.address);
+        assert_eq!(starts.collect::<Vec<_>>(), [16, 24]);
+        let behind = [8, 16, 24].map(|stub| program.behind(stub));
+        assert_eq!(behind, [Some(32), Some(32), None]);
     }
 
     #[test]

@@ -134,6 +134,8 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
                         added,
                         library: None,
                     });
+                } else if symbol.st_type() == elf::STT_GNU_IFUNC {
+                    self.choose(slot, value);
                 } else {
                     self.point(slot, value.wrapping_add_signed(added));
                 }

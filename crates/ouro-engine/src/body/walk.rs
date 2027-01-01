@@ -199,9 +199,18 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Where else control can go from an instruction, if it says so.
-    fn flow(&self, row: &Row, body: &Body) -> Option<Flow> {
-        Flow::of(body.ops_of(row), self.job.ground.target.machine.ram)
+    /// Where else control can go from an instruction, if it says so. One that
+    /// calls a stub of the program for a function of its own calls that.
+    fn flow(&self, row: &Row, body: &mut Body) -> Option<Flow> {
+        let ground = self.job.ground;
+        let flow = Flow::of(body.ops_of(row), ground.target.machine.ram)?;
+        let behind = |address: u64| ground.program.behind(address);
+        let mut targets = flow.calls.iter().chain(&flow.jumps);
+        if !targets.any(|target| behind(*target).is_some()) {
+            return Some(flow);
+        }
+        body.ops.redirect(row.ops(), behind);
+        Flow::of(body.ops_of(row), ground.target.machine.ram)
     }
 
     /// Take the instruction at an address, and note where it goes.

@@ -1121,11 +1121,33 @@ void _start(void) { leads("one"); }
 """
 
 
-def linked(folder: Path, text: str, library: str) -> Program:
-    """What is known of a program that has a library."""
+# A library whose functions call one another by stubs, as others may have one in its place.
+SHARED = """
+#include <stdint.h>
+__attribute__((noipa)) uint32_t further(uint32_t a) { return a + 1; }
+__attribute__((noipa)) void ends(uint32_t a) { __builtin_trap(); }
+uint32_t leads_on(uint32_t a) { return further(a) * 2; }
+uint32_t checks(uint32_t a) { if (!a) ends(5); return a; }
+"""
+WITHIN_A_LIBRARY = {
+    "a call by a stub": (
+        "uint32_t leads_on(uint32_t a)\n{{\n    return further({}) * 2;\n}}",
+        "a",
+        "a + 1",
+    ),
+    "a call by a stub that nobody comes back from": (
+        "uint32_t checks(uint32_t a)\n{{\n    if (a) return a;\n    ends({});\n}}",
+        "5",
+        "6",
+    ),
+}
+
+
+def linked(folder: Path, text: str, *options: str) -> Program:
+    """What is known of a program that has a library, or is one."""
     source, built = folder / "small.c", folder / "small"
     source.write_text(text, encoding="utf-8")
-    command = ["gcc", "-O1", "-w", "-nostdlib", "-o", built, source, library]
+    command = ["gcc", "-O1", "-w", "-nostdlib", "-o", built, source, *options]
     subprocess.run(command, check=True)
     with analysed(folder, built):
         pass
@@ -1141,6 +1163,16 @@ def test_a_program_with_a_library_chooses_functions_too(tmp_path: Path) -> None:
         return pair.verdict_on(program, Listing.read(f"{before}{text}\n"), "leads").said
 
     assert [said("a + 1"), said("a")] == [pair.SAME, pair.DIFFERENT]
+
+
+@pytest.mark.parametrize("case", WITHIN_A_LIBRARY)
+def test_a_library_calls_its_own_functions_by_stubs(tmp_path: Path, case: str) -> None:
+    text, right, wrong = WITHIN_A_LIBRARY[case]
+    program = linked(tmp_path, SHARED, "-shared", "-fPIC")
+    before = "#include <stdint.h>\n\nuint32_t further(uint32_t a);\nvoid ends(uint32_t a);\n\n"
+    listings = [Listing.read(f"{before}{text.format(one)}\n") for one in (right, wrong)]
+    said = [pair.verdict_on(program, one, *one.functions) for one in listings]
+    assert [one.said for one in said] == [pair.SAME, pair.DIFFERENT], said
 
 
 def test_nothing_comes_after_a_library_function_that_never_comes_back(tmp_path: Path) -> None:

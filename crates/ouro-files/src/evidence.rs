@@ -98,7 +98,8 @@ fn callers(facts: &Facts<'_>, starts: &Starts<'_>, order: &Order) -> Groups<u32>
 
 /// The place of the function that a stub leads to, where that is one of the
 /// program itself. A shared library calls most of its own functions by stubs,
-/// so that a program can put others in their place.
+/// so that a program can put others in their place. In an ELF file these stubs
+/// are no functions, and who calls one is known to call what is behind it.
 fn behind_stubs(facts: &Facts<'_>, starts: &Starts<'_>, order: &Order) -> FxHashMap<u32, u32> {
     let slots = facts.refers.iter();
     let slots = slots.filter(|(stub, _)| order.place_of(*stub).is_none());
@@ -222,26 +223,16 @@ mod tests {
         assert_eq!(rows.filter(|row| *row == BOTH + 1).count(), 1);
     }
 
-    /// Two functions of a program, the stub for `strlen`, and its slot.
+    /// A function of a program, the stub for `strlen`, the function that runs
+    /// first, and the slot where the loader puts the address of that one.
     const LENGTH: u64 = 0x11c9;
-    const STOPS: u64 = 0x123d;
     const STUB: u64 = 0x10a0;
-    const SLOT: u64 = 0x3fb8;
-
-    /// That program, where the loader does not put `strlen` into the slot, but
-    /// a function of the program itself.
-    fn with_a_stub_to_itself() -> Vec<u8> {
-        let mut bytes = std::fs::read(format!("{CORPUS}/lib-elf-x86_64/calls.O1")).unwrap();
-        let entry = |kind, more| [SLOT, kind, more].map(u64::to_le_bytes).concat();
-        let library = entry(4 << 32 | 7, 0);
-        let at = bytes.windows(24).position(|entry| entry == library);
-        bytes[at.unwrap()..][..24].copy_from_slice(&entry(8, STOPS));
-        bytes
-    }
+    const FIRST: u64 = 0x11c0;
+    const SLOT: u64 = 0x3d98;
 
     #[test]
     fn a_call_by_a_stub_is_one_of_the_function_behind_it() {
-        let bytes = with_a_stub_to_itself();
+        let bytes = std::fs::read(format!("{CORPUS}/lib-elf-x86_64/calls.O1")).unwrap();
         let program = Program::read(&bytes).unwrap();
         let sorted = program.functions().iter().map(|start| start.address);
         let sorted: Vec<u64> = sorted.collect();
@@ -251,12 +242,13 @@ mod tests {
             program: &program,
             starts: &sorted,
             calls: &[(number(LENGTH), number(STUB))],
+            // As if the stub went through that slot.
             refers: &[(number(STUB), program.base() + SLOT)],
         };
         let order = Order::of(&facts, &starts);
         let place = |address| order.place_of(number(address)).unwrap();
         let callers = callers(&facts, &starts, &order);
-        assert_eq!(callers.at(place(STOPS) as usize), [place(LENGTH)]);
+        assert_eq!(callers.at(place(FIRST) as usize), [place(LENGTH)]);
     }
 
     /// What the functions of files of 200 use: each has a constant, which one

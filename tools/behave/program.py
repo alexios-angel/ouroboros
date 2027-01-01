@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import operator
+import re
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from functools import cache
@@ -36,6 +37,9 @@ SERVICE, KERNEL = "syscall", "sys_"
 # What a linker writes beside the place of a slot that is for the best of several functions, and
 # before the place of the function that says which that is (`R_X86_64_IRELATIVE`).
 CHOSEN = (37).to_bytes(8, "little")
+# What a linker writes for what somebody else may have: a jump to the address in a slot, maybe
+# behind a mark that jumps may lead there and before a prefix that keeps the bounds of arrays.
+STUB = re.compile(rb"(?:\xf3\x0f\x1e\xfa)?\xf2?\xff\x25(.{4})", re.DOTALL)
 # What nobody comes back from.
 NEVER = {"abort", "exit", "_exit", "longjmp", "__longjmp", "__stack_chk_fail", "__assert_fail"}
 NEVER |= {"sys_exit", "sys_exit_group", "invalidInstructionException"}
@@ -135,6 +139,8 @@ class Program:
         for name, stub, slot in self._chosen():
             self.places[fitting(name)] = stub
             self.stubs[stub] = slot
+        # Where a call of each address leads, for those that were asked about.
+        self.led: dict[int, int] = {}
         # What the program has no code for and the C may call all the same.
         self.known = {self.plain_name(name) for name in self.imports}
         self.known |= {SERVICE, *ANOTHER, *DONE_HERE, *QUESTIONS}
@@ -200,7 +206,9 @@ class Program:
             return self.plain_name(known[(address - CALLED) // STRIDE])
         if address > HIGHEST:
             return address
-        address = self.db.call_target(address)
+        if address not in self.led:
+            self.led[address] = self._led_on(self.db.call_target(address))
+        address = self.led[address]
         function = self.db.function_at(address)
         if function is None or not function.thunk:
             # A library's function of this name does no more than ask.
@@ -208,6 +216,20 @@ class Program:
             return SERVICE if asks else self.first.get(address, address)
         place = self.places.get(function.thunk, address)
         return address if place == address else self.who(place)
+
+    def _led_on(self, address: int) -> int:
+        """The function of the program that a stub at an address leads to, if it is one. A shared
+        library calls by these what others may have in its place. The loader fills the slot."""
+        part = self._segment(address)
+        if part is None or not part.name.startswith(".plt") or address in self.stubs:
+            return address
+        jump = STUB.match(self.db.read(address, 11))
+        if jump is None:
+            return address
+        slot = address + jump.end() + int.from_bytes(jump[1], "little", signed=True)
+        told = self.db.execute("SELECT data FROM patches WHERE address = ?", (slot,)).fetchone()
+        held = int.from_bytes(told[0], "little") if told else address
+        return held if self._segment(held) and self.db.function_at(held) else address
 
     def who_is(self, name: str) -> str | int:
         """Who has a name in the C."""

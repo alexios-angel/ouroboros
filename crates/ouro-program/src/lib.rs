@@ -45,6 +45,8 @@ pub struct Program<'data> {
     /// Each address the loader fills with what a function of the program
     /// chooses, and that function.
     chosen: Vec<(u64, u64)>,
+    /// Each stub that leads to a function of the program itself, and that one.
+    relays: Vec<(u64, u64)>,
     imports: Vec<Import<'data>>,
     /// Where the loader copies what a library has.
     copies: Vec<u64>,
@@ -182,6 +184,15 @@ impl<'data> Program<'data> {
     pub fn chosen_by(&self, slot: u64) -> Option<u64> {
         let at = self.chosen.binary_search_by_key(&slot, |c| c.0).ok()?;
         Some(self.chosen[at].1)
+    }
+
+    /// The function of the program itself that the stub at an address leads to,
+    /// if that is one. A shared library calls by such stubs what others may
+    /// have in its place. They are none of its functions.
+    #[must_use]
+    pub fn behind(&self, stub: u64) -> Option<u64> {
+        let at = self.relays.binary_search_by_key(&stub, |r| r.0).ok()?;
+        Some(self.relays[at].1)
     }
 
     /// Each address that the loader puts an address of the program at, and that

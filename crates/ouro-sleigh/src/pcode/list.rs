@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use ouro_core::Opcode;
 
-use super::{Op, Ops, Varnode};
+use super::{CONST_SPACE, Op, Ops, Varnode};
 
 /// The p-code of some instructions, one operation after the other.
 #[derive(Clone, Default, Debug)]
@@ -67,6 +67,19 @@ impl Pcode {
         });
         self.varnodes.extend(op.output);
         self.varnodes.extend_from_slice(op.inputs);
+    }
+
+    /// Have those of some operations that jump to an address or call one do so
+    /// where `to` says, if it says anything of that address.
+    pub fn redirect(&mut self, places: Range<usize>, to: impl Fn(u64) -> Option<u64>) {
+        let goes = |opcode| matches!(opcode, Opcode::Branch | Opcode::CBranch | Opcode::Call);
+        for head in self.heads[places].iter().filter(|head| goes(head.opcode)) {
+            let target = &mut self.varnodes[head.start as usize];
+            // A constant says how many operations away it is.
+            if target.space != CONST_SPACE {
+                target.offset = to(target.offset).unwrap_or(target.offset);
+            }
+        }
     }
 
     /// What each operation does, and where its varnodes are.
@@ -133,5 +146,34 @@ mod tests {
         assert_eq!(added.before(1).varnodes(), [ONE, TWO, ONE]);
         assert_eq!(added.varnodes(), again.varnodes);
         assert!(added.before(0).varnodes().is_empty());
+    }
+
+    #[test]
+    fn jumps_and_calls_can_be_led_elsewhere() {
+        let at = |offset| Varnode {
+            space: 3,
+            ..Varnode::constant(offset, 8)
+        };
+        let told = |call, loaded| {
+            [
+                (Opcode::Call, at(call)),
+                (Opcode::CBranch, Varnode::constant(1, 8)),
+                (Opcode::Branch, at(3)),
+                (Opcode::BranchInd, at(loaded)),
+                (Opcode::Call, at(1)),
+            ]
+        };
+        let pcode = |ops: [(Opcode, Varnode); 5]| {
+            let ops = ops.map(|(opcode, target)| PcodeOp {
+                opcode,
+                output: None,
+                inputs: [target].into_iter().collect(),
+            });
+            ops.iter().collect::<Pcode>()
+        };
+        let mut led = pcode(told(1, 1));
+        // The last one is none of those that are asked about.
+        led.redirect(0..4, |target| (target == 1).then_some(2));
+        assert!(led.all().iter().eq(pcode(told(2, 1)).all().iter()));
     }
 }

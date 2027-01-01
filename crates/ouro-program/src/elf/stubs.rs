@@ -1,6 +1,8 @@
 //! The stubs through which an ELF program calls what others have. The linker
 //! writes them: a few instructions each, which jump to the address in a slot.
 //! The loader fills the slot, so a stub goes by the name of what comes there.
+//! That can be a function of the program itself, if others may have one in its
+//! place. Such a stub is no function: who calls it calls that one.
 
 use std::borrow::Cow;
 
@@ -9,7 +11,7 @@ use object::elf;
 use object::read::elf::{FileHeader, SectionHeader};
 
 use super::Reader;
-use crate::{Sources, Start, Unreadable};
+use crate::{Pointer, Sources, Start, Unreadable};
 
 /// The four bytes after an instruction that begins so, as a number.
 fn number_of(code: &[u8], instruction: [u8; 2]) -> Option<i32> {
@@ -69,16 +71,29 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
         let last = self.address_of(section).wrapping_add(size);
         let ends = stubs.iter().skip(1).copied().chain([last]);
         for (stub, end) in stubs.iter().copied().zip(ends) {
+            let slot = self.slot(stub);
+            if let Some(own) = slot.and_then(|slot| self.own_behind(slot)) {
+                self.program.relays.push((stub, own));
+                continue;
+            }
             self.program.starts.push(Start {
                 end: Some(end),
                 ..Start::at(stub, Sources::STUB)
             });
-            let name = self.slot(stub).and_then(|slot| self.name_behind(slot));
-            if let Some(name) = name {
+            if let Some(name) = slot.and_then(|slot| self.name_behind(slot)) {
                 self.program.add_name(stub, name);
             }
         }
         Ok(())
+    }
+
+    /// The function of the program whose address the loader puts into a slot.
+    fn own_behind(&self, slot: u64) -> Option<u64> {
+        let Pointer::Address(own) = self.program.pointer_at(slot)? else {
+            return None;
+        };
+        let segment = self.program.segment_at(own)?;
+        segment.executable.then_some(own)
     }
 
     /// The name of what the loader puts into a slot, if not of this program.

@@ -290,10 +290,82 @@ fn stubs_are_found_where_the_file_does_not_say_how_long_they_are() {
         let wanted = [
             (0x10_6000, Some(0x10_6010), None),
             (0x10_6010, Some(0x10_6020), Some("away")),
-            (0x10_6020, Some(0x10_6030), None),
         ];
         assert_eq!(stubs.collect::<Vec<_>>(), wanted, "{table}");
+        let behind = [0x10_6010, 0x10_6020].map(|stub| program.behind(stub));
+        assert_eq!(behind, [None, Some(0x10_1010)], "{table}");
     }
+}
+
+/// The stub at a place in the table of them. It jumps through the slot at the same
+/// place in theirs, and that counts from where the jump ends.
+fn jump_through_slot(place: i32) -> Vec<u8> {
+    let away = (0x2000 + 8 * place) - (0x6000 + 16 * place + 6);
+    [&[0xff, 0x25][..], &away.to_le_bytes(), &[0xcc; 10]].concat()
+}
+
+/// A library with a stub for each of these symbols, which are told by their kind and
+/// their address. Before them is one for whose slot the loader is told nothing.
+fn library(symbols: &[(elf::SymbolType, u64)]) -> Vec<u8> {
+    let count = symbols.len();
+    let symbol = |(kind, address): &(elf::SymbolType, u64)| {
+        let kind = LITTLE.halves(&[1, u64::from(0x10 | kind.0) | 1 << 16]);
+        [kind, LITTLE.words(&[*address, 4])].concat()
+    };
+    let symbols = [vec![0; 24], symbols.iter().flat_map(symbol).collect()].concat();
+    let fill = |number: u64| {
+        let info = number << 32 | u64::from(elf::R_X86_64_JUMP_SLOT.0);
+        LITTLE.words(&[0x2000 + 8 * number, info, 0])
+    };
+    let parts = vec![
+        code(),
+        Part {
+            is_data: true,
+            ..part(".got", elf::SHT_PROGBITS, 0x2000, vec![0; 8 + 8 * count])
+        },
+        Part {
+            link: 4,
+            ..part(".dynsym", elf::SHT_DYNSYM, 0x3000, symbols)
+        },
+        part(".dynstr", elf::SHT_STRTAB, 0x4000, b"\0own\0".to_vec()),
+        Part {
+            link: 3,
+            ..part(
+                ".rela.plt",
+                elf::SHT_RELA,
+                0x5000,
+                (1..).take(count).flat_map(fill).collect(),
+            )
+        },
+        part(
+            ".plt",
+            elf::SHT_PROGBITS,
+            0x6000,
+            (0..).take(1 + count).flat_map(jump_through_slot).collect(),
+        ),
+    ];
+    LITTLE.file(elf::EM_X86_64, parts)
+}
+
+#[test]
+fn a_stub_leads_to_a_function_only_where_the_loader_puts_one() {
+    let file = library(&[
+        (elf::STT_FUNC, 0x1010),
+        // This is data, then comes the stub before it, and a function that chooses.
+        (elf::STT_FUNC, 0x2000),
+        (elf::STT_FUNC, 0x6010),
+        (elf::STT_GNU_IFUNC, 0x1018),
+    ]);
+    let program = Program::read(&file).unwrap();
+    let stubs = [0x10_6000, 0x10_6010, 0x10_6020, 0x10_6030, 0x10_6040];
+    // One that leads to another stub does not go on from there.
+    let behind = [None, Some(0x10_1010), None, Some(0x10_6010), None];
+    assert_eq!(stubs.map(|stub| program.behind(stub)), behind);
+    let starts = program.functions().iter();
+    let others = starts.filter(|start| start.said_by.has(Sources::STUB));
+    let others: Vec<u64> = others.map(|start| start.address).collect();
+    assert_eq!(others, [0x10_6000, 0x10_6020, 0x10_6040]);
+    assert_eq!(program.chosen_by(0x10_2020), Some(0x10_1018));
 }
 
 #[test]
