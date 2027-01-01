@@ -26,11 +26,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
+from ouroboros.api.project import SUFFIX, mirrored, safe
 from ouroboros.db.program import ProgramDB
 
 # The loaders whose programs name libraries, as Ghidra's ELF, PE and Mach-O loaders do.
 READERS = frozenset({"elf", "pe", "macho"})
-SUFFIX = ".ouro"
 RULE = "-" * 48
 
 
@@ -40,8 +40,10 @@ def file_name(path: str) -> str:
 
 
 def _folder_parts(path: str) -> tuple[str, ...]:
-    """The folders of a path before its last part."""
-    return tuple(part for part in re.split(r"[/\\]+", path)[:-1] if part not in ("", "."))
+    """The folders of a project for the folders of a path before its last part. A program
+    names its libraries as it likes, so what leads out of a project (`..`, a drive) is left
+    out."""
+    return tuple(part for part in re.split(r"[/\\]+", path)[:-1] if safe(part))
 
 
 # How a loader compares library names: Ghidra compares the last parts of the paths, a PE
@@ -301,7 +303,7 @@ class Libraries:
 
         if self.mirrored:
             for searched in self._search_folders:
-                parent = base.joinpath(*searched.absolute().parts[1:], *_folder_parts(library))
+                parent = base.joinpath(*mirrored(searched.joinpath(*re.split(r"[/\\]+", library))))
                 if found := fits(self._named(parent, file_name(library))):
                     return found
             return None
@@ -356,7 +358,7 @@ class Libraries:
             return None
         for candidate in candidates:
             if self.mirrored:
-                folder = (*self.destination, *candidate.absolute().parts[1:-1])
+                folder = (*self.destination, *mirrored(candidate))
                 name, asked = candidate.name, "/" + "/".join(candidate.absolute().parts[1:])
             else:
                 folder = (*self.destination, *_folder_parts(library))

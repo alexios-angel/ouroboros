@@ -71,9 +71,11 @@ from ouroboros.api.project import (
     Project,
     copy_program,
     make_project,
+    mirrored,
     name_bytes,
     remove,
     safe,
+    unfit,
 )
 from ouroboros.api.script import SHIPPED, Current, Headless, ScriptError, run
 from ouroboros.core.io import BinaryBuffer
@@ -422,9 +424,11 @@ class Run:
         return found
 
     def _import(self, path: Path) -> None:
+        if path.name == "..":
+            path = path.resolve()  # A folder of the project is called by its name.
         base = self.folder
         if self.args.mirror:
-            base += path.absolute().parent.parts[1:]
+            base += mirrored(path)
         # Without a depth, archives are gone into one level from a file named, and not at
         # all from a folder, as Ghidra has it.
         depth = None if self.args.recursive in (None, -1) else self.args.recursive
@@ -496,12 +500,8 @@ class Run:
         self, source: Path, parts: tuple[str, ...], name: str, label: str, origin: Path | None
     ) -> None:
         where = "/".join((*parts, name))
-        if (
-            not self.args.read_only
-            and not self.args.overwrite
-            and self._saved(parts, name).exists()
-        ):
-            self.log(f"import: skipped {label}: the project has {where}; -overwrite replaces it")
+        if not self.args.read_only and (why := self._unfit(self._saved(parts, name))):
+            self.log(f"import: skipped {label} as {where}: {why}")
             return
         work = self._work()
         try:
@@ -612,16 +612,16 @@ class Run:
             parts = (*top, *parts[len(self.folder) :])
         return self.root.joinpath(*parts, name + SUFFIX)
 
+    def _unfit(self, target: Path) -> str | None:
+        return unfit(self.root, target, overwrite=self.args.overwrite)
+
     def _save(self, work: Path, name: str, target: Path) -> None:
         """The program the work folder holds, of that name, saved as the project file named."""
         where = target.relative_to(self.root).with_suffix("").as_posix()
-        if target.exists():
-            if not self.args.overwrite:
-                self.log(
-                    f"import: {where} is not saved: the project has it; -overwrite replaces it"
-                )
-                return
-            remove(target)
+        if why := self._unfit(target):
+            self.log(f"import: {where} is not saved: {why}")
+            return
+        remove(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         (work / name).replace(target.with_suffix(""))
         (work / (name + SUFFIX)).replace(target)

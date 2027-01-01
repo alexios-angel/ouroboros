@@ -15,6 +15,7 @@ in Ghidra (`OPEN`).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -34,6 +35,9 @@ from ouroboros.sleigh.specs import all_languages
 MARK = ".ouro-project"
 WORK = ".work"
 SUFFIX = ".ouro"
+# What no program may be called: the project keeps files of such names itself (`x.ouro`, its
+# mark, SQLite's `x.ouro-wal`), and Windows leaves out what ends a name (`x.ouro.`).
+OWN = re.compile(r"\.ouro(?![a-z])", re.IGNORECASE)
 
 
 def safe(name: str) -> tuple[str, ...] | None:
@@ -45,6 +49,24 @@ def safe(name: str) -> tuple[str, ...] | None:
     if any(part in (".", "..") or {"\\", ":", "\0"} & set(part) for part in parts):
         return None
     return parts
+
+
+def mirrored(path: Path) -> tuple[str, ...]:
+    """The folders that a file on disk is in, from the top, for a project that is laid out as
+    the disk is."""
+    return Path(os.path.normpath(path.absolute())).parent.parts[1:]
+
+
+def unfit(root: Path, file: Path, *, overwrite: bool) -> str | None:
+    """Why no program may be saved as the project file `file`, or None if one may. Its
+    folders and its name can come from a stranger's file, so this has the last word."""
+    if ".." in file.relative_to(root).parts:
+        return "it would lie outside the project"
+    if OWN.search(file.stem):
+        return "the project keeps files of such a name itself"
+    if not overwrite and (file.exists() or file.with_suffix("").exists()):
+        return "the project has it; -overwrite replaces it"
+    return None
 
 
 def make_project(root: Path) -> bool:

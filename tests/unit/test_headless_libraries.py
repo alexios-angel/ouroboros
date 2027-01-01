@@ -639,6 +639,59 @@ def test_a_library_loaded_mirrored_goes_by_its_path_on_disk(tmp_path: Path) -> N
     assert "  [libSystem.B.dylib] -> not found in project" in lines
 
 
+@pytest.mark.parametrize(
+    ("words", "saved"),
+    [
+        ((), "c.6"),
+        (("-loader-libraryDestinationFolder", "/libs"), "libs/c.6"),
+        (("-loader-libraryMirrorLayout", "true"), "{mirrored}/c.6"),
+    ],
+)
+def test_a_library_whose_name_leads_out_is_kept_in_the_project(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], words: tuple[str, ...], saved: str
+) -> None:
+    folder = shelf(tmp_path, {"c.6": STATIC, "a/b/prog": BASIC})
+    program = folder / "a" / "b" / "prog"
+    program.write_bytes(program.read_bytes().replace(b"libc.so.6\0", b"../../c.6\0"))
+    place, mine = tmp_path / "my" / "own", tmp_path / "my" / "c.6"
+    place.mkdir(parents=True)
+    mine.write_text("my own work")
+    words = (*LOAD, "-librarySearchPaths", ".", *words)
+    library = saved.format(mirrored="/".join(folder.parts[1:])) + ".ouro"
+    assert headless(place, "-import", program, *words) == 0
+    assert programs(tmp_path) == sorted(f"my/own/p/{one}" for one in ("prog.ouro", library))
+    assert mine.read_text() == "my own work"
+    # A later import finds it there.
+    capsys.readouterr()
+    assert headless(place, "-import", program, *words, "-overwrite") == 0
+    assert said(capsys)[0].startswith("Found ../../c.6 in /")
+
+
+def test_a_mirrored_library_is_kept_where_the_disk_has_it(tmp_path: Path) -> None:
+    folder = shelf(tmp_path, {"lib/c.6": STATIC})
+    # Above the top of the disk is the top again.
+    name = "../" * 40 + str(folder / "lib" / "c.6").lstrip("/")
+    settings = Settings(load=True, mirror=True, paths=[str(folder)])
+    _, loaded = direct(tmp_path, STATIC, [name], settings)
+    assert [(one.folder, one.name) for one in loaded] == [((*folder.parts[1:], "lib"), "c.6")]
+
+
+def test_a_library_is_not_saved_over_a_file_that_is_there(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = shelf(tmp_path, {"libc.so.6": STATIC})
+    assert headless(tmp_path, "-import", STATIC) == 0
+    mine = tmp_path / "p" / "libc.so.6"
+    mine.write_text("my own work")
+    capsys.readouterr()
+    words = (*LOAD, "-librarySearchPaths", folder)
+    assert headless(tmp_path, "-import", BASIC, *words) == 0
+    assert "libc.so.6 is not saved: the project has it" in capsys.readouterr().err
+    assert mine.read_text() == "my own work"
+    assert headless(tmp_path, "-import", BASIC, *words, "-overwrite") == 0
+    assert mine.read_bytes() == STATIC.read_bytes()
+
+
 def test_an_absolute_name_is_looked_for_where_it_says(tmp_path: Path) -> None:
     folder = shelf(tmp_path, {"lib/libc.so.6": STATIC})
     empty = tmp_path / "empty"

@@ -287,6 +287,32 @@ def test_archives_are_gone_into_and_nothing_reaches_out(tmp_path: Path) -> None:
     assert not (tmp_path / "escape").exists() and not (tmp_path / "p" / "escape").exists()
 
 
+def test_a_file_named_as_one_of_the_projects_is_not_imported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    names = ["basic", "basic.ouro", "basic.ouro-wal", "basic.OURO", "my.ouroboros"]
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as zipped:
+        for name in names:
+            zipped.writestr(name, BASIC.read_bytes())
+    words = ("-import", tmp_path / "a.zip", "-noanalysis", "-overwrite")
+    assert headless(tmp_path, "p", *words) == 0
+    assert programs(tmp_path / "p") == ["a.zip/basic.ouro", "a.zip/my.ouroboros.ouro"]
+    assert capsys.readouterr().err.count("the project keeps files of such a name itself") == 3
+    with ProgramDB(tmp_path / "p" / "a.zip" / "basic.ouro") as program:
+        assert program.meta("loader") == "elf"
+
+
+def test_the_folder_above_is_imported_under_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inner = tmp_path / "bins" / "inner"
+    inner.mkdir(parents=True)
+    shutil.copy(BASIC, tmp_path / "bins" / "basic")
+    monkeypatch.chdir(inner)
+    assert headless(inner, "p", "-import", "..", "-noanalysis") == 0
+    assert programs(tmp_path) == ["bins/inner/p/bins/basic.ouro"]
+
+
 def test_a_raw_blob_by_ghidras_loader_and_its_options(tmp_path: Path) -> None:
     blob = tmp_path / "blob.bin"
     blob.write_bytes(bytes.fromhex("554889e5b8070000005dc3"))
