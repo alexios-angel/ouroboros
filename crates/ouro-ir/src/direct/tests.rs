@@ -14,7 +14,9 @@ use crate::function::{BlockId, OpId, ValueId};
 use crate::heritage::{apply, simplify_once};
 use crate::kinds::{Kind, Pcode, is_commutative};
 use crate::lift::decoded;
-use crate::lift::testing::{FLAG, RAM, REGISTER, Scripted, UNIQUE, machine, memory, number, op};
+use crate::lift::testing::{
+    FLAG, RAM, REGISTER, Scripted, UNIQUE, copy, machine, memory, number, op, register as place,
+};
 use crate::liveness::{Liveness, delete_dead};
 use crate::repeats::merge_repeats;
 use crate::rewrite::any_fits;
@@ -343,11 +345,6 @@ fn a_number_is_made_once_for_all_who_read_it() {
 
 #[test]
 fn what_comes_to_a_value_that_is_there_makes_no_operation() {
-    let place = |offset, size| Varnode {
-        space: REGISTER,
-        size,
-        offset,
-    };
     let [high, low, address] = [place(40, 4), place(48, 4), place(56, 8)];
     let make = |opcode, to, inputs: &[Varnode]| op(opcode, Some(to), inputs);
     let store = |value| op(Opcode::Store, None, &[IN_RAM, address, value]);
@@ -377,6 +374,20 @@ fn what_comes_to_a_value_that_is_there_makes_no_operation() {
     );
     // All that is thrown away again is the sum and the two numbers it is of.
     assert_eq!(function.ops.len(), function.ops_in_order().len() + 3);
+}
+
+#[test]
+fn a_part_of_what_stands_alone_is_taken_from_that() {
+    let steps = vec![
+        copy(place(8, 8), place(56, 8)),
+        // Nobody reads the half below this one, and only the second byte of it.
+        copy(place(12, 4), place(40, 4)),
+        op(Opcode::Store, None, &[IN_RAM, place(56, 8), place(13, 1)]),
+        op(Opcode::Return, None, &[place(56, 8)]),
+    ];
+    let function = function_by(&[Group::Simplify], vec![steps]);
+    let text = text(&function).join(" ");
+    assert!(text.contains("v3 = const 1;"), "{text}");
 }
 
 #[test]
