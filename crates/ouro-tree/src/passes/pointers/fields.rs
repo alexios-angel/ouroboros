@@ -1,9 +1,8 @@
 //! What has several things at places of their own is a structure, and each of
 //! them a field.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
-
-use rustc_hash::FxHashMap;
 
 use super::{CAST, Pointers, Use, Way};
 use crate::layouts::{Part, PartName};
@@ -21,7 +20,9 @@ pub(super) struct Seen {
     pub place: u32,
     pub width: u32,
     pub ty: Ty,
-    pub count: usize,
+    pub count: u32,
+    /// How many uses were looked at before the first of it.
+    first: u32,
 }
 
 impl Seen {
@@ -49,13 +50,17 @@ impl Pointers<'_> {
     /// more goes, and half a cast for every two fields.
     pub(super) fn own_structure(&mut self, uses: &[Use], least: i32) -> Option<Ty> {
         let (var, parts) = (uses[0].var, self.parts_of(uses));
+        let is_told = parts.iter().any(|part| self.tells(var, *part));
+        let lines = parts.len() as i32;
+        if !is_told && lines < 2 {
+            return None;
+        }
         // As long as it has no name, no function takes its address.
         let saved = self.saved_in(uses, Ty::VOID, &parts);
-        let is_worth = if parts.iter().any(|part| self.tells(var, *part)) {
+        let is_worth = if is_told {
             saved >= least.max(1)
         } else {
-            let lines = parts.len() as i32;
-            lines > 1 && saved - least >= CAST.max(lines / 2)
+            saved - least >= CAST.max(lines / 2)
         };
         is_worth.then(|| self.made(var, parts, None))
     }
@@ -81,18 +86,20 @@ impl Pointers<'_> {
     /// All that uses of a variable reach at places that are known, the most used
     /// first.
     pub(super) fn seen_in(&self, uses: &[Use]) -> Vec<Seen> {
-        let mut seen: Vec<Seen> = Vec::new();
-        let mut known = FxHashMap::default();
-        for new in uses.iter().filter_map(|used| self.seen_by(used)) {
-            let at = *known.entry((new.place, new.ty)).or_insert(seen.len());
-            match seen.get_mut(at) {
-                Some(known) => known.count += 1,
-                None => seen.push(new),
-            }
+        let seen = uses.iter().filter_map(|used| self.seen_by(used));
+        let mut seen: Vec<Seen> = seen.collect();
+        for (at, one) in seen.iter_mut().enumerate() {
+            one.first = at as u32;
         }
+        seen.sort_unstable_by_key(|one| (one.place, one.ty, one.first));
+        seen.dedup_by(|again, one| {
+            let is_same = (again.place, again.ty) == (one.place, one.ty);
+            one.count += u32::from(is_same);
+            is_same
+        });
         // What is wider than an address is a copy of several things more often
         // than one.
-        seen.sort_by_key(|one| (one.width > 8, std::cmp::Reverse(one.count)));
+        seen.sort_unstable_by_key(|one| (one.width > 8, Reverse(one.count), one.first));
         seen
     }
 
@@ -126,6 +133,7 @@ impl Pointers<'_> {
             width: self.width_of(ty)?,
             ty,
             count: 1,
+            first: 0,
         })
     }
 
@@ -242,10 +250,10 @@ impl Pointers<'_> {
 
 /// How the uses of such a variable are written.
 impl Pointers<'_> {
-    /// The field that a use of the address of a structure is of. None where it is
-    /// the address itself that goes on, or a number.
-    pub(super) fn field_for(&self, used: &Use, structure: Ty) -> Option<Part> {
-        let part = self.part_for(&self.edit.tree.layout(structure)?.parts, used)?;
+    /// The field that a use of the address of a structure with these parts is of.
+    /// None where it is the address itself that goes on, or a number.
+    pub(super) fn field_for(&self, used: &Use, structure: Ty, parts: &[Part]) -> Option<Part> {
+        let part = self.part_for(parts, used)?;
         let is_field = match used.way {
             Way::Worked => false,
             _ if used.step != 0 => true,

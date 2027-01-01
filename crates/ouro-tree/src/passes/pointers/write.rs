@@ -17,9 +17,10 @@ impl Pointers<'_> {
         for var in &vars {
             self.set(*var);
         }
-        for used in std::mem::take(&mut self.uses) {
-            if let Some(to) = self.known[used.var.index()].to {
-                self.use_as(&used, to);
+        let uses = std::mem::take(&mut self.uses);
+        for same in uses.chunk_by(|one, other| one.var == other.var) {
+            if let Some(to) = self.known[same[0].var.index()].to {
+                self.use_all(same, to);
             }
         }
         for assign in std::mem::take(&mut self.kept) {
@@ -97,21 +98,31 @@ impl Pointers<'_> {
         }
     }
 
-    /// Write one use of a variable that is the address of what has type `to`:
-    /// what is added to it in elements of that type, in place of bytes.
-    fn use_as(&mut self, used: &Use, to: Ty) {
-        let (size, field) = (self.size_of(to), self.field_for(used, to));
-        if field.is_none() && used.is_number(size) {
+    /// Write the uses of variables that are the address of what has type `to`.
+    fn use_all(&mut self, uses: &[Use], to: Ty) {
+        let size = self.size_of(to);
+        let parts = self.edit.tree.layout(to);
+        let parts = parts.map_or_else(Vec::new, |layout| layout.parts.clone());
+        for used in uses {
+            let field = self.field_for(used, to, &parts);
+            if let Some(field) = field {
+                self.point_at(used, to, field);
+            }
+            self.use_as(used, size, field.is_some());
+        }
+    }
+
+    /// Write one use of a variable that is the address of what has so many bytes:
+    /// what is added to it in elements of that, in place of bytes. Where it is a
+    /// field all of that is done.
+    fn use_as(&mut self, used: &Use, size: Option<u64>, is_field: bool) {
+        if !is_field && used.is_number(size) {
             if !self.is_array(used.read) {
                 self.make_number(used.read);
             }
             return;
         }
-        let mut value = used.read;
-        if let Some(field) = field {
-            self.point_at(used, to, field);
-            value = used.value;
-        }
+        let mut value = if is_field { used.value } else { used.read };
         while value != used.value
             && let Some((sum, added)) = self.sum_of(value)
         {

@@ -14,7 +14,7 @@ const WIDEST: u32 = 8;
 
 /// What shares its bytes needs so many uses to be a field: each leaves out one
 /// cast, and a union has at least three lines of its own.
-const LEAST: usize = 3;
+const LEAST: u32 = 3;
 
 /// So many uses of a thing are looked at, which is enough to find two that are
 /// on one way.

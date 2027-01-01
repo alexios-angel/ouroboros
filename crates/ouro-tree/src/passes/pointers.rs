@@ -185,6 +185,26 @@ impl Use {
     }
 }
 
+/// Put uses in the order of their variables, of which there are so many, and
+/// those of one as they were. Gives where those of each start, and the end.
+fn by_var(uses: &mut Vec<Use>, vars: usize) -> Vec<usize> {
+    let mut starts = vec![0; vars + 1];
+    for used in &*uses {
+        starts[used.var.index() + 1] += 1;
+    }
+    for var in 0..vars {
+        starts[var + 1] += starts[var];
+    }
+    let (mut next, mut order) = (starts.clone(), vec![0; uses.len()]);
+    for (at, used) in uses.iter().enumerate() {
+        let place = &mut next[used.var.index()];
+        order[*place] = at;
+        *place += 1;
+    }
+    *uses = order.into_iter().map(|at| uses[at]).collect();
+    starts
+}
+
 struct Pointers<'t> {
     edit: Editor<'t>,
     /// Where the function begins.
@@ -237,13 +257,12 @@ impl Pointers<'_> {
             used.var = self.root(used.var);
             used.cell = used.cell.map(|cell| self.root(cell));
         }
-        uses.sort_by_key(|used| used.var);
+        let starts = by_var(&mut uses, self.known.len());
         for var in self.inner_first() {
-            let start = uses.partition_point(|used| used.var < var);
-            let end = uses.partition_point(|used| used.var <= var);
-            if start < end {
-                self.look_inside(&mut uses[start..end]);
-                self.known[var.index()].to = self.best(&uses[start..end]);
+            let own = starts[var.index()]..starts[var.index() + 1];
+            if !own.is_empty() {
+                self.look_inside(&mut uses[own.clone()]);
+                self.known[var.index()].to = self.best(&uses[own]);
             }
         }
         self.choose_told();
@@ -287,6 +306,10 @@ impl Pointers<'_> {
             {
                 asked.push(to);
             }
+        }
+        // Nothing is there: most variables are numbers.
+        if asked.is_empty() {
+            return count.map(|_| Ty::BYTE);
         }
         // A variable that is an address says more as one, and an array is one of
         // bytes already.
