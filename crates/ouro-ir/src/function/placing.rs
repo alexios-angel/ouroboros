@@ -57,7 +57,11 @@ impl Function {
 
     /// Nothing reads a result of an operation.
     pub(super) fn may_be_dead(&mut self, op: OpId) {
-        self.due.loads |= self[op].kind == Pcode::Load;
+        if self[op].kind == Pcode::Load
+            && let Some(loads) = &mut self.due.loads
+        {
+            loads.push(op);
+        }
         if let Some(maybe_dead) = &mut self.maybe_dead {
             maybe_dead.push(op);
         }

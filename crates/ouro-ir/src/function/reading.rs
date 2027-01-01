@@ -122,7 +122,7 @@ impl Function {
             due: Due {
                 narrow: true,
                 repeats: true,
-                loads: true,
+                loads: None,
                 ways: true,
                 ends: true,
                 handed: None,

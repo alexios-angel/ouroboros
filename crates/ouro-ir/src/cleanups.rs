@@ -4,7 +4,7 @@
 use smallvec::SmallVec;
 
 use crate::Stop;
-use crate::function::{BlockId, Function, Use, ValueId};
+use crate::function::{BlockId, Function, OpId, Use, ValueId};
 use crate::kinds::Pcode;
 use ouro_core::Opcode::SubPiece;
 use ouro_core::number::ZERO;
@@ -103,7 +103,10 @@ fn narrow(
 
 /// A read of memory nobody reads the result of goes. True if one went.
 pub(crate) fn drop_unused_loads(function: &mut Function) -> Result<bool, Stop> {
-    if !std::mem::take(&mut function.due.loads) {
+    let noted = function.due.loads.replace(Vec::new());
+    let is_unused =
+        |load: &OpId| function.is_in_a_block(*load) && !function.is_read(function.result(*load));
+    if noted.is_some_and(|noted| !noted.iter().any(is_unused)) {
         return Ok(false);
     }
     let mut loads = Vec::new();
@@ -129,7 +132,6 @@ pub(crate) fn drop_unused_loads(function: &mut Function) -> Result<bool, Stop> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::function::OpId;
     use crate::function::testing::{Build, text};
     use ouro_core::Opcode::{IntAdd, IntEqual};
 
@@ -149,6 +151,11 @@ mod tests {
         assert_eq!(drop_unused_loads(&mut function), Ok(true));
         assert_eq!(text(&function), ["^0(v0): other0()"]);
         assert_eq!(drop_unused_loads(&mut function), Ok(false));
+        // One that is put in later goes as well.
+        let ending = function[entry].last_op.unwrap();
+        let new = function.make(Pcode::Load, &[pointer], function[pointer].ty);
+        function.insert_before(new, ending).unwrap();
+        assert_eq!(drop_unused_loads(&mut function), Ok(true));
     }
 
     #[test]
