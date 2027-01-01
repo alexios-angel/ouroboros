@@ -52,6 +52,9 @@ pub enum Untold {
 /// A place as it is written down: its space, its offset, its size.
 pub(crate) type Written = (u32, u64, u32);
 
+/// A register: the same, and what it is called.
+type Register = (u32, u64, u32, String);
+
 /// What is told of a processor and its calling convention, as it is written
 /// down. The names are those of [`Conventions`] and [`Machine`], where each is
 /// explained.
@@ -80,7 +83,7 @@ struct Told {
     writes: Vec<(String, usize, usize)>,
     memory_bigendian: bool,
     entered: Vec<(Written, u64)>,
-    registers: Vec<(u32, u64, u32, String)>,
+    registers: Vec<Register>,
     userops: Vec<String>,
     kernel: Option<Kernel>,
 }
@@ -111,8 +114,9 @@ impl Target {
     pub fn read(image: &[u8], told: &[u8]) -> Result<Self, Untold> {
         let told: Told = serde_json::from_slice(told)?;
         let conventions = told.conventions();
+        let context = Context(told.context.unwrap_or(0));
         Ok(Self {
-            forms: Forms::new(Image::parse(image)?, Context(told.context.unwrap_or(0))),
+            forms: Forms::new(Image::parse(image)?, context, flags_of(&told.registers)),
             machine: Machine {
                 ram: told.ram,
                 spaces: told.space_bigendian.len() as u32,
@@ -205,5 +209,32 @@ impl Told {
         named
             .map(|(space, offset, size, name)| (place((*space, *offset, *size)), name.clone()))
             .collect()
+    }
+}
+
+/// The flags among some registers: those of one byte that are part of no other.
+fn flags_of(registers: &[Register]) -> Vec<Varnode> {
+    let all = registers.iter().map(|(space, offset, size, _)| Varnode {
+        space: *space,
+        size: *size,
+        offset: *offset,
+    });
+    let all: Vec<_> = all.collect();
+    let is_alone = |one: &&Varnode| all.iter().filter(|other| one.overlaps(other)).count() == 1;
+    let flags = all.iter().filter(|one| one.size == 1).filter(is_alone);
+    flags.copied().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_register_of_one_byte_that_is_part_of_no_other_is_a_flag() {
+        let registers = [(4, 0, 8), (4, 0, 1), (4, 8, 1), (4, 9, 2), (2, 9, 1)];
+        let registers = registers.map(|(space, offset, size)| (space, offset, size, String::new()));
+        let flags = flags_of(&registers);
+        let places = flags.iter().map(|flag| (flag.space, flag.offset));
+        assert!(places.eq([(4, 8), (2, 9)]));
     }
 }

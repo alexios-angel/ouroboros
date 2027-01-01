@@ -4,7 +4,7 @@
 //! `b` with three bits each, and a number `n`.
 //!
 //! ```text
-//! 0   a = b + n                there is no register 6
+//! 0   a = b + n                there is no register 6; sets a flag
 //! 1   a = b, or a = n          a bit of the context says which, set from the lowest bit
 //! 2   a = mem; mem(2) = n; t = &mem      mem is memory at b, or for register 7 at next + n
 //! 3   if (a == b) goto goal    next + n + a bit of the context, set from the lowest bit of a;
@@ -24,6 +24,9 @@ use crate::pcode::PcodeOp;
 const RAM: i64 = 1;
 const REGISTER: i64 = 2;
 const UNIQUE: i64 = 3;
+
+/// Where the flag is that a sum sets, after all other registers.
+const CARRY: u64 = 0x40;
 
 /// The records of a language, one after the other.
 struct Words(Vec<i64>);
@@ -181,7 +184,9 @@ fn memory(words: &mut Words, parts: &Parts) -> i64 {
 fn sum(words: &mut Words, parts: &Parts) -> i64 {
     let temporary = fixed(UNIQUE, 0x80, 4);
     let inputs = [operand(1), part(2, 4, 0)];
+    let carry = fixed(REGISTER, CARRY as i64, 1);
     let ops = [
+        op(Opcode::IntCarry, Some(carry), &inputs),
         op(Opcode::IntAdd, Some(temporary), &inputs),
         op(Opcode::Copy, Some(operand(0)), &[temporary]),
     ];
@@ -266,10 +271,30 @@ fn processor() -> Image {
 
 type Decoded = Result<(u32, Vec<PcodeOp>), Stop>;
 
+/// A small processor of which one register is a flag: the one at this place.
+fn forms_with(flag: u64) -> Forms {
+    let flag = Varnode {
+        space: REGISTER as u32,
+        size: 1,
+        offset: flag,
+    };
+    Forms::new(processor(), Context(0), vec![flag])
+}
+
 fn with_forms(forms: &Forms, data: &[u8], address: u64) -> Decoded {
+    needed_for(ALL_FLAGS, forms, (data, address))
+}
+
+/// The p-code of an instruction as far as it is needed for some flags.
+fn needed_for(wanted: Flags, forms: &Forms, place: (&[u8], u64)) -> Decoded {
     let mut ops = Pcode::default();
-    let length = forms.pcode(data, address, &mut ops)?;
-    Ok((length, ops.all().iter().map(PcodeOp::from).collect()))
+    let found = forms.read(place.0, place.1, &mut ops)?;
+    if let Some(form) = found.form {
+        assert_eq!(ops.count(), 0, "it waits");
+        let before = forms.fill((form, wanted), place, &mut ops);
+        assert!(before.is_some());
+    }
+    Ok((found.length, ops.all().iter().map(PcodeOp::from).collect()))
 }
 
 fn without(forms: &Forms, data: &[u8], address: u64) -> Decoded {
@@ -279,8 +304,23 @@ fn without(forms: &Forms, data: &[u8], address: u64) -> Decoded {
 }
 
 #[test]
+fn what_makes_a_flag_that_nobody_reads_is_left_out() {
+    let (sum, jump) = (([0x0A, 1], 0x40), ([0xC8, 1], 0x40));
+    let count = |forms: &Forms, (data, address): ([u8; 2], u64), wanted| {
+        let made = needed_for(wanted, forms, (&data, address));
+        made.map_or(0, |(_, ops)| ops.len())
+    };
+    let forms = forms_with(CARRY);
+    assert_eq!(count(&forms, sum, ALL_FLAGS), 3);
+    assert_eq!(count(&forms, sum, 0), 2);
+    assert_eq!(count(&forms, jump, 0), 2);
+    // Where any register can be the flag, nobody can tell what reads it.
+    assert_eq!(count(&forms_with(8), sum, 0), 3);
+}
+
+#[test]
 fn every_instruction_comes_out_as_without_forms() {
-    let forms = Forms::new(processor(), Context(0));
+    let forms = forms_with(CARRY);
     let empty = forms.bytes();
     for number in 0..=u16::MAX {
         let (data, address) = (number.to_be_bytes(), 0xFFFF_F000 + 5 * u64::from(number));
@@ -300,14 +340,14 @@ fn every_instruction_comes_out_as_without_forms() {
 
 #[test]
 fn only_what_is_more_than_a_field_takes_steps() {
-    let forms = Forms::new(processor(), Context(0));
+    let forms = forms_with(CARRY);
     // A sum, and a copy. Then memory near the instruction, of which the second address is
     // cut to 32 bits both before and after two is added. A jump, and the address.
     let instructions = [[0x0A, 1], [0x4A, 1], [0x87, 1], [0xC8, 1], [0xC8, 0x90]];
     let counts = instructions.map(|data| {
         with_forms(&forms, &data, 0x40).expect("an instruction");
         let known = forms.table.find(first_bytes(&data));
-        let form = known.and_then(Option::as_ref).expect("a form");
+        let form = known.and_then(|(_, form)| form.as_ref()).expect("a form");
         (form.fields.list.len(), form.steps.is_empty())
     });
     let expected = [(2, true), (2, true), (4, false), (1, false), (1, false)];
@@ -317,7 +357,7 @@ fn only_what_is_more_than_a_field_takes_steps() {
 #[test]
 fn threads_that_learn_a_form_at_once_get_the_same_of_it() {
     const THREADS: usize = 4;
-    let forms = Forms::new(processor(), Context(0));
+    let forms = forms_with(CARRY);
     let together = Barrier::new(THREADS);
     let decode_all = || {
         let instructions = (0..=u8::MAX).map(|first| {

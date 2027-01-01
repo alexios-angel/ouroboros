@@ -12,6 +12,7 @@ mod flows;
 mod forms;
 mod handles;
 mod learn;
+mod needs;
 mod node;
 mod operands;
 mod print;
@@ -24,8 +25,9 @@ use crate::context::{Commit, Context};
 use crate::image::{Image, Symbol};
 use crate::pcode::PcodeOp;
 pub use flows::{Flow, Flows};
-pub use forms::Forms;
+pub use forms::{FormId, Forms, Found};
 pub use handles::{Handle, Pointer};
+pub use needs::{ALL_FLAGS, Flags};
 use node::{NodeId, Tree};
 pub use operands::{Operand, Printed, Shown};
 use resolve::Resolver;
@@ -264,10 +266,11 @@ mod tests {
 
     #[test]
     fn an_instruction_that_changes_code_elsewhere_has_no_form() {
-        let forms = Forms::new(two_changes(), Context(0xAB));
+        let forms = Forms::new(two_changes(), Context(0xAB), Vec::new());
         for data in [[0xF0], [0xF1]] {
             let mut ops = Pcode::default();
-            assert_eq!(forms.pcode(&data, 8, &mut ops), Ok(1));
+            let found = forms.read(&data, 8, &mut ops).expect("an instruction");
+            assert_eq!((found.length, found.form), (1, None));
             assert_eq!(ops.count(), 1);
             assert!(!forms.has_form(&data));
         }

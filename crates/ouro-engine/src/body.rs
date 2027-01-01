@@ -13,6 +13,7 @@ use ouro_core::Opcode;
 use ouro_core::number::{Number, signed};
 use ouro_ir::Place;
 use ouro_program::Program;
+use ouro_sleigh::decoder::FormId;
 use ouro_sleigh::pcode::{CONST_SPACE, Op, Ops, Pcode, Varnode};
 
 use crate::flow::Flow;
@@ -30,10 +31,13 @@ use walk::Walk;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Row {
     pub address: u64,
-    pub length: u32,
-    /// Where its p-code starts and ends among that of the function.
+    pub length: u16,
+    /// How many operations its p-code has, and where that starts among the p-code of the
+    /// function.
+    count: u16,
     from: u32,
-    to: u32,
+    /// The form that its p-code is still to be made from.
+    form: Option<FormId>,
     /// Whether the instruction after it can run next.
     pub falls: bool,
     /// Whether it jumps, so that a block ends with it.
@@ -105,6 +109,7 @@ impl Body {
             walk.run_from(address, self);
         }
         self.settle();
+        walk.fill(&mut self.rows, &mut self.ops);
     }
 
     /// Read what stands after its calls that never come back, once all of its
@@ -119,6 +124,7 @@ impl Body {
         while let Some(address) = self.work.pop() {
             walk.run_beyond(address, self);
         }
+        walk.fill(&mut self.beyond, &mut self.ops);
     }
 
     /// Take the instruction at an address, with which a block starts.
@@ -191,7 +197,8 @@ impl Body {
 
     /// The p-code of an instruction.
     pub fn ops_of(&self, row: &Row) -> Ops<'_> {
-        self.ops.ops(row.from as usize..row.to as usize)
+        let from = row.from as usize;
+        self.ops.ops(from..from + usize::from(row.count))
     }
 
     /// Whether the instruction at an address is a jump, and what it jumps to

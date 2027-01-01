@@ -12,6 +12,7 @@ use smallvec::{Array, SmallVec};
 
 use super::emit::own_bits;
 use super::fields::Fields;
+use super::needs::{ALL_FLAGS, Flags, MOST_FLAGS, Needs};
 use super::resolve::Resolver;
 use super::steps::{Place, Step, run};
 use super::table::Table;
@@ -32,12 +33,27 @@ const MOST_LEARNED: usize = 1 << 15;
 pub struct Forms {
     image: Image,
     context: Context,
+    /// The registers that are flags: of one byte, and part of no other.
+    flags: Vec<Varnode>,
     /// By their marks the forms, and also what has none.
     table: Table<Option<Form>>,
     /// How many times a form was learned.
     learned: AtomicUsize,
     /// How many bytes the forms take that are kept.
     held: AtomicUsize,
+}
+
+/// One of the forms that are kept.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FormId(u16);
+
+/// What is found of an instruction before its p-code is made.
+#[derive(Clone, Copy, Debug)]
+pub struct Found {
+    /// How many bytes it takes.
+    pub length: u32,
+    /// The form that its p-code is still to be made from. None if that is made already.
+    pub form: Option<FormId>,
 }
 
 /// What instructions have in common that differ only in their numbers and in where
@@ -50,6 +66,8 @@ pub(super) struct Form {
     /// What works out the numbers that are put into these. Few need any steps.
     pub fields: Fields,
     pub steps: Box<[Step]>,
+    /// What the operations have to do with the flags.
+    pub needs: Needs,
 }
 
 /// A varnode of a form.
@@ -82,7 +100,33 @@ impl Form {
             if list.spilled() { bytes } else { 0 }
         }
         let fields = outside(&self.fields.list) + outside(&self.fields.entries);
-        outside(&self.heads) + outside(&self.varnodes) + fields + size_of_val(&*self.steps)
+        let ops = outside(&self.heads) + outside(&self.varnodes) + outside(&self.needs.of_ops);
+        ops + fields + size_of_val(&*self.steps)
+    }
+
+    /// The operations with nothing in their blanks.
+    fn outline(&self) -> Pcode {
+        let mut ops = Pcode::default();
+        let varnodes = self.varnodes.iter();
+        ops.add(
+            &self.heads,
+            varnodes.map(|blank| blank.filled(&[0; MOST_NUMBERS])),
+        );
+        ops
+    }
+
+    /// Add the operations with these numbers in them, as far as they are needed for some
+    /// flags.
+    fn add_to(&self, ops: &mut Pcode, wanted: Flags, numbers: &Numbers) {
+        let fill = |blank: &Blank| blank.filled(numbers);
+        if self.needs.are_all_needed(wanted) {
+            return ops.add(&self.heads, self.varnodes.iter().map(fill));
+        }
+        let needed = self.heads.iter().zip(self.needs.needed(wanted));
+        for (head, _) in needed.filter(|(_, is_needed)| *is_needed) {
+            let own = &self.varnodes[head.start as usize..][..usize::from(head.count)];
+            ops.add(&[Head { start: 0, ..*head }], own.iter().map(fill));
+        }
     }
 }
 
@@ -111,39 +155,62 @@ impl Blank {
 
 impl Forms {
     /// A language with no form learned yet. Every instruction is decoded in `context`.
+    /// `flags` are the registers that are flags: of one byte, and part of no other.
     #[must_use]
-    pub fn new(image: Image, context: Context) -> Self {
+    pub fn new(image: Image, context: Context, mut flags: Vec<Varnode>) -> Self {
+        flags.truncate(MOST_FLAGS);
         Self {
             image,
             context,
+            flags,
             table: Table::new(),
             learned: AtomicUsize::new(0),
             held: AtomicUsize::new(0),
         }
     }
 
-    /// Decode the instruction at the start of `data`, which sits at `address`, and add
-    /// its p-code to `ops`. Gives how many bytes the instruction takes.
+    /// Read the instruction at the start of `data`, which sits at `address`.
     ///
-    /// The p-code is what [`decode`] and [`Instruction::pcode`] give.
+    /// Its p-code is what [`decode`] and [`Instruction::pcode`] give, and is added to `ops`.
+    /// Only what goes on to the next instruction for sure has to wait for it, until it is
+    /// known which of its flags are read. [`Self::fill`] adds it then.
     ///
     /// # Errors
     ///
     /// As theirs. Nothing is added then.
     ///
     /// [`Instruction::pcode`]: super::Instruction::pcode
-    pub fn pcode(&self, data: &[u8], address: u64, ops: &mut Pcode) -> Result<u32, Stop> {
+    pub fn read(&self, data: &[u8], address: u64, ops: &mut Pcode) -> Result<Found, Stop> {
         let place = (data, address);
-        let first = first_bytes(data);
-        let filled = match self.table.find(first) {
-            Some(form) => self.fill(form.as_ref(), place, ops),
-            None => self.learn(place, first).and_then(|(mark, form)| {
-                let filled = self.fill(form.as_ref(), place, ops);
-                self.keep(mark, form);
-                filled
-            }),
-        };
-        filled.map_or_else(|| self.decode(place, ops), Ok)
+        if let Some((id, form)) = self.form_of(place) {
+            let (length, can_wait) = (form.length, form.needs.can_wait());
+            if can_wait || self.add((form, ALL_FLAGS), place, ops).is_some() {
+                let form = can_wait.then_some(id);
+                return Ok(Found { length, form });
+            }
+        }
+        let length = self.decode(place, ops)?;
+        Ok(Found { length, form: None })
+    }
+
+    /// Add the p-code of an instruction that waits for it, without what is only there for
+    /// flags that are not `wanted` after it. Gives the flags that are wanted before it.
+    pub fn fill(
+        &self,
+        (form, wanted): (FormId, Flags),
+        place: (&[u8], u64),
+        ops: &mut Pcode,
+    ) -> Option<Flags> {
+        let form = self.table.at(form.0)?.as_ref()?;
+        self.add((form, wanted), place, ops)?;
+        Some(form.needs.before(wanted))
+    }
+
+    /// The operations of the instructions of a form, with nothing in place of what differs.
+    #[must_use]
+    pub fn outline(&self, form: FormId) -> Pcode {
+        let form = self.table.at(form.0).and_then(Option::as_ref);
+        form.map(Form::outline).unwrap_or_default()
     }
 
     /// How many bytes of memory the forms take now. The language is not counted.
@@ -156,7 +223,20 @@ impl Forms {
     #[cfg(test)]
     pub(super) fn has_form(&self, data: &[u8]) -> bool {
         let known = self.table.find(first_bytes(data));
-        known.is_some_and(Option::is_some)
+        known.is_some_and(|(_, form)| form.is_some())
+    }
+
+    /// The form of the instruction at a place. It is learned from the first that has it.
+    fn form_of(&self, place: (&[u8], u64)) -> Option<(FormId, &Form)> {
+        let first = first_bytes(place.0);
+        let known = self.table.find(first);
+        let (id, form) = known.or_else(|| {
+            self.learn(place, first)?;
+            self.table.find(first)
+        })?;
+        let form = form.as_ref();
+        let form = form.filter(|form| form.length as usize <= place.0.len())?;
+        Some((FormId(id), form))
     }
 
     /// Keep a form for the instructions to come.
@@ -169,15 +249,15 @@ impl Forms {
         }
     }
 
-    /// The same with a form. `None` when there is none, or when the p-code cannot be made,
-    /// for a reason that decoding the instruction will find too.
-    fn fill(
+    /// Add the p-code of an instruction of a form, as far as it is needed for these flags.
+    /// `None` when it cannot be made, for a reason that decoding the instruction will find
+    /// too.
+    fn add(
         &self,
-        form: Option<&Form>,
+        (form, wanted): (&Form, Flags),
         (data, address): (&[u8], u64),
         ops: &mut Pcode,
-    ) -> Option<u32> {
-        let form = form.filter(|form| form.length as usize <= data.len())?;
+    ) -> Option<()> {
         let next_address = Number::from(address) + Number::from(form.length);
         let mut numbers = [0; MOST_NUMBERS];
         numbers[usize::from(OWN_BITS)] = own_bits(&self.image, address);
@@ -189,12 +269,11 @@ impl Forms {
             next_address,
         };
         run(&form.steps, place, &mut numbers)?;
-        let varnodes = form.varnodes.iter().map(|blank| blank.filled(&numbers));
-        ops.add(&form.heads, varnodes);
-        Some(form.length)
+        form.add_to(ops, wanted, &numbers);
+        Some(())
     }
 
-    /// The same without a form.
+    /// The same without a form, for all flags. Gives how long the instruction is.
     fn decode(&self, place: (&[u8], u64), ops: &mut Pcode) -> Result<u32, Stop> {
         let (data, address) = place;
         let found = decode(&self.image, data, address, self.context)?;
@@ -204,9 +283,9 @@ impl Forms {
         Ok(found.length())
     }
 
-    /// What tells the instruction at the start of `data`, and its form if it has one.
-    /// `None` when no mark can tell it, or when enough of them were learned.
-    fn learn(&self, place: (&[u8], u64), first: u128) -> Option<(Mark, Option<Form>)> {
+    /// Keep what tells the instruction at a place, and its form if it has one. `None` when
+    /// no mark can tell it, or when enough of them were learned.
+    fn learn(&self, place: (&[u8], u64), first: u128) -> Option<()> {
         if self.learned.load(Ordering::Relaxed) >= MOST_LEARNED {
             return None;
         }
@@ -220,7 +299,24 @@ impl Forms {
         view.note_operands(&mut seen)?;
         let mark = seen.mark(first)?;
         let form = found.form(&self.image, place, mark.has.mask);
-        Some((mark, form))
+        let form = form.map(|form| Form {
+            needs: self.needs_of(&form),
+            ..form
+        });
+        self.keep(mark, form);
+        Some(())
+    }
+
+    /// What the instructions of a form have to do with the flags.
+    fn needs_of(&self, form: &Form) -> Needs {
+        // What takes steps can turn out to be no instruction after all. And where a table has
+        // the place of a flag, nobody can tell which flag an instruction reads.
+        let is_flag = |entry: &u16| self.flags.iter().any(|flag| flag.offset == (*entry).into());
+        if !form.steps.is_empty() || form.fields.entries.iter().any(is_flag) {
+            return Needs::everything();
+        }
+        let unique = self.image.unique_space();
+        Needs::of(form.outline().all(), &self.flags, unique)
     }
 }
 

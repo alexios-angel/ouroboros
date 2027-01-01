@@ -1,8 +1,10 @@
 //! The walk over the instructions of a function.
 
 use std::ops::Range;
+use std::slice;
 
 use ouro_core::Opcode;
+use ouro_sleigh::decoder::{ALL_FLAGS, Found};
 use ouro_sleigh::pcode::{Op, Pcode, Varnode};
 
 use super::marks::{LED_TO, TAKEN};
@@ -71,9 +73,10 @@ impl<'a> Walk<'a> {
         let Some(last) = body.rows.last_mut() else {
             return;
         };
+        self.fill(slice::from_mut(last), &mut body.ops);
         last.falls = false;
         last.jumps = true;
-        last.to += 1;
+        last.count += 1;
         let machine = &self.job.ground.target.machine;
         let there = Varnode {
             space: machine.ram,
@@ -92,11 +95,9 @@ impl<'a> Walk<'a> {
     /// instructions that do nothing. Those are taken out: they only fill the
     /// place.
     fn ends_in_call(&self, next: u64, body: &mut Body) -> bool {
-        let unique = self.job.ground.target.conventions.unique;
         let mut start = next;
         let filler = body.rows.iter().rev().take_while(|row| {
-            let mut ops = body.ops_of(row).iter();
-            let is_filler = row.end() == start && ops.all(|op| is_forgotten(op, unique));
+            let is_filler = row.end() == start && self.does_nothing(row, body);
             start = if is_filler { row.address } else { start };
             is_filler
         });
@@ -115,42 +116,74 @@ impl<'a> Walk<'a> {
         true
     }
 
-    /// Decode the instruction at an address: give how long it is, and add its
-    /// p-code to `ops`.
-    fn decode(&self, address: u64, ops: &mut Pcode) -> Option<u32> {
+    /// Whether an instruction only makes temporaries.
+    fn does_nothing(&self, row: &Row, body: &Body) -> bool {
+        let target = self.job.ground.target;
+        let unique = target.conventions.unique;
+        let waits = row.form.map(|form| target.forms.outline(form));
+        let ops = waits.as_ref().map_or_else(|| body.ops_of(row), Pcode::all);
+        ops.iter().all(|op| is_forgotten(op, unique))
+    }
+
+    /// Decode the instruction at an address. Its p-code is added to `ops`, unless it
+    /// can wait.
+    fn decode(&self, address: u64, ops: &mut Pcode) -> Option<Found> {
         let target = self.job.ground.target;
         #[cfg(test)]
         if let Some((length, told)) = target.code.get().and_then(|code| code.get(&address)) {
             ops.extend(told);
-            return Some(*length);
+            let (length, form) = (*length, None);
+            return Some(Found { length, form });
         }
-        let bytes = self.bytes_at(address);
-        let bytes = &bytes[..bytes.len().min(WINDOW)];
-        target.forms.pcode(bytes, address, ops).ok()
+        target.forms.read(self.window(address), address, ops).ok()
     }
 
-    /// The bytes of the program from an address on.
-    fn bytes_at(&self, address: u64) -> &'a [u8] {
+    /// What the decoder is shown of the program from an address on.
+    fn window(&self, address: u64) -> &'a [u8] {
         let away = address.checked_sub(self.own.start);
         let own = away.and_then(|away| self.code.get(away as usize..));
         let own = own.filter(|bytes| !bytes.is_empty());
-        own.unwrap_or_else(|| self.job.ground.program.bytes_at(address))
+        let bytes = own.unwrap_or_else(|| self.job.ground.program.bytes_at(address));
+        &bytes[..bytes.len().min(WINDOW)]
     }
 
     /// Read the instruction at an address, as one that goes on to the next.
     fn read(&self, address: u64, body: &mut Body) -> Option<Row> {
         let from = body.ops.count();
-        let length = self.decode(address, &mut body.ops)?;
+        let found = self.decode(address, &mut body.ops)?;
         *body.marks.on(address) |= TAKEN;
         Some(Row {
             address,
-            length,
+            length: found.length as u16,
+            count: (body.ops.count() - from) as u16,
             from: from as u32,
-            to: body.ops.count() as u32,
+            form: found.form,
             falls: true,
             jumps: false,
             is_last: false,
         })
+    }
+
+    /// Make the p-code that waits, now that it is known what follows each instruction.
+    /// Most of them set all flags, and another one sets these again before anybody has read
+    /// them. Of such flags nothing is made.
+    pub fn fill(&self, rows: &mut [Row], ops: &mut Pcode) {
+        let forms = &self.job.ground.target.forms;
+        let (mut next, mut wanted) = (None, ALL_FLAGS);
+        for row in rows.iter_mut().rev() {
+            if next != Some(row.end()) {
+                wanted = ALL_FLAGS;
+            }
+            next = Some(row.address);
+            let Some(form) = row.form.take() else {
+                wanted = ALL_FLAGS;
+                continue;
+            };
+            let (place, from) = ((self.window(row.address), row.address), ops.count());
+            wanted = forms.fill((form, wanted), place, ops).unwrap_or(ALL_FLAGS);
+            row.from = from as u32;
+            row.count = (ops.count() - from) as u16;
+        }
     }
 
     /// Where else control can go from an instruction, if it says so.

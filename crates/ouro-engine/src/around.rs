@@ -37,7 +37,7 @@ impl Program for Decoded<'_> {
         let row = &rows[self.next];
         self.next += 1;
         ops.set(self.body.ops_of(row));
-        Ok(row.length)
+        Ok(row.length.into())
     }
 
     fn callee(&mut self, target: u64) -> Result<Callee, Stop> {

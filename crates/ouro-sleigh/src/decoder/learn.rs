@@ -7,6 +7,7 @@ use super::eval::Point;
 use super::fields::Fields;
 use super::forms::{Blank, FIRST_NUMBER, Form, MOST_NUMBERS, NOTHING, OWN_BITS};
 use super::handles::table_of;
+use super::needs::Needs;
 use super::node::NodeId;
 use super::steps::{Step, Steps};
 use super::{Instruction, View};
@@ -170,6 +171,7 @@ impl View<'_> {
             varnodes,
             fields,
             steps,
+            needs: Needs::everything(),
         })
     }
 

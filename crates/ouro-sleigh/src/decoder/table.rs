@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::evidence::{Bits, Mark};
 
-/// How many places there are for what is kept: a power of two.
+/// How many places there are for what is kept: a power of two, and as many as 16 bits tell.
 const PLACES: usize = 1 << 16;
 
 /// How many of the places one thing may be in.
@@ -82,8 +82,9 @@ impl<T> Table<T> {
         size_of_val(&*self.places) + size_of_val(&*self.masks) + size_of_val(&*self.guide)
     }
 
-    /// What holds for the instruction with these first bytes, if that was learned.
-    pub fn find(&self, first: u128) -> Option<&T> {
+    /// What holds for the instruction with these first bytes, and the place of that, if it was
+    /// learned.
+    pub fn find(&self, first: u128) -> Option<(u16, &T)> {
         let words = (0..).step_by(64).zip(&self.guide[beginning(first)]);
         let mut masks = words.flat_map(|(start, word)| {
             let ones = ones(word.load(Ordering::Relaxed));
@@ -91,10 +92,17 @@ impl<T> Table<T> {
         });
         masks.find_map(|index: usize| {
             let bits = first & self.masks[index].get()?;
-            let mut held = places_of(bits).map_while(|place| self.places[place].get());
-            let found = held.find(|held| held.0.is_on(first))?;
-            Some(&found.1)
+            let held = |place: usize| Some((place, self.places[place].get()?));
+            let mut held = places_of(bits).map_while(held);
+            let (place, found) = held.find(|(_, held)| held.0.is_on(first))?;
+            Some((place as u16, &found.1))
         })
+    }
+
+    /// What was found at a place.
+    pub fn at(&self, place: u16) -> Option<&T> {
+        let held = self.places[usize::from(place)].get();
+        held.map(|held| &held.1)
     }
 
     /// Keep what holds for the instructions with a mark. Tells whether that was done: there
@@ -150,7 +158,11 @@ mod tests {
     #[test]
     fn what_is_kept_is_found_by_every_instruction_with_the_mark() {
         let table = Table::new();
-        let find = |bytes: &[u8]| table.find(first_bytes(bytes)).copied();
+        let find = |bytes: &[u8]| {
+            let (place, found) = table.find(first_bytes(bytes))?;
+            assert_eq!(table.at(place), Some(found));
+            Some(*found)
+        };
         assert_eq!(find(&[1, 2, 3]), None);
         assert!(table.keep(mark(&[1, 2]), "two"));
         assert!(table.keep(mark(&[1, 9, 3]), "three"));
