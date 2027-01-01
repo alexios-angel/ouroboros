@@ -1074,13 +1074,42 @@ void _start(void) { resumes(0, 0); }
 """
 
 
-def test_nothing_comes_after_a_library_function_that_never_comes_back(tmp_path: Path) -> None:
-    source, built = tmp_path / "resumes.c", tmp_path / "resumes"
-    source.write_text(RESUMES, encoding="utf-8")
-    subprocess.run(["gcc", "-w", "-nostdlib", "-o", built, source, "-lgcc_s"], check=True)
-    with analysed(tmp_path, built):
+# One that has a library, and chooses a function when it starts all the same.
+CHOOSES = """
+#include <stdint.h>
+int puts(const char *a);
+__attribute__((noipa)) uint64_t says(const char *a) { return puts(a); }
+void *chooses(void) { return says; }
+uint64_t tells(const char *a) __attribute__((ifunc("chooses")));
+uint64_t leads(const char *a) { return tells(a + 1); }
+void _start(void) { leads("one"); }
+"""
+
+
+def linked(folder: Path, text: str, library: str) -> Program:
+    """What is known of a program that has a library."""
+    source, built = folder / "small.c", folder / "small"
+    source.write_text(text, encoding="utf-8")
+    command = ["gcc", "-O1", "-w", "-nostdlib", "-o", built, source, library]
+    subprocess.run(command, check=True)
+    with analysed(folder, built):
         pass
-    program = Program(tmp_path / "resumes.ouro")
+    return Program(folder / "small.ouro")
+
+
+def test_a_program_with_a_library_chooses_functions_too(tmp_path: Path) -> None:
+    program = linked(tmp_path, CHOOSES, "-lc")
+
+    def said(passed: str) -> str:
+        text = f"uint64_t leads(const char *a)\n{{\n    return tells({passed});\n}}"
+        before = "#include <stdint.h>\n\nuint64_t tells(const char *a);\n\n"
+        return pair.verdict_on(program, Listing.read(f"{before}{text}\n"), "leads").said
+
+    assert [said("a + 1"), said("a")] == [pair.SAME, pair.DIFFERENT]
+
+
+def test_nothing_comes_after_a_library_function_that_never_comes_back(tmp_path: Path) -> None:
+    program = linked(tmp_path, RESUMES, "-lgcc_s")
 
     def said(passed: str) -> str:
         text = f"void resumes(void *a, uint32_t b)\n{{\n    if (b) _Unwind_Resume({passed});\n}}"

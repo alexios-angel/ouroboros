@@ -167,13 +167,13 @@ class Program:
         return chain.from_iterable(rows)
 
     def choosers(self) -> Iterator[tuple[int, int]]:
-        """The slots that the program has to fill itself when it starts, as it has no libraries
-        and so no loader, and who says what goes into each."""
-        if self.imports:
-            return
+        """The slots that are for the best of several functions, and who says for each which
+        that is. The file has both as they are where it is loaded at 0."""
+        base = int(self.db.meta("base") or 0)
         read_only = (one for one in self.segments if not one.writable and not one.executable)
         told = (self.db.read(one.start, one.file_size) for one in read_only)
-        for slot, whom in chain.from_iterable(map(chosen_in, told)):
+        for chosen in chain.from_iterable(map(chosen_in, told)):
+            slot, whom = (base + one for one in chosen)
             place, code = map(self._segment, (slot, whom))
             if place and place.writable and code and code.executable:
                 yield slot, whom
