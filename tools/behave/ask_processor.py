@@ -76,6 +76,7 @@ OLD = (
     ("kmovq", "x", "k1, rax; rax, k1; k1, k2; k1, M; M, k1", ""),
     ("kord kxnorq", "x", "k1, k2, k3; k1, k1, k2", ""),
     ("kortestd kortestq", "x", "k1, k2; k1, k1", ""),
+    ("bzhi", "x", "eax, ecx, edx; ecx, M, eax; rcx, rcx, rdx; rdx, M, rax", ""),
 )  # fmt: skip
 # Those with an EVEX prefix, which can name more vectors and take a mask. First all ways to make
 # a vector of two and to make a mask of two, `#` being a number that some take as well.

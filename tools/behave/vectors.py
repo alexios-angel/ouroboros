@@ -10,6 +10,9 @@ A vector consists of lanes, numbers next to each other. A mask is a register of 
 `k7`, with a bit for each lane: an instruction can take one that says which lanes it works on, or
 make one.
 
+One on common registers is here too, `bzhi`. Where it is to leave all the bits of a number, the
+emulator clears the highest one.
+
 `tools/ask_processor.py` asks a real processor what each of them does.
 """
 
@@ -78,6 +81,31 @@ def looked_up(table: int, *numbers: int) -> int:
     return made
 
 
+def below(number: int, count: int) -> int:
+    """The lowest bits of a number, as many as the lowest byte of `count` says."""
+    return cut(count & 0xFF)(number)
+
+
+def only_zero(flags: int, zero: int) -> int:
+    """The flags with that for zero as it is given, and all others that say something of a number
+    cleared."""
+    return flags & ~STATUS | zero << 6
+
+
+def none_or_all(bits: int, flags: int, one: int, other: int) -> int:
+    """The flags with that for zero set if two masks have no bit, and the carry if they have all."""
+    both = one | other
+    return only_zero(flags, both == 0) | (both == cut(bits)(-1))
+
+
+def below_flags(bits: int, flags: int, number: int, count: int) -> int:
+    """The flags for what `below` makes: zero and the sign, the carry if that was to be all of the
+    number, and whether the ones in its lowest byte are even, as a processor of AMD says it."""
+    made = below(number, count)
+    even = (made & 0xFF).bit_count() % 2 == 0
+    return only_zero(flags, made == 0) | made >> bits - 1 << 7 | even << 2 | (count & 0xFF >= bits)
+
+
 # What is made of each lane, and what kind of number a lane is, as `struct` has it: a small letter
 # is for one with a sign. A lane that is true is full of ones.
 BY_LANE: dict[str, tuple[str, Callable[..., int]]] = {
@@ -102,6 +130,7 @@ BY_LANE: dict[str, tuple[str, Callable[..., int]]] = {
 }
 # What is made of all the bits at once.
 AT_ONCE: dict[str, Callable[..., int]] = {
+    "bzhi": below,
     "kmovd": same,
     "kmovq": same,
     "kord": operator.or_,
@@ -131,8 +160,8 @@ AT_ONCE: dict[str, Callable[..., int]] = {
 TERNARY = "vpternlogd"
 # How wide the lanes are that a mask chooses from, for those that do not go by lanes themselves.
 WIDTHS = {"vmovdqu8": 8, TERNARY: 32}
-# What says in the flags whether two masks have a bit set at all, and whether they have every one.
-FLAGGED = {"kortestd", "kortestq"}
+# What is said in the flags, by those that say something there of the two numbers they take.
+FLAGGED = {"bzhi": below_flags, "kortestd": none_or_all, "kortestq": none_or_all}
 # How many bits these leave in each vector.
 LEAVES = {"vzeroall": 0, "vzeroupper": 128}
 # What takes no address that the size of what is there does not divide.
@@ -176,12 +205,6 @@ class Instruction:
     asks: bool = False
 
 
-def only_zero(flags: int, zero: int) -> int:
-    """The flags with that for zero as it is given, and all others that say something of a number
-    cleared."""
-    return flags & ~STATUS | zero << 6
-
-
 # Where the flags are, and what the processor answered.
 FLAGS, ANSWER = Place(32, "eflags"), Place(64, "answer")
 # Those that ask it for something.
@@ -214,12 +237,6 @@ def chosen(what: Callable[..., int], width: int, mask: int, old: int, *numbers: 
     """What is made in the lanes that a mask has a bit for, and what was there in the others."""
     ones = sum(cut(width)(-1) << width * at for at in range(WIDEST // width) if mask >> at & 1)
     return what(*numbers) & ones | old & ~ones
-
-
-def none_or_all(bits: int, flags: int, one: int, other: int) -> int:
-    """The flags with that for zero set if two masks have no bit, and the carry if they have all."""
-    both = one | other
-    return only_zero(flags, both == 0) | (both == cut(bits)(-1))
 
 
 def whole(register: str) -> str:
@@ -305,10 +322,10 @@ def _steps(one: Any, last: int) -> Iterator[Step]:
         for at in range(OLDER):
             vector = Place(WIDEST, f"zmm{at}")
             yield Step(vector, (vector,), cut(LEAVES[name]))
-    elif name in FLAGGED:
-        both = tuple(_places(one))
-        yield Step(FLAGS, (FLAGS, *both), partial(none_or_all, both[0].bits))
-    elif name in BY_LANE or name in AT_ONCE or name == TERNARY:
+    if name in FLAGGED:
+        both = [*_places(one)][-2:]
+        yield Step(FLAGS, (FLAGS, *both), partial(FLAGGED[name], both[0].bits))
+    if name in BY_LANE or name in AT_ONCE or name == TERNARY:
         yield from _made(one, last)
 
 
@@ -321,7 +338,7 @@ def taken_apart(code: bytes, address: int) -> Instruction | None:
     one = next(reader.disasm(code, address), None)
     if one is None:
         return Instruction(code.hex(" "), len(code), ())
-    if one.mnemonic[0] not in "vk":
+    if one.mnemonic[0] not in "vk" and one.mnemonic not in AT_ONCE:
         # It works on common registers.
         return None
     last = code[3] if code[:1] == EVEX else 0
