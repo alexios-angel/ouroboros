@@ -6,6 +6,8 @@
 //! branch hands on to a block's argument is read only if that argument is
 //! live. It is the same in every region an operation holds.
 
+use smallvec::SmallVec;
+
 use crate::Stop;
 use crate::dominance::walk;
 use crate::function::{BlockId, Def, Function, OpId, Operands, RegionId, ValueId};
@@ -280,7 +282,7 @@ pub(crate) fn delete_dead(function: &mut Function, live: &Liveness) -> Result<De
         let several = function.only_block(region).is_err();
         let concerned = |block: &BlockId| live.blocks[block.index()];
         for block in in_reach(function, region).into_iter().filter(concerned) {
-            if several && function.is_branch(function[block].last_op) {
+            if several {
                 function.hand_on_what_is_taken(live, block)?;
             }
             deleted.erased |= delete_ops(function, live, block, &mut regions)?;
@@ -322,26 +324,32 @@ fn delete_ops(
 }
 
 impl Function {
-    /// Have the branch that ends a block hand on only the values whose arguments
-    /// are live.
+    /// Have the branch that ends a block hand on only the values whose arguments are
+    /// live. It gets its operands anew once, however many of its ways take less. Any
+    /// other ending leads only to arguments that are live, and keeps what it has.
     fn hand_on_what_is_taken(&mut self, live: &Liveness, block: BlockId) -> Result<(), Stop> {
-        for edge in self.successor_edges(block).rev() {
-            let successor = self.successor(edge)?;
-            let handed = self.edge_operands(edge)?;
-            let arguments = &self[successor].args;
-            if handed.len() != arguments.len() {
-                return Err(Stop::NotRepeated(
-                    "an edge hands on other than its block takes",
-                ));
-            }
-            let taken = handed.iter().zip(arguments);
-            let kept: Operands = taken
-                .filter(|(_, argument)| live.has_argument(**argument))
-                .map(|(operand, _)| *operand)
-                .collect();
-            if kept.len() != arguments.len() {
-                self.assign(edge, &kept)?;
-            }
+        let Some(branch) = self[block].last_op else {
+            return Ok(());
+        };
+        if !self.hands_what_is_taken(branch) {
+            return Err(Stop::NotRepeated(
+                "an edge hands on other than its block takes",
+            ));
+        }
+        let held = &self[branch];
+        let is_live = |argument: &&ValueId| live.has_argument(**argument);
+        let ways = held.successors.iter().map(|block| &self[*block].args);
+        let counts = ways.clone().map(|way| way.iter().filter(is_live).count());
+        let counts: SmallVec<[usize; 2]> = counts.collect();
+        let taken: usize = ways.clone().map(Vec::len).sum();
+        if counts.iter().sum::<usize>() < taken {
+            // What a branch goes by comes before what it hands on.
+            let (goes_by, handed) = held.operands.split_at(held.operands.len() - taken);
+            let kept = handed.iter().zip(ways.flatten());
+            let kept = kept.filter(|(_, argument)| is_live(argument));
+            let kept = goes_by.iter().chain(kept.map(|(operand, _)| operand));
+            let operands: Operands = kept.copied().collect();
+            self.hand_on(branch, &operands, &counts);
         }
         Ok(())
     }
@@ -351,10 +359,62 @@ impl Function {
 mod tests {
     use super::*;
     use crate::function::NewOp;
-    use crate::function::testing::{Build, text};
-    use crate::kinds::{Cf, Pcode};
+    use crate::function::testing::{Build, readers, text};
+    use crate::kinds::{Cf, Kind, Pcode};
+    use crate::testing::made_up::{chances, made_up};
     use crate::testing::spaces;
     use ouro_core::Opcode::{Copy, IntAdd};
+    use proptest::prelude::*;
+
+    /// Has the branch that ends a block hand on only what is live in the Python's way:
+    /// what it hands on each way by itself, the last way first.
+    fn hand_on_way_after_way(function: &mut Function, live: &Liveness, block: BlockId) {
+        if !function.is_branch(function[block].last_op) {
+            return;
+        }
+        for edge in function.successor_edges(block).rev() {
+            let arguments = &function[function.successor(edge).unwrap()].args;
+            let handed = function.edge_operands(edge).unwrap();
+            let taken = handed.iter().zip(arguments);
+            let taken = taken.filter(|(_, argument)| live.has_argument(**argument));
+            let kept: Operands = taken.map(|(operand, _)| *operand).collect();
+            if kept.len() < handed.len() {
+                function.assign(edge, &kept).unwrap();
+            }
+        }
+    }
+
+    /// Who reads each value, in their order.
+    fn read_by(function: &Function) -> Vec<Vec<(u32, u32)>> {
+        let values = (0..function.values.len()).map(ValueId::new);
+        values.map(|value| readers(function, value)).collect()
+    }
+
+    /// What each operation is. That says how much a branch hands on each way.
+    fn kinds(function: &Function) -> Vec<&Kind> {
+        function.ops.iter().map(|op| &op.kind).collect()
+    }
+
+    proptest! {
+        #[test]
+        fn all_ways_at_once_get_what_one_after_the_other_gets(
+            chances in chances(),
+            is_live in prop::collection::vec(any::<bool>(), 97),
+        ) {
+            let mut function = made_up(&chances);
+            let mut other = function.clone();
+            let mut live = Liveness::of(&function).unwrap();
+            for (at, live) in live.arguments.iter_mut().enumerate() {
+                *live = is_live[at % is_live.len()];
+            }
+            for block in other.blocks_in_order().collect::<Vec<_>>() {
+                function.hand_on_what_is_taken(&live, block).unwrap();
+                hand_on_way_after_way(&mut other, &live, block);
+            }
+            prop_assert_eq!(kinds(&function), kinds(&other));
+            prop_assert_eq!(read_by(&function), read_by(&other));
+        }
+    }
 
     #[test]
     fn what_nothing_with_an_effect_reads_goes() {
@@ -382,6 +442,22 @@ mod tests {
                 "^1(v1): v6 = load(v1); other0()",
             ]
         );
+    }
+
+    #[test]
+    fn a_branch_that_hands_on_more_or_less_than_is_taken_is_refused() {
+        for count in [0, 2] {
+            let mut build = Build::new(&[32]);
+            let entry = build.block(&[0]);
+            let x = build.argument(entry, 0);
+            let next = build.block(&[0]);
+            build.branch(entry, next, &[x, x][..count]);
+            build.other(next, &[], &[]);
+            let mut function = build.done();
+            // Nobody reads the argument, so only here does it matter how many there are.
+            let live = Liveness::of(&function).unwrap();
+            assert!(delete_dead(&mut function, &live).is_err());
+        }
     }
 
     #[test]

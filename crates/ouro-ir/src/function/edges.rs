@@ -189,6 +189,20 @@ impl Function {
         }
         Ok(())
     }
+
+    /// Have a branch read these operands, of which each way gets so many after what
+    /// the branch goes by. Each becomes the newest reader of its value.
+    pub(crate) fn hand_on(&mut self, branch: OpId, operands: &[ValueId], counts: &[usize]) {
+        self.set_operands(branch, operands);
+        let handed = match &mut self[branch].kind {
+            Kind::Cf(Cf::CondBranch { handed }) => &mut handed[..],
+            Kind::Cf(Cf::Switch { handed, .. }) => &mut handed[..],
+            _ => return,
+        };
+        for (handed, count) in handed.iter_mut().zip(counts) {
+            *handed = *count as u32;
+        }
+    }
 }
 
 #[cfg(test)]
