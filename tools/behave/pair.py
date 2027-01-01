@@ -258,15 +258,22 @@ class Pair:
         self.called |= {call.who for call in old.calls}
         new = Follower(setting, self.new, start, old)
         why = self._differs(old, new)
-        if new.doubt and not why:
-            raise WorthlessError(new.doubt)
-        if why and Careful(setting, self.old, start).blind:
-            raise WorthlessError("reads from the stack what nobody has written")
-        if why and self._is_tied(setting, start, old):
-            raise WorthlessError("does something else when its stack is elsewhere")
-        if why and self._steps_out(setting, start, old):
-            raise WorthlessError("ends well, but the C steps out of an array of its own")
+        if doubt := self._doubt(setting, start, old, new) if why else new.doubt:
+            raise WorthlessError(doubt)
         return why
+
+    def _doubt(self, setting: Setting, start: Start, old: Run, new: Run) -> str:
+        """Why a difference from a start says nothing of the C, or an empty text if it does."""
+        careful = Careful(setting, self.old, start)
+        if careful.blind:
+            return "reads from the stack what nobody has written"
+        if careful.overrun and Together(setting, old, new).same_but_for_the_last():
+            return "writes over the guard of its stack"
+        if self._is_tied(setting, start, old):
+            return "does something else when its stack is elsewhere"
+        if self._steps_out(setting, start, old):
+            return "ends well, but the C steps out of an array of its own"
+        return ""
 
     def _is_tied(self, setting: Setting, start: Start, old: Run) -> bool:
         """Whether the original differs from itself where only its stack is elsewhere. Then it
@@ -368,6 +375,11 @@ class Together:
         if not free or len(free) != len(its):
             return why
         return self._in_order(old, new) or self._in_any_order(free, its)
+
+    def same_but_for_the_last(self) -> bool:
+        """Whether the two make the same calls up to the last one of the original."""
+        last = len(self.old.calls) - 1
+        return self._in_order(self.old.calls[:last], self.new.calls[:last]) is None
 
     def _apart(self, calls: list[Call]) -> tuple[list[Call], list[tuple[int, Call]]]:
         """The calls that change something, and those that do not, each of these with how many

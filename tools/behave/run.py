@@ -684,6 +684,11 @@ class Careful(Run):
         # What it looked for just before the last call, by its place, if it had written nothing
         # there itself. Then that was up to the function that the code is a piece of.
         self.missing: dict[int, int] = {}
+        # The guard of the stack, where the code has put it, and whether it found something else
+        # there later.
+        self.guard = 0
+        self.guarded: set[int] = set()
+        self.overrun = False
         super().__init__(setting, code, start)
 
     def _watch(self) -> None:
@@ -695,9 +700,14 @@ class Careful(Run):
         super()._lay_out()
         # That was who called.
         self.written.clear()
+        self.guard = self._word(GUARD)
 
-    def _writes(self, _uc: Any, _access: int, address: int, size: int, *_more: Any) -> None:
+    def _writes(
+        self, _uc: Any, _access: int, address: int, size: int, value: int, *_more: Any
+    ) -> None:
         self.written.update(range(address, address + size))
+        if size == 8 and WORD.cut(value) == self.guard:
+            self.guarded.add(address)
 
     def _put(self, address: int, data: bytes) -> None:
         # The emulator does not tell of what is done here.
@@ -723,6 +733,9 @@ class Careful(Run):
             for place, word in self._wanted().items()
             if self.written.isdisjoint(range(place, place + 8))
         }
+        if GUARD in self.looked:
+            kept = self.guarded.intersection(self.looked)
+            self.overrun |= any(self._word(place) != self.guard for place in kept)
         super()._note(call)
 
     def _wanted(self) -> dict[int, int]:

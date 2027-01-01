@@ -222,6 +222,19 @@ __asm__(
    one writes over the guard, one looks for it where no frame is, one goes back to where it
    says itself, and one to what nobody has said. */
 CALLED __attribute__((noreturn)) void __stack_chk_fail(void) { for (;;); }
+/* As a compiler does it that guards the stack. */
+#define GUARD(a) __asm__("mov %%fs:40, %0" : "=r"(a))
+uint32_t guards(const char *a)
+{
+    struct { volatile char of[8]; volatile uint64_t guard; } b;
+    uint64_t guard;
+    GUARD(guard);
+    b.guard = guard;
+    b.of[length_of(a)] = 1;
+    GUARD(guard);
+    if (b.guard != guard) __stack_chk_fail();
+    return 1;
+}
 #define STOPS " mov %r15, %rdi\\n call stop\\n"
 #define PIECE(name, first, place, last) \\
     ".globl " name "\\n .type " name ", @function\\n " name ": " first \\
@@ -273,6 +286,7 @@ uint32_t note(uint32_t a);
 uint32_t many(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f,
               uint32_t g, uint8_t h);
 double half(double a);
+uint64_t length_of(const char *a);
 void say(const char *what, ...);
 void stop(uint32_t a);
 void leaves_unset(uint32_t *a);
@@ -387,6 +401,11 @@ RIGHT = {
     "a byte that is written far from the stack": (
         "void writes_far(void)\n"
         "{\n    uint8_t of[64];\n    *(uint8_t *)((uint64_t)of + 0x8fffffffe) = 0;\n}"
+    ),
+    "a byte that is written over the guard from some starts": (
+        "uint32_t guards(char *a)\n"
+        "{\n    uint8_t of[8];\n    *(uint8_t *)((uint64_t)of + length_of(a)) = 1;\n"
+        "    return 1;\n}"
     ),
     "a pointer that goes over the end of memory": (
         "uint32_t ends_before(uint8_t *a, uint64_t b)\n"
