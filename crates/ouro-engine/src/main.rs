@@ -48,7 +48,7 @@ struct Arguments {
     #[arg(long, value_parser = size)]
     memory: Option<u64>,
     /// How much to write at most, such as `3G`. If the C is larger, nothing
-    /// is written.
+    /// is written. Without it, 256 MiB and 64 times the size of the program.
     #[arg(long, value_parser = size, requires = "out", conflicts_with = "functions")]
     storage: Option<u64>,
 }

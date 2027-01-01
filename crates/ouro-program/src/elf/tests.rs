@@ -128,6 +128,7 @@ fn numbers_are_read_in_the_byte_order_of_the_file() {
     ];
     let file = form.file(elf::EM_AARCH64, parts);
     let program = Program::read(&file).unwrap();
+    assert_eq!(program.size(), file.len());
     assert_eq!(program.language(), "AARCH64:BE:64:v8A");
     assert_eq!(
         (program.base(), program.entry()),

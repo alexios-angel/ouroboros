@@ -72,7 +72,7 @@ pub(crate) struct Project<'a> {
     refers: Vec<(u32, u64)>,
     /// What there is of each function that is done.
     kept: Vec<OnceLock<Kept>>,
-    /// Where the C of those is kept that need not be packed.
+    /// Place for the C of those that need not be packed.
     shelf: Shelf,
 }
 
@@ -120,13 +120,13 @@ impl<'a> Project<'a> {
                 .iter()
                 .map(|_| OnceLock::new())
                 .collect(),
-            shelf: Shelf::new(None),
+            shelf: Shelf::within(None),
         }
     }
 
     /// The same where the process should hold no more memory than this.
     pub fn within(self, memory: Option<u64>) -> Self {
-        let shelf = Shelf::new(memory);
+        let shelf = Shelf::within(memory);
         Self { shelf, ..self }
     }
 
@@ -144,7 +144,8 @@ impl<'a> Project<'a> {
     /// Keep a function until the files are written. One that only leads to a
     /// library is the linker's work, and no source file has it.
     pub fn keep(&self, made: &Made<'_>) {
-        if self.ground.header(made.entry).is_some() {
+        let size = made.text.as_ref().map_or(0, |text| text.len());
+        if self.ground.header(made.entry).is_some() || !self.draft.made.takes(size) {
             return;
         }
         let kept = match &made.text {
@@ -178,10 +179,12 @@ impl<'a> Project<'a> {
 
     /// Write the files, once every function is done.
     pub fn write(self, files: Files, known: &Surveyed<'_>) -> io::Result<Written> {
+        // If the functions alone are too much, this says so at once.
+        self.draft.put("ouro.h", OURO)?;
         let kept = self.kept.into_iter().map(OnceLock::into_inner);
         let mut kept: Vec<Option<Kept>> = kept.collect();
         let structures = structures::share(&mut kept, &files, self.ground);
-        let data = Data::of(known);
+        let data = Data::of(known, &self.draft.made);
         let plan = Plan {
             structures,
             ..Plan::of(files, &kept, &data)
@@ -191,7 +194,6 @@ impl<'a> Project<'a> {
             plan: &plan,
             kept: &kept,
         };
-        self.draft.put("ouro.h", OURO)?;
         let common = writer.common();
         if !common.is_empty() {
             self.draft.put(COMMON, common.as_bytes())?;
@@ -275,7 +277,7 @@ mod tests {
     use crate::whole::Looked;
 
     fn draft(folder: &Folder) -> Draft<'_> {
-        Draft::new(folder.path(), None).unwrap()
+        Draft::new(folder.path(), u64::MAX).unwrap()
     }
 
     /// The files of a program with two functions, the second of which starts at
@@ -1065,6 +1067,19 @@ static FILE *f(void)
         let project = Project::new(draft(&folder), &given, &[None, Some(look)]);
         assert_eq!(project.calls, [(1, 1)]);
         assert_eq!(project.refers, [(1, 0x2000), (1, 0x2008)]);
+    }
+
+    #[test]
+    fn what_there_is_no_place_for_is_not_kept() {
+        let (folder, given) = (Folder::new("no-place"), ground(b""));
+        let code = &[back()][..];
+        put_code(&given, &[(CODE, code), (CODE + 0x800, code)]);
+        let (ground, looks) = survey(given.program, given.target, given.functions.starts());
+        let project = Project::new(Draft::new(folder.path(), 10).unwrap(), &ground, &looks);
+        Looked::of(&ground, looks, |looked| {
+            looked.make(Limits::default(), &|made| project.keep(&made));
+        });
+        assert!(project.kept.iter().all(|kept| kept.get().is_none()));
     }
 
     #[test]

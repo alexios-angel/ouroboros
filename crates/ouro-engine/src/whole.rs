@@ -112,7 +112,8 @@ impl Whole<'_> {
     pub fn write_project(&self, folder: &Path, take: Taker<'_>) -> io::Result<(Report, Written)> {
         let pool = self.pool().map_err(io::Error::other)?;
         pool.install(|| {
-            let draft = Draft::new(folder, self.limits.storage)?;
+            let most = self.limits.storage_of(self.program.size());
+            let draft = Draft::new(folder, most)?;
             self.look(|looked| looked.write(draft, self.limits, take))
         })
     }

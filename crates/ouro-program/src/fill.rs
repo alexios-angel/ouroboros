@@ -121,6 +121,7 @@ impl<'data> Program<'data> {
     pub(crate) const fn new(format: Format, language: &'static str) -> Self {
         Self {
             format,
+            size: 0,
             language,
             base: 0,
             entry: None,

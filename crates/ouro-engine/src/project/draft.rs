@@ -1,8 +1,9 @@
 //! The files of a project until all of them are written.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::{fs, io, process};
+
+use crate::limits::Shelf;
 
 /// A hidden folder inside the one for the project. Its files move to their
 /// places once all of them are there, so nobody ever finds half a project.
@@ -11,13 +12,16 @@ pub struct Draft<'a> {
     hidden: PathBuf,
     /// Whether the folder for the project was not there before.
     is_new: bool,
-    /// How many bytes may be written at most.
-    most: Option<u64>,
-    written: AtomicU64,
+    /// Place for the bytes that are written.
+    written: Shelf,
+    /// The same place for what was made for it. Who finds none makes no more,
+    /// and then nothing can be written.
+    pub made: Shelf,
 }
 
 impl<'a> Draft<'a> {
-    pub fn new(folder: &'a Path, most: Option<u64>) -> io::Result<Self> {
+    /// One that may have so many bytes at most.
+    pub fn new(folder: &'a Path, most: u64) -> io::Result<Self> {
         let hidden = hidden_in(folder);
         // What has its name already is left of a process that is no more, or a
         // link to another folder. Of a link only the link goes.
@@ -29,15 +33,15 @@ impl<'a> Draft<'a> {
             folder,
             hidden,
             is_new,
-            most,
-            written: AtomicU64::new(0),
+            written: Shelf::new(most),
+            made: Shelf::new(most),
         })
     }
 
     /// Write a file, and the folders it is in. Most often those are there, and
     /// to ask for them first would keep all who write beside this one waiting.
     pub fn put(&self, path: &str, text: impl AsRef<[u8]>) -> io::Result<()> {
-        self.count(text.as_ref().len() as u64)?;
+        self.count(text.as_ref().len())?;
         let path = self.hidden.join(path);
         let write = || fs::write(&path, &text);
         let written = write().or_else(|error| match error.kind() {
@@ -51,15 +55,18 @@ impl<'a> Draft<'a> {
     }
 
     /// Count bytes before they are written, so that the limit holds.
-    fn count(&self, bytes: u64) -> io::Result<()> {
-        let all = self.written.fetch_add(bytes, Relaxed) + bytes;
-        match self.most {
-            Some(most) if all > most => Err(io::Error::new(
-                io::ErrorKind::QuotaExceeded,
-                format!("the C takes more than the {most} bytes that may be written"),
-            )),
-            _ => Ok(()),
+    fn count(&self, bytes: usize) -> io::Result<()> {
+        if self.written.takes(bytes) && self.made.takes(0) {
+            return Ok(());
         }
+        let most = self.written.most;
+        Err(io::Error::new(
+            io::ErrorKind::QuotaExceeded,
+            format!(
+                "the C takes more than the {most} bytes that may be written: \
+                 `--storage` allows more"
+            ),
+        ))
     }
 
     /// Put all files where they belong.
@@ -149,7 +156,7 @@ mod tests {
     fn files_are_in_their_places_once_all_are_written() {
         let folder = Folder::new("draft");
         for text in ["one", "two"] {
-            let draft = Draft::new(folder.path(), Some(6)).unwrap();
+            let draft = Draft::new(folder.path(), 6).unwrap();
             draft.put("src/a.c", text).unwrap();
             assert!(!folder.path().join("src/a.c").exists() || text == "two");
             draft.put(&format!("src/{text}.c"), text).unwrap();
@@ -166,7 +173,7 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
         let number = |path: &Path| fs::metadata(path).unwrap().ino();
         let folder = all.path().join("new");
-        let draft = Draft::new(&folder, None).unwrap();
+        let draft = Draft::new(&folder, u64::MAX).unwrap();
         draft.put("src/a.c", "ours").unwrap();
         if let Some(name) = others {
             fs::write(folder.join(name), "theirs").unwrap();
@@ -202,7 +209,7 @@ mod tests {
         for link in [folder.path().join("src"), hidden_in(folder.path())] {
             std::os::unix::fs::symlink(other.path(), link).unwrap();
         }
-        let draft = Draft::new(folder.path(), None).unwrap();
+        let draft = Draft::new(folder.path(), u64::MAX).unwrap();
         draft.put("src/a.c", "the program's").unwrap();
         let error = draft.finish().unwrap_err().to_string();
         assert!(error.contains("src: "), "{error}");
@@ -213,12 +220,22 @@ mod tests {
     #[test]
     fn nothing_is_left_of_a_project_that_takes_too_much() {
         let folder = Folder::new("draft-full");
-        let draft = Draft::new(folder.path(), Some(5)).unwrap();
+        let draft = Draft::new(folder.path(), 5).unwrap();
         draft.put("a.c", "12345").unwrap();
         let error = draft.put("b.c", "6").unwrap_err().to_string();
         assert!(error.contains("more than the 5 bytes"), "{error}");
         drop(draft);
         assert!(names(&folder).is_empty());
         assert!(!hidden_in(folder.path()).exists());
+    }
+
+    #[test]
+    fn nothing_is_written_once_too_much_was_made() {
+        let folder = Folder::new("draft-made");
+        let draft = Draft::new(folder.path(), 5).unwrap();
+        assert!(draft.made.takes(5));
+        draft.put("a.c", "1").unwrap();
+        assert!(!draft.made.takes(1));
+        assert!(draft.put("b.c", "2").is_err());
     }
 }

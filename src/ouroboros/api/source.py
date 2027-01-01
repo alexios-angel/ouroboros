@@ -41,7 +41,8 @@ def options(made: argparse.ArgumentParser) -> None:
     made.add_argument("-o", "--output", type=Path, required=True, help="the folder to write to")
     made.add_argument("-j", "--jobs", type=int, default=0, help="threads; 0 means one a core")
     made.add_argument("--memory", help="memory to take at most, such as 8G")
-    made.add_argument("--storage", help="how much to write at most, such as 3G")
+    usual = "256 MiB and 64 times the size of the program"
+    made.add_argument("--storage", help=f"how much to write at most, such as 3G; else {usual}")
 
 
 def run(args: argparse.Namespace) -> int:

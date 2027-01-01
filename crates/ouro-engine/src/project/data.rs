@@ -15,6 +15,7 @@ use super::mentions::{Found, Global, Mentions, is_number};
 use crate::body::Refers;
 use crate::ground::Ground;
 use crate::known::{Nearby, Surveyed};
+use crate::limits::Shelf;
 
 /// How many letters a line has at most, where that can be helped.
 const WIDTH: usize = 96;
@@ -32,6 +33,8 @@ pub(crate) struct Data<'a> {
     refers: Refers,
     /// A tree of nothing, whose types are the numbers.
     numbers: Tree,
+    /// Place for what it writes.
+    place: &'a Shelf,
 }
 
 /// What the loader puts into memory before the program starts.
@@ -48,16 +51,18 @@ enum Target<'a> {
     Function(u64),
     /// What a library has by this name.
     Outside(&'a str),
-    Text(String),
+    /// A text, by where it starts.
+    Text(u64),
     Global(Object),
 }
 
 impl<'a> Data<'a> {
-    pub fn of(known: &'a Surveyed<'a>) -> Self {
+    pub fn of(known: &'a Surveyed<'a>, place: &'a Shelf) -> Self {
         Self {
             known,
             refers: Refers::default(),
             numbers: Tree::default(),
+            place,
         }
     }
 
@@ -149,8 +154,8 @@ impl<'a> Data<'a> {
         if let Some(start) = self.function_around(address) {
             return Some(Held::Address(Target::Function(start), past(start)));
         }
-        if let Some(text) = self.text_at(address) {
-            return Some(Held::Address(Target::Text(text), 0));
+        if self.text_at(address).is_some() {
+            return Some(Held::Address(Target::Text(address), 0));
         }
         let objects = &self.known.objects;
         let whole = objects.ended_at(address);
@@ -276,8 +281,12 @@ impl<'a> Data<'a> {
     }
 
     /// How something is defined, with what it starts as if that is not zero.
+    /// Nothing where there is no place for it.
     pub fn definition(&self, word: &str, global: Global) -> String {
         let mut out = self.declaration(word, global);
+        if !self.place.takes(out.len()) {
+            return String::new();
+        }
         if let Some(text) = self.letters(global) {
             put_text(&mut out, text);
         } else {
@@ -293,7 +302,7 @@ impl<'a> Data<'a> {
     }
 
     /// The numbers and the addresses in something, without the zeros at its
-    /// end.
+    /// end, as far as there is place for them.
     fn row(&self, global: Global) -> Row {
         let ty = global.holds.unwrap_or(Ty::BYTE);
         let width = width_of(ty);
@@ -304,11 +313,16 @@ impl<'a> Data<'a> {
         let mut held = held.iter().peekable();
         let mut row = Row::default();
         for (at, part) in (0..).step_by(width).zip(bytes.chunks(width)) {
+            let line = row.line;
             row.add(|out| match held.next_if(|held| held.0 == at) {
                 Some((_, held)) => self.put_held(held, out),
                 None => put_number(self.number(part, width), ty, out),
             });
+            if row.line != line && !self.place.takes(row.line - line) {
+                break;
+            }
         }
+        self.place.takes(row.text.len() - row.line);
         row
     }
 
@@ -340,7 +354,7 @@ impl<'a> Data<'a> {
                 out.push('&');
                 out.push_str(&fitting(name, Language::C));
             }
-            Target::Text(text) => quote(out, text),
+            Target::Text(start) => quote(out, &self.text_at(*start).unwrap_or_default()),
             Target::Global(whole) => {
                 out.push_str(if is_number(whole.size) { "&" } else { "" });
                 self.ground().global(whole.address, out);
@@ -438,8 +452,17 @@ mod tests {
 
     /// Ask the data of a program of which nothing was looked at.
     fn look<Given>(ground: &Ground<'_>, ask: impl FnOnce(&Data<'_>) -> Given) -> Given {
+        look_within(&Shelf::new(u64::MAX), ground, ask)
+    }
+
+    /// The same where there is place only for so much.
+    fn look_within<Given>(
+        place: &Shelf,
+        ground: &Ground<'_>,
+        ask: impl FnOnce(&Data<'_>) -> Given,
+    ) -> Given {
         let looks = ground.functions.starts().iter().map(|_| None).collect();
-        Looked::of(ground, looks, |looked| ask(&Data::of(looked.known)))
+        Looked::of(ground, looks, |looked| ask(&Data::of(looked.known, place)))
     }
 
     /// How such a program defines something.
@@ -477,6 +500,27 @@ mod tests {
 
     fn bytes(words: &[u64]) -> Vec<u8> {
         words.iter().flat_map(|word| word.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn what_there_is_no_place_for_is_not_made() {
+        let (ground, place) = (ground(&bytes(&[CODE; 1000])), Shelf::new(1000));
+        let mut table = Global {
+            address: CONSTANTS,
+            size: 8000,
+            holds: None,
+        };
+        let [text, next] = look_within(&place, &ground, |data| {
+            data.look_into(&mut table);
+            [(); 2].map(|()| data.definition("", table))
+        });
+        assert!((1000..1200).contains(&text.len()), "{text}");
+        assert_eq!(next, "");
+        // What fits into one line counts as well, all but the ` = ` and the `;`.
+        let place = Shelf::new(1000);
+        table.size = 8;
+        let text = look_within(&place, &ground, |data| data.definition("", table));
+        assert!(!place.takes(1001 - (text.len() - 4)), "{text}");
     }
 
     #[test]

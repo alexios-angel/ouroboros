@@ -28,6 +28,8 @@ pub use facts::{Import, Origin, Pointer, Segment, Sources, Start, Unwound};
 #[derive(Debug)]
 pub struct Program<'data> {
     format: Format,
+    /// How many bytes its file has.
+    size: usize,
     language: &'static str,
     base: u64,
     entry: Option<u64>,
@@ -111,6 +113,7 @@ impl<'data> Program<'data> {
             Ok(FileKind::MachO64) => macho::read::<MachHeader64<Endianness>>(data),
             _ => Err(Unreadable::Format),
         }?;
+        program.size = data.len();
         program.settle();
         Ok(program)
     }
@@ -119,6 +122,12 @@ impl<'data> Program<'data> {
     #[must_use]
     pub const fn format(&self) -> Format {
         self.format
+    }
+
+    /// How many bytes the file has, or this program in it if it has several.
+    #[must_use]
+    pub const fn size(&self) -> usize {
+        self.size
     }
 
     /// The processor's language, by the name its description has.

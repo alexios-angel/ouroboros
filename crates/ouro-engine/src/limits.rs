@@ -11,15 +11,24 @@ use bytesize::ByteSize;
 
 use crate::project::discard;
 
-/// The limits of a run, in bytes. None is no limit.
+/// The limits of a run, in bytes.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Limits {
     /// How much memory the whole process should hold. Fewer functions are
     /// made at the same time when it gets scarce. What one function alone
-    /// needs is not held back: see [`end_above`].
+    /// needs is not held back: see [`end_above`]. None is no limit.
     pub memory: Option<u64>,
-    /// How much may be written.
+    /// How much may be written. None is what [`Limits::storage_of`] says.
     pub storage: Option<u64>,
+}
+
+impl Limits {
+    /// How much may be written of a program whose file has so many bytes. Of
+    /// those that were seen, a library of 0.8 MB has 95 times as many bytes of
+    /// C, and every other one, Chromium too, less than 6 times.
+    pub(crate) fn storage_of(self, file: usize) -> u64 {
+        self.storage.unwrap_or((256 << 20) + 64 * file as u64)
+    }
 }
 
 /// Read a size in bytes, such as `8G` or `512MiB`.
@@ -65,19 +74,22 @@ fn held() -> u64 {
 /// How much is kept as it is where nobody says how much memory there may be.
 const UNTOLD: u64 = 4 << 30;
 
-/// Where things are kept as they are until it is full.
+/// What has place for so many bytes, and who takes how many of them.
 pub(crate) struct Shelf {
-    most: u64,
+    pub most: u64,
     taken: AtomicU64,
 }
 
 impl Shelf {
-    /// It is full once the process holds about half of the memory that it may.
-    pub fn new(most: Option<u64>) -> Self {
-        Self {
-            most: most.map_or(UNTOLD, |most| (most / 2).saturating_sub(held())),
-            taken: AtomicU64::new(0),
-        }
+    pub const fn new(most: u64) -> Self {
+        let taken = AtomicU64::new(0);
+        Self { most, taken }
+    }
+
+    /// One that is full once the process holds about half of the memory that
+    /// it may.
+    pub fn within(memory: Option<u64>) -> Self {
+        Self::new(memory.map_or(UNTOLD, |most| (most / 2).saturating_sub(held())))
     }
 
     /// Whether there is still place for this many bytes. If so they have it.
@@ -149,12 +161,20 @@ mod tests {
     }
 
     #[test]
+    fn what_may_be_written_follows_the_size_of_the_program() {
+        let untold = Limits::default();
+        assert_eq!(untold.storage_of(1 << 20), 320 << 20);
+        let storage = Some(5);
+        assert_eq!(Limits { storage, ..untold }.storage_of(1 << 20), 5);
+    }
+
+    #[test]
     fn a_shelf_takes_what_half_of_the_memory_has_place_for() {
         // Here the least that any process holds is more than nothing.
-        assert!(!Shelf::new(Some(1 << 10)).takes(1));
-        let shelf = Shelf::new(Some(2 * held() + (1 << 30)));
+        assert!(!Shelf::within(Some(1 << 10)).takes(1));
+        let shelf = Shelf::within(Some(2 * held() + (1 << 30)));
         assert!(shelf.takes(1 << 20) && !shelf.takes(1 << 30));
-        let shelf = Shelf::new(None);
+        let shelf = Shelf::within(None);
         assert!(shelf.takes(3 << 30) && !shelf.takes(2 << 30));
     }
 
