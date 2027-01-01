@@ -3,9 +3,10 @@
 //! `passes/graph/simplify_regions.py`.
 
 use std::collections::hash_map::Entry;
+use std::iter::successors;
+use std::mem::{replace, take};
 
 use rustc_hash::FxHashMap;
-use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::function::{BlockId, Function, RegionId};
@@ -38,14 +39,17 @@ impl Function {
 /// Walk the blocks in depth from `entry`, taking the successors of each in
 /// their order.
 pub(crate) fn walk(function: &Function, entry: BlockId) -> Walk {
+    let count = function.blocks.len();
     let mut found = Walk {
-        preorder: vec![entry],
-        postorder: Vec::new(),
-        reached: vec![false; function.blocks.len()],
+        preorder: Vec::with_capacity(count),
+        postorder: Vec::with_capacity(count),
+        reached: vec![false; count],
     };
+    found.preorder.push(entry);
     found.reached[entry.index()] = true;
     // A block, and how many of its successors were looked at.
-    let mut stack = vec![(entry, 0)];
+    let mut stack = Vec::with_capacity(count);
+    stack.push((entry, 0));
     while let Some((block, looked_at)) = stack.last_mut() {
         let successors = function.successors(*block);
         let next = successors[*looked_at..]
@@ -65,11 +69,137 @@ pub(crate) fn walk(function: &Function, entry: BlockId) -> Walk {
     found
 }
 
+/// What stands for a block or a gate that is not known.
+const NONE: u32 = u32::MAX;
+
+/// A search for the gate of each block that can be reached: the nearest other one that
+/// every path to it goes through.
+///
+/// Cooper, Harvey and Kennedy, "A Simple, Fast Dominance Algorithm".
+struct Gates<'a> {
+    function: &'a Function,
+    /// The blocks, each before those it leads to, but for ways back.
+    order: Vec<BlockId>,
+    /// The place of each block in there, by its number.
+    turns: Vec<u32>,
+    /// The gate of each, both by their place in there. The first is its own.
+    found: Vec<u32>,
+    /// The places of those that a way back leads to.
+    heads: Vec<u32>,
+}
+
+impl<'a> Gates<'a> {
+    /// The number of each block's gate, by the number of the block.
+    fn of(function: &'a Function, mut postorder: Vec<BlockId>) -> Result<Vec<u32>, Stop> {
+        postorder.reverse();
+        let mut search = Self {
+            function,
+            turns: vec![NONE; function.blocks.len()],
+            found: vec![NONE; postorder.len()],
+            order: postorder,
+            heads: Vec::new(),
+        };
+        for (turn, block) in (0..).zip(&search.order) {
+            search.turns[block.index()] = turn;
+        }
+        search.found[0] = 0;
+        let others = 1..search.order.len() as u32;
+        search.go_over(others.clone())?;
+        // What a way back comes from had no gate yet. That makes a difference only where it
+        // does not go through the block it leads back to, which is seldom.
+        let heads = take(&mut search.heads);
+        while search.go_over(heads.iter().copied())? {
+            search.go_over(others.clone())?;
+        }
+        for (block, gate) in search.order.iter().zip(search.found) {
+            search.turns[block.index()] = search.order[gate as usize].0;
+        }
+        Ok(search.turns)
+    }
+
+    /// Find the gates of some blocks by those of the blocks that lead to them. True if any
+    /// has another one now.
+    fn go_over(&mut self, turns: impl Iterator<Item = u32>) -> Result<bool, Stop> {
+        let mut changed = false;
+        for turn in turns {
+            let mut gate = NONE;
+            for branch in self.function.branches_to(self.order[turn as usize]) {
+                let from = self.function[branch.op].block;
+                let from = from.map_or(NONE, |from| self.turns[from.index()]);
+                match self.found.get(from as usize) {
+                    // Nothing reaches that block.
+                    None => {}
+                    Some(&NONE) => self.heads.push(turn),
+                    Some(_) => gate = self.nearest_common(gate, from),
+                }
+            }
+            if gate == NONE {
+                return Err(Stop::NotRepeated("a block that can be reached has no gate"));
+            }
+            changed |= replace(&mut self.found[turn as usize], gate) != gate;
+        }
+        Ok(changed)
+    }
+
+    /// The nearest block that every path to either of two goes through.
+    fn nearest_common(&self, mut one: u32, mut other: u32) -> u32 {
+        if one == NONE {
+            return other;
+        }
+        while one != other {
+            // A gate has a lower place than its block.
+            let later = if one > other { &mut one } else { &mut other };
+            *later = self.found[*later as usize];
+        }
+        one
+    }
+}
+
+/// A list of blocks for each block, all of them in one.
+#[derive(Clone)]
+pub(crate) struct Lists {
+    /// Where the list of each block begins, by its number, and in the end where all end.
+    starts: Vec<u32>,
+    held: Vec<BlockId>,
+}
+
+impl Lists {
+    /// What `pairs` say: the number of a block, and one that goes last on its list. `count`
+    /// is how many blocks there are.
+    fn of(count: usize, pairs: impl DoubleEndedIterator<Item = (u32, BlockId)> + Clone) -> Self {
+        let mut starts = vec![0; count + 1];
+        for (block, _) in pairs.clone() {
+            starts[block as usize] += 1;
+        }
+        let mut end = 0;
+        for start in &mut starts {
+            end += *start;
+            *start = end;
+        }
+        // Now they say where each list ends. What goes on it, the last first, has that be
+        // one less, until it is where the list begins.
+        let mut held = vec![BlockId(NONE); end as usize];
+        for (block, other) in pairs.rev() {
+            let start = &mut starts[block as usize];
+            *start -= 1;
+            held[*start as usize] = other;
+        }
+        Self { starts, held }
+    }
+
+    pub(crate) fn of_block(&self, block: BlockId) -> &[BlockId] {
+        let [start, end] = [0, 1].map(|next| self.starts[block.index() + next] as usize);
+        &self.held[start..end]
+    }
+}
+
 /// For each block that can be reached, the blocks it is the last gate to:
 /// `DominatorTree.children`, in the order the walk first came to them.
 #[derive(Clone)]
 pub(crate) struct DominatorTree {
-    children: Vec<Vec<BlockId>>,
+    children: Lists,
+    /// The number of the gate of each block, by its own.
+    gates: Vec<u32>,
     /// When a walk of the tree comes to each block, and when it has been
     /// to all the blocks under it: `_enter` and `_leave`. Zero for a block
     /// the tree does not hold.
@@ -77,89 +207,41 @@ pub(crate) struct DominatorTree {
     leave: Vec<u32>,
 }
 
+/// When a walk of the tree comes to each block, and when it has been under it.
+fn times(preorder: &[BlockId], gates: &[u32]) -> (Vec<u32>, Vec<u32>) {
+    let below = &preorder[1..];
+    let gate = |block: &BlockId| gates[block.index()] as usize;
+    // How many blocks are under each, and itself. A gate comes before its blocks.
+    let mut sizes = vec![1; gates.len()];
+    for block in below.iter().rev() {
+        sizes[gate(block)] += sizes[block.index()];
+    }
+    let (mut enter, mut leave) = (vec![0; gates.len()], vec![0; gates.len()]);
+    enter[preorder[0].index()] = 1;
+    leave[preorder[0].index()] = 1;
+    // As long as the walk is under a block, that is when it was done with the last child.
+    for block in below {
+        let done = &mut leave[gate(block)];
+        enter[block.index()] = *done + 1;
+        *done += 2 * sizes[block.index()];
+        leave[block.index()] = enter[block.index()];
+    }
+    for block in preorder {
+        leave[block.index()] += 1;
+    }
+    (enter, leave)
+}
+
 impl DominatorTree {
-    /// Cooper, Harvey and Kennedy, "A Simple, Fast Dominance Algorithm".
     pub(crate) fn of(function: &Function, entry: BlockId) -> Result<Self, Stop> {
-        let Walk {
-            preorder,
-            postorder,
-            ..
-        } = walk(function, entry);
-        let count = function.blocks.len();
-        let mut rank = vec![0; count];
-        for (index, block) in postorder.iter().enumerate() {
-            rank[block.index()] = index;
-        }
-        let mut predecessors: Vec<SmallVec<[BlockId; 2]>> = vec![SmallVec::new(); count];
-        for block in &preorder {
-            for successor in function.successors(*block) {
-                predecessors[successor.index()].push(*block);
-            }
-        }
-
-        // The nearest block every path to a block goes through, once known.
-        let mut gate: Vec<Option<BlockId>> = vec![None; count];
-        gate[entry.index()] = Some(entry);
-        let nearest_common = |gate: &[Option<BlockId>], mut a: BlockId, mut b: BlockId| {
-            while a != b {
-                while rank[a.index()] < rank[b.index()] {
-                    a = gate[a.index()]?;
-                }
-                while rank[b.index()] < rank[a.index()] {
-                    b = gate[b.index()]?;
-                }
-            }
-            Some(a)
-        };
-        let unsettled = || Stop::NotRepeated("a block that can be reached has no gate");
-        let mut changed = true;
-        while changed {
-            changed = false;
-            // Every block but the first, each after the blocks that lead to it.
-            for block in postorder.iter().rev().skip(1) {
-                let mut new = None;
-                for predecessor in &predecessors[block.index()] {
-                    if gate[predecessor.index()].is_none() {
-                        continue;
-                    }
-                    new = match new {
-                        None => Some(*predecessor),
-                        Some(found) => {
-                            Some(nearest_common(&gate, found, *predecessor).ok_or_else(unsettled)?)
-                        }
-                    };
-                }
-                let new = new.ok_or_else(unsettled)?;
-                if gate[block.index()] != Some(new) {
-                    gate[block.index()] = Some(new);
-                    changed = true;
-                }
-            }
-        }
-
-        let mut children = vec![Vec::new(); count];
-        for block in preorder.iter().skip(1) {
-            let above = gate[block.index()].ok_or_else(unsettled)?;
-            children[above.index()].push(*block);
-        }
-
-        let (mut enter, mut leave) = (vec![0; count], vec![0; count]);
-        let mut clock = 0;
-        // A block, and whether the walk has been under it.
-        let mut pending = vec![(entry, false)];
-        while let Some((block, done)) = pending.pop() {
-            clock += 1;
-            if done {
-                leave[block.index()] = clock;
-                continue;
-            }
-            enter[block.index()] = clock;
-            pending.push((block, true));
-            let under = children[block.index()].iter().rev();
-            pending.extend(under.map(|child| (*child, false)));
-        }
+        let found = walk(function, entry);
+        let gates = Gates::of(function, found.postorder)?;
+        let below = found.preorder[1..].iter();
+        let below = below.map(|block| (gates[block.index()], *block));
+        let (enter, leave) = times(&found.preorder, &gates);
         Ok(Self {
-            children,
+            children: Lists::of(gates.len(), below),
+            gates,
             enter,
             leave,
         })
@@ -204,57 +286,42 @@ impl DominatorTree {
         let mut pending = vec![block];
         while let Some(at) = pending.pop() {
             found.push(at);
-            pending.extend(self.children[at.index()].iter().rev());
+            pending.extend(self.children(at).iter().rev());
         }
         Ok(found)
     }
 
     pub(crate) fn children(&self, block: BlockId) -> &[BlockId] {
-        &self.children[block.index()]
+        self.children.of_block(block)
     }
 
-    /// Every block of the tree, each before the blocks under it, and by the
-    /// number of each which block it is right under.
-    fn downward(&self, entry: BlockId, count: usize) -> (Vec<BlockId>, Vec<Option<BlockId>>) {
-        let mut parent = vec![None; count];
-        let mut downward = vec![entry];
-        let mut at = 0;
-        while let Some(block) = downward.get(at).copied() {
-            for child in self.children(block) {
-                parent[child.index()] = Some(block);
-                downward.push(*child);
-            }
-            at += 1;
-        }
-        (downward, parent)
+    /// The numbers of a block and of those above it, up to a gate, which is not among them.
+    fn up_to(&self, block: BlockId, gate: u32) -> impl Iterator<Item = u32> {
+        let above = |at: &u32| Some(self.gates[*at as usize]).filter(|above| above != at);
+        successors(Some(block.0), above).take_while(move |at| *at != gate)
     }
 
     /// `frontiers`: the dominance frontier of every block, where its dominance
-    /// ends. By the block's number; a block nothing reaches has none.
-    pub(crate) fn frontiers(&self, function: &Function, entry: BlockId) -> Vec<Vec<BlockId>> {
-        let count = function.blocks.len();
-        let (downward, parent) = self.downward(entry, count);
-        let mut frontier: Vec<Vec<BlockId>> = vec![Vec::new(); count];
-        for block in downward.into_iter().rev() {
-            let below = self.children(block).iter();
-            let below = below.flat_map(|child| &frontier[child.index()]);
-            let ends = function.successors(block).iter().chain(below).copied();
-            let ends = ends.filter(|end| parent[end.index()] != Some(block));
-            frontier[block.index()] = each_once(ends);
+    /// ends. A block nothing reaches has none.
+    pub(crate) fn frontiers(&self, function: &Function) -> Lists {
+        let count = self.gates.len();
+        let mut ends = Vec::new();
+        // For which block each was gone through last.
+        let mut last = vec![NONE; count];
+        for block in function.blocks_in_order() {
+            // The gate of the first block is that block, and it dominates itself.
+            let gate = self.gates[block.index()];
+            let gate = if gate == block.0 { NONE } else { gate };
+            for branch in function.branches_to(block) {
+                let from = function[branch.op].block.filter(|from| self.holds(*from));
+                let up = from.into_iter().flat_map(|from| self.up_to(from, gate));
+                // What is above one that was gone through for this block was so too.
+                let new = up.take_while(|at| replace(&mut last[*at as usize], block.0) != block.0);
+                ends.extend(new.map(|at| (at, block)));
+            }
         }
-        frontier
+        Lists::of(count, ends.iter().copied())
     }
-}
-
-/// The blocks in the order they come in, each of them once.
-fn each_once(blocks: impl Iterator<Item = BlockId>) -> Vec<BlockId> {
-    let mut found: Vec<BlockId> = Vec::new();
-    for block in blocks {
-        if !found.contains(&block) {
-            found.push(block);
-        }
-    }
-    found
 }
 
 /// The trees of regions, each kept until it is said to be stale, as MLIR's
@@ -313,29 +380,70 @@ impl Dominance {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
-    use crate::function::NewOp;
-    use crate::function::testing::OTHER;
-    use crate::kinds::{Cf, Kind};
+    use crate::function::testing::Build;
 
     /// Blocks that hold one operation each, which leads where `leads` says.
     fn blocks(leads: &[&[u32]]) -> Function {
-        let mut function = Function::new(Vec::new());
-        for successors in leads {
-            let block = function.append_block(&[]);
-            let successors: Vec<BlockId> = successors.iter().map(|to| BlockId(*to)).collect();
-            let kind: Kind = match successors.len() {
-                0 => OTHER.into(),
-                1 => Cf::Branch.into(),
-                _ => Cf::CondBranch { handed: [0, 0] }.into(),
-            };
-            function.append_op(block, NewOp::reading(kind, &[]).leading_to(&successors));
+        let mut made = Build::new(&[]);
+        let all: Vec<BlockId> = leads.iter().map(|_| made.block(&[])).collect();
+        for (block, leads) in all.iter().zip(leads) {
+            let leads: Vec<BlockId> = leads.iter().map(|to| BlockId(*to)).collect();
+            made.other(*block, &[], &leads);
         }
-        function
+        made.done()
     }
 
     fn numbers(blocks: &[BlockId]) -> Vec<u32> {
         blocks.iter().map(|block| block.0).collect()
+    }
+
+    /// The blocks that some way leads to from the first that does not go through `without`.
+    fn reached(leads: &[Vec<u32>], without: Option<u32>) -> Vec<u32> {
+        let mut found = vec![0];
+        let mut at = 0;
+        while let Some(block) = found.get(at).copied() {
+            let next = leads[block as usize].iter();
+            let new = next.filter(|next| Some(block) != without && !found.contains(next));
+            let new: Vec<u32> = new.copied().collect();
+            found.extend(new);
+            at += 1;
+        }
+        found.retain(|block| Some(*block) != without);
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    proptest! {
+        #[test]
+        fn a_block_dominates_those_that_no_way_gets_to_without_it(
+            leads in prop::collection::vec(prop::collection::vec(0..9_u32, 0..4), 9),
+        ) {
+            let function = blocks(&leads.iter().map(Vec::as_slice).collect::<Vec<_>>());
+            let tree = DominatorTree::of(&function, BlockId(0)).unwrap();
+            let frontiers = tree.frontiers(&function);
+            let all = reached(&leads, None);
+            for one in &all {
+                let without = reached(&leads, Some(*one));
+                let under = |other: &u32| other != one && !without.contains(other);
+                for other in &all {
+                    let found = tree.properly_dominates(BlockId(*one), BlockId(*other));
+                    prop_assert_eq!(found, under(other));
+                }
+                // Its dominance ends where a way leads to from a block that it dominates.
+                let ends = |to: &&u32| {
+                    let mut from = all.iter().filter(|from| *from == one || under(from));
+                    !under(to) && from.any(|from| leads[*from as usize].contains(to))
+                };
+                let ends: Vec<u32> = all.iter().filter(ends).copied().collect();
+                let mut found = numbers(frontiers.of_block(BlockId(*one)));
+                found.sort_unstable();
+                prop_assert_eq!(found, ends);
+            }
+        }
     }
 
     #[test]

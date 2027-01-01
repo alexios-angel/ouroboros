@@ -556,14 +556,14 @@ impl Promotion<'_> {
         variables: &[Place],
     ) -> Result<DominatorTree, Stop> {
         let tree = DominatorTree::of(function, self.entry)?;
-        let frontier = tree.frontiers(function, self.entry);
+        let frontiers = tree.frontiers(function);
         self.joins = vec![Vec::new(); function.blocks.len()];
         let (mut writers, exposed) = self.writers(function);
         for key in variables.iter().filter(|key| exposed.contains(key)) {
             let mut work = writers.remove(key).unwrap_or_default();
             let mut placed = vec![false; function.blocks.len()];
             while let Some(block) = work.pop() {
-                for far in &frontier[block.index()] {
+                for far in frontiers.of_block(block) {
                     if !std::mem::replace(&mut placed[far.index()], true) {
                         self.joins[far.index()].push(*key);
                         work.push(*far);

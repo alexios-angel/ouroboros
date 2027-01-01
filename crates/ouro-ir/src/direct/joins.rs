@@ -25,15 +25,18 @@ fn written(function: &Function, used: &Used) -> Vec<FixedBitSet> {
 /// block's number: those written in a block whose dominance ends there, or for
 /// which such a block takes an argument.
 pub(super) fn joins(function: &Function, tree: &DominatorTree, used: &Used) -> Vec<FixedBitSet> {
-    let written = written(function, used);
-    let frontier = tree.frontiers(function, used.flow.order[0]);
+    let mut new = written(function, used);
+    let frontiers = tree.frontiers(function);
     let mut joins = vec![used.no_variables(); function.blocks.len()];
     let mut work: Vec<_> = function.blocks_in_order().collect();
     while let Some(block) = work.pop() {
-        // An argument is a new value of the variable as well.
-        let new = &written[block.index()] | &joins[block.index()];
-        let far = frontier[block.index()].iter().copied();
-        work.extend(far.filter(|far| add(&mut joins[far.index()], &new)));
+        let far = frontiers.of_block(block).iter().copied();
+        work.extend(far.filter(|far| {
+            let grows = add(&mut joins[far.index()], &new[block.index()]);
+            // An argument is a new value of the variable as well.
+            new[far.index()].union_with(&joins[far.index()]);
+            grows
+        }));
     }
     joins
 }
