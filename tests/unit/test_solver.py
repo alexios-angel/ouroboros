@@ -220,6 +220,7 @@ def test_z3_is_told_where_its_library_is(tmp_path: Path, monkeypatch: pytest.Mon
     with pytest.raises(ImportError) as said:
         solve.registry.get("solvers", "z3").search([], 1)
     assert all(Path(folder).is_absolute() for folder in said.value.args[0])
+    assert not hasattr(builtins, "Z3_LIB_DIRS"), "what this process imports later is not ours"
 
 
 def test_z3_and_zorn_agree() -> None:

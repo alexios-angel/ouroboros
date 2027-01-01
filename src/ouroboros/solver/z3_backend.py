@@ -77,6 +77,18 @@ def _installed() -> bool:
     return importlib.util.find_spec("z3") is not None
 
 
+def _imported() -> Any:
+    """Z3's Python. On its own it would look for its library in the current folder first, and
+    what lies there may have come with the program. Who uses this package may have told it."""
+    folders = [*(f"{one}/z3/lib" for one in sys.path), f"{sys.prefix}/lib"]
+    told = vars(builtins).setdefault("Z3_LIB_DIRS", folders)
+    try:
+        return importlib.import_module("z3")
+    finally:
+        if told is folders:
+            del vars(builtins)["Z3_LIB_DIRS"]
+
+
 @register_solver
 class Z3Solver:
     name = "z3"
@@ -85,12 +97,7 @@ class Z3Solver:
         return _installed()
 
     def search(self, conditions: Sequence[Expr], budget: int) -> Answer:
-        # It would look for its own library in the current folder first, and what lies there may
-        # have come with the program.
-        folders = [*(f"{one}/z3/lib" for one in sys.path), f"{sys.prefix}/lib"]
-        vars(builtins)["Z3_LIB_DIRS"] = folders
-        import z3  # ty: ignore[import-not-found]
-
+        z3 = _imported()
         # A context of its own, so an earlier question cannot change this one's answer.
         context = z3.Context()
         solver = z3.SolverFor("QF_BV", ctx=context)
