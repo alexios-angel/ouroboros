@@ -395,30 +395,33 @@ class Run:
     # Memory
 
     def _missing(self, _uc: Any, _access: int, address: int, size: int, *_more: Any) -> bool:
-        """Give an address memory at the moment the code needs it, but not without end."""
-        if len(self.pages) >= self.code.room:
-            self._stop(f"needs more than {self.code.room * PAGE >> 20} MiB of memory")
-            return False
+        """Give an address memory at the moment the code needs it."""
         return self._is_there(address, size)
 
     def _is_there(self, address: int, size: int) -> bool:
-        """See to it that there is memory at an address. The lowest and highest have none, and
-        where the new code is, only that has some."""
+        """See to it that there is memory at an address, but not without end. The lowest and
+        highest have none, and where the new code is, only that has some."""
         if NEW <= address < CALLED:
             return self.code.brings(address, size)
         if not LOWEST <= address <= ALL_THERE_IS - PAGE - size:
             return False
         try:
-            for page in range(address & -PAGE, address + size, PAGE):
-                self._bring(page)
+            return all(map(self._has, range(address & -PAGE, address + size, PAGE)))
         except Exception as wrong:
             self.wrong = wrong
             raise
+
+    def _has(self, page: int) -> bool:
+        """Bring a page that is not there yet, if the code may have one more."""
+        if page in self.pages:
+            return True
+        if len(self.pages) >= self.code.room:
+            self._stop(f"needs more than {self.code.room * PAGE >> 20} MiB of memory")
+            return False
+        self._bring(page)
         return True
 
     def _bring(self, page: int) -> None:
-        if page in self.pages:
-            return
         seed = self.start.seed
         if is_stack(page):
             data = self._unwritten(STACKED) * PAGE

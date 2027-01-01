@@ -225,6 +225,11 @@ void tells_where(void) { volatile uint32_t a = 1; hook((uint32_t)(uintptr_t)&a ^
 void writes_far(void) { volatile char of[16]; of[0x8fffffffe] = 0; }
 /* The tool has the new code there. */
 uint32_t strays(void) { return *(volatile uint32_t *)0x600000000000; }
+/* Each copy is a call only if its size can be anything. */
+void scatters(uint8_t *to, uint32_t size)
+{
+    for (int i = 0; i < 600; i++) memcpy(to + 4096 * i, text, size | 1);
+}
 uint32_t ends_before(uint64_t a, uint64_t b) { return a + (b | 0xffffffff00000000) < a; }
 uint64_t picked(const uint64_t *from, uint64_t a)
 {
@@ -648,6 +653,10 @@ NOT_TOLD = {
     ),
     "a function that needs much memory": (
         "void strides(uint8_t *to)\n{\n    to[0] = 1;\n}",
+        "mostly the original needs more than 2 MiB of memory",
+    ),
+    "a function that copies to much memory": (
+        "void scatters(uint8_t *to, uint32_t size)\n{\n    to[0] = 1;\n}",
         "mostly the original needs more than 2 MiB of memory",
     ),
     "a function that is not there": (
