@@ -1,7 +1,6 @@
 //! Which functions never come back to where they are called.
 
 use cpp_demangle::{BorrowedSymbol, DemangleOptions};
-use msvc_demangler::DemangleFlags;
 
 /// Functions of the systems' libraries, by the names linkers have for them, in
 /// order.
@@ -56,8 +55,11 @@ pub fn never_returns(symbol: &str) -> bool {
 /// The name that a function has in its source, read out of the symbol which a
 /// compiler of C++ or Rust made of it. None for any other symbol.
 fn in_source(symbol: &str) -> Option<String> {
-    if symbol.starts_with('?') {
-        return msvc_demangler::demangle(symbol, DemangleFlags::NAME_ONLY).ok();
+    if let Some(symbol) = symbol.strip_prefix('?') {
+        // Microsoft's `?terminate@std@@YAXXZ`. What the lists have has no types
+        // in its name, so that nothing else has to be understood.
+        let (name, _) = symbol.split_once("@@")?;
+        return Some(name.rsplit('@').collect::<Vec<_>>().join("::"));
     }
     if let Ok(name) = rustc_demangle::try_demangle(symbol) {
         // Without the hash at its end.
@@ -103,6 +105,18 @@ mod tests {
             "?rethrow_exception@std@@YAXVexception_ptr@1@@Z",
         ] {
             assert!(never_returns(symbol), "{symbol}");
+        }
+    }
+
+    #[test]
+    fn what_a_function_of_microsoft_takes_is_not_read() {
+        // A pointer to a pointer to ..., and functions that take the one before.
+        let deep = format!("?f@@YAX{}H@Z", "PA".repeat(1 << 20));
+        let more: Vec<_> = (0..9)
+            .map(|number| format!("P6AX{}@Z", number.to_string().repeat(32)))
+            .collect();
+        for symbol in [deep, format!("?f@@YAXP6AXH@Z{}@Z", more.concat())] {
+            assert!(!never_returns(&symbol));
         }
     }
 

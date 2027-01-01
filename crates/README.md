@@ -54,7 +54,7 @@ or plainer to read than writing the same thing here would.
 | `clap` | `ouro-engine`, an example of `ouro-sleigh` | the arguments of the programs |
 | `lz4_flex` | `ouro-engine` | the C of each function, packed until its source file is written: that of a large program is gigabytes |
 | `rayon` | `ouro-engine` | the work on all cores |
-| `cpp_demangle`, `msvc-demangler`, `rustc-demangle` | `ouro-library` | the names of functions in the source, read out of the symbols that compilers of C++ and Rust make of them |
+| `cpp_demangle`, `rustc-demangle` | `ouro-library` | the names of functions in the source, read out of the symbols that compilers of C++ and Rust make of them |
 | `plimsoll-number` | `ouro-print` | the decimal digits of a `long double`. The release of [Plimsoll](https://github.com/alexios-angel/plimsoll) is not on crates.io, so `Cargo.toml` names its commit |
 | `postcard` | `ouro-library` | what the headers say, in a form that is read four times faster than the JSON it is made from |
 | `ruint` | `ouro-core`, `ouro-ir`, `ouro-analysis` | a known number: 512 bits, as wide as the widest register, or 128 where a set lists them |
