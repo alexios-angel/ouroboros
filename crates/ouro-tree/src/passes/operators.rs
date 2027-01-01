@@ -18,10 +18,11 @@
 use crate::editor::Editor;
 use crate::tree::{ExprId, ExprKind, Operator, Prefix, Tree};
 use crate::ty::Ty;
+use crate::uses::Found;
 
 /// Write the expressions of a function by the operators that say more.
 pub fn operators(tree: &mut Tree) {
-    let mut edit = Editor::go_on(tree);
+    let mut edit = Editor::knowing(tree, Found::Places);
     // Each comes after its parts, so what was made of those counts for it. Only
     // assignments are asked where they stand, and by then none was moved.
     for expr in edit.tree.all_exprs() {

@@ -214,7 +214,7 @@ impl Tree {
         found
     }
 
-    fn find_stmts(&self, block: BlockId, found: &mut Vec<StmtId>) {
+    pub(crate) fn find_stmts(&self, block: BlockId, found: &mut Vec<StmtId>) {
         for stmt in &self[block] {
             found.push(*stmt);
             self.each_below(*stmt, |below| match below {

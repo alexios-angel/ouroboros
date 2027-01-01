@@ -6,7 +6,7 @@
 use crate::editor::Editor;
 use crate::tree::{ExprId, ExprKind, Tree, VarId};
 use crate::ty::Ty;
-use crate::uses::Above;
+use crate::uses::{Above, Found};
 
 /// Make a variable whose every read is cast at once to one whole number that
 /// number, where it is no wider than the variable.
@@ -15,7 +15,7 @@ use crate::uses::Above;
 /// bits: what is set to it is cut as each read was. A variable that is set to
 /// nothing but truths, 0 and 1 is made a `bool`, the flag it is.
 pub fn narrow(tree: &mut Tree) {
-    let mut pass = Narrow(Editor::go_on(tree));
+    let mut pass = Narrow(Editor::knowing(tree, Found::Places));
     for at in 0..pass.0.uses.declared().len() {
         let var = pass.0.uses.declared()[at];
         pass.0.uses.forget_gone(var);

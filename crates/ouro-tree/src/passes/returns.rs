@@ -4,7 +4,7 @@
 use crate::around::Around;
 use crate::editor::Editor;
 use crate::tree::{BlockId, ExprId, ExprKind, StmtId, StmtKind, SwitchId, Tree, VarId};
-use crate::uses::Above;
+use crate::uses::{Above, Found};
 
 /// Return each value where it is set, when a variable only carries it to a
 /// `return`. Take away the `else` after a side that goes elsewhere, and the
@@ -13,7 +13,7 @@ use crate::uses::Above;
 /// A call that never comes back is a statement and no value to return, and no
 /// `return` follows it.
 pub fn returns(tree: &mut Tree, around: &dyn Around) {
-    let mut edit = Editor::go_on(tree);
+    let mut edit = Editor::knowing(tree, Found::Places);
     let stmts = edit.all_stmts();
     edit.last_calls(&stmts, around);
     let mut pass = Returning {

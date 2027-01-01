@@ -2,7 +2,7 @@
 
 use crate::tree::{BlockId, Expr, ExprId, ExprKind, StmtId, StmtKind, Tree, VarId};
 use crate::ty::{Ty, Type};
-use crate::uses::{Above, Uses};
+use crate::uses::{Above, Found, Uses};
 use crate::walk::Parts;
 
 /// A tree and where everything in it stands: what a pass works with.
@@ -28,17 +28,14 @@ impl<'t> Editor<'t> {
     /// Find where everything in a tree stands, by a walk through it only where
     /// it was changed since the last one.
     pub fn new(tree: &'t mut Tree) -> Self {
-        let mut uses = std::mem::take(&mut tree.uses);
-        uses.find(tree);
-        Self { tree, uses }
+        Self::knowing(tree, Found::All)
     }
 
-    /// The same without a walk where each pass since the last one
-    /// [kept](Self::keep) what that found: for one that asks neither in which
-    /// order things are worked out nor for lists of all there is.
-    pub(crate) fn go_on(tree: &'t mut Tree) -> Self {
+    /// The same for one who asks for no more than this: without a walk where
+    /// the passes since the last one left so much.
+    pub(crate) fn knowing(tree: &'t mut Tree, asked: Found) -> Self {
         let mut uses = std::mem::take(&mut tree.uses);
-        uses.go_on(tree);
+        uses.find(tree, asked);
         Self { tree, uses }
     }
 
@@ -51,7 +48,7 @@ impl<'t> Editor<'t> {
     /// holds.
     #[must_use]
     pub(crate) fn all_stmts(&self) -> Vec<StmtId> {
-        if self.uses.are_new(self.tree) {
+        if self.uses.are_listed(self.tree) {
             self.uses.stmts().to_vec()
         } else {
             self.tree.all_stmts()
@@ -366,6 +363,35 @@ mod tests {
         let places = edit.uses.places().iter();
         let vars = places.filter_map(|place| edit.tree.var_of(*place));
         assert_eq!(vars.collect::<Vec<_>>(), [small.vars[1]; 2]);
+    }
+
+    #[test]
+    fn lists_are_in_order_again_once_two_variables_are_one() {
+        // `2 = 0; 1 = 0; 0; 2;`, where 2 becomes 0, and `1 = 0` goes.
+        let mut small = Small::new(3);
+        let gone = small.set(1, 0);
+        let line = [small.set(2, 0), gone, small.read(0), small.read(2)];
+        small.run(line.map(Expr));
+        let mut edit = Editor::new(&mut small.tree);
+        edit.rename(small.vars[2], small.vars[0]);
+        let gone = edit.uses.stmt_of(gone).unwrap();
+        edit.take_out(&[gone]);
+        edit.uses.list_again(edit.tree);
+        let (listed, found) = (&edit.uses, Uses::of(edit.tree));
+        assert_eq!(listed.places().len(), 4);
+        assert_eq!(listed.places(), found.places());
+        let of_var = |uses: &Uses| {
+            small
+                .vars
+                .iter()
+                .map(|var| uses.of_var(*var).to_vec())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of_var(listed), of_var(&found));
+        assert_eq!(
+            (listed.stmts(), listed.declared()),
+            (found.stmts(), found.declared())
+        );
     }
 
     #[test]

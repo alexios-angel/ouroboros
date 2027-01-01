@@ -42,6 +42,7 @@ use crate::declared::Declared;
 use crate::editor::Editor;
 use crate::tree::{ExprId, Tree, VarId};
 use crate::ty::{Ty, Type};
+use crate::uses::Found;
 
 /// Make a variable a pointer to the type that most of what is read and written
 /// at the addresses it holds has, where that saves casts.
@@ -64,7 +65,7 @@ pub fn pointers<'t>(tree: &'t mut Tree, entry: u64, around: &'t dyn Around) {
         kept: Vec::new(),
         told,
         word: around.widths().address,
-        edit: Editor::new(tree),
+        edit: Editor::knowing(tree, Found::Lists),
         entry,
         around,
     };

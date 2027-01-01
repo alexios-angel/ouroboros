@@ -16,13 +16,13 @@ use crate::around::Around;
 use crate::editor::Editor;
 use crate::tree::{BlockId, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree, VarId};
 use crate::ty::Ty;
-use crate::uses::Above;
+use crate::uses::{Above, Found};
 use crate::walk::Parts;
 
 /// Join tests that stand one in another or lead to the same, and write once
 /// what two ways have in common.
 pub fn branches(tree: &mut Tree, around: &dyn Around) {
-    let edit = Editor::go_on(tree);
+    let edit = Editor::knowing(tree, Found::Places);
     let stmts = edit.all_stmts();
     let mut pass = Branches { edit, around };
     // Each comes after what it holds and what follows it, as those are by then.

@@ -17,16 +17,28 @@ pub enum Above {
     Nothing,
 }
 
+/// How much of a [`Uses`] is what a walk through the tree would find.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Found {
+    /// Nothing that anybody may count on.
+    #[default]
+    Nothing,
+    /// Where all stands. The lists may be in an old order and hold what is gone.
+    Places,
+    /// The lists as well, but for [that of all expressions](Uses::exprs).
+    Lists,
+    /// All of it.
+    All,
+}
+
 /// Where each part of a tree stands, as it was when this was found.
 ///
 /// It goes out of date where something is moved, and [`Uses::set_above`] brings
 /// it up to date. What is made anew stands under nothing until then.
 #[derive(Clone, Default, Debug)]
 pub struct Uses {
-    /// How often the tree had been changed when this was found.
-    found_at: Option<u64>,
-    /// The same when a pass last [kept](Uses::keep) this.
-    kept_at: Option<u64>,
+    /// How much of this holds, for a tree that was changed so many times.
+    known: (Found, u64),
     stmts: Vec<StmtId>,
     above: Vec<Above>,
     places: Vec<ExprId>,
@@ -51,40 +63,71 @@ impl Uses {
     #[must_use]
     pub fn of(tree: &Tree) -> Self {
         let mut found = Self::default();
-        found.find(tree);
+        found.find(tree, Found::All);
         found
     }
 
-    /// Go through a tree once and find them, unless nothing was changed there
-    /// since that was done last.
-    pub(crate) fn find(&mut self, tree: &Tree) {
-        if self.are_new(tree) {
+    /// How much of this holds for a tree as it is by now.
+    fn known(&self, tree: &Tree) -> Found {
+        let (known, changes) = self.known;
+        if changes == tree.changes() {
+            known
+        } else {
+            Found::Nothing
+        }
+    }
+
+    /// Go through a tree once and find them, unless so much is known of it as
+    /// it is by now.
+    pub(crate) fn find(&mut self, tree: &Tree, asked: Found) {
+        let known = self.known(tree);
+        if known >= asked {
             debug_assert!(self.are_of(tree), "a change of the tree was not counted");
+            debug_assert!(known < Found::Lists || self.are_in_order(tree));
             return;
         }
         self.forget(tree);
         if let Some(body) = tree.body {
             self.add_block(tree, body);
         }
-        self.found_at = Some(tree.changes());
-        self.kept_at = self.found_at;
+        self.known = (Found::All, tree.changes());
     }
 
-    /// Say that a pass kept this right in all it changed. Only the order of
-    /// the lists may be old then, and they may hold what is gone.
+    /// Say that a pass kept this right in all it changed, but for the lists.
     pub(crate) fn keep(&mut self, tree: &Tree) {
         for var in 0..self.has_address.len() {
             self.has_address[var] = self.has_address[var] && self.is_addressed(tree, var);
         }
         debug_assert!(self.are_of(tree), "a pass lost sight of what it changed");
-        self.kept_at = Some(tree.changes());
+        self.known = (self.known(tree).max(Found::Places), tree.changes());
     }
 
-    /// Find them again, unless every pass since that was done last kept them.
-    pub(crate) fn go_on(&mut self, tree: &Tree) {
-        if self.kept_at != Some(tree.changes()) {
-            self.find(tree);
+    /// Put the lists in the order of a walk again, without what is gone. That
+    /// is enough where a pass gave variables other names, took statements out,
+    /// and put only such elsewhere that use no variable.
+    pub(crate) fn list_again(&mut self, tree: &Tree) {
+        let mut places = std::mem::take(&mut self.places);
+        places.retain(|place| self.stmt_of(*place).is_some());
+        self.of_var.iter_mut().for_each(SmallVec::clear);
+        for place in &places {
+            if let Some(var) = tree.var_of(*place) {
+                self.of_var[var.index()].push(*place);
+            }
         }
+        self.places = places;
+        self.stmts.clear();
+        if let Some(body) = tree.body {
+            tree.find_stmts(body, &mut self.stmts);
+        }
+        self.declared.clone_from(&tree.params);
+        self.declared_by.fill(None);
+        for stmt in &self.stmts {
+            if let StmtKind::Local(var) = tree[*stmt].kind {
+                self.declared.push(var);
+                self.declared_by[var.index()] = Some(*stmt);
+            }
+        }
+        self.known = (self.known(tree).max(Found::Lists), tree.changes());
     }
 
     /// Whether some place of a variable stands under what takes its address.
@@ -99,9 +142,9 @@ impl Uses {
             })
     }
 
-    /// Whether nothing was changed in a tree since this was found for it.
-    pub(crate) fn are_new(&self, tree: &Tree) -> bool {
-        self.found_at == Some(tree.changes())
+    /// Whether the lists are right for a tree as it is by now.
+    pub(crate) fn are_listed(&self, tree: &Tree) -> bool {
+        self.known(tree) >= Found::Lists
     }
 
     /// Know nothing any more, and have the room that a tree takes.
@@ -272,6 +315,14 @@ impl Uses {
             && self.of_var.iter().flatten().all(is_known)
             && now.stmts.iter().all(is_held)
             && now.declared.iter().all(is_used)
+    }
+
+    /// Whether the lists are what a walk would find.
+    fn are_in_order(&self, tree: &Tree) -> bool {
+        let now = Self::of(tree);
+        self.stmts == now.stmts
+            && (&self.places, &self.of_var) == (&now.places, &now.of_var)
+            && (&self.declared, &self.declared_by) == (&now.declared, &now.declared_by)
     }
 
     /// Every expression that is a variable as a place, in the order they are
