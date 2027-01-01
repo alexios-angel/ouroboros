@@ -33,9 +33,7 @@ pub struct Program<'data> {
     entry: Option<u64>,
     segments: Vec<Segment<'data>>,
     starts: Vec<Start>,
-    /// Where a function goes on that began somewhere else: no function starts
-    /// there, whoever says so.
-    parts: Vec<u64>,
+    parts: Vec<Start>,
     names: Vec<(u64, Cow<'data, str>)>,
     /// Where a piece of data starts, and how many bytes it has.
     sizes: Vec<(u64, u64)>,
@@ -211,6 +209,26 @@ impl<'data> Program<'data> {
         &self.starts
     }
 
+    /// Where the parts start that a compiler moved away from their functions,
+    /// each once and the lowest first. Whoever jumps there goes on in the same
+    /// function.
+    ///
+    /// The file does not say whose they are. One that nobody jumps to can be a
+    /// function after all, or only an exception leads there.
+    #[must_use]
+    pub fn parts(&self) -> &[Start] {
+        &self.parts
+    }
+
+    /// The part that an address is in.
+    #[must_use]
+    pub fn part_at(&self, address: u64) -> Option<&Start> {
+        let after = self.parts.partition_point(|part| part.address <= address);
+        let part = &self.parts[after.checked_sub(1)?];
+        let is_within = part.end.is_some_and(|end| address < end);
+        (is_within || part.address == address).then_some(part)
+    }
+
     /// The entries of the table that tells how to leave each function while it
     /// runs, in its order. Only an ELF file is asked for it.
     ///
@@ -293,6 +311,19 @@ mod tests {
         assert!(program.segment_at(39).is_some());
         assert_eq!(program.bytes_at(39), b"", "the file has nothing for it");
         assert_eq!(program.segment_at(40), None);
+    }
+
+    #[test]
+    fn a_part_goes_to_its_end() {
+        let mut program = Program::new(Format::Elf, "x86:LE:64:default");
+        let part = |address, end| Start {
+            end,
+            ..Start::at(address, Sources::PART)
+        };
+        program.parts = vec![part(8, Some(16)), part(20, None)];
+        let part_at = |address| program.part_at(address).map(|part| part.address);
+        assert_eq!([7, 8, 15, 16].map(part_at), [None, Some(8), Some(8), None]);
+        assert_eq!([20, 21].map(part_at), [Some(20), None]);
     }
 
     #[test]

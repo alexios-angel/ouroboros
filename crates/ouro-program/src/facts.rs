@@ -56,6 +56,12 @@ impl Start {
             said_by,
         }
     }
+
+    /// Whether only a part of a function starts there. Whoever calls it or
+    /// gives it a name of its own knows better.
+    pub(crate) const fn is_part(&self) -> bool {
+        self.said_by.without(Sources::UNWIND).0 == Sources::PART.0
+    }
 }
 
 /// Which source file a function or a piece of data came from.
@@ -91,6 +97,9 @@ impl Sources {
     /// Other programs may ask for it by a name or a number, so not all its
     /// callers have to be in this one.
     pub const EXPORT: Self = Self(1 << 6);
+    /// It is where a function goes on that started elsewhere: its compiler
+    /// moved away what hardly ever runs. Its name says so.
+    pub(crate) const PART: Self = Self(1 << 7);
 
     /// Whether any of the `others` is among them.
     #[must_use]
@@ -102,6 +111,11 @@ impl Sources {
     #[must_use]
     pub const fn with(self, others: Self) -> Self {
         Self(self.0 | others.0)
+    }
+
+    /// These but for the `others`.
+    pub(crate) const fn without(self, others: Self) -> Self {
+        Self(self.0 & !others.0)
     }
 }
 
@@ -115,6 +129,7 @@ impl fmt::Debug for Sources {
             (Self::STARTER, "STARTER"),
             (Self::LIST, "LIST"),
             (Self::EXPORT, "EXPORT"),
+            (Self::PART, "PART"),
         ];
         let said = names.iter().filter(|(source, _)| self.has(*source));
         let said: Vec<&str> = said.map(|(_, name)| *name).collect();

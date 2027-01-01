@@ -123,10 +123,11 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
                 .extend((size > 0).then_some((address, size)));
             return;
         }
-        if is_cold(name) {
-            self.program.parts.push(address);
-            return;
-        }
-        self.program.starts.push(start(Sources::SYMBOL));
+        let said_by = if is_cold(name) {
+            Sources::PART
+        } else {
+            Sources::SYMBOL
+        };
+        self.program.starts.push(start(said_by));
     }
 }

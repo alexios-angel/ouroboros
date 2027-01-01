@@ -112,11 +112,11 @@ impl<'data> Program<'data> {
         // Of two for one address the longer one counts.
         keep_last(&mut self.sizes, |size| size.0);
         self.settle_starts();
-        self.parts.sort_unstable();
-        let parts = &self.parts;
-        self.starts.retain(|start| {
-            start.said_by != Sources::UNWIND || parts.binary_search(&start.address).is_err()
-        });
+        let starts = self.starts.drain(..);
+        (self.parts, self.starts) = starts.partition(Start::is_part);
+        for start in &mut self.starts {
+            start.said_by = start.said_by.without(Sources::PART);
+        }
     }
 
     fn settle_starts(&mut self) {
@@ -190,11 +190,13 @@ mod tests {
     #[test]
     fn a_part_of_a_function_is_none_unless_another_says_so() {
         let mut program = program();
-        program.parts = vec![16, 8];
         program.starts = [8, 16, 24].map(|at| Start::at(at, Sources::UNWIND)).into();
+        let named = [16, 8, 32].map(|at| Start::at(at, Sources::PART));
+        program.starts.extend(named);
         program.starts.push(Start::at(16, Sources::SYMBOL));
         program.settle();
-        let starts: Vec<u64> = program.functions().iter().map(|s| s.address).collect();
-        assert_eq!(starts, [16, 24]);
+        let all = [program.functions(), program.parts()];
+        let all = all.map(|starts| starts.iter().map(|s| s.address).collect::<Vec<_>>());
+        assert_eq!(all, [[16, 24], [8, 32]]);
     }
 }
