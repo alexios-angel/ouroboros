@@ -1154,6 +1154,34 @@ def test_nothing_comes_after_a_library_function_that_never_comes_back(tmp_path: 
     assert [said("a"), said("0")] == [pair.SAME, pair.DIFFERENT]
 
 
+# Most of the time there is nothing to do here, and the frame is made only where there is. That
+# looks like the start of another function, and the program is said to have one there.
+EARLY = """
+#include <stdint.h>
+__attribute__((noipa)) uint32_t square(uint32_t a) { return a * a; }
+uint32_t early(uint32_t a);
+__asm__(
+    ".globl early, behind\\n .type early, @function\\n .type behind, @function\\n"
+    "early: test %edi, %edi\\n jne behind\\n xor %eax, %eax\\n ret\\n"
+    "behind: push %rbp\\n mov %rsp, %rbp\\n call square\\n inc %eax\\n pop %rbp\\n ret\\n"
+);
+void _start(void) { early(0); }
+"""
+
+
+def test_the_c_says_where_no_function_begins(tmp_path: Path) -> None:
+    linked(tmp_path, EARLY, "-lgcc_s")
+
+    def said(more: str) -> str:
+        source = tmp_path / f"{more}.c"
+        text = f"uint32_t early(uint32_t a)\n{{\n    return a ? square(a) + {more} : 0;\n}}"
+        before = "#include <stdint.h>\n\nuint32_t square(uint32_t a);\n\n"
+        source.write_text(f"{before}{text}\n", encoding="utf-8")
+        return judged(Job(tmp_path / "small", source, tmp_path / "small.ouro"), "early").said
+
+    assert [said("1"), said("2")] == [pair.SAME, pair.DIFFERENT]
+
+
 # What is `gcd` in the program with names.
 UNKNOWN = """\
 uint32_t FUN_001012b0(uint32_t param_1, uint32_t param_2)

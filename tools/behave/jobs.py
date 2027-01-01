@@ -90,6 +90,7 @@ def opened(job: Job) -> tuple[Program, Listing]:
     """What every function of a job needs, read once in each process."""
     program, listing = Program(job.project), Listing.of(job.listing)
     choose(program)
+    program.written = frozenset(map(program.place_of, listing.functions))
     if listing.files:
         # Here each function has a name of its own.
         program.first.clear()

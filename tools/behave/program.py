@@ -145,6 +145,8 @@ class Program:
         self.ignored = Counter[tuple[int, int, int]]()
         # Where the code of a function is, for those that were asked about.
         self.owned: dict[int, list[tuple[int, int]]] = {}
+        # Where the C has functions, if that is known.
+        self.written: frozenset[int | None] | None = None
         # Which functions change nothing, and which give nothing back, for those that were asked
         # about.
         self.harmless: dict[str | int, bool] = {}
@@ -242,18 +244,26 @@ class Program:
     def _pieces(self, entry: int) -> dict[int, int]:
         """The blocks that can be reached from a function's start without a call, up to where
         another function starts. Two functions may share some, and the project gives these to
-        one of them."""
+        one of them. It also takes some for functions of their own that the C has in the one
+        that jumps there. To run on from a jump is what the program does in any case."""
         found: dict[int, int] = {}
         todo = [entry, *(start for start, _stop in self.db.spans(entry))]
         while todo:
             start = todo.pop()
             row = self.db.execute("SELECT stop FROM blocks WHERE start = ?", (start,)).fetchone()
-            others = start != entry and self.db.function_at(start) is not None
-            if row is None or start in found or others:
+            if row is None or start in found or (start != entry and self._begins(start)):
                 continue
             found[start] = row[0]
             todo += [target for (target,) in self.db.execute(LEADS_TO, (start, *row))]
         return found
+
+    def _begins(self, start: int) -> bool:
+        """Whether a function begins at a block, for the C as well. It has none for a stub."""
+        function = self.db.function_at(start)
+        if function is None:
+            return False
+        stub = function.thunk is not None or start in self.stubs
+        return stub or self.written is None or start in self.written
 
     def _sized(self, entry: int) -> Iterator[tuple[int, int]]:
         """The code of a function by the size that its symbol has. Where nobody saw what a jump
