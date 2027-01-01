@@ -1,6 +1,8 @@
 //! Which functions never come back to where they are called.
 
-use cpp_demangle::{BorrowedSymbol, DemangleOptions};
+use std::fmt::{self, Write};
+
+use cpp_demangle::{BorrowedSymbol, DemangleOptions, ParseOptions};
 
 /// Functions of the systems' libraries, by the names linkers have for them, in
 /// order.
@@ -39,6 +41,15 @@ const BY_NAME: &[&str] = &[
 /// they have one for each kind of exception.
 const THROWS: [&str; 2] = ["std::__throw_", "std::__1::__throw_"];
 
+/// How many letters a name may have. The longest one of the lists that a real
+/// program had was 542 letters long, with the types it was made for.
+const MOST: usize = 1 << 14;
+
+/// How deep the parts of a C++ symbol may be inside each other. Those of the
+/// lists are 16 deep at most, and each level can take five times as long as the
+/// one around it.
+const DEEPEST: u32 = 32;
+
 /// Whether a function of a library is known never to return, by the name a
 /// linker has for it.
 #[must_use]
@@ -53,7 +64,8 @@ pub fn never_returns(symbol: &str) -> bool {
 }
 
 /// The name that a function has in its source, read out of the symbol which a
-/// compiler of C++ or Rust made of it. None for any other symbol.
+/// compiler of C++ or Rust made of it. None for any other symbol, and for a
+/// name of more than [`MOST`] letters or [`DEEPEST`] levels.
 fn in_source(symbol: &str) -> Option<String> {
     if let Some(symbol) = symbol.strip_prefix('?') {
         // Microsoft's `?terminate@std@@YAXXZ`. What the lists have has no types
@@ -61,14 +73,33 @@ fn in_source(symbol: &str) -> Option<String> {
         let (name, _) = symbol.split_once("@@")?;
         return Some(name.rsplit('@').collect::<Vec<_>>().join("::"));
     }
-    if let Ok(name) = rustc_demangle::try_demangle(symbol) {
+    let mut name = Name(String::new());
+    if let Ok(found) = rustc_demangle::try_demangle(symbol) {
         // Without the hash at its end.
-        return Some(format!("{name:#}"));
+        write!(name, "{found:#}").ok()?;
+    } else {
+        // What follows it is the version of the library that has it.
+        let depth = ParseOptions::default().recursion_limit(DEEPEST);
+        let (found, _) = BorrowedSymbol::with_tail_and_options(symbol.as_bytes(), &depth).ok()?;
+        let options = DemangleOptions::new().no_params().no_return_type();
+        found.structured_demangle(&mut name, &options).ok()?;
     }
-    // What follows it is the version of the library that has it.
-    let (name, _) = BorrowedSymbol::with_tail(symbol.as_bytes()).ok()?;
-    let options = DemangleOptions::new().no_params().no_return_type();
-    name.demangle_with_options(&options).ok()
+    Some(name.0)
+}
+
+/// A name that is being read. It takes no more than [`MOST`] letters: in a
+/// symbol each type can hold the one before it many times, and a few hundred
+/// letters are enough for a name that no memory has room for.
+struct Name(String);
+
+impl Write for Name {
+    fn write_str(&mut self, part: &str) -> fmt::Result {
+        if self.0.len() + part.len() > MOST {
+            return Err(fmt::Error);
+        }
+        self.0.push_str(part);
+        Ok(())
+    }
 }
 
 /// A name without the types it is made for: `Option<T>::unwrap` is
@@ -100,11 +131,36 @@ mod tests {
             "_ZSt9terminatev",
             "_ZSt17__throw_bad_allocv@GLIBCXX_3.4",
             "_ZNSt3__120__throw_length_errorB8ne180100EPKc",
+            "_ZNSt3__120__throw_system_errorB9nie220108ENS_10error_codeEPKc",
             "_ZN4core9panicking5panic17h0123456789abcdefE",
             "_RINvNtCs1234_4core9panicking13assert_failedjjE",
             "?rethrow_exception@std@@YAXVexception_ptr@1@@Z",
         ] {
             assert!(never_returns(symbol), "{symbol}");
+        }
+    }
+
+    #[test]
+    fn a_name_with_long_types_is_known() {
+        let types = "h".repeat(1000);
+        let symbol = format!("_RINvNtCs1234_4core9panicking13assert_failedT{types}EE");
+        assert!(never_returns(&symbol));
+    }
+
+    #[test]
+    fn a_name_without_an_end_is_not_read() {
+        // f<A, B<A, A, ...>, B<B<A, A, ...>, ...>, ...>, each with 32 of the one
+        // before.
+        let holds = |part: &str| format!("I{}E", part.repeat(32));
+        let more: Vec<_> = (2..10)
+            .map(|number| format!("S1_{}", holds(&format!("S{number}_"))))
+            .collect();
+        let types = format!("_Z1fI1A1B{}{}Evv", holds("S0_"), more.concat());
+        let parts = format!("_ZN{}17h0123456789abcdefE", "1a".repeat(MOST));
+        // f(int ****...)
+        let deep = format!("_Z1f{}i", "P".repeat(40));
+        for symbol in [types, parts, deep] {
+            assert_eq!(in_source(&symbol), None);
         }
     }
 
