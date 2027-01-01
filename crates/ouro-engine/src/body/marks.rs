@@ -7,7 +7,8 @@ use rustc_hash::FxHashMap;
 /// The mark of an address where an instruction starts that was taken.
 pub(super) const TAKEN: u8 = 1;
 
-/// That of an address where a block starts.
+/// That of an address where a block starts although the instruction before it may go on to
+/// it and does not jump.
 pub(super) const LED_TO: u8 = 2;
 
 /// How many bytes from the start of a function on there is a table for at most.

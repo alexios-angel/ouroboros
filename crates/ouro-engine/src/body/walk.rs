@@ -7,7 +7,7 @@ use ouro_core::Opcode;
 use ouro_sleigh::decoder::{ALL_FLAGS, Flags, Found};
 use ouro_sleigh::pcode::{Op, Pcode, Varnode};
 
-use super::marks::{LED_TO, TAKEN};
+use super::marks::TAKEN;
 use super::{Body, Row};
 use crate::flow::Flow;
 use crate::ground::Job;
@@ -57,9 +57,6 @@ impl<'a> Walk<'a> {
             if self.is_other_function(address) {
                 self.run_into(address, body);
                 break;
-            }
-            if row.jumps {
-                *body.marks.on(address) |= LED_TO;
             }
         }
     }
