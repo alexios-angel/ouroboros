@@ -33,12 +33,23 @@ LIBRARY: dict[str, Known] = {
 }  # fmt: skip
 
 
-# Of the functions that are told how many bytes they may write, which argument says where
-# to, and which says how many.
-WRITES: dict[str, tuple[int, int]] = {
-    "bzero": (0, 1), "fgets": (0, 1), "getcwd": (0, 1), "memcpy": (0, 2), "memmove": (0, 2),
-    "memset": (0, 2), "read": (1, 2), "recv": (1, 2), "snprintf": (0, 1), "strncpy": (0, 2),
-    "vsnprintf": (0, 1),
+# The functions that are told how many bytes they may write, by which argument says where to,
+# and which says how many. One that ends in `_chk` is told two numbers: what the program says,
+# and how many bytes the compiler saw there.
+WRITES: dict[tuple[int, int], str] = {
+    (0, 1): "bzero fgets getcwd snprintf vsnprintf __fgets_chk __fread_chk __getcwd_chk "
+            "__gethostname_chk __gets_chk __snprintf_chk __vsnprintf_chk",
+    (0, 2): "memcpy memmove memset strncpy __fgets_chk __getcwd_chk __gethostname_chk "
+            "__memcpy_chk __memmove_chk __mempcpy_chk __memset_chk __sprintf_chk __stpcpy_chk "
+            "__strcat_chk __strcpy_chk __strncpy_chk __vsprintf_chk",
+    (0, 3): "__memcpy_chk __memmove_chk __mempcpy_chk __memset_chk __snprintf_chk __strncat_chk "
+            "__strncpy_chk __vsnprintf_chk",
+    (1, 2): "read recv __pread64_chk __pread_chk __read_chk __readlink_chk __realpath_chk "
+            "__recv_chk __recvfrom_chk",
+    (1, 3): "__read_chk __readlink_chk __recv_chk __recvfrom_chk",
+    (1, 4): "__pread64_chk __pread_chk",
+    (2, 3): "__readlinkat_chk",
+    (2, 4): "__readlinkat_chk",
 }  # fmt: skip
 
 

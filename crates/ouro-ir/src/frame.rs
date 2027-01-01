@@ -375,16 +375,26 @@ impl Look<'_> {
     }
 
     /// How many bytes a function of a library is told to write from the
-    /// address on that it is given.
+    /// address on that it is given. Where it is told two numbers, what is there
+    /// has room for both.
     fn told_by(&self, reader: Use) -> Option<i64> {
         let op = &self.function[reader.op];
         let Kind::High(High::Call { callee, .. }) = &op.kind else {
             return None;
         };
-        let mut writes = self.conventions.writes.iter();
-        let (_, address, size) = writes.find(|one| one.0 == *callee)?;
-        let size = self.function.constant(*op.operands.get(*size)?)?;
-        (reader.index as usize == *address).then(|| i64::try_from(size).unwrap_or(i64::MAX))
+        let at = reader.index as usize;
+        let writes = self.conventions.writes.iter();
+        let writes = writes.filter(|(name, address, _)| *address == at && name == callee);
+        let sizes = writes.filter_map(|(.., size)| self.size_in(*op.operands.get(*size)?));
+        sizes.max()
+    }
+
+    /// How many bytes an argument says there are, when it is a number. `-1`
+    /// says that nobody knows.
+    fn size_in(&self, argument: ValueId) -> Option<i64> {
+        let width = self.function.size_of(argument).ok()?;
+        let size = number::signed(self.function.constant(argument)?, width)?;
+        (size >= 0).then_some(size)
     }
 
     fn steps(&self) -> Result<Moved, Stop> {
@@ -1362,8 +1372,9 @@ mod tests {
         let (apart, whole) = ([(-96, 32), (-64, 48)], [(-96, 80)]);
         assert_eq!(objects(40, false, WRITER), whole);
         assert_eq!(objects(32, false, WRITER), apart);
-        // What is kept for the caller is in no object.
-        assert_eq!(objects(u64::MAX, false, WRITER), whole);
+        // What is kept for the caller is in no object, and -1 says nothing.
+        assert_eq!(objects(u64::MAX >> 1, false, WRITER), whole);
+        assert_eq!(objects(u64::MAX, false, WRITER), apart);
         // The address is no place to write to, or nothing says how much.
         assert_eq!(objects(40, true, WRITER), apart);
         assert_eq!(objects(40, false, "puts"), apart);

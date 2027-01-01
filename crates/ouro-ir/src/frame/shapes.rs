@@ -11,7 +11,12 @@ use ouro_core::number::Number;
 
 /// x86-64 and functions that are told how much they may write.
 fn conventions() -> Conventions {
-    let writes = [("fgets", 0, 1), ("read", 1, 2)];
+    let writes = [
+        ("fgets", 0, 1),
+        ("read", 1, 2),
+        ("__fgets_chk", 0, 1),
+        ("__fgets_chk", 0, 2),
+    ];
     Conventions {
         writes: writes
             .map(|(name, to, size)| (name.into(), to, size))
@@ -116,6 +121,22 @@ fn which_argument_says_how_much_a_call_writes_depends_on_what_is_called() {
         framed(&(far + &called("fgets", &["line", "much", "rax"]))),
         WHOLE
     );
+}
+
+#[test]
+fn a_call_may_be_told_twice_how_much_it_writes() {
+    let told = |one, other| {
+        let sizes = number("one", one, 64) + &number("other_one", other, 32);
+        let call = called("__fgets_chk", &["line", "one", "other_one"]);
+        let call = call.replace("(i64, i64, i64)", "(i64, i64, i32)");
+        framed(&(slots() + &store("rdi", "other") + &sizes + &call))
+    };
+    assert_eq!(told(40, 32), WHOLE);
+    assert_eq!(told(32, 40), WHOLE);
+    assert_eq!(told(32, 32), APART);
+    // Nobody knows how many there are.
+    assert_eq!([told(-1, 32), told(32, -1), told(-1, -1)], [APART; 3]);
+    assert_eq!([told(-1, 40), told(40, -1)], [WHOLE; 2]);
 }
 
 /// The call of a function of the program.

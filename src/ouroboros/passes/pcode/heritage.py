@@ -175,7 +175,7 @@ def told_of(analysis: Analysis) -> Told:
         if prototype.stack_arguments is None
         else (prototype.stack_arguments, analysis.pointer_size, windows),
         sorted(GUARD_FAILURES),
-        [(name, *arguments) for name, arguments in prototypes.WRITES.items()],
+        [(name, *at) for at, names in prototypes.WRITES.items() for name in names.split()],
         language.default_space.bigendian,
         [(places([name])[0], held) for name, held in conventions.entered.items()],
     )

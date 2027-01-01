@@ -1315,7 +1315,9 @@ def test_what_heritage_is_told_of_a_program(tmp_path: Path) -> None:
         assert told.stack == (FIRST_ON_THE_STACK[name.split(":")[0]], 8, False)
         assert told.memory_bigendian is language.default_space.bigendian
         assert told.guards == sorted(heritage.GUARD_FAILURES)
-        assert {name: tuple(at) for name, *at in told.writes} == prototypes.WRITES
+        assert {tuple(to) for _, *to in told.writes} == set(prototypes.WRITES)
+        for at, names in prototypes.WRITES.items():
+            assert [name for name, *to in told.writes if tuple(to) == at] == names.split()
     # The corpus has programs for two processors.
     assert len(seen) == 2, seen
 
