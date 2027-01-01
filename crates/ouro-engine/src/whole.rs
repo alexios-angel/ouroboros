@@ -51,6 +51,8 @@ pub struct Report {
     pub functions: usize,
     /// How many call each other in a circle that had to be cut there.
     pub cut: usize,
+    /// How many steps failed on a function, each a fault in this program.
+    pub failed: usize,
     /// How long it took to look at all functions.
     pub looking: Duration,
     /// How long it took to decompile them.
@@ -61,8 +63,9 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} functions looked at in {:.2?} and made in {:.2?}, {} of them in a circle",
-            self.functions, self.looking, self.making, self.cut
+            "{} functions looked at in {:.2?} and made in {:.2?}, {} of them in a circle, \
+             {} steps failed",
+            self.functions, self.looking, self.making, self.cut, self.failed
         )
     }
 }
@@ -184,6 +187,7 @@ impl Looked<'_> {
         Report {
             functions: work.jumps.iter().flatten().count(),
             cut: work.order.cut.len(),
+            failed: self.known.ground.functions.failed(),
             looking,
             making: self.began.elapsed().saturating_sub(looking),
         }
@@ -298,6 +302,18 @@ mod tests {
 
     fn back() -> Vec<PcodeOp> {
         vec![op(Return, "", "r0:8")]
+    }
+
+    #[test]
+    fn steps_that_fail_are_reported() {
+        let ground = ground(b"");
+        put(&ground, &[(CODE, &[back()][..]), (CODE + 0x800, &[back()])]);
+        let (ground, looks) = survey(ground.program, ground.target, &[]);
+        ground.functions.step::<()>(|| panic!("a fault"));
+        let report = Looked::of(&ground, looks, |looked| {
+            looked.make(Limits::default(), &|_| ())
+        });
+        assert_eq!(report.failed, 1);
     }
 
     #[test]

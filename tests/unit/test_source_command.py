@@ -7,11 +7,27 @@ from pathlib import Path
 
 import pytest
 
+from ouroboros import _ouro
 from ouroboros.__main__ import main
 from ouroboros.api import source
 
 CORPUS = Path(__file__).parents[1] / "corpus"
 PROGRAM = CORPUS / "elf-x86_64" / "basic.O2"
+
+
+def programs() -> dict[str, list[Path]]:
+    """The programs of the corpus, by the kind of their file and the processor they are for."""
+    found: dict[str, list[Path]] = {}
+    for path in sorted(path for path in CORPUS.glob("*/*") if path.is_file()):
+        with path.open("rb") as file:
+            kind = {b"\x7fE": "elf", b"MZ": "pe", b"\xcf\xfa": "macho"}.get(file.read(2))
+        if kind is not None:
+            processor = path.parent.name.rpartition("-")[2]
+            found.setdefault(f"{kind}-{processor}", []).append(path)
+    return found
+
+
+PROGRAMS = programs()
 
 
 def files(folder: Path) -> dict[str, bytes]:
@@ -37,6 +53,20 @@ def test_too_little_storage_is_an_error_and_leaves_nothing(
     assert main(["source", str(PROGRAM), "-o", str(out), "--storage", "1K"]) == 1
     assert "1000 bytes that may be written" in capsys.readouterr().err
     assert files(out) == {}
+
+
+@pytest.mark.parametrize("kind", PROGRAMS)
+def test_no_step_fails_on_a_program_of_the_corpus(kind: str, tmp_path: Path) -> None:
+    """One that fails does not stop the engine, and only its report tells of it."""
+    first = PROGRAMS[kind][0]
+    processor = source.processor(first, first.read_bytes())
+    failed = {}
+    for path in PROGRAMS[kind]:
+        out = tmp_path / path.parent.name / path.name
+        said = _ouro.write_source(path.read_bytes(), processor, out, (2, None, None))
+        if ", 0 steps failed;" not in said:
+            failed[path.name] = said
+    assert failed == {}
 
 
 def test_a_size_that_is_none_is_an_error(

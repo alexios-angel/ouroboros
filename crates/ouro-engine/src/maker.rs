@@ -1,7 +1,6 @@
 //! One function, from its bytes to its C.
 
 use std::ops::Range;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use ouro_ir::objects::Reference;
 use ouro_ir::{Context, Done, Function, Group, Layout, Reach, Signature, Upto};
@@ -109,7 +108,7 @@ impl Maker {
     /// A fault in looking at one function does not stop the work on the
     /// others. It then calls nobody.
     pub fn look(&mut self, entry: u64, ground: &Ground<'_>) -> Look {
-        let looked = catch_unwind(AssertUnwindSafe(|| self.look_at(entry, ground)));
+        let looked = ground.functions.step(|| self.look_at(entry, ground));
         looked.unwrap_or_default()
     }
 
@@ -142,11 +141,9 @@ impl Maker {
     /// whether it has C.
     pub fn make(&mut self, job: Job<'_>, known: &Surveyed<'_>) -> (Found, Result<(), Refused>) {
         let mut found = Found::default();
-        let made = catch_unwind(AssertUnwindSafe(|| {
-            self.take_through(job, known, &mut found)
-        }));
-        let made = made.unwrap_or(Err(Refused::Failed));
-        (found, made)
+        let functions = &job.ground.functions;
+        let made = functions.step(|| self.take_through(job, known, &mut found));
+        (found, made.unwrap_or(Err(Refused::Failed)))
     }
 
     /// The C of the function that was made last, and what it was written from.

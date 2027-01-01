@@ -1,7 +1,9 @@
 //! The functions of a program, and what is found of each while they are worked
 //! on.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ouro_ir::{Runs, Signature};
 use ouro_tree::Prototype;
@@ -29,6 +31,8 @@ pub(crate) struct Functions {
     found: Vec<OnceLock<Box<Found>>>,
     /// Those that never come back to who called them.
     ends: FxHashSet<u64>,
+    /// How many steps failed on one of them.
+    failed: AtomicUsize,
 }
 
 impl Functions {
@@ -41,6 +45,7 @@ impl Functions {
             starts,
             found,
             ends: FxHashSet::default(),
+            failed: AtomicUsize::new(0),
         }
     }
 
@@ -50,6 +55,21 @@ impl Functions {
         self.starts.sort_unstable();
         self.starts.dedup();
         self.found.resize_with(self.starts.len(), OnceLock::new);
+    }
+
+    /// Do a step on one of them. A fault in it does not stop the work on the
+    /// others, but it is counted.
+    pub fn step<Given>(&self, work: impl FnOnce() -> Given) -> Option<Given> {
+        let given = catch_unwind(AssertUnwindSafe(work)).ok();
+        if given.is_none() {
+            self.failed.fetch_add(1, Ordering::Relaxed);
+        }
+        given
+    }
+
+    /// How many steps failed on one of them.
+    pub fn failed(&self) -> usize {
+        self.failed.load(Ordering::Relaxed)
     }
 
     pub fn starts(&self) -> &[u64] {
@@ -111,6 +131,14 @@ mod tests {
         functions.add(&[32, 16]);
         assert_eq!(functions.starts(), [16, 32, 48]);
         assert!(functions.found(48).is_none());
+    }
+
+    #[test]
+    fn a_step_that_fails_is_counted() {
+        let functions = Functions::new(vec![16]);
+        assert_eq!((functions.step(|| 3), functions.failed()), (Some(3), 0));
+        assert_eq!(functions.step(|| -> u8 { panic!("a fault") }), None);
+        assert_eq!(functions.failed(), 1);
     }
 
     #[test]
