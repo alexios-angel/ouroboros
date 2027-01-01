@@ -66,12 +66,8 @@ fn named_by_the_list(body: &Body, start: &[Ops<'_>], integers: &[Place]) -> Opti
 /// what a register holds, for more than to load or store there at once.
 fn put_into(body: &Body, (register, away): (u64, u64)) -> Vec<&Varnode> {
     let is_it = |op: Op<'_>| {
-        let [from, to] = op.inputs else {
-            return false;
-        };
-        op.opcode == IntAdd
-            && (from.offset, to.offset) == (register, away)
-            && to.space == CONST_SPACE
+        let sum = added(op).map(|(from, by)| (from.offset, by));
+        sum == Some((register, away))
     };
     let rows = body.rows.iter().map(|row| body.ops_of(row));
     let rows = rows.filter(|ops| {
@@ -184,10 +180,19 @@ fn source_of<'a>(ops: Ops<'a>, value: &'a Varnode) -> &'a Varnode {
 
 /// The register and the number that an instruction adds up to an address.
 fn sum_of<'a>(ops: Ops<'a>, address: &'a Varnode) -> (&'a Varnode, u64) {
-    let is_it = |op: &Op<'_>| op.opcode == IntAdd && op.output == Some(address);
-    let sum = ops.iter().find(is_it);
-    let sum = sum.filter(|sum| sum.inputs[1].space == CONST_SPACE);
-    sum.map_or((address, 0), |sum| (&sum.inputs[0], sum.inputs[1].offset))
+    let sum = ops.iter().find(|op| op.output == Some(address));
+    sum.and_then(added).unwrap_or((address, 0))
+}
+
+/// What an operation adds a number to, and the number. Where that is the stack
+/// pointer, the number comes first.
+fn added(op: Op<'_>) -> Option<(&Varnode, u64)> {
+    match op.inputs {
+        [from, by] | [by, from] if op.opcode == IntAdd && by.space == CONST_SPACE => {
+            Some((from, by.offset))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -325,6 +330,20 @@ mod tests {
     fn put(start: &str, away: &str, value: &str) -> Vec<PcodeOp> {
         let place = op(IntAdd, "u0:8", &format!("{start} #{away}:8"));
         vec![place, op(Store, "", &format!("#3:8 u0:8 {value}"))]
+    }
+
+    #[test]
+    fn a_number_may_come_before_what_it_is_added_to() {
+        let swapped = |mut ops: Vec<PcodeOp>| {
+            let sums = ops.iter_mut().filter(|op| op.opcode == IntAdd);
+            sums.for_each(|op| op.inputs.swap(0, 1));
+            ops
+        };
+        let all = [keep("r38:8", "8"), keep("r30:8", "10"), test()];
+        assert_eq!(named(&all.map(swapped)), Some(0));
+        let list = [store("#8:4"), keep("r0:8", "10")].concat();
+        let some = [keep("r30:8", "28"), list, there()];
+        assert_eq!(named_of_four(&some.map(swapped)), Some(1));
     }
 
     #[test]
