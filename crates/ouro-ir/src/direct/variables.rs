@@ -73,6 +73,13 @@ impl Variables {
         Some(Self { whole, parts })
     }
 
+    /// The bytes of a part, a bit for each byte of its variable. None where the variable
+    /// has more than a number has bits.
+    pub(super) fn bytes(&self, part: Part) -> Option<u64> {
+        let size = self.whole[part.of].size;
+        (size <= u64::BITS).then(|| u64::MAX >> (u64::BITS - part.size) << part.below)
+    }
+
     /// Whether a part is the whole variable.
     pub(super) fn is_whole(&self, part: Part) -> bool {
         self.whole[part.of].size == part.size

@@ -4,6 +4,7 @@ use std::hash::BuildHasher;
 use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
 
+use super::needed::Output;
 use super::*;
 use crate::Group;
 use crate::calls::trim_calls;
@@ -351,6 +352,77 @@ fn a_function_knows_its_stack_pointer() {
     assert_eq!([0, 1].map(is_pointer), [true, false]);
 }
 
+/// What is needed of what each step sets, of those of a function with one block that do.
+fn outputs(instruction: Vec<PcodeOp>, by_bytes: bool) -> Vec<Output> {
+    let mut program = Scripted {
+        instructions: [(ENTRY, instruction)].into_iter().collect(),
+        ..Scripted::default()
+    };
+    let flow = flow::of(&mut program, &machine(), (ENTRY, &[(ENTRY, ENTRY + 4)])).unwrap();
+    let conventions = Conventions {
+        unique: Some(UNIQUE),
+        extra_pop: 8,
+        results: vec![register(0, 4)],
+        ..conventions()
+    };
+    let changes = overwritten(&flow, Overwriting::of(&conventions, ENTRY), &mut callees());
+    let mut passes = |_| Ok(vec![]);
+    let used = Used::of((&flow, &conventions), (&changes.unwrap(), &mut passes));
+    let used = used.unwrap().unwrap();
+    let needed = Needed::of(&outline(&used).unwrap(), &used, by_bytes);
+    let steps = flow.steps.iter().zip(needed.outputs);
+    let sets = steps.filter(|(step, _)| used.written_by(step).is_some());
+    sets.map(|(_, output)| output).collect()
+}
+
+/// Put something into a place.
+fn set(place: Varnode) -> PcodeOp {
+    op(Opcode::Copy, Some(place), &[varnode(4)])
+}
+
+/// Read a place.
+fn read(place: Varnode) -> PcodeOp {
+    op(Opcode::Store, None, &[IN_RAM, varnode(4), place])
+}
+
+#[test]
+fn a_part_is_joined_only_to_what_is_read_beside_it() {
+    use Output::{Alone, Among, Unread};
+    // Bytes 0 to 7 of a variable, 0 to 3, 1, and 2 to 5.
+    let [whole, low, second, middle] = [0, 1, 2, 3].map(varnode);
+    let steps = vec![
+        set(whole),
+        set(second),
+        read(low),
+        set(second),
+        read(middle),
+        set(low),
+        read(low),
+        op(Opcode::Return, None, &[varnode(4)]),
+    ];
+    let of = |by_bytes| outputs(steps.clone(), by_bytes);
+    assert_eq!(of(true), [Alone, Among, Unread, Alone]);
+    assert_eq!(of(false), [Alone, Among, Among, Among]);
+    // What another part goes between has all bytes, whoever reads them.
+    let steps = vec![set(whole), set(low), set(second), read(low)];
+    assert_eq!(outputs(steps, true), [Alone, Among, Among]);
+    // Nobody tells the bytes of one apart that has more than a number has bits.
+    let long = Varnode { size: 128, ..whole };
+    let steps = vec![set(long), set(low), read(low)];
+    assert_eq!(outputs(steps, true), [Alone, Among]);
+}
+
+#[test]
+fn a_call_goes_by_all_bytes_of_what_it_sets_a_part_of() {
+    // A part of the first is what it gives back. The second is the stack pointer, which it
+    // moves.
+    for [all, low] in [[0, 1], [8, 7]].map(|places| places.map(varnode)) {
+        let call = op(Opcode::Call, None, &[memory(0x2001, 8)]);
+        let steps = vec![set(all), set(low), call, read(low)];
+        assert_eq!(outputs(steps, true), [Output::Alone, Output::Among]);
+    }
+}
+
 /// What stops a program: a call of what the operation before it puts into a temporary
 /// that nothing else uses.
 fn trap(told: Varnode) -> Vec<PcodeOp> {
@@ -514,12 +586,15 @@ proptest! {
 }
 
 /// What the rules leave of a made-up function: asked as it is made, and only afterwards.
-fn left_both_ways(chances: &[[u8; 6]]) -> [Function; 2] {
+/// A callee takes so many bytes off the stack, and gives back what is in a register.
+fn left_both_ways(chances: &[[u8; 6]], (pops, result): (i64, (u64, u32))) -> [Function; 2] {
     let (mut program, spans) = program(chances);
     program.instructions.values_mut().flatten().for_each(fit);
     let flow = flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap();
     let conventions = Conventions {
         unique: Some(UNIQUE),
+        extra_pop: pops,
+        results: vec![register(result.0, result.1)],
         ..conventions()
     };
     let around = (&conventions, ENTRY);
@@ -542,9 +617,14 @@ fn asked_as_they_are_made_or_later_the_rules_leave_the_same() {
     let mut runner = TestRunner::default();
     let (do_different, look_different) = (Cell::new(0), Cell::new(0));
     let count = |of: &Cell<u32>, differs: bool| of.set(of.get() + u32::from(differs));
-    let chances = (prop::collection::vec(any::<[u8; 6]>(), 1..40), any::<u64>());
-    let ran = runner.run(&chances, |(chances, seed)| {
-        let [mut early, mut late] = left_both_ways(&chances);
+    let chances = (
+        prop::collection::vec(any::<[u8; 6]>(), 1..40),
+        prop::sample::select(vec![0, 8]),
+        prop::sample::select(vec![(0, 8), (0, 4), (40, 2)]),
+        any::<u64>(),
+    );
+    let ran = runner.run(&chances, |(chances, pops, result, seed)| {
+        let [mut early, mut late] = left_both_ways(&chances, (pops, result));
         prop_assert_eq!(difference([&early, &late], seed), None);
         count(&do_different, deeds(&early) != deeds(&late));
         count(&look_different, told(&mut early) != told(&mut late));
@@ -553,8 +633,9 @@ fn asked_as_they_are_made_or_later_the_rules_leave_the_same() {
     ran.unwrap();
     let cases = runner.config().cases;
     // Where a part of a value is read, the rules come to one of two forms by what they
-    // are asked of first. That is seen in one function of 20,000.
-    assert!(do_different.get() <= 2 + cases / 1_000);
+    // are asked of first. And an argument may be left that all ways hand the same. That is
+    // seen in one function of 4,000.
+    assert!(do_different.get() <= 3 + cases / 1_000);
     // In a few of 1,000 something is computed in another block. Asked later, they find it
     // above the block that needs it, where it was for an argument that is gone by now.
     assert!(look_different.get() <= 6 + cases / 100);

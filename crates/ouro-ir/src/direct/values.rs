@@ -3,7 +3,7 @@
 use ouro_core::number::Number;
 use rustc_hash::FxHashMap;
 
-use super::variables::Variables;
+use super::variables::{Part, Variables};
 use crate::Stop;
 use crate::function::{BlockId, Function, OpId, ValueId};
 use crate::kinds::{Kind, Pcode};
@@ -13,14 +13,26 @@ use crate::repeats::Met;
 use crate::rewrite::Apply;
 use crate::ssa::{Parts, read_part, write_part};
 
+/// What a variable holds: a value in some of its bytes. Nobody reads the others.
+#[derive(Clone, Copy)]
+struct Held {
+    value: ValueId,
+    /// How many bytes of the variable are below the value's.
+    below: u32,
+    size: u32,
+}
+
 /// The value each variable has where the walk has come to.
 pub(super) struct Values<'a> {
     pub variables: &'a Variables,
     /// None for one that nobody reads before it is written again.
-    now: Vec<Option<ValueId>>,
-    /// The variables that were given a value, in order, with the one each had
+    now: Vec<Option<Held>>,
+    /// The variables that were given a value, in order, with what each held
     /// before.
-    before: Vec<(usize, Option<ValueId>)>,
+    before: Vec<(usize, Option<Held>)>,
+    /// Whether nobody reads the bytes beside what is written next before all of its
+    /// variable is written again.
+    pub is_alone: bool,
     /// Asked of each computation as it is made.
     pub rules: Apply,
     /// The computations made so far, so that none is made twice.
@@ -37,6 +49,7 @@ impl<'a> Values<'a> {
             variables,
             now: vec![None; variables.whole.len()],
             before: Vec::new(),
+            is_alone: false,
             rules,
             met,
             numbers: FxHashMap::default(),
@@ -46,13 +59,40 @@ impl<'a> Values<'a> {
 
     /// Have a variable hold a value from now on.
     pub(super) fn set(&mut self, variable: usize, value: ValueId) {
-        let before = self.now[variable].replace(value);
+        let size = self.variables.whole[variable].size;
+        self.hold(
+            variable,
+            Held {
+                value,
+                below: 0,
+                size,
+            },
+        );
+    }
+
+    fn hold(&mut self, variable: usize, held: Held) {
+        let before = self.now[variable].replace(held);
         self.before.push((variable, before));
     }
 
-    /// What a variable holds.
+    /// What a variable holds, all of it.
     pub(super) fn held(&self, variable: usize) -> Result<ValueId, Stop> {
-        self.now[variable].ok_or(Stop::NotRepeated("a variable is read that holds no value"))
+        let all = Part {
+            of: variable,
+            below: 0,
+            size: self.variables.whole[variable].size,
+        };
+        let (value, _) = self.with(all)?;
+        Ok(value)
+    }
+
+    /// A value that has all bytes of a part, and how many of its own are below them.
+    fn with(&self, part: Part) -> Result<(ValueId, u32), Stop> {
+        let held = self.now[part.of].filter(|held| {
+            held.below <= part.below && part.below + part.size <= held.below + held.size
+        });
+        let held = held.ok_or(Stop::NotRepeated("a variable is read that holds no value"))?;
+        Ok((held.value, part.below - held.below))
     }
 
     /// How many times a variable was given a value on the way here.
@@ -162,11 +202,11 @@ impl Registers for Values<'_> {
 
     fn read(&mut self, function: &mut Function, at: At) -> Result<ValueId, Stop> {
         let part = self.variables.parts[at.place as usize];
-        let whole = self.held(part.of)?;
-        if self.variables.is_whole(part) {
+        let (whole, below) = self.with(part)?;
+        if self.now[part.of].is_some_and(|held| held.size == part.size) {
             return Ok(whole);
         }
-        let bytes = (part.below.into(), part.size.into());
+        let bytes = (below.into(), part.size.into());
         let block = at.block;
         read_part(
             function,
@@ -182,9 +222,11 @@ impl Registers for Values<'_> {
     fn write(&mut self, function: &mut Function, at: At, value: ValueId) -> Result<(), Stop> {
         let part = self.variables.parts[at.place as usize];
         let whole = self.variables.whole[part.of].size;
-        if part.size == whole {
-            self.set(part.of, value);
-        } else if let Some(old) = self.now[part.of] {
+        if part.size == whole || self.is_alone {
+            let Part { of, below, size } = part;
+            self.hold(of, Held { value, below, size });
+        } else if self.now[part.of].is_some() {
+            let old = self.held(part.of)?;
             let bytes = (part.below.into(), part.size.into(), whole.into());
             let block = at.block;
             let last = &mut Last {

@@ -83,7 +83,7 @@ fn asking(
         return Ok(None);
     };
     Ok(Some(Begun {
-        function: filled(&used, Apply::new(groups))?,
+        function: filled(&used, groups)?,
         after: Upto::Promote,
         changes,
     }))
@@ -113,14 +113,17 @@ fn overwritten(
     Ok(found.done())
 }
 
-/// The function that some steps come to. `rules` are asked of each computation.
-fn filled(used: &Used, rules: Apply) -> Result<Function, Stop> {
+/// The function that some steps come to. The rules of `groups` are asked of each
+/// computation.
+fn filled(used: &Used, groups: &[Group]) -> Result<Function, Stop> {
     let first = used.flow.order[0];
     let mut function = outline(used)?;
     // Most of what is made now is thrown away again before anybody asks who reads it.
     function.knows_readers = false;
     let tree = DominatorTree::of(&function, first)?;
-    let needed = Needed::of(&function, used);
+    // The rules would take a part out again of what it was joined to. So with them it is
+    // only joined where somebody reads what is beside it.
+    let needed = Needed::of(&function, used, !groups.is_empty());
     let mut takes = joins::joins(&function, &tree, used);
     for (taken, read) in takes.iter_mut().zip(&needed.entering) {
         taken.intersect_with(read);
@@ -130,7 +133,7 @@ fn filled(used: &Used, rules: Apply) -> Result<Function, Stop> {
     let making = Making {
         flow: used.flow,
         function,
-        registers: Values::of(&used.variables, first, (rules, met)),
+        registers: Values::of(&used.variables, first, (Apply::new(groups), met)),
     };
     let mut filling = Filling {
         made: vec![making.function.ops.len()],

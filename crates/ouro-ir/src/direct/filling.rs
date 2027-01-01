@@ -2,7 +2,7 @@
 
 use fixedbitset::FixedBitSet;
 
-use super::needed::Needed;
+use super::needed::{Needed, Output};
 use super::used::Used;
 use super::values::Values;
 use crate::Stop;
@@ -101,10 +101,12 @@ impl Filling<'_> {
     /// Make a step, when it matters.
     fn step(&mut self, number: usize) -> Result<(), Stop> {
         let step = &self.used.flow.steps[number];
+        let output = self.needed.outputs[number];
+        self.making.registers.is_alone = output == Output::Alone;
         if matches!(step.does, Does::Call(_)) {
             self.call(number)
-        } else if step.acts() || self.needed.outputs[number] {
-            self.making.step(step, self.needed.outputs[number])
+        } else if step.acts() || output != Output::Unread {
+            self.making.step(step, output != Output::Unread)
         } else {
             Ok(())
         }
