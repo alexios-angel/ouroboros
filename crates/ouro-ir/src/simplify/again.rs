@@ -11,7 +11,10 @@ use super::tests::EVERY;
 use super::*;
 use crate::Group;
 use crate::function::{BlockId, NewOp, OpId, ValueId};
-use crate::kinds::Pcode;
+use crate::kinds::{Cf, Kind, Pcode};
+use crate::liveness::{Liveness, delete_dead, drop_unwanted};
+use crate::make::{Case, switch};
+use crate::regions::erase_unreachable_blocks;
 use crate::rewrite::any_fits;
 use crate::testing::made_up::{chances, made_up};
 use crate::wire::write_whole;
@@ -53,10 +56,14 @@ fn simplify_forgetting(function: &mut Function, groups: &[Group]) -> Result<bool
 fn change(function: &mut Function, [kind, op, place, chance]: [usize; 4]) {
     let ops = function.ops_in_order();
     let op = ops[op % ops.len()];
-    match kind % 6 {
+    let block = function[op].block.unwrap();
+    let ending = function[block].last_op.unwrap();
+    match kind % 8 {
         0..3 => function.read_another(op, (place, chance)),
-        3 => lead_elsewhere(function, op, (place, chance)),
+        3 => lead_elsewhere(function, ending, (place, chance)),
         4 => function.read_a_copy(op, place),
+        5 if function.entry() != Some(block) => take_another(function, op, (place, chance)),
+        6 => end_otherwise(function, ending),
         _ if function[op].kind == Pcode::Store => function.erase_op(op, true).unwrap(),
         _ => store_what_is_read(function, op),
     }
@@ -117,6 +124,45 @@ fn lead_elsewhere(function: &mut Function, op: OpId, (place, chance): (usize, us
     function.set_successor(op, place, others[chance % others.len()]);
 }
 
+/// Have the block of an operation take one more value, which the operation reads if it
+/// reads another of that type at a place.
+fn take_another(function: &mut Function, op: OpId, (place, chance): (usize, usize)) {
+    let block = function[op].block.unwrap();
+    let given = &function[function.entry().unwrap()].args;
+    let given = given[chance % given.len()];
+    let taken = function.add_arg(block, function[given].ty);
+    for edge in function.predecessors(block).unwrap() {
+        function.append(edge, &[given]).unwrap();
+    }
+    let reads = function[op].operands.clone();
+    let place = place.checked_rem(reads.len());
+    if let Some(place) = place.filter(|at| function[reads[*at]].ty == function[given].ty) {
+        function.set_operand(op, place, taken);
+    }
+}
+
+/// Have a switch where a branch ends a block, or only the first way of a switch.
+fn end_otherwise(function: &mut Function, ending: OpId) {
+    let Some(spans) = function.spans(ending) else {
+        return;
+    };
+    let held = &function[ending];
+    let mut cases: Vec<Case> = Vec::new();
+    for ((first, count), block) in spans.iter().zip(&held.successors) {
+        let handed = held.operands[*first..first + count].to_vec();
+        cases.push((cases.len() as i64, *block, handed));
+    }
+    let (_, first, taken) = cases.remove(0);
+    let other = if matches!(held.kind, Kind::Cf(Cf::Switch { .. })) {
+        function.create(NewOp::reading(Cf::Branch, &taken).leading_to(&[first]))
+    } else {
+        let flag = function[function.entry().unwrap()].args[0];
+        switch(function, flag, &cases, (first, &taken))
+    };
+    function.insert_before(other, ending).unwrap();
+    function.erase_op(ending, true).unwrap();
+}
+
 /// Put a store of what an operation reads first before it.
 fn store_what_is_read(function: &mut Function, op: OpId) {
     if let Some(read) = function[op].operands.first().copied() {
@@ -125,8 +171,41 @@ fn store_what_is_read(function: &mut Function, op: OpId) {
     }
 }
 
+/// Take out what is dead. Gives whether an operation went and whether an argument did, and
+/// what is left.
+fn without_dead(function: &mut Function) -> Result<(bool, bool, Vec<i64>), Stop> {
+    erase_unreachable_blocks(function)?;
+    let deleted = drop_unwanted(function)?;
+    Ok((deleted.erased, deleted.dropped, write_whole(function)?))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2_000))]
+
+    #[test]
+    fn a_look_at_what_changed_leaves_nothing_dead(
+        chances in chances(),
+        changes in prop::collection::vec(prop::collection::vec(any::<[usize; 4]>(), 1..5), 1..12),
+    ) {
+        let mut function = made_up(&chances);
+        let mut forgetful = function.clone();
+        for some in [Vec::new()].into_iter().chain(changes) {
+            for one in some {
+                change(&mut function, one);
+                change(&mut forgetful, one);
+            }
+            forget(&mut forgetful);
+            let left = without_dead(&mut function);
+            prop_assert_eq!(&left, &without_dead(&mut forgetful));
+            // A change can lead past the block that makes a value still read.
+            if left.is_err() {
+                break;
+            }
+            let live = Liveness::of(&function).unwrap();
+            let more = delete_dead(&mut function.clone(), &live).unwrap();
+            prop_assert!(!more.erased && !more.dropped);
+        }
+    }
 
     #[test]
     fn what_is_remembered_hides_nothing(

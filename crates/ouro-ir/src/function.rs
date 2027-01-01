@@ -64,6 +64,9 @@ pub struct Function {
     /// The operations that are new or lost the last reader of a result, since
     /// dead ones were last taken out. None as long as they never were.
     pub(crate) maybe_dead: Option<Vec<OpId>>,
+    /// The values that lost a reader, are handed on elsewhere or are new arguments,
+    /// since then. None are noted before.
+    pub(crate) maybe_unwanted: Vec<ValueId>,
     /// What the last search for repeats left for the next. None as long as there was
     /// none.
     pub(crate) searched: Option<Searched>,

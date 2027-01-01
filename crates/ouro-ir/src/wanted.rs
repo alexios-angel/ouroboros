@@ -1,92 +1,182 @@
-//! Whether something with an effect depends on every argument of a block, told
-//! without a look at the whole function.
+//! What something with an effect still depends on, told from where a function changed.
 //!
-//! [`crate::liveness`] goes from all that has an effect back to what it reads.
-//! This goes the other way, from an argument to its readers, and mostly gets to
-//! something with an effect after a few of them.
+//! [`crate::liveness`] goes from all that has an effect back to what it reads, and so
+//! through the whole function. Once it took away what was dead, every value leads on to
+//! something with an effect. One that no longer does leads on to where that broke off: to
+//! a value that lost a reader, one that is handed on elsewhere, or a new argument. So
+//! this asks only those, and mostly gets from each to something with an effect after a
+//! few readers. What does not is dead, and then what it read is asked as well.
 
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
-use crate::function::{Function, Use, ValueId};
+use crate::function::{BlockId, Def, Function, ValueId};
 use crate::kinds::Does;
+use crate::liveness::Liveness;
 
-/// Whether something with an effect depends on each argument of a block after
-/// the first, in a function that holds no regions. A yes is always right. A no
-/// may also mean that it takes too long to tell.
-pub(crate) fn is_every_argument_wanted(function: &Function) -> bool {
-    let mut search = Search {
-        function,
-        wanted: vec![false; function.values.len()],
-        looks: function.ops.len(),
-    };
-    let blocks = function.blocks_in_order().skip(1);
-    let mut asked: Vec<ValueId> = blocks
-        .flat_map(|block| &function[block].args)
-        .copied()
-        .collect();
-    // What an argument is handed to is mostly further down.
-    asked.reverse();
-    while !asked.is_empty() {
-        let before = asked.len();
-        asked.retain(|argument| !search.finds_an_effect(*argument));
-        if asked.len() == before {
-            return false;
-        }
+/// What is still live in a function that holds no regions. All of it was, until
+/// something changed for these values. None if that takes longer to tell than a look at
+/// the whole function.
+pub(crate) fn still_live(function: &Function, changed: Vec<ValueId>) -> Option<Liveness> {
+    if changed.is_empty() {
+        return Some(Liveness::default());
     }
-    true
+    Search::of(function, changed).live()
 }
 
-/// Values that wait to be asked who reads them.
-type Values = SmallVec<[ValueId; 16]>;
+/// The values met from one that is asked, each with the place in this list of the one it
+/// was met from.
+type Way = SmallVec<[(ValueId, usize); 16]>;
 
-/// What is known of the arguments while they are asked.
+/// The search for what is dead.
 struct Search<'a> {
     function: &'a Function,
-    /// Whether an argument is known to be wanted, by the number of the value.
+    /// The values that are still to be asked.
+    asked: Vec<ValueId>,
+    /// Whether a value is known to be live, by its number.
     wanted: Vec<bool>,
+    /// Whether a value was met from the one that is asked now, or is dead.
+    met: Vec<bool>,
+    live: Liveness,
     /// How many more readers are looked at before the search is given up.
     looks: usize,
 }
 
-impl Search<'_> {
-    /// Whether an argument, or what is computed from it, is read by something
-    /// with an effect or handed to an argument that is known to be wanted.
-    fn finds_an_effect(&mut self, argument: ValueId) -> bool {
-        let mut waiting = smallvec![argument];
-        while self.looks > 0
-            && let Some(value) = waiting.pop()
-        {
-            if self.is_read_for_an_effect(value, &mut waiting) {
-                self.wanted[argument.index()] = true;
-                return true;
-            }
+impl<'a> Search<'a> {
+    fn of(function: &'a Function, asked: Vec<ValueId>) -> Self {
+        Self {
+            function,
+            asked,
+            wanted: vec![false; function.values.len()],
+            met: vec![false; function.values.len()],
+            live: Liveness::default(),
+            looks: function.ops.len(),
         }
-        false
     }
 
-    /// The same of a value and what reads it itself. What is computed from it is
-    /// added to what waits to be asked.
-    fn is_read_for_an_effect(&mut self, value: ValueId, waiting: &mut Values) -> bool {
-        let function = self.function;
-        for reader in function.readers(value) {
-            self.looks = self.looks.saturating_sub(1);
-            if function[reader.op].kind.does() == Does::Computes {
-                waiting.extend(function.results(reader.op));
-            } else if self.has_a_use_for_it(reader) {
-                return true;
+    fn live(mut self) -> Option<Liveness> {
+        while let Some(value) = self.asked.pop() {
+            let is_known = self.wanted[value.index()] || self.met[value.index()];
+            if !is_known && self.could_go(value) {
+                self.ask(value)?;
             }
         }
-        false
+        Some(self.live)
     }
 
-    /// Whether what does more than compute has a use for what it reads. A branch
-    /// has none for what it hands to an argument that nothing wants.
-    fn has_a_use_for_it(&self, reader: Use) -> bool {
+    /// Whether a value is there, and goes if nothing with an effect depends on it.
+    fn could_go(&self, value: ValueId) -> bool {
         let function = self.function;
-        // A switch reads all of it, as `Function::handed` says.
-        let is_branch = function.is_branch(Some(reader.op));
-        let taken = is_branch.then(|| function.handed_on_as(reader)).flatten();
-        taken.is_none_or(|argument| self.wanted[argument.index()])
+        match function[value].def {
+            Def::Result { op, .. } => {
+                function.is_in_a_block(op) && function[op].kind.does() == Does::Computes
+            }
+            Def::Argument { block, index } => {
+                let held = &function[block];
+                // A function keeps what it is given.
+                held.region.is_some()
+                    && function.entry() != Some(block)
+                    && held.args.get(index as usize) == Some(&value)
+            }
+        }
+    }
+
+    /// Tell whether something with an effect depends on a value. If nothing does, all
+    /// that is met from it is dead.
+    fn ask(&mut self, value: ValueId) -> Option<()> {
+        let mut way = Way::new();
+        self.meet(value, 0, &mut way);
+        let mut at = 0;
+        while at < way.len() {
+            if self.is_wanted(at, &mut way)? {
+                self.know_of(&way, at);
+                return Some(());
+            }
+            at += 1;
+        }
+        let is_always_read = |(value, _): &(ValueId, usize)| self.is_always_read(*value);
+        let Some(at) = way.iter().position(is_always_read) else {
+            return way.into_iter().try_for_each(|(value, _)| self.lose(value));
+        };
+        self.know_of(&way, at);
+        Some(())
+    }
+
+    /// Come to a value, and with it to all that the same operation makes. True if it is
+    /// known to be live.
+    fn meet(&mut self, value: ValueId, from: usize, way: &mut Way) -> bool {
+        let mut meet = |value: ValueId| {
+            if !self.wanted[value.index()] && !std::mem::replace(&mut self.met[value.index()], true)
+            {
+                way.push((value, from));
+            }
+            self.wanted[value.index()]
+        };
+        match self.function.maker(value) {
+            Some(op) => self.function.results(op).any(meet),
+            None => meet(value),
+        }
+    }
+
+    /// Whether something with an effect reads a value that was met, or what is computed
+    /// from it or what it is handed on as is known to be live. If not, all those are met.
+    fn is_wanted(&mut self, at: usize, way: &mut Way) -> Option<bool> {
+        let function = self.function;
+        for reader in function.readers(way[at].0) {
+            self.looks = self.looks.checked_sub(1)?;
+            let next = if function[reader.op].kind.does() == Does::Computes {
+                function.results(reader.op).next()
+            } else if function.is_branch(Some(reader.op)) {
+                function.handed_on_as(reader)
+            } else {
+                None
+            };
+            if next.is_none_or(|next| self.meet(next, at, way)) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    /// Whether an ending leads to the block of an argument that is no branch: such a one
+    /// is taken to read all it hands on, and all that is taken there.
+    fn is_always_read(&self, value: ValueId) -> bool {
+        let Def::Argument { block, .. } = self.function[value].def else {
+            return false;
+        };
+        let mut endings = self.function.branches_to(block);
+        endings.any(|ending| !self.function.is_branch(Some(ending.op)))
+    }
+
+    /// A value that was met is live, and so is each on the way to it. Of the others
+    /// nothing is known.
+    fn know_of(&mut self, way: &Way, mut at: usize) {
+        for (value, _) in way {
+            self.met[value.index()] = false;
+        }
+        // The first was met from itself.
+        while !std::mem::replace(&mut self.wanted[way[at].0.index()], true) {
+            at = way[at].1;
+        }
+    }
+
+    /// A value is dead. What it was computed from may be as well, or what was handed on
+    /// as it.
+    fn lose(&mut self, value: ValueId) -> Option<()> {
+        let function = self.function;
+        let mut blocks: SmallVec<[BlockId; 4]> = function.home(value).into_iter().collect();
+        match function[value].def {
+            Def::Result { op, .. } => self.asked.extend(&function[op].operands),
+            Def::Argument { block, index } => {
+                for branch in function.branches_to(block) {
+                    let (first, _) = *function.handed(branch.op)?.get(branch.index as usize)?;
+                    let handed = function[branch.op].operands.get(first + index as usize)?;
+                    self.asked.push(*handed);
+                    blocks.extend(function[branch.op].block);
+                }
+            }
+        }
+        self.live.lose(function, value, &blocks);
+        Some(())
     }
 }
 
@@ -96,19 +186,30 @@ mod tests {
 
     use super::*;
     use crate::function::testing::Build;
-    use crate::liveness::{Liveness, delete_dead};
+    use crate::liveness::delete_dead;
     use crate::regions::erase_unreachable_blocks;
     use crate::testing::made_up::{chances, made_up};
+    use crate::wire::write_whole;
     use ouro_core::Opcode::IntAdd;
+
+    /// What is live in a function, told by asking every value.
+    fn told(function: &Function) -> Liveness {
+        let every = (0..function.values.len()).map(ValueId::new).collect();
+        let mut search = Search::of(function, every);
+        search.looks = usize::MAX;
+        search.live().unwrap()
+    }
 
     proptest! {
         #[test]
-        fn an_argument_that_is_wanted_is_live(chances in chances()) {
+        fn what_is_dead_is_what_a_look_at_the_whole_function_finds(chances in chances()) {
             let mut function = made_up(&chances);
             erase_unreachable_blocks(&mut function).unwrap();
-            let every = is_every_argument_wanted(&function);
-            let live = Liveness::of(&function).unwrap();
-            prop_assert!(!every || !delete_dead(&mut function, &live).unwrap().dropped);
+            let mut other = function.clone();
+            let [told, looked] = [told(&function), Liveness::of(&function).unwrap()];
+            delete_dead(&mut function, &told).unwrap();
+            delete_dead(&mut other, &looked).unwrap();
+            prop_assert_eq!(write_whole(&function).unwrap(), write_whole(&other).unwrap());
         }
     }
 
@@ -128,8 +229,27 @@ mod tests {
     }
 
     #[test]
+    fn what_a_switch_hands_on_is_told_to_be_wanted() {
+        let mut build = Build::new(&[32]);
+        let first = build.block(&[0]);
+        let next = build.block(&[0]);
+        let x = build.argument(first, 0);
+        build.switch(first, x, (next, &[x]), &[]);
+        build.other(next, &[], &[]);
+        let mut function = build.done();
+        // `told` is not content with a search that is given up.
+        let live = told(&function);
+        let deleted = delete_dead(&mut function, &live).unwrap();
+        assert!(!deleted.dropped);
+    }
+
+    #[test]
     fn what_only_goes_round_in_a_circle_is_not_wanted() {
-        assert!(is_every_argument_wanted(&a_loop(true)));
-        assert!(!is_every_argument_wanted(&a_loop(false)));
+        for it_leaves in [true, false] {
+            let mut function = a_loop(it_leaves);
+            let live = told(&function);
+            let deleted = delete_dead(&mut function, &live).unwrap();
+            assert_eq!((deleted.erased, deleted.dropped), (!it_leaves, !it_leaves));
+        }
     }
 }

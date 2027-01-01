@@ -11,14 +11,18 @@ use crate::dominance::walk;
 use crate::function::{BlockId, Def, Function, OpId, Operands, RegionId, ValueId};
 use crate::kinds::Does;
 use crate::nested::{is_trivially_dead, only_computes};
-use crate::wanted::is_every_argument_wanted;
+use crate::wanted::still_live;
 
-/// The operations and block arguments that are live.
+/// The operations and block arguments that are live. By default all are.
+#[derive(Default)]
 pub(crate) struct Liveness {
     /// Whether an operation is live, by its number.
     ops: Vec<bool>,
     /// Whether a block's argument is live, by the number of the value.
     arguments: Vec<bool>,
+    /// Whether a block may hold or hand on something that is not, by its number.
+    /// There are none where all is live.
+    blocks: Vec<bool>,
 }
 
 /// The blocks of a region that can be reached, each after those it leads to
@@ -39,6 +43,7 @@ impl Liveness {
             live: Self {
                 ops: vec![false; function.ops.len()],
                 arguments: vec![false; function.values.len()],
+                blocks: vec![true; function.blocks.len()],
             },
             work: Vec::new(),
             waiting: Vec::new(),
@@ -63,6 +68,22 @@ impl Liveness {
 
     fn has_argument(&self, argument: ValueId) -> bool {
         self.arguments[argument.index()]
+    }
+
+    /// What made `value` is not live, and that concerns these blocks.
+    pub(crate) fn lose(&mut self, function: &Function, value: ValueId, blocks: &[BlockId]) {
+        if self.blocks.is_empty() {
+            self.ops = vec![true; function.ops.len()];
+            self.arguments = vec![true; function.values.len()];
+            self.blocks = vec![false; function.blocks.len()];
+        }
+        match function.maker(value) {
+            Some(op) => self.ops[op.index()] = false,
+            None => self.arguments[value.index()] = false,
+        }
+        for block in blocks {
+            self.blocks[block.index()] = true;
+        }
     }
 }
 
@@ -209,22 +230,20 @@ pub(crate) struct Deleted {
 }
 
 /// Take away what nothing with an effect depends on. The whole function is only
-/// looked at the first time and where an argument has to go.
+/// looked at the first time, or where that is quicker.
 pub(crate) fn drop_unwanted(function: &mut Function) -> Result<Deleted, Stop> {
-    let mut deleted = Deleted::default();
+    let mut erased = false;
+    let mut live = None;
     if function.maybe_dead.is_some() && function.regions.len() == 1 {
-        deleted.erased = erase_unread(function)?;
-        if !function.due.wanted || is_every_argument_wanted(function) {
-            function.due.wanted = false;
-            return Ok(deleted);
-        }
+        erased = erase_unread(function)?;
+        let changed = std::mem::take(&mut function.maybe_unwanted);
+        live = still_live(function, changed);
     }
-    let live = Liveness::of(function)?;
-    let rest = delete_dead(function, &live)?;
-    deleted.erased |= rest.erased;
-    deleted.dropped = rest.dropped;
-    function.maybe_dead = Some(Vec::new());
-    function.due.wanted = false;
+    let live = live.map_or_else(|| Liveness::of(function), Ok)?;
+    let mut deleted = delete_dead(function, &live)?;
+    deleted.erased |= erased;
+    function.maybe_dead.get_or_insert_default().clear();
+    function.maybe_unwanted.clear();
     Ok(deleted)
 }
 
@@ -244,16 +263,20 @@ fn erase_unread(function: &mut Function) -> Result<bool, Stop> {
 /// Take away every operation and every block's argument that is not live.
 pub(crate) fn delete_dead(function: &mut Function, live: &Liveness) -> Result<Deleted, Stop> {
     let mut deleted = Deleted::default();
+    if live.blocks.is_empty() {
+        return Ok(deleted);
+    }
     let mut regions = vec![RegionId::TOP];
     while let Some(region) = regions.pop() {
         let several = function.only_block(region).is_err();
-        for block in in_reach(function, region) {
+        let concerned = |block: &BlockId| live.blocks[block.index()];
+        for block in in_reach(function, region).into_iter().filter(concerned) {
             if several && function.is_branch(function[block].last_op) {
                 function.hand_on_what_is_taken(live, block)?;
             }
             deleted.erased |= delete_ops(function, live, block, &mut regions)?;
         }
-        let rest = function.blocks_of(region).skip(1);
+        let rest = function.blocks_of(region).skip(1).filter(concerned);
         let taken = rest.flat_map(|block| function[block].args.iter().rev().copied());
         let unread: Vec<ValueId> = taken.filter(|value| !live.has_argument(*value)).collect();
         deleted.dropped |= !unread.is_empty();
@@ -318,8 +341,9 @@ impl Function {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::function::NewOp;
     use crate::function::testing::{Build, text};
-    use crate::kinds::Pcode;
+    use crate::kinds::{Cf, Pcode};
     use crate::testing::spaces;
     use ouro_core::Opcode::IntAdd;
 
@@ -399,6 +423,28 @@ mod tests {
         let edge = function.successor_edges(first).next().unwrap();
         function.append(edge, &[x]).unwrap();
         assert!(drop_unwanted(&mut function).unwrap().dropped);
+    }
+
+    #[test]
+    fn what_a_switch_led_to_may_be_unwanted_once_it_goes() {
+        // Nothing reads what the second block takes, but a switch is taken to read it.
+        let mut build = Build::new(&[32]);
+        let first = build.block(&[0]);
+        let x = build.argument(first, 0);
+        let next = build.block(&[0]);
+        let ending = build.switch(first, x, (next, &[x]), &[]);
+        build.other(next, &[], &[]);
+        let mut function = build.done();
+        assert!(!drop_unwanted(&mut function).unwrap().dropped);
+        function.add_arg(next, function[x].ty);
+        let edge = function.successor_edges(first).next().unwrap();
+        function.append(edge, &[x]).unwrap();
+        assert!(!drop_unwanted(&mut function).unwrap().dropped);
+        let branch = function.create(NewOp::reading(Cf::Branch, &[x, x]).leading_to(&[next]));
+        function.insert_before(branch, ending).unwrap();
+        function.erase_op(ending, true).unwrap();
+        assert!(drop_unwanted(&mut function).unwrap().dropped);
+        assert!(function[next].args.is_empty());
     }
 
     #[test]

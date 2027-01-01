@@ -64,12 +64,12 @@ impl Function {
         }
         let held = &mut self.values[value.index()];
         remove_use(&mut held.first_use, &mut self.uses, slot);
-        self.due.wanted = true;
         match held.def {
             Def::Argument { .. } => self.due.narrow = true,
             Def::Result { op, .. } if held.first_use.is_none() => self.may_be_dead(op),
             Def::Result { .. } => {}
         }
+        self.may_be_unwanted(value);
     }
 
     /// The link that is operand `index` of `op`, when it has that many.

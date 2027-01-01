@@ -12,7 +12,9 @@ pub(crate) struct Written {
 
 /// Which clean-ups may find something in a function. Every change says whom it
 /// concerns, and a clean-up that nothing concerned since it last ran has
-/// nothing to find.
+/// nothing to find. `drop_unwanted` has two lists of its own instead:
+/// [`maybe_dead`](super::Function::maybe_dead) and
+/// [`maybe_unwanted`](super::Function::maybe_unwanted).
 #[derive(Clone, Copy, Debug)]
 #[expect(clippy::struct_excessive_bools, reason = "each is of another clean-up")]
 pub(crate) struct Due {
@@ -25,8 +27,6 @@ pub(crate) struct Due {
     pub loads: bool,
     /// `erase_unreachable_blocks`: a block leads elsewhere.
     pub ways: bool,
-    /// `drop_unwanted`: something lost a reader, or an argument is new.
-    pub wanted: bool,
     /// `merge_identical_blocks`: a block leads elsewhere.
     pub ends: bool,
     /// `drop_redundant_arguments`: a branch hands on something else.

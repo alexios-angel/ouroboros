@@ -1,6 +1,6 @@
 //! Putting operations into blocks and blocks into regions, and taking them out.
 
-use super::{BlockId, Function, OpId, RegionId};
+use super::{BlockId, Function, OpId, RegionId, ValueId};
 use crate::kinds::{Does, Pcode};
 use crate::stop::Stop;
 
@@ -59,11 +59,27 @@ impl Function {
         }
     }
 
+    /// Something with an effect may no longer depend on a value.
+    pub(super) fn may_be_unwanted(&mut self, value: ValueId) {
+        if self.maybe_dead.is_some() && self.maybe_unwanted.last() != Some(&value) {
+            self.maybe_unwanted.push(value);
+        }
+    }
+
+    /// An ending leads to a block no more. What is no branch was taken to read all
+    /// that the block takes.
+    pub(super) fn leads_there_no_more(&mut self, ending: OpId, block: BlockId) {
+        if !self.is_branch(Some(ending)) {
+            for at in 0..self[block].args.len() {
+                self.may_be_unwanted(self[block].args[at]);
+            }
+        }
+    }
+
     /// A block leads elsewhere than before, or is new, or is gone.
     pub(super) const fn leads_anew(&mut self) {
         self.due.repeats = true;
         self.due.ways = true;
-        self.due.wanted = true;
         self.due.ends = true;
         self.due.handed = true;
     }

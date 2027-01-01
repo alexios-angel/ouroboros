@@ -102,6 +102,11 @@ impl Function {
             slot,
         );
         self[op].successors[index] = block;
+        self.leads_there_no_more(op, old);
+        // What it hands on is taken by the other block now.
+        for at in 0..self[op].operands.len() {
+            self.may_be_unwanted(self[op].operands[at]);
+        }
     }
 
     /// `Rewriter.replace_op(old, new)`: an operation in no block takes the
@@ -170,6 +175,7 @@ impl Function {
                 &mut self.uses,
                 slot,
             );
+            self.leads_there_no_more(op, *block);
         }
     }
 
@@ -211,7 +217,6 @@ impl Function {
 
     /// `block.insert_arg(type, index)`.
     pub(crate) fn insert_arg(&mut self, block: BlockId, ty: TypeId, index: usize) -> ValueId {
-        self.due.wanted = true;
         let argument = self.new_value(
             ty,
             Def::Argument {
@@ -219,6 +224,7 @@ impl Function {
                 index: index as u32,
             },
         );
+        self.may_be_unwanted(argument);
         self[block].args.insert(index, argument);
         self.number_arguments(block, index + 1);
         argument
