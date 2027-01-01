@@ -78,7 +78,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             machine,
             word: if wide { 8 } else { 4 },
             sections: SectionTable::new(headers, names.unwrap_or_default()),
-            unread: Unread(data.len()),
+            unread: Unread::of(data),
             choices: Vec::new(),
             program: Program::new(Format::Elf, language),
         })
@@ -141,7 +141,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
         for segment in &mut segments {
             segment.start = self.at(segment.start);
         }
-        self.program.set_segments(segments);
+        self.program.set_segments(segments, &mut self.unread)?;
         self.entry();
         Ok(())
     }

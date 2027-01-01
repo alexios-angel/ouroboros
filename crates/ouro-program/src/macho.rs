@@ -90,7 +90,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
             segments: Vec::new(),
             sections: Vec::new(),
             symbols: SymbolTable::default(),
-            unread: Unread(data.len()),
+            unread: Unread::of(data),
             program: Program::new(Format::MachO, language),
         })
     }
@@ -116,7 +116,7 @@ impl<'data, Mach: MachHeader<Endian = Endianness>> Reader<'data, Mach> {
             self.sections.extend(sections);
             self.segments.push(segment);
         }
-        self.program.set_segments(parts);
+        self.program.set_segments(parts, &mut self.unread)?;
         let mut segments = self.segments.iter();
         let code = segments.find(|segment| segment.name() == b"__TEXT");
         self.program.base = code.map_or(0, |segment| segment.vmaddr(self.endian).into());

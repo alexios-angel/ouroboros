@@ -314,7 +314,9 @@ mod tests {
     #[test]
     fn an_address_is_found_in_its_segment_only() {
         let mut program = Program::new(Format::Elf, "x86:LE:64:default");
-        program.set_segments(vec![segment(32, 8, b"abcd"), segment(16, 8, b"12345678")]);
+        let segments = vec![segment(32, 8, b"abcd"), segment(16, 8, b"12345678")];
+        let mut unread = fill::Unread::of(&[0; 64]);
+        program.set_segments(segments, &mut unread).unwrap();
         assert_eq!(program.segment_at(15), None);
         assert_eq!(program.bytes_at(23), b"8");
         assert_eq!(program.segment_at(24), None);

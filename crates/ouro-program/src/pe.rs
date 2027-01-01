@@ -79,7 +79,7 @@ impl<'data, Pe: ImageNtHeaders> Reader<'data, Pe> {
             header,
             tables,
             sections: header.sections(data, at)?,
-            unread: Unread(data.len()),
+            unread: Unread::of(data),
             program,
         })
     }
@@ -114,7 +114,7 @@ impl<'data, Pe: ImageNtHeaders> Reader<'data, Pe> {
             .iter()
             .filter(|section| memory_of(section) > 0);
         let segments: Result<_, _> = sections.map(|s| self.segment(s, symbols)).collect();
-        self.program.set_segments(segments?);
+        self.program.set_segments(segments?, &mut self.unread)?;
         let entry = self.header.optional_header().address_of_entry_point();
         if entry != 0 {
             self.program.set_entry(self.at(entry));

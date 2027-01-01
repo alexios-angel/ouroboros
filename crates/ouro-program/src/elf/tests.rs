@@ -515,6 +515,34 @@ fn tables_that_lie_over_one_another_are_refused() {
     );
 }
 
+fn again() -> Unreadable {
+    Unreadable::Damaged("it says the same again and again".into())
+}
+
+/// A program with one section, and with so many copies of its heading.
+fn copied(first: Part, copies: usize) -> Vec<u8> {
+    let others = std::iter::repeat_with(Part::default).take(copies);
+    let parts = std::iter::once(first).chain(others).collect();
+    let mut file = LITTLE.file(elf::EM_X86_64, parts);
+    // An empty heading is in front of all, and that of the names behind them.
+    let first = file.len() - (copies + 2) * 64;
+    for copy in 1..=copies {
+        file.copy_within(first..first + 64, first + copy * 64);
+    }
+    file
+}
+
+#[test]
+fn a_section_that_is_there_again_and_again_is_refused() {
+    let letters: &str = "a".repeat(5000).leak();
+    for (name, size) in [(letters, 16), ("", 5000)] {
+        let section = || part(name, elf::SHT_PROGBITS, 0x3000, vec![0; size]);
+        assert!(Program::read(&copied(section(), 4)).is_ok());
+        let error = Program::read(&copied(section(), 60)).unwrap_err();
+        assert_eq!(error, again());
+    }
+}
+
 #[test]
 fn a_processor_that_is_not_known_is_named() {
     let file = LITTLE.file(elf::EM_RISCV, vec![code()]);

@@ -30,16 +30,40 @@ pub(crate) fn number(bytes: &[u8], endian: Endianness) -> u64 {
     }
 }
 
-/// How many bytes of a file no table was read from yet.
-///
-/// No byte of a file is in two tables. One that says otherwise could have the
-/// same table read a thousand times, so it is refused.
-pub(crate) struct Unread(pub(crate) usize);
+/// How much of a file may still be read.
+pub(crate) struct Unread {
+    /// No byte of a file is in two tables. One that says otherwise could have
+    /// the same table read a thousand times, so it is refused.
+    in_tables: usize,
+    /// Two symbols can have one name, and two slots can wait for the same
+    /// function. But a small file that says one long name for all it has would
+    /// be as much work as a very large one, so this has an end as well.
+    shared: usize,
+}
+
+/// How many times each byte of a file may be read where several can ask for
+/// it. Of 3,000 programs none needed more than two.
+const AGAIN: usize = 16;
 
 impl Unread {
+    pub(crate) const fn of(file: &[u8]) -> Self {
+        Self {
+            in_tables: file.len(),
+            shared: file.len().saturating_mul(AGAIN),
+        }
+    }
+
+    /// Read a table.
     pub(crate) fn take(&mut self, bytes: usize) -> Result<(), Unreadable> {
         let overlap = || Unreadable::Damaged("its tables lie over one another".into());
-        self.0 = self.0.checked_sub(bytes).ok_or_else(overlap)?;
+        self.in_tables = self.in_tables.checked_sub(bytes).ok_or_else(overlap)?;
+        Ok(())
+    }
+
+    /// Read what others may ask for as well, such as a name.
+    pub(crate) fn share(&mut self, bytes: usize) -> Result<(), Unreadable> {
+        let again = || Unreadable::Damaged("it says the same again and again".into());
+        self.shared = self.shared.checked_sub(bytes).ok_or_else(again)?;
         Ok(())
     }
 }
@@ -79,9 +103,18 @@ impl<'data> Program<'data> {
         }
     }
 
-    pub(crate) fn set_segments(&mut self, mut segments: Vec<Segment<'data>>) {
+    /// Give the program its memory. Two segments can have the same bytes.
+    pub(crate) fn set_segments(
+        &mut self,
+        mut segments: Vec<Segment<'data>>,
+        unread: &mut Unread,
+    ) -> Result<(), Unreadable> {
+        for segment in &segments {
+            unread.share(segment.bytes.len() + segment.name.len())?;
+        }
         segments.sort_by_key(|segment| segment.start);
         self.segments = segments;
+        Ok(())
     }
 
     pub(crate) fn set_entry(&mut self, entry: u64) {
