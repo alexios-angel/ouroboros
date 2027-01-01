@@ -193,7 +193,9 @@ impl<'a> Switch<'a> {
             return few;
         }
         let places = self.slice.places();
-        let cases = self.first_of(&places, Trial::up_to_test);
+        // Where no test comes after a place, none turns its numbers away.
+        let tested = places.iter().filter(|place| self.slice.is_tested(**place));
+        let cases = self.first_of(tested, Trial::up_to_test);
         let cases = cases.or_else(|| self.first_of(&places, Trial::along_table));
         let cases = cases.or_else(|| self.first_of(&places, Trial::round));
         cases.or(few)
@@ -212,12 +214,12 @@ impl<'a> Switch<'a> {
     }
 
     /// What the first of these places gives that holds more than one number.
-    fn first_of<'s>(
+    fn first_of<'s, 'p>(
         &'s self,
-        places: &[Given],
+        places: impl IntoIterator<Item = &'p Given>,
         cases: impl Fn(&Trial<'s>) -> Option<Cases>,
     ) -> Option<Cases> {
-        let trials = places.iter().map(|place| Trial {
+        let trials = places.into_iter().map(|place| Trial {
             switch: self,
             halted: self.slice.up_to(*place),
         });
@@ -384,7 +386,9 @@ mod tests {
     use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
-    use crate::testing::{CODE, CONSTANTS, body, ground, ground_in_parts, jump, op, put, table};
+    use crate::testing::{
+        CODE, CONSTANTS, body, ground, ground_in_parts, jump, op, put, table, varnode,
+    };
 
     /// Where the entry of a table leads that has this number.
     const fn way(number: u64) -> u64 {
@@ -427,6 +431,18 @@ mod tests {
         let (_, cases) = find(ground.job(CODE, &jumps), &body).pop()?;
         let ways = cases.ways.iter().map(|way| (way - CODE - 0x40) / 0x10);
         Some((ways.collect(), cases.unguarded.is_some()))
+    }
+
+    #[test]
+    fn a_place_is_tested_by_what_comes_after_it() {
+        let (ground, jumps) = (ground(&entries(&[1, 2])), Jumps::default());
+        let body = body(&ground, &jumps, &[test("1"), jump(CONSTANTS)]);
+        let code = Code::new(ground.job(CODE, &jumps), &body);
+        let slice = code.slice((1, 6), varnode("r8:8"));
+        let places = slice.places();
+        let tested = places.iter().filter(|place| slice.is_tested(**place));
+        assert!(tested.eq(&[Given::Before(varnode("r0:4"))]), "{places:?}");
+        assert!(places.len() > 1);
     }
 
     #[test]

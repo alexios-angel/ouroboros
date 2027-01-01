@@ -134,6 +134,17 @@ pub(crate) enum Given {
     Asked(usize),
 }
 
+impl Given {
+    /// The step that comes next where the place has got what it holds.
+    const fn next(self) -> usize {
+        match self {
+            Self::Made(index) => index + 1,
+            Self::Before(_) => 0,
+            Self::Asked(index) => index,
+        }
+    }
+}
+
 /// How a run along the way went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ran {
@@ -299,15 +310,19 @@ impl<'a> Slice<'a> {
         run.end()
     }
 
+    /// Whether a test comes after where this place gets what it holds.
+    pub fn is_tested(&self, place: Given) -> bool {
+        let later = &self.steps[place.next()..];
+        later.iter().any(|step| step.turn.is_some())
+    }
+
     /// Go along the way as far as to where this place gets what it holds.
     pub fn up_to(&self, place: Given) -> Halted<'_> {
-        let (place, stop, next) = match place {
-            Given::Before(place) => (Some(place), 0, 0),
-            Given::Made(index) => {
-                let made = self.ground.target.made_by(self.steps[index].op);
-                (made, index, index + 1)
-            }
-            Given::Asked(index) => (self.steps[index].op.inputs.get(1).copied(), index, index),
+        let next = place.next();
+        let (place, stop) = match place {
+            Given::Before(place) => (Some(place), 0),
+            Given::Made(index) => (self.ground.target.made_by(self.steps[index].op), index),
+            Given::Asked(index) => (self.steps[index].op.inputs.get(1).copied(), index),
         };
         let mut run = Run::new(self);
         run.go(0..stop);
