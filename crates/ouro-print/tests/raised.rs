@@ -313,6 +313,88 @@ fn a_number_is_read_with_its_sign_only_where_that_was_meant() {
     }
 }
 
+/// The C of a function that reads a number of so many bits at its argument,
+/// and another 8 bytes on, and gives the first back with its sign unless `last`
+/// does something else.
+fn with_a_sign(bits: u32, last: &str) -> String {
+    let blocks = format!(
+        r#"  %held = "pcode.load"(%p) : (i64) -> i{bits}
+  %wide = "pcode.int_sext"(%held) : (i{bits}) -> i64
+  %eight = "pcode.const"() <{{value = 8 : i64}}> : () -> i64
+  %next = "pcode.int_add"(%p, %eight) : (i64, i64) -> i64
+  %beside = "pcode.load"(%next) : (i64) -> i{bits}
+{last}  "pcode.return"(%wide) : (i64) -> ()
+"#
+    );
+    small(&blocks, Language::C).unwrap()
+}
+
+#[test]
+fn narrow_numbers_are_the_same_where_their_bits_are() {
+    let asked = |bits: u32, other: &str, question: &str| {
+        let made = if other.starts_with('%') {
+            format!("\"pcode.copy\"({other}) : (i{bits}) -> i{bits}")
+        } else {
+            format!("\"pcode.const\"() <{{value = {other} : i{bits}}}> : () -> i{bits}")
+        };
+        let last = format!(
+            r#"  %other = {made}
+  %same = "pcode.{question} : (i{bits}, i{bits}) -> i8
+  %flag = "pcode.bool"(%same) : (i8) -> i1
+  "cf.cond_br"(%flag)[^bb1, ^bb2] <{{operandSegmentSizes = array<i32: 1, 0, 0>}}> : (i1) -> ()
+^bb1:
+  "pcode.return"(%p) : (i64) -> ()
+^bb2:
+"#
+        );
+        with_a_sign(bits, &last)
+    };
+    // C makes an `int` of 8 and 16 bits, and reads 32 as its bits are.
+    for (bits, other, is_cast) in [
+        (8, "142", true),
+        (8, "127", false),
+        (8, "%beside", true),
+        (8, "%held", false),
+        (16, "40000", true),
+        (32, "4000000000", false),
+    ] {
+        for question in [
+            r#"int_equal"(%held, %other)"#,
+            r#"int_notequal"(%other, %held)"#,
+        ] {
+            let c = asked(bits, other, question);
+            let cast = format!("(uint{bits}_t)local_2");
+            assert_eq!(c.contains(&cast), is_cast, "{other}: {c}");
+        }
+    }
+}
+
+#[test]
+fn a_switch_goes_by_a_number_as_its_cases_are_read() {
+    // `~x` has the sign of `x`, whatever asks for it.
+    let chosen = |cases: &str| {
+        let last = format!(
+            r#"  %by = "pcode.int_negate"(%held) : (i8) -> i8
+  "cf.switch"(%by)[^bb1, ^bb2, ^bb3] <{{case_operand_segments = array<i32: 0, 0, 0>, case_values = array<i64: {cases}>}}> : (i8) -> ()
+^bb2:
+  "pcode.return"(%p) : (i64) -> ()
+^bb3:
+  "pcode.return"(%next) : (i64) -> ()
+^bb1:
+"#
+        );
+        with_a_sign(8, &last)
+    };
+    for (cases, by, last) in [
+        ("100, -114", "switch ((uint8_t)~local_2)", "case 142:"),
+        ("1, -1", "switch ((int8_t)~local_2)", "case -1:"),
+        ("100, 101", "switch (~local_2)", "case 101:"),
+    ] {
+        let c = chosen(cases);
+        assert!(c.contains(by) && c.contains(last), "{cases}: {c}");
+    }
+}
+
 /// The C of `uses` of a number `%x`, and of `%by`: `all` less what `mask`
 /// leaves of an argument.
 fn shifted(all: u32, mask: u32, uses: &str) -> String {

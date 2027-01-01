@@ -421,8 +421,31 @@ impl Raiser<'_> {
             _ if asks_for_sign(op)[at] => self.unsigned(inputs[at]),
             _ => self.value(inputs[at]),
         };
-        let (left, right) = (side(0)?, side(1)?);
-        Ok(self.tree.binary(op, left, right, ty))
+        let mut sides = [side(0)?, side(1)?];
+        if matches!(op, Operator::Equal | Operator::NotEqual) {
+            self.read_alike(&mut sides);
+        }
+        Ok(self.tree.binary(op, sides[0], sides[1], ty))
+    }
+
+    /// Have C find two numbers the same where their bits are. It makes an `int`
+    /// of each that is narrower, and of two with the same bits only the one with
+    /// a sign may be below zero then. So that is read without its sign, unless
+    /// the other is no more than it can be too.
+    fn read_alike(&mut self, sides: &mut [ExprId; 2]) {
+        let tree = &mut *self.tree;
+        let types = sides.map(|side| tree[side].ty);
+        let at = usize::from(types[1].is_signed());
+        let most = match tree[sides[1 - at]].kind {
+            ExprKind::Const(number) => u128::from(number),
+            _ => types[1 - at].largest(),
+        };
+        if types[at].is_signed()
+            && most > types[at].largest()
+            && let Some(bits @ ..32) = types[at].bits()
+        {
+            sides[at] = tree.cast(Ty::unsigned(bits), sides[at]);
+        }
     }
 
     /// Whether a shift goes by all `bits` less what a mask leaves of a number,
@@ -513,7 +536,7 @@ impl Raiser<'_> {
 
     /// A value read as a number without a sign. One that is worked out in place
     /// may have one, as `~x` has that of `x`.
-    fn unsigned(&mut self, value: ValueId) -> Made {
+    pub(super) fn unsigned(&mut self, value: ValueId) -> Made {
         let inner = self.value(value)?;
         if matches!(self.tree[inner].ty.whole(), Some((_, true))) {
             let ty = Ty::unsigned(self.bits(value));

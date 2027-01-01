@@ -506,10 +506,10 @@ impl<'a> Raiser<'a> {
     /// What a `switch` goes by.
     pub(super) fn choice(&mut self, op: OpId) -> Result<ExprId, Unshaped> {
         let (flag, signed, _) = signs::numbered(self.function, op);
-        if signed == Some(true) {
-            self.signed(flag)
-        } else {
-            self.value(flag)
+        match signed {
+            Some(true) => self.signed(flag),
+            Some(false) => self.unsigned(flag),
+            None => self.value(flag),
         }
     }
 
