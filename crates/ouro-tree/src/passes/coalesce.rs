@@ -264,6 +264,25 @@ impl Joining {
         self.members[stays].join(&members);
         let touching = std::mem::take(&mut self.touching[goes]);
         self.touching[stays].extend(touching);
+        self.keep_first(stays);
+    }
+
+    /// Of all copies between a variable and another one keep the first:
+    /// whether two meet is the same for all of theirs.
+    fn keep_first(&mut self, var: usize) {
+        let mut touching = std::mem::take(&mut self.touching[var]);
+        let mut seen = Set::none(self.is_param.len());
+        seen.insert(var);
+        touching.sort_unstable();
+        touching.retain(|at| {
+            let Copy { to, from, .. } = self.copies[*at];
+            let (to, from) = (self.now(to), self.now(from));
+            let other = if to == var { from } else { to };
+            let is_first = !seen.has(other);
+            seen.insert(other);
+            is_first
+        });
+        self.touching[var] = touching;
     }
 }
 
@@ -314,6 +333,22 @@ mod tests {
         let looped = While(small.read(3), turn);
         small.run([looped]);
         assert_eq!(left(&mut small), [3, 0, 2]);
+    }
+
+    #[test]
+    fn of_all_copies_between_two_the_first_is_kept() {
+        // `0 = 1; 2 = 3; 2 = 1; 0 = 1; 2 = 0;`, where 1 becomes 0.
+        let pairs = [(0, 1), (2, 3), (2, 1), (0, 1), (2, 0)];
+        let mut small = Small::new(4);
+        let line = pairs.map(|(to, from)| Expr(small.set(to, from)));
+        small.run(line);
+        let pass = Coalesce(Editor::new(&mut small.tree));
+        let mut followed = Followed::all(&pass.0);
+        let copies = pass.copies(&mut followed);
+        let lives = Lives::of(&pass.0, &followed).unwrap();
+        let mut joining = Joining::new(copies, lives, vec![false; 4]);
+        joining.join(0, 1);
+        assert_eq!(joining.touching[0].to_vec(), [2]);
     }
 
     #[test]

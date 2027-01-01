@@ -180,16 +180,19 @@ pub(crate) trait Notes {
     fn begin(&mut self, _side: BlockId, _read: &Set) {}
 }
 
-/// What is read after a place where a variable is set.
+/// What is read after the places where a variable is set to one and the same.
 #[derive(Clone, Debug)]
 pub(crate) struct Later {
-    /// The variable it is set to a copy of.
+    /// The variable it is set to a copy of. None for all that is no copy.
     pub copied: Option<usize>,
     /// The variables that are read before they are set again.
     pub read: Set,
 }
 
-/// What is read after each of the followed variables is set.
+/// What is read after each of the followed variables is set, in the order of
+/// what it is set to. The loop of an interpreter goes from each of its
+/// instructions to each, so a variable may be set at tens of thousands of
+/// places there, but only to some hundred others.
 #[derive(Debug)]
 pub(crate) struct Lives(Vec<SmallVec<[Later; 2]>>);
 
@@ -208,15 +211,31 @@ impl Lives {
         Some(lives)
     }
 
-    /// What is read after each place where a variable is set.
+    /// What is read after a variable is set, for each thing it is set to.
     pub fn after(&self, set: usize) -> &[Later] {
         &self.0[set]
     }
 
     /// Have one variable be another too: where it is set, that one is.
     pub fn join(&mut self, var: usize, to: usize) {
-        let sets = std::mem::take(&mut self.0[var]);
-        self.0[to].extend(sets);
+        for later in std::mem::take(&mut self.0[var]) {
+            self.note(to, later.copied, &later.read);
+        }
+    }
+
+    /// A variable is set to something, and `read` is read after that.
+    fn note(&mut self, var: usize, copied: Option<usize>, read: &Set) {
+        let known = &mut self.0[var];
+        match known.binary_search_by_key(&copied, |later| later.copied) {
+            Ok(at) => _ = known[at].read.join(read),
+            Err(at) => known.insert(
+                at,
+                Later {
+                    copied,
+                    read: read.clone(),
+                },
+            ),
+        }
     }
 }
 
@@ -226,10 +245,7 @@ impl Notes for Lives {
     }
 
     fn set(&mut self, write: Write, read: &Set) {
-        self.0[write.var].push(Later {
-            copied: write.copied,
-            read: read.clone(),
-        });
+        self.note(write.var, write.copied, read);
     }
 }
 
@@ -645,6 +661,23 @@ mod tests {
         small.tree.params.push(small.vars[0]);
         let line = [small.read(1), small.set(2, 1), small.read(2)].map(Expr);
         assert_eq!(after_first(small, line), Some(vec![1]));
+    }
+
+    #[test]
+    fn what_is_set_to_the_same_is_noted_once() {
+        // `0 = 1; 2; 0 = 3; 0 = 1; 4; 0 = 3;`
+        let mut small = Small::new(5);
+        let first = [small.set(0, 1), small.read(2), small.set(0, 3)];
+        let next = [small.set(0, 1), small.read(4), small.set(0, 3)];
+        small.run(first.into_iter().chain(next).map(Expr));
+        let edit = Editor::new(&mut small.tree);
+        let lives = Lives::of(&edit, &Followed::all(&edit)).unwrap();
+        let noted = lives.after(0).iter().map(|later| {
+            let read = (0..5).filter(|var| later.read.has(*var));
+            (later.copied, read.collect())
+        });
+        let (one, three) = ((Some(1), vec![1, 2, 3, 4]), (Some(3), vec![1, 3, 4]));
+        assert_eq!(noted.collect::<Vec<_>>(), [one, three]);
     }
 
     #[test]
