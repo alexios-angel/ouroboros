@@ -65,9 +65,9 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     }
 
     /// The functions that the table for exceptions names.
-    pub(super) fn unwind(&mut self) {
+    pub(super) fn unwind(&mut self) -> Result<(), Unreadable> {
         let Some((place, bytes)) = self.unwinding() else {
-            return;
+            return Ok(());
         };
         let find = |name| self.sections.section_by_name(self.endian, name);
         let address = |name| find(name).map_or(0, |(_, s)| s.sh_addr(self.endian).into());
@@ -83,8 +83,9 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             bases,
             base: self.program.base,
         };
-        self.program.starts.extend(table.starts());
+        self.program.starts.extend(table.starts(&mut self.unread)?);
         self.program.unwind = Some(table);
+        Ok(())
     }
 
     /// Where the file puts the table for exceptions, and the bytes from there on.

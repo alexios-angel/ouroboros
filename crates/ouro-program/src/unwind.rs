@@ -2,14 +2,15 @@
 //! them while it runs. A program keeps it even when every name is taken out,
 //! because exceptions need it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use gimli::{BaseAddresses, CallFrameInstruction, CfaRule, CieOrFde, EhFrame, EhFrameHdr};
 use gimli::{EndianSlice, FrameDescriptionEntry, RunTimeEndian, UnwindContext, UnwindSection};
 use gimli::{Register, Vendor};
 use object::{Endian, Endianness};
 
-use crate::{Sources, Start, Unwound};
+use crate::fill::Unread;
+use crate::{Sources, Start, Unreadable, Unwound};
 
 type Slice<'data> = EndianSlice<'data, RunTimeEndian>;
 
@@ -102,11 +103,17 @@ impl<'data> Table<'data> {
     fn entries(&self) -> impl Iterator<Item = FrameDescriptionEntry<Slice<'data>>> {
         let mut entries = self.frame().entries(&self.bases);
         let entries = std::iter::from_fn(move || entries.next().ok().flatten());
-        entries.filter_map(|entry| {
+        // Many of them share a part, and that can be long.
+        let mut shared = HashMap::new();
+        entries.filter_map(move |entry| {
             let CieOrFde::Fde(part) = entry else {
                 return None;
             };
-            let function = part.parse(EhFrame::cie_from_offset).ok()?;
+            let function = part.parse(|frame, bases, at| {
+                let read = || frame.cie_from_offset(bases, at);
+                shared.entry(at).or_insert_with(read).clone()
+            });
+            let function = function.ok()?;
             (function.len() > early(&function)).then_some(function)
         })
     }
@@ -122,23 +129,25 @@ impl<'data> Table<'data> {
     /// gives it an entry of its own. Whoever jumps there has a frame already,
     /// and the entry says so of its first byte. A function that is called finds
     /// the stack as every other one does, and most entries are for functions.
-    pub fn starts(&self) -> Vec<Start> {
+    pub fn starts(&self, unread: &mut Unread) -> Result<Vec<Start>, Unreadable> {
         let mut context = UnwindContext::new();
-        let entries = self.entries().map(|entry| {
+        let mut entries = Vec::new();
+        for entry in self.entries() {
+            // What it shares with others is done again for each of them.
+            unread.share(entry.cie().entry_len())?;
             let start = Start {
                 end: Some(self.at(entry.end_address())),
                 ..Start::at(self.start(&entry), Sources::UNWIND)
             };
-            (start, self.frame_at_start(&entry, &mut context))
-        });
-        let mut entries: Vec<(Start, Option<Frame>)> = entries.collect();
+            entries.push((start, self.frame_at_start(&entry, &mut context)));
+        }
         let usual = usual(entries.iter().filter_map(|entry| entry.1));
         for (start, frame) in &mut entries {
             if frame.is_some_and(|frame| frame != usual) {
                 start.said_by = start.said_by.with(Sources::PART);
             }
         }
-        entries.into_iter().map(|entry| entry.0).collect()
+        Ok(entries.into_iter().map(|entry| entry.0).collect())
     }
 
     /// Where the frame is when the first byte runs that an entry is for. None
@@ -247,12 +256,37 @@ mod tests {
         assert_eq!(starts(&table), [(0, 0x10, Sources::UNWIND)]);
     }
 
+    fn read(table: &Table<'_>) -> Result<Vec<Start>, Unreadable> {
+        table.starts(&mut Unread::of(table.bytes))
+    }
+
     /// The start and the end of what each entry is for, and who says so.
     fn starts(table: &Table<'_>) -> Vec<(u64, u64, Sources)> {
-        let starts = table.starts().into_iter();
+        let starts = read(table).unwrap().into_iter();
         starts
             .map(|start| (start.address, start.end.unwrap(), start.said_by))
             .collect()
+    }
+
+    #[test]
+    fn a_long_part_that_many_entries_share_is_refused() {
+        // It says again and again that the frame is where register 7 points.
+        let long = [
+            &[0x7c, 0x17, 0, 0][..],
+            &SHARED[4..],
+            &[0x0c, 7, 0].repeat(2000),
+        ];
+        let table_of = |entries| {
+            let mut bytes = long.concat();
+            (1..=entries).for_each(|start| add(&mut bytes, (start * 16, 16), &[]));
+            bytes
+        };
+        assert_eq!(read(&table(&table_of(8))).unwrap().len(), 8);
+        let again = "it says the same again and again";
+        assert_eq!(
+            read(&table(&table_of(400))).unwrap_err(),
+            Unreadable::Damaged(again.into())
+        );
     }
 
     /// For entries with these instructions, whether only a part of a function
@@ -263,7 +297,7 @@ mod tests {
         for (start, instructions) in (1..).zip(entries) {
             add(&mut bytes, (start * 0x1000, 0x10), instructions);
         }
-        let starts = table(&bytes).starts().into_iter();
+        let starts = read(&table(&bytes)).unwrap().into_iter();
         starts.map(|start| start.is_part()).collect()
     }
 

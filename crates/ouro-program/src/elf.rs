@@ -48,7 +48,7 @@ where
     reader.relocations(&tables)?;
     reader.starters()?;
     reader.stubs()?;
-    reader.unwind();
+    reader.unwind()?;
     Ok(reader.program)
 }
 
