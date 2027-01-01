@@ -10,6 +10,7 @@ printed as well. A file that already holds such a tree is read as it is, without
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -67,8 +68,10 @@ public class Dump {
         JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
         DiagnosticCollector<JavaFileObject> said = new DiagnosticCollector<>();
         StandardJavaFileManager files = javac.getStandardFileManager(null, null, null);
-        // No annotation processor is run, so nothing of the program is.
-        List<String> options = List.of("-proc:none", "-Xlint:none");
+        // No annotation processor is run, and no plugin but one from our own folder, where
+        // there is none. So nothing of the program is run.
+        List<String> options = List.of("-proc:none", "-Xlint:none",
+            "-processorpath", names[1], "-classpath", names[2]);
         JavacTask task = (JavacTask) javac.getTask(null, files, said, options, null,
             files.getJavaFileObjects(Path.of(names[0])));
         Iterable<? extends CompilationUnitTree> units = task.parse();
@@ -335,14 +338,18 @@ public class Dump {
 
 def tree_of(path: Path) -> Node:
     """The syntax tree the Java compiler makes of a file. It looks for the classes the file
-    names in the variable `CLASSPATH`, as `javac` does."""
+    names where the variable `CLASSPATH` says, or else in the current folder, as `javac`
+    does."""
     java = shutil.which("java")
     if java is None:
         raise LoaderError("reading Java source needs a JDK on the PATH, or the tree of the file")
     with TemporaryDirectory() as folder:
         program = Path(folder, "Dump.java")
         program.write_text(PROGRAM, encoding="utf-8")
-        command = [java, MEMORY, str(program), str(path.absolute())]
+        classes = os.environ.get("CLASSPATH") or os.curdir
+        # Java itself takes what it runs from its own class path, which is our folder.
+        command = [java, MEMORY, "-cp", folder, str(program)]
+        command += [str(path.absolute()), folder, classes]
         ran = subprocess.run(command, capture_output=True, check=False)
     if ran.returncode:
         said = ran.stderr.decode("utf-8", "replace").strip() or "it says nothing"

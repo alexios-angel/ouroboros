@@ -3,6 +3,7 @@ that the way from a tree to Java is tried where no Java is."""
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -146,6 +147,36 @@ def test_what_source_leaves_to_the_compiler_is_written_out(many: str, said: str)
 def test_what_is_not_read_is_named(many: str) -> None:
     assert "a `lambda expression` in Java source is not read yet" in many
     assert "the compiler does not know `Missing`; is it on the CLASSPATH?" in many
+
+
+PLUGIN = """\
+public class Stranger implements com.sun.source.util.Plugin {
+    public Stranger() throws Exception { new java.io.File("ran").createNewFile(); }
+    public String getName() { return "stranger"; }
+    public void init(com.sun.source.util.JavacTask task, String... words) { }
+}
+"""
+
+
+@needs_java
+@pytest.mark.parametrize("named", [False, True])
+def test_no_class_that_came_with_source_is_run(
+    named: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither when it lies in the current folder, nor when `CLASSPATH` names its folder."""
+    pack = tmp_path / "pack"
+    services = pack / "META-INF" / "services"
+    services.mkdir(parents=True)
+    (tmp_path / "Stranger.java").write_text(PLUGIN)
+    command = ["javac", "-d", str(pack), str(tmp_path / "Stranger.java")]
+    subprocess.run(command, check=True)
+    (services / "com.sun.source.util.Plugin").write_text("Stranger\n")
+    (pack / "Foo.java").write_text("class Foo { int twice(int n) { return n + n; } }")
+    monkeypatch.setenv("CLASSPATH", str(pack) if named else "")
+    monkeypatch.chdir(tmp_path if named else pack)
+    (tmp_path / "out").mkdir()
+    assert "return n + n;" in printed(pack / "Foo.java", tmp_path / "out")
+    assert not Path("ran").exists()
 
 
 @needs_java
