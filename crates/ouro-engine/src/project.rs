@@ -132,7 +132,7 @@ impl<'a> Project<'a> {
                 structures: made.structures.into(),
                 packed: packed(text),
                 heading: text.split("\n{\n").next().unwrap_or_default().into(),
-                mentions: Mentions::of(made.tree, self.ground),
+                mentions: Mentions::of(made.tree, made.entry, self.ground),
             },
             Err(refused) => Kept {
                 structures: Box::default(),
@@ -552,6 +552,52 @@ struct s_00001000_1 {
         let two = reads_two();
         let found = written("common", [&two, &two], ["a.c", "b.c"]);
         assert_eq!(found, files(wanted));
+    }
+
+    #[test]
+    fn a_file_includes_the_header_for_structures_only_where_it_uses_one() {
+        // The second takes a structure that leads to one like that of the third.
+        // The first hands it on, and uses nothing of it.
+        let none = vec![op(Copy, "r38:8", "#0:8"), op(Call, "", "@1900:8")];
+        let first = [vec![op(Call, "", "@1800:8")], none, back()];
+        let second = [
+            vec![
+                op(IntAdd, "u10:8", "r38:8 #8:8"),
+                op(Load, "u18:8", "#3:4 u10:8"),
+                op(IntAdd, "u20:8", "u18:8 #8:8"),
+                op(Load, "u28:8", "#3:4 u20:8"),
+                op(IntAdd, "u30:8", "u18:8 #10:8"),
+                op(Load, "u38:4", "#3:4 u30:8"),
+                op(IntZExt, "u40:8", "u38:4"),
+                op(IntAdd, "r0:8", "u28:8 u40:8"),
+            ],
+            vec![
+                op(Load, "u50:4", "#3:4 r38:8"),
+                op(IntZExt, "u58:8", "u50:4"),
+            ],
+            vec![op(IntAdd, "r0:8", "r0:8 u58:8")],
+            back(),
+        ];
+        let given = ground(b"");
+        let all = [
+            (CODE, &first[..]),
+            (CODE + 0x800, &second),
+            (CODE + 0x900, &reads_two()),
+        ];
+        put_code(&given, &all);
+        let names = ["a.c", "b.c", "c.c"];
+        let files = Files {
+            of: vec![0, 1, 2],
+            names: names.map(str::to_owned).to_vec(),
+        };
+        let found = divided("idle", &given, files);
+        let sources = found.iter().filter(|file| names.contains(&&*file.0));
+        let includes = sources.map(|file| file.1.contains("#include \"structures.h\"\n"));
+        assert_eq!(
+            includes.collect::<Vec<_>>(),
+            [false, true, true],
+            "{found:?}"
+        );
     }
 
     #[test]

@@ -49,6 +49,12 @@ impl Tree {
         self.layouts.iter().find(|layout| layout.name == name)
     }
 
+    /// Whether it is known what is in the structure of this name.
+    #[must_use]
+    pub fn has_layout(&self, name: Text) -> bool {
+        self.layouts.iter().any(|layout| layout.name == name)
+    }
+
     /// The field that a place `p->f` or `x.f` is, where it is known what else is
     /// in that structure.
     #[must_use]
@@ -78,7 +84,7 @@ impl Tree {
 
     /// Add a structure that the function at an address has itself, with a number
     /// that none of its others has, and of so many bytes where that is known.
-    pub(crate) fn new_layout(
+    pub fn new_layout(
         &mut self,
         (entry, number): (u64, u32),
         parts: Vec<Part>,

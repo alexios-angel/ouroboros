@@ -3,6 +3,7 @@
 use ouro_ir::objects::Object;
 use ouro_print::{Language, fitting, write_type};
 use ouro_tree::{Callee, ExprId, ExprKind, Operator, Text, Tree, Ty, Type};
+use rustc_hash::FxHashSet;
 
 use crate::ground::Ground;
 
@@ -42,11 +43,16 @@ pub(crate) struct Outside {
 }
 
 impl Mentions {
-    /// What a tree mentions.
-    pub fn of(tree: &Tree, ground: &Ground<'_>) -> Self {
+    /// What the tree of the function at an address mentions.
+    pub fn of(tree: &Tree, entry: u64, ground: &Ground<'_>) -> Self {
         let mut found = Found::default();
+        let mut types = types_around(tree, entry);
         for expr in tree.all_exprs() {
             let ty = tree[expr].ty;
+            // Most are numbers, which have no name.
+            if ty.bits().is_none() {
+                types.insert(ty);
+            }
             match tree[expr].kind {
                 ExprKind::Function(address) => found.function(address, ground),
                 ExprKind::Global(_) => found.globals.extend(global_of(tree, expr)),
@@ -60,7 +66,7 @@ impl Mentions {
             }
         }
         Self {
-            types: types_of(tree),
+            types: names_of(tree, &types),
             ..found.mentions(ground)
         }
     }
@@ -184,9 +190,24 @@ pub(crate) const fn is_number(size: u64) -> bool {
     matches!(size, 1 | 2 | 4 | 8)
 }
 
-/// The names of its own that a tree has for types.
-fn types_of(tree: &Tree) -> Box<[Box<str>]> {
-    let names = tree.types.names().map(|name| tree.texts.get(name));
+/// The types of what the function at an address takes and gives, and of what is
+/// in the structures that it has itself.
+fn types_around(tree: &Tree, entry: u64) -> FxHashSet<Ty> {
+    let takes = tree.params.iter().map(|param| tree[*param].ty);
+    let parts = tree.layouts_of(entry).flat_map(|layout| &layout.parts);
+    let parts = parts.map(|part| part.ty);
+    takes.chain(parts).chain([tree.gives]).collect()
+}
+
+/// The names of its own that a tree has for types. A callee may take the
+/// address of a structure that leads to others: one that the function has
+/// nothing of is not named.
+fn names_of(tree: &Tree, types: &FxHashSet<Ty>) -> Box<[Box<str>]> {
+    let used = types.iter().flat_map(|ty| tree.types.names_in(*ty));
+    let used: FxHashSet<Text> = used.collect();
+    let names = tree.types.names();
+    let names = names.filter(|name| used.contains(name) || !tree.has_layout(*name));
+    let names = names.map(|name| tree.texts.get(name));
     // C itself has these, or `ouro.h`.
     let names = names.filter(|name| !["code", "int"].contains(name));
     let mut names: Vec<Box<str>> = names.map(Into::into).collect();
@@ -205,10 +226,10 @@ fn size_of(tree: &Tree, ty: Ty) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use ouro_tree::StmtKind;
+    use ouro_tree::{Part, StmtKind, VarName};
 
     use super::*;
-    use crate::testing::{CONSTANTS, ground};
+    use crate::testing::{CODE, CONSTANTS, ground};
 
     /// What a function takes the numbers in something of so many bytes for,
     /// which makes an address out of its own.
@@ -227,11 +248,8 @@ mod tests {
         };
         let start = tree.expr(whole, Ty::unsigned(64));
         let made = make(&mut tree, start);
-        let made = tree.stmt(StmtKind::Expr(made));
-        let body = tree.block();
-        tree[body].push(made);
-        tree.body = Some(body);
-        let found = Mentions::of(&tree, &ground(b"")).globals;
+        work_out(&mut tree, made);
+        let found = Mentions::of(&tree, CODE, &ground(b"")).globals;
         assert!(
             found
                 .iter()
@@ -240,10 +258,53 @@ mod tests {
         found.iter().map(|one| one.holds).collect()
     }
 
+    /// Have a function do nothing but work something out.
+    fn work_out(tree: &mut Tree, value: ExprId) {
+        let value = tree.stmt(StmtKind::Expr(value));
+        let body = tree.block();
+        tree[body].push(value);
+        tree.body = Some(body);
+    }
+
     /// Make an address that of something else.
     fn cast(tree: &mut Tree, address: ExprId, to: Ty) -> ExprId {
         let ty = tree.types.pointer(to);
         tree.expr(ExprKind::Cast(address), ty)
+    }
+
+    #[test]
+    fn what_a_function_takes_is_mentioned_with_all_that_is_in_it() {
+        let mut tree = Tree::default();
+        let starts = [CODE + 0x800, CODE + 0x900];
+        let [other, _] = starts.map(|start| tree.new_layout((start, 1), Vec::new(), None));
+        let part = Part {
+            place: 0,
+            width: 8,
+            name: tree.texts.add("field_0"),
+            ty: tree.types.pointer(other),
+        };
+        let taken = tree.new_layout((CODE, 1), vec![part], None);
+        let ty = tree.types.pointer(taken);
+        let param = tree.declare(VarName::Param(1), ty);
+        tree.params.push(param);
+        // No expression has one of them, and nobody leads to the last.
+        let found = Mentions::of(&tree, CODE, &ground(b"")).types;
+        assert_eq!(*found, ["s_00001000_1".into(), "s_00001800_1".into()]);
+    }
+
+    #[test]
+    fn a_structure_is_mentioned_where_it_is_given_or_used() {
+        let mut tree = Tree::default();
+        let starts = [CODE, CODE + 0x800, CODE + 0x900];
+        let [given, used, _] = starts.map(|start| {
+            let made = tree.new_layout((start, 1), Vec::new(), None);
+            tree.types.pointer(made)
+        });
+        tree.gives = given;
+        let none = tree.expr(ExprKind::Const(0), used);
+        work_out(&mut tree, none);
+        let found = Mentions::of(&tree, CODE, &ground(b"")).types;
+        assert_eq!(*found, ["s_00001000_1".into(), "s_00001800_1".into()]);
     }
 
     #[test]

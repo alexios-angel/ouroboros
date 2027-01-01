@@ -252,6 +252,20 @@ impl Types {
         })
     }
 
+    /// The names that C writes a type with.
+    #[must_use]
+    pub fn names_in(&self, ty: Ty) -> Vec<Text> {
+        match self.get(ty) {
+            Type::Pointer(of) | Type::Array(of, _) => self.names_in(of),
+            Type::Function(gives, takes) => {
+                let all = self.list(takes).iter().chain([&gives]);
+                all.flat_map(|ty| self.names_in(*ty)).collect()
+            }
+            Type::Struct(name) | Type::Named(name, _) => vec![name],
+            Type::Void | Type::Int { .. } | Type::Real(_) => Vec::new(),
+        }
+    }
+
     /// What an address of this type is the address of. None for what is no
     /// address.
     #[must_use]
@@ -317,6 +331,20 @@ mod tests {
         let mut names: Vec<&str> = types.names().map(|name| texts.get(name)).collect();
         names.sort_unstable();
         assert_eq!(names, ["FILE", "code", "int", "size_t"]);
+    }
+
+    #[test]
+    fn a_type_is_written_with_the_names_of_all_it_is_made_of() {
+        let (mut types, mut texts) = (Types::default(), Texts::default());
+        let [file, size] = ["FILE", "size_t"].map(|name| texts.add(name));
+        let file = types.add(Type::Struct(file));
+        let file = types.pointer(file);
+        let files = types.add(Type::Array(file, 2));
+        let size = types.add(Type::Named(size, Ty::unsigned(64)));
+        let called = types.function(Ty::INT, &[files, size, Ty::BYTE]);
+        let names = types.names_in(called).into_iter();
+        let names: Vec<&str> = names.map(|name| texts.get(name)).collect();
+        assert_eq!(names, ["FILE", "size_t", "int"]);
     }
 
     #[test]
