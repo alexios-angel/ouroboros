@@ -4,7 +4,7 @@ use super::reaches::Reached;
 use super::recover_frame;
 use crate::Conventions;
 use crate::function::{Function, OpId, ValueId};
-use crate::kinds::{High, Kind};
+use crate::kinds::{High, Kind, Pcode};
 use crate::testing::{Callees, back, x86, x86_function};
 use ouro_core::Opcode::{self, IntNotEqual};
 use ouro_core::number::Number;
@@ -399,6 +399,65 @@ fn an_address_no_loop_goes_on_to_is_an_object() {
     let either =
         walking(WALK).replace(&format!("{fork}done"), &format!("{fork}head(%inner : i64)"));
     assert_eq!(framed(&either), [(-96, 16), (-80, 16), (-64, 48)]);
+}
+
+/// Which object an address is counted from to which a function adds `index` to
+/// store eight bytes there, and all of them. It hands on the addresses 96 and 64
+/// bytes down as well.
+fn stored_last(from: i64, index: &str, more: &str) -> (i64, Vec<(i64, i64)>) {
+    let others = at("line", -96) + &at("other", -64) + &called("puts", &["line", "other"]);
+    let sum = at("before", from) + index + &add("there", "before", "n");
+    let body = others + &sum + &store("there", "rdi") + more;
+    let (function, frame) = recovered(&body, &conventions(), 0);
+    let mut ops = function.ops_in_order().into_iter();
+    let store = ops.find(|op| function[*op].kind == Pcode::Store).unwrap();
+    let sum = function.maker(function[store].operands[0]).unwrap();
+    let before = function[sum].operands[0];
+    let object = match function[function.maker(before).unwrap()].kind {
+        Kind::High(High::Var { offset, .. }) => offset,
+        _ => counted_from(&function, before).0,
+    };
+    (object, frame)
+}
+
+/// An index that is `how` makes of what the function is given and of 8.
+fn index(how: &str) -> String {
+    format!("%n = \"pcode.{how}\"(%rsi, %eight) : (i64, i64) -> i64\n")
+}
+
+#[test]
+fn the_last_bytes_of_a_copy_are_of_the_object_it_goes_to() {
+    // The last of `memcpy(other, from, n)` go to `other + n - 8`.
+    let length = &index("int_xor");
+    let two = vec![(-96, 32), (-64, 64)];
+    assert_eq!(stored_last(-72, length, ""), (-64, two.clone()));
+    // It is taken away from where the object before ends, or counts words.
+    let back = length.replace("%n =", "%back =");
+    let back = back + "%n = \"pcode.int_2comp\"(%back) : (i64) -> i64\n";
+    assert_eq!(stored_last(-72, &back, ""), (-96, two));
+    let words = stored_last(-72, &index("int_mult"), "");
+    assert_eq!(words, (-72, vec![(-96, 24), (-72, 72)]));
+    // Somebody uses what is there as well, or the sum, or that is not all.
+    let three = vec![(-96, 24), (-72, 8), (-64, 64)];
+    let low = "%low = \"pcode.load\"(%there) : (i64) -> i32\n".to_owned();
+    let first = low.replace("%there", "%before");
+    for more in [
+        called("puts", &["before"]),
+        called("puts", &["there"]),
+        low,
+        first,
+    ] {
+        assert_eq!(stored_last(-72, length, &more), (-72, three.clone()));
+    }
+    // A loop goes over one word after the other.
+    let head = "cf.br ^head(%eight : i64)\n^head(%n : i64):\n";
+    let on = "%more = \"pcode.trunc\"(%next) : (i64) -> i1\n\
+              cf.cond_br %more, ^head(%next : i64), ^done\n^done:\n";
+    let on = add("next", "n", "eight") + on;
+    assert_eq!(stored_last(-72, head, &on), (-72, three));
+    // Nobody is known to use what begins after it.
+    let three = vec![(-96, 16), (-80, 16), (-64, 64)];
+    assert_eq!(stored_last(-80, length, ""), (-80, three));
 }
 
 /// A number of four bytes, the last of those, and what begins right after.

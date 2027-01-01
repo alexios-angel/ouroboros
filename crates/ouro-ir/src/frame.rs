@@ -441,11 +441,12 @@ impl Look<'_> {
     }
 }
 
-/// A reader of a stack address that only says where a loop over the object
-/// before it ends.
+/// A reader of a stack address that is counted from another object than the one
+/// that begins there: it says where a loop over the object before it ends, or an
+/// index is added to it that leads into the object after it.
 struct End {
     read: Read,
-    /// Where the loop began.
+    /// Where the loop began, or the object after it does.
     began: i64,
 }
 
@@ -539,7 +540,8 @@ impl Slots {
     /// the address one byte before one: `p = line - 1`. It is of that object
     /// and not of the one it lies in.
     fn escape(&mut self, look: &Look<'_>, taken: Vec<Read>) -> Result<(), Stop> {
-        self.escaped = taken.iter().map(|read| read.offset).collect();
+        let taken = self.indexed_ahead(look, taken)?;
+        self.escaped.extend(taken.iter().map(|read| read.offset));
         let numbers = look.loads()?;
         let offsets = self.escaped.iter().copied();
         let is_before = |at: &i64| self.is_right_before_one(*at, &numbers);
@@ -552,6 +554,28 @@ impl Slots {
             }
         }
         Ok(())
+    }
+
+    /// Those of the readers of addresses that don't write the end of an object by
+    /// how long it is. What does so is counted from where that begins.
+    fn indexed_ahead(&mut self, look: &Look<'_>, taken: Vec<Read>) -> Result<Vec<Read>, Stop> {
+        let (mut ahead, mut others) = (Vec::new(), Vec::with_capacity(taken.len()));
+        for read in taken {
+            match look.begins_after(read)? {
+                Some(began) => ahead.push(End { read, began }),
+                None => others.push(read),
+            }
+        }
+        let used: BTreeSet<i64> = others.iter().map(|read| read.offset).collect();
+        let is_used = |at: &i64| used.contains(at) || self.direct.contains_key(at);
+        for end in ahead {
+            if used.contains(&end.began) && !is_used(&end.read.offset) {
+                self.ends.push(end);
+            } else {
+                others.push(end.read);
+            }
+        }
+        Ok(others)
     }
 
     /// Whether an object begins right after an address, and that lies in a
@@ -1155,6 +1179,7 @@ pub(crate) fn recover_frame(
 }
 
 mod began;
+mod borders;
 #[cfg(test)]
 mod chances;
 pub(crate) mod reaches;

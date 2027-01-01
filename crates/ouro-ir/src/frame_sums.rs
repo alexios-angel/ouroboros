@@ -366,6 +366,25 @@ pub(crate) fn begun(
     Ok(found)
 }
 
+/// Whether what is added to an address says where something of `width` bytes ends
+/// and not which one of several it is: it counts single bytes, and no loop does.
+pub(crate) fn adds_length(
+    function: &Function,
+    (sum, address): (ValueId, ValueId),
+    width: i64,
+) -> Result<bool, Stop> {
+    let mut has_length = false;
+    for (thing, times) in function.weights(sum, address)? {
+        let Some(thing) = thing else { continue };
+        let is_argument = function.maker(thing).is_none();
+        if times < 0 || (is_argument && strides(function, thing)?.is_some()) {
+            return Ok(false);
+        }
+        has_length |= times % width != 0;
+    }
+    Ok(has_length)
+}
+
 /// Things a value grows with, each with by how much, and with None a number it
 /// has besides.
 type Weighed = FxHashMap<Option<ValueId>, i64>;
