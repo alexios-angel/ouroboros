@@ -71,7 +71,7 @@ pub struct PcodeOp {
 }
 
 /// The same, of which the varnodes stand somewhere else.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Op<'a> {
     /// What the operation does.
     pub opcode: Opcode,

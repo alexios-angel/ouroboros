@@ -11,7 +11,7 @@
 //! A jump can do without a table, where a test picks its address from a few
 //! that the code names. The code before it is run for each of them then.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::ops::Range;
 
 use ouro_core::Opcode;
@@ -51,14 +51,18 @@ struct Cases {
     unguarded: Option<Range<u64>>,
 }
 
+/// Jumps of a function of which no code that is yet to be found can change where
+/// they go, each with the sum of what its address depends on.
+type Settled = FxHashSet<(u64, u64)>;
+
 /// Follow a function, also to where its jumps through tables go.
 pub(crate) fn follow(entry: u64, ground: &Ground<'_>, body: &mut Body) -> Followed {
-    let mut followed = Followed::default();
+    let (mut followed, mut settled) = (Followed::default(), Settled::default());
     body.follow(ground.job(entry, &followed.jumps));
     loop {
         // A table may lead to code that has another one, or that comes back to
         // the same one with another number.
-        let found = find(ground.job(entry, &followed.jumps), body);
+        let found = find(ground.job(entry, &followed.jumps), body, &mut settled);
         if !followed.add(found) {
             return followed;
         }
@@ -85,8 +89,8 @@ impl Followed {
 }
 
 /// Find where the jumps of a function go that go to an address which is worked
-/// out, as far as `body` shows its code.
-fn find(job: Job<'_>, body: &Body) -> Vec<(u64, Cases)> {
+/// out, as far as `body` shows its code. Those that are settled are left out.
+fn find(job: Job<'_>, body: &Body, settled: &mut Settled) -> Vec<(u64, Cases)> {
     let ground = job.ground;
     let search = Search { body, ground };
     let jumps = body.computed.iter().copied();
@@ -99,9 +103,22 @@ fn find(job: Job<'_>, body: &Body) -> Vec<(u64, Cases)> {
         body,
         extent: ground.extent(job.entry),
         named: OnceCell::new(),
+        is_asked: Cell::new(false),
     };
     let code = Code::new(job, body);
-    let cases = |jump: u64| Some((jump, Switch::at(jump, &around, &code)?.cases()?));
+    let cases = |jump: u64| {
+        let switch = Switch::at(jump, &around, &code)?;
+        let this = (jump, switch.slice.sum());
+        if settled.contains(&this) {
+            return None;
+        }
+        around.is_asked.set(false);
+        let cases = switch.cases();
+        if !around.is_asked.get() {
+            settled.insert(this);
+        }
+        Some((jump, cases?))
+    };
     jumps.into_iter().filter_map(cases).collect()
 }
 
@@ -122,20 +139,26 @@ struct Around<'a> {
     extent: Range<u64>,
     /// The addresses that the function names, the lowest first.
     named: OnceCell<Vec<Reference>>,
+    /// Whether anything was asked that could have another answer with more of the
+    /// function's code.
+    is_asked: Cell<bool>,
 }
 
 impl Around<'_> {
     /// Whether an address may be one of the function's code. Nobody knows
     /// whose a part is that stands elsewhere, so it may be of this one.
     fn is_inside(&self, address: u64) -> bool {
-        self.extent.contains(&address)
-            || self.body.index_of(address).is_some()
-            || self.ground.program.part_at(address).is_some()
+        if self.extent.contains(&address) || self.ground.program.part_at(address).is_some() {
+            return true;
+        }
+        self.is_asked.set(true);
+        self.body.index_of(address).is_some()
     }
 
     /// Whether an instruction of the function may start at an address: it is
     /// inside, and not in the middle of one that is known.
     fn may_start(&self, address: u64) -> bool {
+        self.is_asked.set(true);
         let rows = &self.body.rows;
         let before = rows.partition_point(|row| row.address < address);
         let is_over = |row: &Row| row.end() > address;
@@ -148,6 +171,7 @@ impl Around<'_> {
     /// Where something else begins after a table that starts at an address, as
     /// far as this function and those that were looked at before name it.
     fn border(&self, start: u64) -> u64 {
+        self.is_asked.set(true);
         let own = self.named.get_or_init(|| self.body.names(self.ground));
         let next = [own, &self.ground.named].map(|named| next_named(named, start));
         next.into_iter().flatten().min().unwrap_or(u64::MAX)
@@ -428,9 +452,23 @@ mod tests {
         let jumps = Jumps::default();
         let code: Vec<&[PcodeOp]> = code.iter().map(Vec::as_slice).collect();
         let body = body(&ground, &jumps, &code);
-        let (_, cases) = find(ground.job(CODE, &jumps), &body).pop()?;
+        let mut found = find(ground.job(CODE, &jumps), &body, &mut Settled::default());
+        let (_, cases) = found.pop()?;
         let ways = cases.ways.iter().map(|way| (way - CODE - 0x40) / 0x10);
         Some((ways.collect(), cases.unguarded.is_some()))
+    }
+
+    #[test]
+    fn a_jump_is_looked_at_again_only_if_more_code_can_change_where_it_goes() {
+        let constants = entries(&[3, 1, 2, 5, 6]);
+        let looks = |code: &[Vec<PcodeOp>]| {
+            let (ground, jumps) = (ground(&constants), Jumps::default());
+            let (body, mut settled) = (body(&ground, &jumps, code), Settled::default());
+            [(); 2].map(|()| find(ground.job(CODE, &jumps), &body, &mut settled).len())
+        };
+        assert_eq!(looks(&[test("2"), jump(CONSTANTS)]), [1, 0]);
+        // Where this table ends is told by all that the function names.
+        assert_eq!(looks(&[jump(CONSTANTS)]), [1, 1]);
     }
 
     #[test]
@@ -497,7 +535,8 @@ mod tests {
         let pick = vec![op(CBranch, "", "#2:4 r38:1"), set(other)];
         let code = [vec![set(one)], pick, vec![op(BranchInd, "", "r8:8")]];
         let body = body(&ground, &jumps, &code);
-        let (jump, cases) = find(ground.job(CODE, &jumps), &body).pop()?;
+        let mut found = find(ground.job(CODE, &jumps), &body, &mut Settled::default());
+        let (jump, cases) = found.pop()?;
         assert_eq!((jump, cases.unguarded), (CODE + 8, None));
         Some(cases.ways)
     }

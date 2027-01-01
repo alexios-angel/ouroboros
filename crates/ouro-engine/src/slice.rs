@@ -1,6 +1,7 @@
 //! What a register holds at the end of a way, worked out from the operations
 //! on the way that this depends on.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
 use ouro_core::number::{Number, ONE, ZERO, mask};
@@ -22,7 +23,7 @@ const MADE_UP: (u64, u64) = (0x7FF0_0000_0000, 0x10_0000);
 pub(crate) type Few = SmallVec<[Number; 2]>;
 
 /// A number, and what it comes from.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Hash, Debug)]
 struct Value {
     number: Number,
     /// Whether a made-up number is in it, so that nobody knows it.
@@ -74,7 +75,7 @@ impl Piece<'_> {
 }
 
 /// What a jump on a condition does.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash)]
 enum Turn {
     /// Control goes on along the way if the condition is this, and leaves it
     /// if not.
@@ -111,6 +112,7 @@ impl Wanted {
 }
 
 /// One step of a slice.
+#[derive(Hash)]
 struct Step<'a> {
     op: Op<'a>,
     /// How many instructions it is from the end of the way.
@@ -308,6 +310,14 @@ impl<'a> Slice<'a> {
         let mut run = Run::new(self);
         run.go(0..self.steps.len());
         run.end()
+    }
+
+    /// A number that two slices share only if all runs along them go the same.
+    pub fn sum(&self) -> u64 {
+        let mut sum = DefaultHasher::new();
+        let known = (&self.known, &self.few);
+        (&self.asked, &self.steps, known, self.last).hash(&mut sum);
+        sum.finish()
     }
 
     /// Whether a test comes after where this place gets what it holds.
