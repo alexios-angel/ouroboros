@@ -91,6 +91,29 @@ impl Past {
 }
 
 impl Fields {
+    /// Which argument points at the object whose method this is, if it is one.
+    /// That is the first, or the second where the first is only the place for
+    /// what the function gives.
+    pub fn object(&self) -> u8 {
+        self.gets_place().into()
+    }
+
+    /// Whether the first argument is where an object goes that the function
+    /// gives. It gives back that address and no other. It puts something at the
+    /// start of it, or has others do so, and reads nothing that was there
+    /// before.
+    fn gets_place(&self) -> bool {
+        let mut given = self.acts.iter().filter(|done| done.1 == Act::Give);
+        let (Some((place, _)), None) = (given.next(), given.next()) else {
+            return false;
+        };
+        let own = self.on(Base::Argument(0));
+        let fills = |act: &Act| matches!(act, Act::Write(..) | Act::Hand(..));
+        place.more() == 0
+            && own.iter().any(|(at, act)| at == place && fills(act))
+            && !own.iter().any(|done| is_old(*done, own))
+    }
+
     /// What is done with the addresses that are counted from a base, those
     /// before it first.
     pub fn on(&self, base: Base) -> &[(Past, Act)] {
@@ -128,6 +151,21 @@ impl Fields {
     }
 }
 
+/// Whether a function reads something through an address that was there before
+/// it was called. What it does with such addresses says so: neither it nor
+/// another that it gave one to can have put it there.
+fn is_old((at, act): (Past, Act), own: &[(Past, Act)]) -> bool {
+    let Act::Read(size, _) = act else {
+        return false;
+    };
+    let end = |at: Past, size: u8| at.more().saturating_add(size.into());
+    !own.iter().any(|(put, act)| match act {
+        Act::Write(wide, _) => put.more() < end(at, size) && at.more() < end(*put, *wide),
+        Act::Hand(..) => *put <= at,
+        _ => false,
+    })
+}
+
 /// The new number of each base that something is done with. None for the
 /// others.
 fn renumbered(bases: &[Base], acts: &[(Past, Act)]) -> Vec<Option<u16>> {
@@ -148,4 +186,34 @@ fn renumbered(bases: &[Base], acts: &[(Past, Act)]) -> Vec<Option<u16>> {
         *one = number as u16;
     }
     new
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_gives_back_what_it_filled_gets_its_object_second() {
+        let at = |more| Past::at(0).unwrap().and(more).unwrap();
+        let object = |acts: &[(Past, Act)]| {
+            let bases = [Base::Argument(0), Base::Argument(1)];
+            Fields::of(&bases, acts.to_vec()).object()
+        };
+        let (write, hand) = (Act::Write(8, false), Act::Hand(0, 0));
+        let (read, give) = (Act::Read(4, false), (at(0), Act::Give));
+        assert_eq!(object(&[(at(0), write), give]), 1);
+        assert_eq!(object(&[(at(0), hand), give]), 1);
+        assert_eq!(object(&[(at(0), write)]), 0, "it gives nothing");
+        assert_eq!(object(&[(at(8), write), (at(8), Act::Give)]), 0);
+        // Its start, where the address of a table would be, was there before.
+        assert_eq!(object(&[(at(8), write), give]), 0);
+        assert_eq!(object(&[(at(0), write), (at(8), read), give]), 0);
+        // It reads what it put there, or the other did.
+        assert_eq!(object(&[(at(0), write), (at(4), read), give]), 1);
+        assert_eq!(object(&[(at(0), hand), (at(8), read), give]), 1);
+        let other = (Past::at(1).unwrap(), Act::Give);
+        assert_eq!(object(&[(at(0), write), give, other]), 0);
+        let second = Fields::of(&[Base::Argument(1)], vec![(at(0), write), give]);
+        assert_eq!(second.object(), 0);
+    }
 }

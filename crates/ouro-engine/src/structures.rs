@@ -9,7 +9,7 @@
 //!
 //! | Module    | What it does                                                |
 //! |-----------|-------------------------------------------------------------|
-//! | `deeds`   | what each function does with its first argument             |
+//! | `deeds`   | what each function does with the object that it gets        |
 //! | `classes` | whose method a function is, by the tables it has to do with |
 //! | `family`  | which class comes from which                                |
 //! | `groups`  | neighbours that use the same fields                         |
@@ -34,9 +34,9 @@ use groups::{Group, groups};
 #[derive(Default)]
 pub(crate) struct Structures {
     all: Vec<Structure>,
-    /// For each function the number of the one that its first argument points
-    /// at.
-    first: Vec<Option<u32>>,
+    /// The numbers of those that arguments point at, each with the number of the
+    /// function and the place of the argument before it, in order.
+    takes: Vec<((usize, u32), u32)>,
 }
 
 impl Structures {
@@ -44,18 +44,15 @@ impl Structures {
     pub fn told_by(looks: &[Option<Look>], ground: &Ground<'_>) -> Self {
         let deeds = Deeds { ground, looks };
         let classes = Classes::told_by_tables(deeds);
-        let mut structures = Self {
-            all: Vec::new(),
-            first: vec![None; looks.len()],
-        };
+        let mut structures = Self::default();
         for (number, group) in groups(deeds, &classes).iter().enumerate() {
             let is_class = number < classes.count;
             let Some(fields) = fields(group, is_class.then(|| deeds.word())) else {
                 continue;
             };
-            for function in &group.functions {
-                structures.first[*function] = Some(structures.all.len() as u32);
-            }
+            let number = structures.all.len() as u32;
+            let taken = |one: &usize| ((*one, deeds.object(*one).into()), number);
+            structures.takes.extend(group.functions.iter().map(taken));
             let lowest = ground.functions.starts()[group.functions[0]];
             structures.all.push(Structure {
                 name: format!("s_{lowest:08x}").into(),
@@ -63,6 +60,7 @@ impl Structures {
                 fields,
             });
         }
+        structures.takes.sort_unstable();
         structures
     }
 
@@ -71,11 +69,12 @@ impl Structures {
         self.all.get(number as usize)
     }
 
-    /// What the first argument of a function points at, by the number of the
-    /// function.
-    pub fn first_of(&self, function: usize) -> Option<There> {
-        let number = self.first.get(function)?;
-        number.map(There::Structure)
+    /// What an argument of a function points at, by the number of the function
+    /// and its place among the arguments.
+    pub fn taken(&self, function: usize, index: u32) -> Option<There> {
+        let (takes, argument) = (&self.takes, (function, index));
+        let at = takes.binary_search_by_key(&argument, |one| one.0).ok()?;
+        Some(There::Structure(takes[at].1))
     }
 }
 
@@ -192,6 +191,15 @@ mod tests {
         code
     }
 
+    /// The structure that an argument of each function points at.
+    fn taken(structures: &Structures, code: &[Code], index: u32) -> Vec<Option<u32>> {
+        let number = |function| match structures.taken(function, index)? {
+            There::Structure(number) => Some(number),
+            other => panic!("{other:?}"),
+        };
+        (0..code.len()).map(number).collect()
+    }
+
     /// Where the fields of a structure are, and how wide.
     fn places(structures: &Structures, number: u32) -> Vec<(u32, u32)> {
         let fields = structures.get(number).unwrap().fields.iter();
@@ -206,8 +214,7 @@ mod tests {
             function(&[]),
         ];
         let structures = told(&[&[1]], &code);
-        assert_eq!(structures.first, [Some(0), Some(0), None]);
-        assert_eq!(structures.first_of(1), Some(There::Structure(0)));
+        assert_eq!(taken(&structures, &code, 0), [Some(0), Some(0), None]);
         let structure = structures.get(0).unwrap();
         assert_eq!(&*structure.name, "s_00001000");
         let first = &structure.fields[0];
@@ -216,6 +223,26 @@ mod tests {
         // The four bytes from 4 on are part of the address of the table.
         assert_eq!(places(&structures, 0), [(0, 8), (8, 4), (0x10, 8)]);
         assert!(structures.get(1).is_none());
+    }
+
+    #[test]
+    fn who_gives_an_object_gets_its_own_after_the_place_for_that() {
+        let code = [
+            function(&[puts(0, 0)]),
+            vec![
+                vec![op(Store, "", "#3:4 r38:8 #0:8")],
+                vec![
+                    op(IntAdd, "u0:8", "r30:8 #10:8"),
+                    op(Load, "r8:4", "#3:4 u0:8"),
+                ],
+                vec![op(Copy, "r0:8", "r38:8")],
+                vec![op(Return, "", "r0:8")],
+            ],
+        ];
+        let structures = told(&[&[1]], &code);
+        assert_eq!(taken(&structures, &code, 0), [Some(0), None]);
+        assert_eq!(taken(&structures, &code, 1), [None, Some(0)]);
+        assert_eq!(places(&structures, 0), [(0, 8), (0x10, 4)]);
     }
 
     #[test]
@@ -228,7 +255,8 @@ mod tests {
             function(&[]),
         ];
         let structures = told(&[&[1, 1, 1, 1], &[3]], &code);
-        assert_eq!(structures.first, [Some(0), Some(0), None, None]);
+        let first = taken(&structures, &code, 0);
+        assert_eq!(first, [Some(0), Some(0), None, None]);
     }
 
     #[test]
@@ -256,7 +284,7 @@ mod tests {
         let structures = told(&tables, &code);
         let mut wanted = [0, 0, 0, 1, 1, 5, 2, 0, 3, 4].map(Some);
         wanted[7] = None;
-        assert_eq!(structures.first, wanted);
+        assert_eq!(taken(&structures, &code, 0), wanted);
     }
 
     #[test]
@@ -270,7 +298,8 @@ mod tests {
             others(),
         ];
         let structures = told(&[&[2]], &code);
-        assert_eq!(structures.first, [Some(0), Some(0), Some(0), None]);
+        let first = taken(&structures, &code, 0);
+        assert_eq!(first, [Some(0), Some(0), Some(0), None]);
     }
 
     #[test]
@@ -306,7 +335,7 @@ mod tests {
         let structures = told(&[], &code);
         let mut wanted = vec![None; code.len()];
         (wanted[0], wanted[2]) = (Some(0), Some(0));
-        assert_eq!(structures.first, wanted);
+        assert_eq!(taken(&structures, &code, 0), wanted);
         let all = [(0x48, 4), (0x50, 8), (0x58, 2), (0x60, 1)];
         assert_eq!(places(&structures, 0), all);
     }

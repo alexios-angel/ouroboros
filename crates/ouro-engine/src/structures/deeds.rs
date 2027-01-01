@@ -1,4 +1,4 @@
-//! What the functions of a program do with their first argument.
+//! What the functions of a program do with the objects that they get.
 
 use ouro_program::Pointer;
 
@@ -32,14 +32,22 @@ pub(super) struct Deeds<'a> {
 }
 
 impl<'a> Deeds<'a> {
-    /// What a function does with its first argument.
-    fn with_first(self, function: usize) -> &'a [(Past, Act)] {
+    /// Which argument of a function points at its object: the one whose method
+    /// it is, if it is one.
+    pub fn object(self, function: usize) -> u8 {
         let look = self.looks[function].as_ref();
-        look.map_or(&[], |look| look.fields.on(Base::Argument(0)))
+        look.map_or(0, |look| look.fields.object())
     }
 
-    /// The fields that a function uses of what its first argument points at, the
-    /// first first, and whether each is a number with a fraction.
+    /// What a function does with its object.
+    fn with_object(self, function: usize) -> &'a [(Past, Act)] {
+        let object = Base::Argument(self.object(function));
+        let look = self.looks[function].as_ref();
+        look.map_or(&[], |look| look.fields.on(object))
+    }
+
+    /// The fields that a function uses of its object, the first first, and
+    /// whether each is a number with a fraction.
     pub fn fields(self, function: usize) -> Vec<(Place, bool)> {
         let field = |(at, act): &(Past, Act)| match act {
             Act::Read(size, is_real) | Act::Write(size, is_real) if *size <= Place::WIDEST => {
@@ -47,7 +55,8 @@ impl<'a> Deeds<'a> {
             }
             _ => None,
         };
-        let mut fields: Vec<_> = self.with_first(function).iter().filter_map(field).collect();
+        let own = self.with_object(function).iter();
+        let mut fields: Vec<_> = own.filter_map(field).collect();
         fields.sort_unstable();
         // Zero is put into any field as a whole number.
         fields.dedup_by(|next, kept| {
@@ -58,23 +67,28 @@ impl<'a> Deeds<'a> {
         fields
     }
 
-    /// The functions that a function hands its own first argument as theirs.
+    /// The functions whose object is that of a function that calls them.
     pub fn handed(self, function: usize) -> impl Iterator<Item = usize> {
         let calls = self.looks[function].as_ref().map(|look| &look.passed.calls);
         let calls = calls.into_iter().flat_map(move |calls| {
-            let own = self.with_first(function).iter();
+            let own = self.with_object(function).iter();
             own.filter_map(|(at, act)| match act {
-                Act::Hand(callee, 0) if at.more() == 0 => Some(calls[*callee as usize].0),
+                Act::Hand(callee, index) if at.more() == 0 => {
+                    Some((calls[*callee as usize].0, *index))
+                }
                 _ => None,
             })
         });
-        calls.filter_map(move |callee| self.ground.functions.index_of(callee))
+        calls.filter_map(move |(callee, index)| {
+            let callee = self.ground.functions.index_of(callee)?;
+            (self.object(callee) == index).then_some(callee)
+        })
     }
 
     /// The places in the data whose addresses a function puts at the start of
-    /// what its first argument points at, in the order it does that.
+    /// its object, in the order it does that.
     pub fn puts(self, function: usize) -> impl Iterator<Item = u64> {
-        let own = self.with_first(function).iter();
+        let own = self.with_object(function).iter();
         own.filter_map(move |(at, act)| self.kept(function, act).filter(|_| at.more() == 0))
     }
 
@@ -123,6 +137,8 @@ mod tests {
 
     use super::*;
     use crate::acts::Fields;
+    use crate::ground::Functions;
+    use crate::reach::{Passed, Use};
     use crate::testing::{corpus, ground, unseen};
 
     #[test]
@@ -147,6 +163,40 @@ mod tests {
         let wanted = [(Place::new(8, 4), true), (Place::new(0x10, 8), false)];
         assert_eq!(deeds.fields(0), wanted);
         assert_eq!(deeds.fields(1), []);
+    }
+
+    #[test]
+    fn an_object_is_handed_on_where_the_other_takes_its_own() {
+        let at = |base| Past::at(base).unwrap();
+        let bases = [Base::Argument(0), Base::Argument(1)];
+        let look = |acts: &[(Past, Act)], calls: &[u64]| {
+            let calls = calls.iter().map(|callee| (*callee, Use::default()));
+            Some(Look {
+                fields: Fields::of(&bases, acts.to_vec()),
+                passed: Passed {
+                    calls: calls.collect(),
+                    ..Passed::default()
+                },
+                ..Look::default()
+            })
+        };
+        // The second gives an object, so its own comes after the place for that.
+        let fills = [(at(0), Act::Write(8, false)), (at(0), Act::Give)];
+        let first = |callee| (at(0), Act::Hand(callee, 0));
+        let second = |callee| (at(0), Act::Hand(callee, 1));
+        let looks = [
+            look(&[first(0), second(1)], &[32, 48]),
+            look(&fills, &[]),
+            look(&[second(0), first(1)], &[32, 48]),
+            look(&[], &[]),
+        ];
+        let mut ground = ground(b"");
+        ground.functions = Functions::new(vec![16, 32, 40, 48]);
+        let deeds = Deeds {
+            ground: &ground,
+            looks: &looks,
+        };
+        assert!(deeds.handed(0).next().is_none() && deeds.handed(2).eq([1, 3]));
     }
 
     #[test]

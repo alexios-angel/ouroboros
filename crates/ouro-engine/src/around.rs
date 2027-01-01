@@ -353,8 +353,7 @@ impl Around for Here<'_> {
 
     fn takes(&self, entry: u64, index: u32) -> Option<There> {
         let function = self.ground.functions.index_of(entry)?;
-        let first = self.ground.structures.first_of(function);
-        first.filter(|_| index == 0)
+        self.ground.structures.taken(function, index)
     }
 
     fn widths(&self) -> Widths {
