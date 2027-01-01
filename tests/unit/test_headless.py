@@ -264,9 +264,20 @@ def ar(*members: tuple[bytes, bytes]) -> bytes:
 
 
 @pytest.mark.parametrize(
-    ("name", "size"), [(b"x/", b"-60"), (b"x/", b"+0"), (b"x/", b""), (b"#1/-9", b"0")]
+    ("name", "size"),
+    [
+        (b"x/", b"-60"),
+        (b"x/", b"+0"),
+        (b"x/", b""),
+        (b"#1/-9", b"0"),
+        # More than there is: a name as long as that would be read into memory.
+        (b"x/", b"1"),
+        (b"//", b"9999999999"),
+        (b"#1/9999999999999", b"0"),
+        (b"/1", b"0"),
+    ],
 )
-def test_an_archive_with_a_number_that_is_none_is_refused(
+def test_an_archive_with_a_number_that_can_not_be_is_refused(
     tmp_path: Path, name: bytes, size: bytes
 ) -> None:
     whole = ar((name, b""))

@@ -76,10 +76,11 @@ def _ar_files(path: Path) -> Files:
             yield name.decode("utf-8", "replace"), partial(_copy_run, path, start, length)
 
 
-def _number(digits: bytes, path: Path) -> int:
-    """A number of an `ar` header. It has no sign: one would lead back to where a member
-    began, and that member would come again for ever."""
-    if not digits.isdigit():
+def _number(digits: bytes, most: int, path: Path) -> int:
+    """A number of an `ar` header, which counts bytes of what there are at most so many. It
+    has no sign: one would lead back to where a member began, and that member would come
+    again for ever."""
+    if not digits.isdigit() or int(digits) > most:
         raise LoaderError(f"{path} is not a whole ar archive")
     return int(digits)
 
@@ -88,21 +89,23 @@ def _ar_runs(handle: IO[bytes], path: Path) -> Iterator[tuple[bytes, int, int]]:
     """Each file from where `handle` stands on, by its GNU or BSD long name if it has one:
     where its bytes start, and how many they are."""
     long_names = b""
+    whole = path.stat().st_size
     while len(header := handle.read(60)) == 60:
         if header[58:60] != b"`\n":
             raise LoaderError(f"{path} is not a whole ar archive")
-        name, size = header[:16].rstrip(b" "), _number(header[48:58].rstrip(b" "), path)
-        start, length = handle.tell(), size
+        start, name = handle.tell(), header[:16].rstrip(b" ")
+        size = _number(header[48:58].rstrip(b" "), whole - start, path)
+        length = size
         if name.startswith(b"#1/"):
             # BSD's: the name is the first bytes of the member.
-            skip = _number(name[3:], path)
+            skip = _number(name[3:], size, path)
             name = handle.read(skip).rstrip(b"\0")
             start, length = start + skip, size - skip
         elif name == b"//":
             long_names = handle.read(size)
         elif name[:1] == b"/" and name[1:].isdigit():
-            at = int(name[1:])
-            name = long_names[at : long_names.index(b"/\n", at)]
+            at = _number(name[1:], len(long_names), path)
+            name = long_names[at:].partition(b"/\n")[0]
         else:
             name = name.removesuffix(b"/")
         handle.seek(start + length + (size & 1))
