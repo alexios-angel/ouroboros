@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 
 use super::{CAST, Pointers, Use, Way};
 use crate::layouts::Part;
+use crate::text::Text;
 use crate::tree::{Expr, ExprKind, VarId};
 use crate::ty::{Ty, Type};
 
@@ -20,14 +21,24 @@ const FURTHEST: i64 = 1 << 20;
 pub(super) struct Seen {
     pub place: u32,
     pub width: u32,
-    ty: Ty,
-    count: usize,
+    pub ty: Ty,
+    pub count: usize,
 }
 
 impl Seen {
     /// Where the byte after it is.
-    const fn end(&self) -> u32 {
+    pub(super) const fn end(&self) -> u32 {
         self.place + self.width
+    }
+
+    /// The part of a structure that it is under a name.
+    pub(super) const fn named(&self, name: Text) -> Part {
+        Part {
+            place: self.place,
+            width: self.width,
+            name,
+            ty: self.ty,
+        }
     }
 }
 
@@ -68,9 +79,9 @@ impl Pointers<'_> {
         is_table && part.place == 0 || next.is_some_and(|next| self.root(next) == var)
     }
 
-    /// What is at the places that uses of a variable reach: the things that most
-    /// of them do, as far as no two share a byte.
-    pub(super) fn parts_of(&mut self, uses: &[Use]) -> Vec<Part> {
+    /// All that uses of a variable reach at places that are known, the most used
+    /// first.
+    pub(super) fn seen_in(&self, uses: &[Use]) -> Vec<Seen> {
         let mut seen: Vec<Seen> = Vec::new();
         let mut known = FxHashMap::default();
         for new in uses.iter().filter_map(|used| self.seen_by(used)) {
@@ -83,8 +94,14 @@ impl Pointers<'_> {
         // What is wider than an address is a copy of several things more often
         // than one.
         seen.sort_by_key(|one| (one.width > 8, std::cmp::Reverse(one.count)));
+        seen
+    }
+
+    /// What is at the places that uses of a variable reach: the things that most
+    /// of them do, as far as no two share a byte.
+    pub(super) fn parts_of(&mut self, uses: &[Use]) -> Vec<Part> {
         let mut taken: BTreeMap<u32, Seen> = BTreeMap::new();
-        for one in seen {
+        for one in self.seen_in(uses) {
             // None of them share a byte, so the last one before its end is the
             // only one that may share one with it.
             let before = taken.range(..one.end()).next_back();
@@ -93,13 +110,8 @@ impl Pointers<'_> {
             }
         }
         let tree = &mut *self.edit.tree;
-        let parts = taken.values().map(|one| Part {
-            place: one.place,
-            width: one.width,
-            name: tree.part_name(one.place, one.ty),
-            ty: one.ty,
-        });
-        parts.collect()
+        let named = |one: &Seen| one.named(tree.part_name(one.place, one.ty));
+        taken.values().map(named).collect()
     }
 
     /// The one thing that a use reads or writes at a place that is known.
@@ -233,7 +245,7 @@ impl Pointers<'_> {
     /// The field that a use of the address of a structure is of. None where it is
     /// the address itself that goes on, or a number.
     pub(super) fn field_for(&self, used: &Use, structure: Ty) -> Option<Part> {
-        let part = Part::at(&self.edit.tree.layout(structure)?.parts, used.offset?)?;
+        let part = self.part_for(&self.edit.tree.layout(structure)?.parts, used)?;
         let is_field = match used.way {
             Way::Worked => false,
             _ if used.step != 0 => true,

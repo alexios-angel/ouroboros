@@ -6,6 +6,7 @@ mod random;
 mod run;
 
 use std::collections::BTreeMap;
+use std::str::Lines;
 
 use around::Around;
 use ouro_print::{Printer, write_layout};
@@ -40,6 +41,8 @@ struct Maker {
     vars: Vec<VarId>,
     /// How many can be set.
     can_be_set: usize,
+    /// How many times each statement stands there.
+    times: u32,
 }
 
 impl Maker {
@@ -172,8 +175,12 @@ impl Maker {
     fn block(&mut self, deep: u32) -> BlockId {
         let block = self.tree.block();
         for _ in 0..=self.random.below(4) {
-            let stmt = self.stmt(deep);
-            self.tree[block].push(stmt);
+            let numbers = self.random.0;
+            for _ in 0..self.times {
+                self.random.0 = numbers;
+                let stmt = self.stmt(deep);
+                self.tree[block].push(stmt);
+            }
         }
         block
     }
@@ -184,6 +191,8 @@ impl Maker {
             tree: Tree::default(),
             vars: Vec::new(),
             can_be_set: 0,
+            // Only what has several uses may lie in another field.
+            times: if seed.is_multiple_of(4) { 3 } else { 1 },
         };
         let params = 1 + maker.random.below(2) as u32;
         for at in 1..=params {
@@ -270,27 +279,31 @@ fn is_typed(tree: &Tree) -> bool {
 fn field_in_c(line: &str) -> Option<[u64; 3]> {
     let (ty, name) = line.trim_matches([' ', ';', ']']).rsplit_once(' ')?;
     let (name, count) = name.split_once('[').unwrap_or((name, "1"));
-    let place = u64::from_str_radix(name.rsplit_once('_')?.1, 16).ok()?;
+    let place = u64::from_str_radix(name.split('_').nth(1)?, 16).ok()?;
     let bits = ty.trim_matches(|one: char| !one.is_ascii_digit());
     let width = bits.parse().map_or(8, |bits: u64| bits / 8);
     Some([place, width, count.parse().ok()?])
 }
 
-/// How many bytes C gives a structure. None where a field is not at the place
-/// that it is called after.
-fn size_in_c(definition: &str) -> Option<u64> {
-    let is_packed = definition.contains("packed");
-    let (mut end, mut widest) = (0_u64, 1);
-    for line in definition.lines().filter(|line| line.starts_with(' ')) {
-        let [place, width, count] = field_in_c(line)?;
-        let even = if is_packed { 1 } else { width };
-        if end.next_multiple_of(even) != place {
-            return None;
-        }
-        end = place + width * count;
+/// Where C ends what stands in braces from a place on, and how many bytes the
+/// widest number there has. None where a field is not at the place that it is
+/// called after. All in a union begins where the first of it does.
+fn end_in_c(lines: &mut Lines<'_>, mut start: u64, is_union: bool) -> Option<[u64; 2]> {
+    let (mut end, mut widest) = (start, 1);
+    while let Some(line) = lines.next().filter(|line| line.trim() != "};") {
+        let from = if is_union { start } else { end };
+        let [stop, even] = if line.ends_with('{') {
+            end_in_c(lines, from, line.contains("union"))?
+        } else {
+            let is_there = |[at, width, _]: &[u64; 3]| from.next_multiple_of(*width) == *at;
+            let [place, width, count] = field_in_c(line).filter(is_there)?;
+            start = place;
+            [place + width * count, width]
+        };
+        end = end.max(stop);
         widest = widest.max(even);
     }
-    Some(end.next_multiple_of(widest))
+    Some([end.next_multiple_of(widest), widest])
 }
 
 /// Whether each object of a function's own is as large as it was. C makes one
@@ -309,8 +322,10 @@ fn is_as_large(before: &Tree, after: &Tree) -> bool {
     objects.all(|(count, layout)| {
         let mut definition = String::new();
         write_layout(after, layout, &mut definition);
-        let size = size_in_c(&definition);
-        size.is_some_and(|size| (count..count + 8).contains(&size))
+        let mut lines = definition.lines();
+        lines.next();
+        let end = end_in_c(&mut lines, 0, false);
+        end.is_some_and(|[end, _]| (count..count + 8).contains(&end))
     })
 }
 
@@ -1041,4 +1056,131 @@ void f(uint64_t *param_1)
 }
 ";
     assert_eq!(text, wanted);
+}
+
+#[test]
+fn what_lies_in_another_thing_of_an_object_is_a_field_as_well() {
+    let (word, half) = (Ty::unsigned(64), Ty::unsigned(32));
+    let wanted = "\
+struct s_00001000_1 {
+    union {
+        uint64_t field_0;
+        uint32_t field_0_4;
+    };
+    union {
+        uint64_t field_8_8;
+        uint32_t field_8;
+    };
+    union {
+        uint64_t field_10;
+        struct {
+            uint8_t gap_10[7];
+            uint8_t field_17;
+        };
+    };
+};
+void f(void)
+{
+    struct s_00001000_1 frame_18;
+
+    memset(&frame_18, 0, 24);
+    use(frame_18.field_8);
+";
+    let uses = "    use(frame_18.field_0);
+    use(frame_18.field_0_4);
+    use(frame_18.field_8);
+    use(frame_18.field_8_8);
+    use(frame_18.field_10);
+    use(frame_18.field_17);
+";
+    let whole = [(0, word), (0, half), (8, half), (8, word), (16, word)];
+    let places = [&whole[..], &[(23, Ty::BYTE)]].concat();
+    let often = |times| [&[(8, half)], &places.repeat(times)[..]].concat();
+    let wanted = format!("{wanted}{}}}\n", uses.repeat(3));
+    assert_eq!(reading_object(24, &often(3)), wanted);
+    // Fewer uses are not worth the lines.
+    assert!(!reading_object(24, &often(2)).contains("union"));
+}
+
+#[test]
+fn what_is_no_part_of_a_whole_number_keeps_its_cast() {
+    let (word, half, real) = (Ty::unsigned(64), Ty::unsigned(32), Ty::real(64));
+    let has = |places: &[(u64, Ty)], wanted: &str| {
+        let text = reading_object(24, &places.repeat(3));
+        assert!(text.contains(wanted), "{wanted} is not in {text}");
+    };
+    // Who fills two numbers at once has no third one.
+    let filled = [(0, half), (4, half), (0, word), (8, real)];
+    has(&filled, "use(*(uint64_t *)&frame_18);");
+    // A number of 16 bytes is several things.
+    let wide = [(0, word), (16, half), (0, Ty::unsigned(128))];
+    has(&wide, "use(*(uint128_t *)&frame_18);");
+    // Nothing lies in a number that is no whole one, and none in one that is as
+    // wide, be that in another one itself.
+    let in_real = [(0, real), (4, half), (8, word)];
+    has(&in_real, "use(*(uint32_t *)((uint64_t)&frame_18 + 4));");
+    let as_wide = [(0, half), (8, word), (8, real)];
+    has(&as_wide, "use(*(double *)&frame_18.field_8);");
+    let in_one = [(0, word), (4, half), (4, Ty::real(32)), (8, real)];
+    has(&in_one, "use(*(float *)&frame_18.field_4);");
+}
+
+/// What reads a word of an object for a `w`, and its half for an `h`.
+fn read_by(tree: &mut Tree, var: VarId, letter: char) -> Option<ExprId> {
+    let bits = match letter {
+        'w' => 64,
+        'h' => 32,
+        _ => return None,
+    };
+    Some(there(tree, var, &[8], Ty::unsigned(bits)))
+}
+
+/// Statements that do that three times for each letter, and return at an `r`.
+fn stmts_of(tree: &mut Tree, var: VarId, letters: &str) -> Vec<StmtId> {
+    let each = letters.chars().flat_map(|letter| [letter; 3]);
+    let each = each.map(|letter| match read_by(tree, var, letter) {
+        Some(value) => use_of(tree, value),
+        None => tree.stmt(StmtKind::Return(None)),
+    });
+    each.collect()
+}
+
+/// Whether a word of a structure is in a union with its half in a function that
+/// has an `if` which asks for what a letter says, such statements on each side
+/// of it, and after it.
+fn are_in_a_union(asked: char, [side, other, after]: [&str; 3]) -> bool {
+    let mut tree = Tree::default();
+    let var = object(&mut tree, 24, 24);
+    let [side, other] = [side, other].map(|letters| {
+        let block = tree.block();
+        tree[block] = stmts_of(&mut tree, var, letters);
+        block
+    });
+    // These make it a structure.
+    let mut body = vec![tree.stmt(StmtKind::Local(var))];
+    for (place, ty) in [(0, Ty::unsigned(32)), (16, Ty::real(64))] {
+        let value = there(&mut tree, var, &[place], ty);
+        body.push(use_of(&mut tree, value));
+    }
+    let asked = read_by(&mut tree, var, asked);
+    let asked = asked.unwrap_or_else(|| tree.number(1, Ty::int(32, true)));
+    body.push(tree.stmt(StmtKind::If(asked, side, other)));
+    body.append(&mut stmts_of(&mut tree, var, after));
+    let text = typed_as_it_is(tree, body);
+    assert!(text.contains("struct"), "{text}");
+    text.contains("union")
+}
+
+#[test]
+fn what_no_way_comes_by_together_shares_no_bytes() {
+    for both in [["w", "", "h"], ["h", "", "w"], ["", "", "wh"]] {
+        assert!(are_in_a_union(' ', both), "{both:?}");
+    }
+    // It is enough that one of the uses is on a way with the other thing.
+    assert!(are_in_a_union(' ', ["w", "h", "h"]));
+    assert!(are_in_a_union('w', ["w", "h", ""]));
+    for in_turn in [["w", "h", ""], ["wr", "", "h"], ["hr", "", "w"]] {
+        assert!(!are_in_a_union(' ', in_turn), "{in_turn:?}");
+    }
+    assert!(!are_in_a_union(' ', ["", "", "wrh"]));
 }

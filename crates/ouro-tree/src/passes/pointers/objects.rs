@@ -1,8 +1,7 @@
 //! An object of the function's own that has several things at places of their
 //! own is a structure, and each of them a field: `x.field_8`.
 //!
-//! It stays as large as it is, as others may know it by its address. What is
-//! read at one of its places in a second width keeps its cast.
+//! It stays as large as it is, as others may know it by its address.
 
 use super::{CAST, Pointers, Use, Way};
 use crate::layouts::Part;
@@ -16,9 +15,13 @@ impl Pointers<'_> {
         let size = u32::try_from(count).ok()?;
         let of_fields = uses.iter().filter(|used| self.may_be_field(used, size));
         let of_fields: Vec<Use> = of_fields.copied().collect();
-        let parts = self.parts_of(&of_fields);
+        let mut parts = self.parts_of(&of_fields);
         let is_better = self.saved_in_object(uses, &parts) > least;
-        is_better.then(|| self.made(uses[0].var, parts, Some(size)))
+        is_better.then(|| {
+            // An array stays one where some of its elements are read in part.
+            self.add_nested(of_fields, &mut parts);
+            self.made(uses[0].var, parts, Some(size))
+        })
     }
 
     /// Whether what a use reaches may be a field of an object of so many bytes.

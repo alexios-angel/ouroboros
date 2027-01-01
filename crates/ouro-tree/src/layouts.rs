@@ -11,7 +11,8 @@ use crate::ty::{Ty, Type};
 pub struct Layout {
     /// What the structure is called.
     pub name: Text,
-    /// What is in it, by place. No two share a byte.
+    /// What is in it, by place. What lies in another thing comes after that, and
+    /// no others share a byte.
     pub parts: Vec<Part>,
     /// How many bytes it has, where that is known.
     pub size: Option<u32>,
@@ -31,6 +32,12 @@ pub struct Part {
 }
 
 impl Part {
+    /// Where the byte after it is.
+    #[must_use]
+    pub const fn end(&self) -> u32 {
+        self.place + self.width
+    }
+
     /// The one of these that begins so many bytes from the start.
     pub(crate) fn at(parts: &[Self], place: i64) -> Option<Self> {
         let mut parts = parts.iter().copied();

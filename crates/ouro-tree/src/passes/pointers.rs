@@ -30,6 +30,7 @@
 //! | `calls`   | what those that take and give an address say of it         |
 //! | `cells`   | what is kept at an address, and may be one itself          |
 //! | `fields`  | structures                                                 |
+//! | `nested`  | what lies in another thing of an object                    |
 //! | `objects` | objects of the function's own that are structures          |
 //! | `write`   | how each use is written once the variable has its type     |
 
@@ -37,6 +38,7 @@ mod asked;
 mod calls;
 mod cells;
 mod fields;
+mod nested;
 mod objects;
 mod write;
 

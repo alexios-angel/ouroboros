@@ -16,29 +16,112 @@ pub fn write_layout(tree: &Tree, layout: &Layout, out: &mut String) {
     // Writing to a string never fails.
     let _ = writeln!(out, "struct {} {{", tree.texts.get(layout.name));
     let is_packed = !layout.parts.iter().all(is_even);
-    let mut end: u32 = 0;
-    for part in &layout.parts {
-        let is_left = !is_packed && end.next_multiple_of(even(part)) == part.place;
-        if end < part.place && !is_left {
-            let _ = writeln!(out, "    uint8_t gap_{end:x}[{}];", part.place - end);
-        }
-        out.push_str("    ");
-        kinds.declare(out, part.ty, |out| out.push_str(tree.texts.get(part.name)));
-        out.push_str(";\n");
-        end = part.place + part.width;
-    }
+    let mut fields = Fields {
+        kinds,
+        is_packed,
+        depth: 1,
+        out,
+    };
+    let end = fields.beside(&layout.parts, 0);
     // C has room after the last field where its widest would not be at a place
     // for it in the next one of an array.
     let widest = layout.parts.iter().map(even).max().filter(|_| !is_packed);
     let filled = end.next_multiple_of(widest.unwrap_or(1));
     if let Some(size) = layout.size.filter(|size| *size > filled) {
-        let _ = writeln!(out, "    uint8_t gap_{end:x}[{}];", size - end);
+        fields.gap(end, size);
     }
     out.push_str(if is_packed {
         "} __attribute__((packed));\n"
     } else {
         "};\n"
     });
+}
+
+/// Writes the fields of a structure.
+struct Fields<'a> {
+    kinds: Kinds<'a>,
+    is_packed: bool,
+    /// How many braces they stand in.
+    depth: usize,
+    out: &'a mut String,
+}
+
+impl Fields<'_> {
+    /// Write what lies side by side from a place on, each thing with all that
+    /// lies in it. Gives where the last one ends.
+    fn beside(&mut self, mut parts: &[Part], mut end: u32) -> u32 {
+        while let Some((part, others)) = parts.split_first() {
+            let is_left = !self.is_packed && end.next_multiple_of(even(part)) == part.place;
+            if end < part.place && !is_left {
+                self.gap(end, part.place);
+            }
+            end = part.end();
+            let (inner, after) = others.split_at(others.partition_point(|one| one.place < end));
+            self.shared(part, inner);
+            parts = after;
+        }
+        end
+    }
+
+    /// Write one thing and all that lies in it.
+    fn shared(&mut self, part: &Part, inner: &[Part]) {
+        if inner.is_empty() {
+            return self.field(part);
+        }
+        self.within("union {", |fields| {
+            fields.field(part);
+            fields.inside(part, inner);
+        });
+    }
+
+    /// Write what lies in a thing that is in a union with it.
+    fn inside(&mut self, part: &Part, mut inner: &[Part]) {
+        // What begins there as well and has all the others in it needs no
+        // `struct` around them.
+        while let [first, others @ ..] = inner
+            && first.place == part.place
+            && others.iter().all(|one| one.place < first.end())
+        {
+            self.field(first);
+            inner = others;
+        }
+        if !inner.is_empty() {
+            self.within("struct {", |fields| {
+                fields.beside(inner, part.place);
+            });
+        }
+    }
+
+    fn within(&mut self, begin: &str, write: impl FnOnce(&mut Self)) {
+        self.line(|out| out.push_str(begin));
+        self.depth += 1;
+        write(self);
+        self.depth -= 1;
+        self.line(|out| out.push_str("};"));
+    }
+
+    fn field(&mut self, part: &Part) {
+        let kinds = self.kinds;
+        let name = kinds.texts.get(part.name);
+        self.line(|out| {
+            kinds.declare(out, part.ty, |out| out.push_str(name));
+            out.push(';');
+        });
+    }
+
+    fn gap(&mut self, start: u32, end: u32) {
+        self.line(|out| {
+            let _ = write!(out, "uint8_t gap_{start:x}[{}];", end - start);
+        });
+    }
+
+    fn line(&mut self, write: impl FnOnce(&mut String)) {
+        for _ in 0..self.depth {
+            self.out.push_str("    ");
+        }
+        write(self.out);
+        self.out.push('\n');
+    }
 }
 
 /// Whether C can put a field where it is.
@@ -120,6 +203,55 @@ struct node {
         assert_eq!(end(Some(12)), "};\n");
         let packed = written(&[(0, word), (9, half)], Some(14));
         assert!(packed.contains("gap_d[1];"), "{packed}");
+    }
+
+    #[test]
+    fn what_lies_in_another_thing_stands_in_a_union_with_it() {
+        let (word, half) = (Ty::unsigned(64), Ty::unsigned(32));
+        let wanted = "\
+struct node {
+    uint8_t gap_0[8];
+    union {
+        uint64_t field_8;
+        struct {
+            uint8_t gap_8[4];
+            union {
+                uint32_t field_c;
+                struct {
+                    uint8_t gap_c[3];
+                    uint8_t field_f;
+                };
+            };
+        };
+    };
+    uint32_t field_10;
+};
+";
+        let parts = [(8, word), (12, half), (15, Ty::BYTE), (16, half)];
+        assert_eq!(written(&parts, None), wanted);
+        // All that begins where the outer one does is in the same union.
+        let wanted = "\
+struct node {
+    union {
+        uint64_t field_0;
+        uint32_t field_0;
+        struct {
+            uint8_t gap_0[3];
+            uint8_t field_3;
+        };
+    };
+    union {
+        uint64_t field_8;
+        struct {
+            uint32_t field_8;
+            uint32_t field_c;
+        };
+    };
+};
+";
+        let first = [(0, word), (0, half), (3, Ty::BYTE)];
+        let parts = [&first[..], &[(8, word), (8, half), (12, half)]].concat();
+        assert_eq!(written(&parts, None), wanted);
     }
 
     #[test]
