@@ -182,7 +182,7 @@ impl<R: Registers> Making<'_, R> {
     }
 
     /// Put what a step made into its output, if it has one.
-    fn assign(&mut self, step: &Step, value: ValueId) -> Result<(), Stop> {
+    pub(crate) fn assign(&mut self, step: &Step, value: ValueId) -> Result<(), Stop> {
         let block = step.block;
         match step.output {
             None => Ok(()),

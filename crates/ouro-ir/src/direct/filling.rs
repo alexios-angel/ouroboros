@@ -13,6 +13,7 @@ use crate::lift::{At, Making};
 use crate::liveness::drop_unwanted;
 use crate::make::int_type;
 use crate::ssa::known_or;
+use ouro_core::Opcode::Copy;
 
 /// A function whose blocks are being filled.
 pub(super) struct Filling<'a> {
@@ -104,12 +105,17 @@ impl Filling<'_> {
         let output = self.needed.outputs[number];
         self.making.registers.is_alone = output == Output::Alone;
         if matches!(step.does, Does::Call(_)) {
-            self.call(number)
-        } else if step.acts() || output != Output::Unread {
-            self.making.step(step, output != Output::Unread)
-        } else {
-            Ok(())
+            return self.call(number);
         }
+        if output == Output::Unread && !step.acts() {
+            return Ok(());
+        }
+        if step.does == Does::Compute(Copy) && self.making.registers.rules.asks_any() {
+            // The rules would say that it is what it reads.
+            let inputs = self.making.inputs(step)?;
+            return self.making.assign(step, inputs[0]);
+        }
+        self.making.step(step, output != Output::Unread)
     }
 
     /// Have a block take an argument for each variable of which values meet

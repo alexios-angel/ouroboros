@@ -44,7 +44,7 @@ pub(crate) struct Apply {
     groups: SmallVec<[Group; 4]>,
     /// What the group `mba` was told, if it is one of them.
     variables: usize,
-    kept: Kept,
+    pub kept: Kept,
     /// How often the function had changed when no rule had an answer for any of
     /// its computations.
     rested: Option<usize>,
@@ -63,6 +63,11 @@ impl Apply {
             kept: Kept::default(),
             rested: None,
         }
+    }
+
+    /// Whether any rule is asked at all.
+    pub(crate) fn asks_any(&self) -> bool {
+        !self.groups.is_empty()
     }
 
     /// Whether it is known that no rule has an answer for an operation, or for

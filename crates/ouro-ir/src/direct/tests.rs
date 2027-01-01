@@ -298,6 +298,11 @@ fn callees() -> Callees {
 
 /// The function that some instructions are, each a block of its own.
 fn function(instructions: Vec<Vec<PcodeOp>>) -> Function {
+    function_by(&[], instructions)
+}
+
+/// The same, with the rules of these groups asked.
+fn function_by(groups: &[Group], instructions: Vec<Vec<PcodeOp>>) -> Function {
     let starts = (ENTRY..).step_by(4);
     let spans: Vec<_> = starts
         .clone()
@@ -313,7 +318,7 @@ fn function(instructions: Vec<Vec<PcodeOp>>) -> Function {
         unique: Some(UNIQUE),
         ..conventions()
     };
-    let made = asking(&[], &flow, ((&conventions, ENTRY), &mut callees()));
+    let made = asking(groups, &flow, ((&conventions, ENTRY), &mut callees()));
     made.unwrap().unwrap().function
 }
 
@@ -334,6 +339,44 @@ fn a_number_is_made_once_for_all_who_read_it() {
     ops.retain(|op| function[*op].kind == five);
     assert_eq!(ops.len(), 1);
     assert_eq!(function.readers(function.result(ops[0])).count(), 2);
+}
+
+#[test]
+fn what_comes_to_a_value_that_is_there_makes_no_operation() {
+    let place = |offset, size| Varnode {
+        space: REGISTER,
+        size,
+        offset,
+    };
+    let [high, low, address] = [place(40, 4), place(48, 4), place(56, 8)];
+    let make = |opcode, to, inputs: &[Varnode]| op(opcode, Some(to), inputs);
+    let store = |value| op(Opcode::Store, None, &[IN_RAM, address, value]);
+    let steps = vec![
+        // Two halves are put together and copied. Then each is read, and a byte of one.
+        make(Opcode::Piece, place(0, 8), &[high, low]),
+        make(Opcode::Copy, place(8, 8), &[place(0, 8)]),
+        store(place(8, 4)),
+        store(place(12, 4)),
+        store(place(13, 1)),
+        // A number is read, and a sum that comes to the same one.
+        store(number(5, 8)),
+        make(Opcode::IntAdd, place(16, 8), &[number(2, 8), number(3, 8)]),
+        store(place(16, 8)),
+        op(Opcode::Return, None, &[address]),
+    ];
+    let function = function_by(&[Group::Simplify], vec![steps]);
+    assert_eq!(
+        text(&function),
+        [
+            "^1(): v6 = const 5; v4 = const 1; v2 = input[2:38:8](); v1 = input[2:30:4](); \
+             v0 = input[2:28:4](); br() -> ^0",
+            "^0(): v3 = PIECE(v0, v1); store[@1000](v2, v1); store[@1000](v2, v0); \
+             v5 = SUBPIECE(v0, v4); store[@1000](v2, v5); store[@1000](v2, v6); \
+             store[@1000](v2, v6); return[@1000](v3)",
+        ]
+    );
+    // All that is thrown away again is the sum and the two numbers it is of.
+    assert_eq!(function.ops.len(), function.ops_in_order().len() + 3);
 }
 
 #[test]

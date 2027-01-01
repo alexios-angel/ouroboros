@@ -1,5 +1,6 @@
 //! What a rule is given to build its answer with.
 
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::function::{Function, OpId, ValueId};
@@ -15,6 +16,9 @@ pub(crate) struct Kept {
     pub bits: known_bits::Kept,
     /// What the rule of `mba` keeps.
     pub shapes: mba::Kept,
+    /// Constants that anything may read, by their number and size. Only `direct` knows
+    /// any, which puts all of them before everything else.
+    pub constants: FxHashMap<(u64, u32), ValueId>,
 }
 
 impl Kept {
@@ -22,6 +26,7 @@ impl Kept {
     pub(crate) fn clear(&mut self) {
         self.bits.clear();
         self.shapes.clear();
+        self.constants.clear();
     }
 
     /// Forget what was worked out from a value, whose readers are to read another.
@@ -85,6 +90,11 @@ impl<'a> Builder<'a> {
     /// went round at 512 bits.
     pub(crate) fn constant_of(&mut self, value: Number, size: u32) -> ValueId {
         let value = mask(size).map_or(value, |mask| value & mask);
+        let known = u64::try_from(value).ok();
+        let known = known.and_then(|number| self.kept.constants.get(&(number, size)));
+        if let Some(made) = known {
+            return *made;
+        }
         let ty = self.function.int_type(size);
         let made = self.function.make_constant(ty, value);
         self.made.push(made);

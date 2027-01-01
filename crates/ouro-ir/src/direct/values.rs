@@ -1,7 +1,7 @@
 //! The value each variable has, while a walk goes over a function.
 
+use ouro_core::Opcode::{IntSExt, IntZExt, Piece};
 use ouro_core::number::Number;
-use rustc_hash::FxHashMap;
 
 use super::variables::{Part, Variables};
 use crate::Stop;
@@ -37,8 +37,6 @@ pub(super) struct Values<'a> {
     pub rules: Apply,
     /// The computations made so far, so that none is made twice.
     pub met: Met,
-    /// The constants asked for so far, by their number and size.
-    numbers: FxHashMap<(u64, u32), ValueId>,
     /// The block all constants are in, which comes before the others.
     head: BlockId,
 }
@@ -52,7 +50,6 @@ impl<'a> Values<'a> {
             is_alone: false,
             rules,
             met,
-            numbers: FxHashMap::default(),
             head,
         }
     }
@@ -113,13 +110,11 @@ impl<'a> Values<'a> {
         function: &mut Function,
         (number, size): (u64, u32),
     ) -> Result<ValueId, Stop> {
-        if let Some(made) = self.numbers.get(&(number, size)) {
+        if let Some(made) = self.rules.kept.constants.get(&(number, size)) {
             return Ok(*made);
         }
         let made = constant_of(function, Number::from(number), size)?;
-        let made = self.add_last(function, self.head, made)?;
-        self.numbers.insert((number, size), made);
-        Ok(made)
+        self.add_last(function, self.head, made)
     }
 
     /// Put an operation that was just made last in a block. Gives the value it comes to:
@@ -149,8 +144,12 @@ impl<'a> Values<'a> {
 
     /// The same for one that no rule has an answer for.
     fn keep(&mut self, function: &mut Function, block: BlockId, op: OpId) -> ValueId {
-        if matches!(function[op].kind, Kind::Pcode(Pcode::Const { .. })) {
-            return self.keep_first(function, op);
+        if let Kind::Pcode(Pcode::Const { value }) = function[op].kind {
+            let made = self.keep_first(function, op);
+            if let (Ok(number), Ok(size)) = (u64::try_from(value), function.size_of(made)) {
+                self.rules.kept.constants.insert((number, size), made);
+            }
+            return made;
         }
         let first = self.met.first_of(function, (block, op));
         if first.is_none() {
@@ -167,6 +166,31 @@ impl<'a> Values<'a> {
         }
         function.result(first.unwrap_or(op))
     }
+}
+
+/// Where some bytes of a value come from, when it was put together from others: the value
+/// they are of, and how many of its own are below them. The rules come to the same, with
+/// two operations for each that is passed here.
+fn source(
+    function: &Function,
+    (mut whole, mut below): (ValueId, u32),
+    size: u32,
+) -> Result<(ValueId, u32), Stop> {
+    while let Some(maker) = function.maker(whole) {
+        let inputs = &function[maker].operands;
+        (whole, below) = match (&function[maker].kind, &inputs[..]) {
+            (Kind::Compute(Piece | IntZExt | IntSExt), [.., low])
+                if below + size <= function.size_of(*low)? =>
+            {
+                (*low, below)
+            }
+            (Kind::Compute(Piece), [high, low]) if below >= function.size_of(*low)? => {
+                (*high, below - function.size_of(*low)?)
+            }
+            _ => break,
+        };
+    }
+    Ok((whole, below))
 }
 
 /// Have another value stand wherever this one does.
@@ -202,9 +226,15 @@ impl Registers for Values<'_> {
 
     fn read(&mut self, function: &mut Function, at: At) -> Result<ValueId, Stop> {
         let part = self.variables.parts[at.place as usize];
-        let (whole, below) = self.with(part)?;
+        let (mut whole, mut below) = self.with(part)?;
         if self.now[part.of].is_some_and(|held| held.size == part.size) {
             return Ok(whole);
+        }
+        if self.rules.asks_any() {
+            (whole, below) = source(function, (whole, below), part.size)?;
+            if function.size_of(whole)? == part.size {
+                return Ok(whole);
+            }
         }
         let bytes = (below.into(), part.size.into());
         let block = at.block;
