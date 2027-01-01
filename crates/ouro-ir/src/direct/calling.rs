@@ -9,6 +9,7 @@ use crate::function::{NewOp, OpId, TypeId, ValueId};
 use crate::kinds::{Kind, Pcode};
 use crate::lift::{At, Registers};
 use crate::make::{compute, constant_of, int_type};
+use crate::place::Place;
 use crate::ssa::known_or;
 use ouro_core::Opcode::IntAdd;
 use ouro_core::number::as_bits;
@@ -33,7 +34,8 @@ impl Filling<'_> {
             return Err(Stop::NotRepeated("a call that is none"));
         };
         let conventions = self.used.conventions;
-        let kind = kind.with_registers(&conventions.arguments, &conventions.results);
+        let reads_from: Vec<Place> = self.used.registers_read(step).collect();
+        let kind = kind.with_registers(&reads_from, &conventions.results);
         let function = &mut self.making.function;
         let results = conventions.results.iter();
         let types: Vec<TypeId> = results

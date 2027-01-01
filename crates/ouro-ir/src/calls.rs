@@ -131,6 +131,37 @@ impl Called {
             idle: 0..0,
         }
     }
+
+    /// Whether a call of it may pass what a register for arguments holds.
+    /// [`trim_calls`] has it pass nothing that is in another.
+    pub(crate) fn may_take(&self, register: Place, conventions: &Conventions) -> bool {
+        let Count::Exactly(count) = self.count else {
+            // What the caller put into the registers says how many there are.
+            return true;
+        };
+        let word = conventions.integer_result.map_or(0, |result| result.size);
+        let mut name = self.name.iter();
+        if name.any(|name| arithmetic_of(name, word).is_some()) {
+            return true;
+        }
+        let (count, reals) = (count as usize, self.reals.len());
+        let (whole, real) = if reals == 0 || conventions.reals.is_empty() {
+            (count, 0)
+        } else if conventions.by_place {
+            (count, count)
+        } else {
+            (count.saturating_sub(reals), reals)
+        };
+        let by_kind = [(&conventions.integers, whole), (&conventions.reals, real)];
+        let is_past = |(registers, count): &(&Vec<Place>, usize)| registers.len() < *count;
+        let is_on_the_stack =
+            self.reals.iter().any(|real| real.1 == LONG) || by_kind.iter().any(is_past);
+        let taken = by_kind.into_iter();
+        let mut taken = taken.flat_map(|(registers, count)| registers.iter().take(count));
+        taken.any(|one| *one == register)
+            || is_on_the_stack && register == conventions.pointer
+            || self.gives == Gives::Kept && conventions.results.get(SECOND) == Some(&register)
+    }
 }
 
 /// What these steps ask of the program.

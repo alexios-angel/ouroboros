@@ -16,6 +16,8 @@ pub(super) struct Effect {
     /// The registers for results that the call sets, by their numbers among
     /// the places.
     pub sets: Vec<u32>,
+    /// The registers it may be passed something in, by their numbers as well.
+    pub reads: Vec<u32>,
 }
 
 /// Whether a callee may overwrite a variable that is not for a result. One
@@ -46,6 +48,7 @@ impl Effect {
         Self {
             lost,
             sets: sets.map(|(number, _)| number).collect(),
+            reads: Vec::new(),
         }
     }
 }

@@ -5,6 +5,8 @@ use proptest::test_runner::TestRunner;
 
 use super::*;
 use crate::Group;
+use crate::calls::trim_calls;
+use crate::conventions::StackArguments;
 use crate::function::OpId;
 use crate::function::testing::text;
 use crate::heritage::{apply, simplify_once};
@@ -13,9 +15,10 @@ use crate::lift::decoded;
 use crate::lift::testing::{FLAG, RAM, REGISTER, Scripted, UNIQUE, machine, memory, number, op};
 use crate::liveness::{Liveness, delete_dead};
 use crate::rewrite::any_fits;
+use crate::stack_parameters::LONG;
 use crate::testing::runs::difference;
 use crate::testing::{Callees, conventions, register};
-use crate::{Place, flow, wire};
+use crate::{Called, Count, Gives, Place, flow, wire};
 use ouro_core::Opcode;
 use ouro_core::number::Number;
 use ouro_sleigh::pcode::{PcodeOp, Varnode};
@@ -148,7 +151,8 @@ fn made_up(chance: [u8; 6], blocks: &[u64]) -> Vec<PcodeOp> {
         7 => one(Opcode::Store, None, &[IN_RAM, first, second]),
         8 => one(Opcode::Load, Some(output), &[IN_RAM, first]),
         9 => one(Opcode::BranchInd, None, &[first]),
-        10 => one(Opcode::CallOther, Some(output), &[number(1, 4), first]),
+        // One that reads a place stops no program.
+        10 => one(Opcode::CallOther, Some(output), &[number(1, 4), output]),
         11 => vec![
             op(Opcode::CBranch, None, &[number(2, 4), first]),
             op(compute, Some(output), inputs),
@@ -224,7 +228,11 @@ fn function(instructions: Vec<Vec<PcodeOp>>) -> Function {
         ..Scripted::default()
     };
     let flow = flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap();
-    let made = asking(&[], &flow, ((&conventions(), ENTRY), &mut callees()));
+    let conventions = Conventions {
+        unique: Some(UNIQUE),
+        ..conventions()
+    };
+    let made = asking(&[], &flow, ((&conventions, ENTRY), &mut callees()));
     made.unwrap().unwrap().function
 }
 
@@ -263,6 +271,38 @@ fn a_function_knows_its_stack_pointer() {
     assert_eq!([0, 1].map(is_pointer), [true, false]);
 }
 
+/// What stops a program: a call of what the operation before it puts into a temporary
+/// that nothing else uses.
+fn trap(told: Varnode) -> Vec<PcodeOp> {
+    let place = Varnode {
+        space: UNIQUE,
+        size: 8,
+        offset: 0x200,
+    };
+    let given = op(Opcode::CallOther, Some(place), &[number(1, 4), told]);
+    vec![given, op(Opcode::CallInd, None, &[place])]
+}
+
+#[test]
+fn what_stops_the_program_reads_no_register() {
+    let read = |stop: Vec<PcodeOp>| {
+        let function = function(vec![stop]);
+        let mut ops = function.every_op().map(|op| &function[op]);
+        let call = ops.find(|op| op.kind.is_call()).unwrap();
+        call.operands.len()
+    };
+    let all = 1 + conventions().arguments.len();
+    assert_eq!(read(trap(number(6, 4))), 1);
+    assert_eq!(read(trap(varnode(4))), all);
+    // One that calls what is in another place than what was given reads all, and so does
+    // one that calls an address the program says.
+    let [mut other, mut said] = [(); 2].map(|()| trap(number(6, 4)));
+    other[1].inputs[0] = varnode(4);
+    assert_eq!(read(other), all);
+    said[0] = op(Opcode::Copy, said[0].output, &[number(0x2000, 8)]);
+    assert_eq!(read(said), all);
+}
+
 proptest! {
     #[test]
     fn it_comes_to_what_the_long_way_leaves_without_what_nothing_depends_on(
@@ -291,6 +331,99 @@ proptest! {
         prop_assert!(!tidied(&mut short));
         tidied(&mut long);
         prop_assert_eq!(told(&mut short), told(&mut long));
+    }
+}
+
+/// Two registers for whole numbers, the second for the second half of a result as well, as
+/// on x86. One for other numbers, if there `are_reals`.
+fn passing(by_place: bool, are_reals: bool) -> Conventions {
+    let (integers, real) = (vec![register(0, 8), register(8, 8)], register(40, 8));
+    let stack = StackArguments {
+        first: 8,
+        word: 8,
+        windows: by_place,
+    };
+    Conventions {
+        unique: Some(UNIQUE),
+        arguments: vec![integers[0], integers[1], real, register(32, 8)],
+        results: vec![integers[0], real, integers[1]],
+        reals: [real][..usize::from(are_reals)].to_vec(),
+        integers,
+        stack: Some(stack),
+        by_place,
+        ..conventions()
+    }
+}
+
+/// What a made-up program knows of a function it calls.
+fn called([count, reals, name, gives]: [u8; 4], is_known: bool) -> Called {
+    let count = count % if is_known { 5 } else { 7 };
+    let params = u32::from(count);
+    let is_real = |index: &u32| reals >> index & 1 != 0 && *index < params;
+    Called {
+        name: [None, Some("f".into()), Some("__udivti3".into())][usize::from(name) % 3].clone(),
+        count: match count {
+            6 => Count::AsSet,
+            5 => Count::AtLeast(1),
+            _ => Count::Exactly(params),
+        },
+        reals: (0..5)
+            .filter(is_real)
+            .map(|index| (index, [4, 8, LONG][usize::from(name) / 86]))
+            .collect(),
+        real_result: None,
+        gives: Gives::from_number(u32::from(gives) % 5).unwrap(),
+        idle: 0..0,
+    }
+}
+
+/// Have an instruction that is a computed call stop the program.
+fn stop_there(ops: &mut Vec<PcodeOp>) {
+    if ops[0].opcode == Opcode::CallInd {
+        *ops = trap(number(6, 4));
+    }
+}
+
+/// Have a computed call, or a jump that may be one, go to a function that something is
+/// known of.
+fn call_a_known_one(op: &mut PcodeOp) {
+    if matches!(op.opcode, Opcode::CallInd | Opcode::BranchInd) {
+        (op.opcode, op.inputs) = (Opcode::Call, [memory(0x2000, 8)].into_iter().collect());
+    }
+}
+
+proptest! {
+    #[test]
+    fn a_call_reads_all_that_it_is_cut_down_to(
+        chances in prop::collection::vec(any::<[u8; 6]>(), 1..40),
+        known in any::<[[u8; 4]; 4]>(),
+        by_place in any::<bool>(),
+        is_known in any::<bool>(),
+        stops in any::<bool>(),
+    ) {
+        let (mut program, spans) = program(&chances);
+        if stops {
+            program.instructions.values_mut().for_each(stop_there);
+        }
+        // How wide a number is that an unknown callee is passed goes by who else reads it.
+        // There the long way counts calls that only read it until they are cut down.
+        if is_known {
+            program.instructions.values_mut().flatten().for_each(call_a_known_one);
+        }
+        let flow = flow::of(&mut program, &machine(), (ENTRY, &spans)).unwrap();
+        let mut calls = callees();
+        calls.at.extend((0x2000..).zip(known.map(|chance| called(chance, is_known))));
+        let conventions = passing(by_place, is_known);
+        let around = (&conventions, ENTRY);
+        let long = Begun::decoded(decoded(&flow).unwrap());
+        let long = apply(long, around, Upto::Promote, &mut calls).unwrap().function;
+        let short = asking(&[], &flow, (around, &mut calls)).unwrap().unwrap();
+        let [ours, theirs] = [short.function, long].map(|mut function| {
+            trim_calls(&mut function, (&conventions, &short.changes), &mut calls).unwrap();
+            tidied(&mut function);
+            told(&mut function)
+        });
+        prop_assert_eq!(ours, theirs);
     }
 }
 

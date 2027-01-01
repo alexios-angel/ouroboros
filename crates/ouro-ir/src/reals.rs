@@ -16,10 +16,11 @@ use std::collections::BTreeMap;
 
 use ouro_core::Opcode::{Copy, IntZExt, SubPiece};
 use ouro_core::floating;
+use rustc_hash::FxHashSet;
 
 use crate::Stop;
 use crate::conventions::Conventions;
-use crate::function::{Function, NewOp, OpId, Use, ValueId};
+use crate::function::{BlockId, Function, NewOp, OpId, Use, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{Before, compute, int_type};
 use crate::place::Place;
@@ -219,9 +220,12 @@ impl Passing<'_> {
 
     /// Whether a web of values was made for other work than the call.
     fn is_left_over(&self, web: &Web<'_>) -> Result<bool, Stop> {
-        // What an earlier call handed back may be kept for later.
-        let is_kept =
-            |leaf: &ValueId| gives_real(self.function, *leaf) && self.is_used_beside(*leaf);
+        // What an earlier call handed back may be kept for later, or be nothing that
+        // anybody asked for.
+        let is_kept = |leaf: &ValueId| {
+            gives_real(self.function, *leaf)
+                && (self.is_used_beside(*leaf) || self.is_passed_by(*leaf))
+        };
         Ok(!web.readers().is_empty()
             || web.is_stored(self.stored)?
             || web.leaves.iter().any(is_kept))
@@ -239,6 +243,26 @@ impl Passing<'_> {
                     _ => return true,
                 }
             }
+        }
+        false
+    }
+
+    /// Whether a way out of the function leads from where a value is made past the
+    /// call. What is made for a call is made where that is sure to come.
+    fn is_passed_by(&self, value: ValueId) -> bool {
+        let function = self.function;
+        let block_of = |op: OpId| function[op].block;
+        let call = block_of(self.call);
+        let made = function.maker(value).and_then(block_of);
+        let mut pending: Vec<BlockId> = made.filter(|_| made != call).into_iter().collect();
+        let mut seen = FxHashSet::default();
+        while let Some(block) = pending.pop() {
+            let ways = function.successors(block);
+            if ways.is_empty() {
+                return true;
+            }
+            let ways = ways.iter().copied();
+            pending.extend(ways.filter(|way| Some(*way) != call && seen.insert(*way)));
         }
         false
     }

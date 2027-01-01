@@ -1,17 +1,23 @@
 //! What the steps of a function read and write, by variables.
 
+use std::collections::hash_map::Entry;
 use std::ops::Range;
 use std::slice;
 
 use fixedbitset::FixedBitSet;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::effects::Effect;
 use super::variables::{Part, Variables};
+use crate::Stop;
 use crate::conventions::Conventions;
 use crate::flow::{ByBlock, Does, Flow, Spot, Step};
 use crate::place::Place;
 use crate::ssa::Changes;
+
+/// Says for where a call goes, or for one of an address that was worked out, in
+/// which registers it may pass something.
+pub(super) type Passes<'p> = &'p mut dyn FnMut(Option<u64>) -> Result<Vec<Place>, Stop>;
 
 /// What a function does, and which variables its steps read and write.
 pub(super) struct Used<'a> {
@@ -29,6 +35,27 @@ pub(super) struct Used<'a> {
     pub pointer: Option<u32>,
     /// What calls do, by where they go.
     effects: FxHashMap<Option<u64>, Effect>,
+    /// The addresses of the instructions that stop the program.
+    traps: FxHashSet<u64>,
+}
+
+/// Whether a step calls what the operation just before it gives, which the processor
+/// knows and is told nothing but numbers for. An instruction that stops the program is
+/// decoded to these two.
+fn is_trap(flow: &Flow, before: &Step, step: &Step) -> bool {
+    let is_number = |input: &Spot| matches!(input, Spot::Number(..));
+    step.does == Does::Call(None)
+        && matches!(before.does, Does::Other(_))
+        && flow.inputs(before).iter().all(is_number)
+        && before.output.as_ref() == flow.inputs(step).first()
+}
+
+/// The addresses of the instructions that stop the program.
+fn traps(flow: &Flow) -> FxHashSet<u64> {
+    let steps = flow.steps.iter();
+    let pairs = steps.clone().zip(steps.skip(1));
+    let traps = pairs.filter(|(before, step)| is_trap(flow, before, step));
+    traps.filter_map(|(_, step)| step.at).collect()
 }
 
 /// Add registers to the places, if they are used. Gives their numbers.
@@ -43,10 +70,9 @@ fn add(places: &mut Vec<Place>, registers: &[Place], used: bool) -> Range<u32> {
 impl<'a> Used<'a> {
     /// None for a function with a place that can't be part of a variable.
     pub(super) fn of(
-        flow: &'a Flow,
-        conventions: &'a Conventions,
-        changes: &Changes,
-    ) -> Option<Self> {
+        (flow, conventions): (&'a Flow, &'a Conventions),
+        (changes, passes): (&Changes, Passes<'_>),
+    ) -> Result<Option<Self>, Stop> {
         let does = |does: fn(&Does) -> bool| flow.steps.iter().any(|step| does(&step.does));
         let calls = does(|does| matches!(does, Does::Call(_)));
         let returns = does(|does| *does == Does::Leave);
@@ -55,31 +81,41 @@ impl<'a> Used<'a> {
         let results = add(&mut places, &conventions.results, calls || returns);
         let pops = calls && conventions.extra_pop != 0;
         let pointer = add(&mut places, slice::from_ref(&conventions.pointer), pops);
+        let Some(variables) = Variables::of(&places, conventions) else {
+            return Ok(None);
+        };
         let mut used = Self {
             flow,
             conventions,
             steps: flow.by_block(),
-            variables: Variables::of(&places, conventions)?,
+            variables,
             arguments,
             results,
             pointer: pops.then_some(pointer.start),
             effects: FxHashMap::default(),
+            traps: traps(flow),
         };
-        used.find_effects(changes);
-        Some(used)
+        used.find_effects(changes, passes)?;
+        Ok(Some(used))
     }
 
     /// Find what the calls of each function do.
-    fn find_effects(&mut self, changes: &Changes) {
+    fn find_effects(&mut self, changes: &Changes, passes: Passes<'_>) -> Result<(), Stop> {
         for step in &self.flow.steps {
             let Does::Call(target) = step.does else {
                 continue;
             };
-            self.effects.entry(target).or_insert_with(|| {
+            if let Entry::Vacant(free) = self.effects.entry(target) {
                 let registers = (&self.variables, self.results.clone());
-                Effect::of(target, registers, (self.conventions, changes))
-            });
+                let effect = Effect::of(target, registers, (self.conventions, changes));
+                let passed = passes(target)?;
+                let arguments = self.arguments.clone().zip(&self.conventions.arguments);
+                let reads = arguments.filter(|(_, register)| passed.contains(register));
+                let reads = reads.map(|(number, _)| number).collect();
+                free.insert(Effect { reads, ..effect });
+            }
         }
+        Ok(())
     }
 
     /// A set of variables with none in it.
@@ -96,12 +132,23 @@ impl<'a> Used<'a> {
     }
 
     /// The registers a step reads besides its inputs.
-    pub(super) fn beside(&self, step: &Step) -> Range<u32> {
-        match step.does {
-            Does::Call(_) => self.arguments.clone(),
+    pub(super) fn beside(&self, step: &Step) -> impl Iterator<Item = u32> + use<'_> {
+        let results = match step.does {
             Does::Leave => self.results.clone(),
             _ => 0..0,
-        }
+        };
+        let is_trap = |step: &Step| step.at.is_some_and(|at| self.traps.contains(&at));
+        let effect = self.effect(step).filter(|_| !is_trap(step));
+        let reads = effect.map(|effect| &effect.reads[..]);
+        reads.unwrap_or_default().iter().copied().chain(results)
+    }
+
+    /// The registers for arguments that a call reads.
+    pub(super) fn registers_read(&self, call: &Step) -> impl Iterator<Item = Place> + use<'_> {
+        let first = self.arguments.start;
+        let registers = &self.conventions.arguments;
+        self.beside(call)
+            .map(move |number| registers[(number - first) as usize])
     }
 
     /// What a place is part of.

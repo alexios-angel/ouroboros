@@ -12,6 +12,7 @@
 //! | `take_from_the_stack`, `simplify`         | what the function takes from the stack ([`crate::stack_parameters`]) |
 
 use crate::calls::{Calls, trim_calls};
+use crate::cleanups::narrow_arguments;
 use crate::conventions::Conventions;
 use crate::frame::recover_frame;
 use crate::function::{Function, OpId};
@@ -193,6 +194,11 @@ impl Steps<'_> {
                     forget_unset(function, conventions, handed)?;
                 }
                 leave_out_unset(function);
+                // Nobody may read more than a part of what a call that is now cut
+                // down was passed. The rest of it is no result that anybody reads.
+                if narrow_arguments(function)? {
+                    simplify_once(function)?;
+                }
                 self.pairs = find_pairs(function, &self.targets)?;
                 let found = (self.second, &self.pairs[..], self.calls.is_result_read());
                 self.signature = Some(match self.calls.named() {
@@ -314,6 +320,29 @@ mod tests {
         };
         assert!(signed(&[]).contains("int_add"));
         assert!(!signed(&[ENTRY]).contains("int_add"));
+    }
+
+    #[test]
+    fn a_result_of_which_the_second_register_is_not_read_is_no_pair() {
+        // What both registers hold is handed on, and of that this much is read.
+        let given = |read: u32| {
+            let call = "%a, %x, %d = \"pcode.call\"() <{target = 4096 : ui64}> : \
+                        () -> (i64, i64, i64)\n";
+            let joined = "%both = \"pcode.piece\"(%d, %a) : (i64, i64) -> i128\n\
+                          cf.br ^next(%both : i128)\n^next(%v: i128):\n";
+            let part = format!(
+                "%p = \"pcode.subpiece\"(%v, %zero) : (i128, i32) -> i{read}\n\
+                 \"pcode.store\"(%address, %p) : (i64, i{read}) -> ()\n"
+            );
+            let done = handed_over(&[call, joined, &part].concat(), None);
+            let mut ops = done.function.every_op();
+            let call = ops.find(|op| done.function[*op].kind.is_call()).unwrap();
+            let results = done.function.results(call);
+            let sizes = results.map(|result| done.function.size_of(result).unwrap());
+            sizes.collect::<Vec<_>>()
+        };
+        assert_eq!(given(128), [16]);
+        assert_eq!(given(8), [8, 8, 8]);
     }
 
     /// What two registers for whole numbers and two for others held is stored.

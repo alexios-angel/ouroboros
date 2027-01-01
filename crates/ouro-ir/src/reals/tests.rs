@@ -527,6 +527,12 @@ fn what_a_call_gave_is_passed_to_the_next_unless_it_is_kept() {
     assert_eq!(passed(&[gave, widened], "w: i128"), Some(8));
     let other = untrimmed("%before", &[("r", XMM0)]);
     assert_eq!(passed(&[gave, &other], "r"), None);
+    // Every way leads from the one to the other, or one out of the function.
+    let on = "cf.cond_br %t, ^way, ^call\n^way:\ncf.br ^call\n^call:\n";
+    assert_eq!(passed(&[gave, TEST, on], "r"), Some(8));
+    let out = "cf.cond_br %t, ^way, ^call\n^way:\n".to_owned() + &back(&["rdi"]) + "^call:\n";
+    assert_eq!(passed(&[gave, TEST, &out], "r"), None);
+    assert_eq!(passed(&[LOAD, TEST, &out], "r"), Some(8));
 }
 
 #[test]

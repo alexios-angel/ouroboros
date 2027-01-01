@@ -69,7 +69,16 @@ fn asking(
     ((conventions, entry), calls): ((&Conventions, u64), &mut dyn Calls),
 ) -> Result<Option<Begun>, Stop> {
     let changes = overwritten(flow, Overwriting::of(conventions, entry), calls)?;
-    let Some(used) = Used::of(flow, conventions, &changes) else {
+    let mut passes = |target| {
+        let called = match target {
+            Some(target) => calls.at(target)?,
+            None => calls.nobody()?,
+        };
+        let mut registers = conventions.arguments.clone();
+        registers.retain(|register| called.may_take(*register, conventions));
+        Ok(registers)
+    };
+    let Some(used) = Used::of((flow, conventions), (&changes, &mut passes))? else {
         return Ok(None);
     };
     Ok(Some(Begun {
