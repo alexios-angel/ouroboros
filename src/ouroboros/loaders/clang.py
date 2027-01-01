@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import math
 import shlex
-import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -29,6 +28,7 @@ from lark import Token, Transformer
 from ouroboros.core import floating
 from ouroboros.core.bits import as_signed, mask
 from ouroboros.core.grammar import Grammar
+from ouroboros.core.programs import on_path
 from ouroboros.loaders.c_types import (
     Array,
     CTypeError,
@@ -92,7 +92,7 @@ def text_of(node: Node, key: str = "type") -> str:
 
 def tree_of(path: Path, flags: str) -> Node:
     """The syntax tree clang makes of a C file."""
-    clang = shutil.which("clang")
+    clang = on_path("clang")
     if clang is None:
         raise LoaderError("reading C source needs clang on the PATH, or the tree it prints")
     said = b""

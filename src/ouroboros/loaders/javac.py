@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from ouroboros.core.programs import on_path
 from ouroboros.loaders.common import LoaderError
 
 Node = dict[str, Any]
@@ -340,7 +340,7 @@ def tree_of(path: Path) -> Node:
     """The syntax tree the Java compiler makes of a file. It looks for the classes the file
     names where the variable `CLASSPATH` says, or else in the current folder, as `javac`
     does."""
-    java = shutil.which("java")
+    java = on_path("java")
     if java is None:
         raise LoaderError("reading Java source needs a JDK on the PATH, or the tree of the file")
     with TemporaryDirectory() as folder:

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import urllib.request
@@ -18,6 +17,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ouroboros.codegen.names import is_slot, tokens
+from ouroboros.core.programs import on_path
 from ouroboros.core.registry import register_suggester
 
 COUNTERS = ("i", "j", "k", "m", "n")
@@ -133,7 +133,7 @@ class ClaudeCodeSuggester:
         return os.environ.get("OURO_SUGGEST_MODEL", "sonnet")
 
     def suggest(self, request: Mapping[str, Any]) -> str:
-        command = shutil.which(os.environ.get("OURO_CLAUDE", "claude"))
+        command = on_path(os.environ.get("OURO_CLAUDE", "claude"))
         if command is None:
             raise ValueError("the claude-code suggester needs the `claude` command on the path")
         arguments = [command, "--print", "--model", self.model, "--tools", ""]
