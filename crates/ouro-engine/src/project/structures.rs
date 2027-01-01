@@ -332,21 +332,17 @@ impl Writer<'_> {
         })
     }
 
-    /// Say which structures the headings of these functions name that their
-    /// header does not have.
+    /// Say which structures the headings of these functions name that the header of
+    /// their file does not have. Without a file, that is all of them.
     pub(super) fn named<'a>(
         &'a self,
-        file: usize,
+        file: Option<usize>,
         functions: impl Iterator<Item = &'a u32>,
     ) -> BTreeSet<String> {
-        let shared = self.plan.structures.others.get(&file);
+        let shared = file.and_then(|file| self.plan.structures.others.get(&file));
         let kept = functions.filter_map(|number| self.kept(*number));
-        let names = kept.flat_map(|kept| {
-            let words: BTreeSet<&str> = words(&kept.heading).collect();
-            let types = kept.mentions.types.iter();
-            types.filter(move |ty| words.contains(&***ty))
-        });
-        let names = names.filter(|name| self.home(name).is_some());
+        let parts = kept.flat_map(|kept| kept.heading.split("struct ").skip(1));
+        let names = parts.filter_map(|part| words(part).next());
         let names = names.filter(|name| shared.is_none_or(|shared| !shared.contains(*name)));
         names.map(|name| format!("struct {name};")).collect()
     }

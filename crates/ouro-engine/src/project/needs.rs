@@ -132,10 +132,7 @@ impl Headers {
 
     /// Add those that have the types which the declaration of a function names.
     pub fn add_named(&mut self, kept: &Kept) {
-        let words: BTreeSet<&str> = words(&kept.heading).collect();
-        let types = kept.mentions.types.iter();
-        let types = types.filter(|ty| words.contains(&***ty));
-        types.for_each(|ty| self.add_type(ty));
+        named(kept).for_each(|ty| self.add_type(ty));
     }
 
     /// The lines that include them.
@@ -150,6 +147,22 @@ impl Outside {
     pub fn declaration(&self) -> String {
         format!("{} {}(ANYTHING);", self.gives, self.name)
     }
+}
+
+/// The types that the declaration of a function calls by a name of their own.
+fn named(kept: &Kept) -> impl Iterator<Item = &str> {
+    let is_named = |ty: &&str| words(&kept.heading).any(|word| word == *ty);
+    let types = kept.mentions.types.iter().map(|ty| &**ty);
+    types.filter(is_named)
+}
+
+/// Whether the declaration of a function names a type of another library than C's own.
+pub(super) fn is_foreign(kept: &Kept) -> bool {
+    let is_plain = |ty: &str| PLAIN.iter().any(|(plain, _)| *plain == ty);
+    let mut users = named(kept)
+        .filter(|ty| !is_plain(ty))
+        .filter_map(ouro_library::user_of);
+    users.any(|user| user.library() != "libc")
 }
 
 /// The declaration of a function that its header does not show by this name.

@@ -9,7 +9,7 @@ use ouro_print::Names;
 use super::Kept;
 use super::data::Data;
 use super::mentions::Mentions;
-use super::needs::{Headers, Needs};
+use super::needs::{Headers, Needs, is_foreign};
 use super::plan::{Placed, Plan};
 
 /// What each header begins with.
@@ -54,6 +54,7 @@ impl Writer<'_> {
         }
         let functions = self.plan.functions.of(file).iter();
         let shared = functions.filter(|number| self.plan.shared[**number as usize]);
+        let shared = shared.filter(|number| self.foreign(**number).is_none());
         let mut headers = Headers::default();
         let kept = shared.clone();
         let kept = kept.filter_map(|number| self.kept(*number));
@@ -61,7 +62,7 @@ impl Writer<'_> {
         let globals = self.defined(file).filter(|placed| placed.is_shared);
         let mut out = START.to_owned();
         put_block(&mut out, headers.lines());
-        put_block(&mut out, self.named(file, shared.clone()).into_iter());
+        put_block(&mut out, self.named(Some(file), shared.clone()).into_iter());
         put_structures(&mut out, self.structures(file, true));
         put_block(
             &mut out,
@@ -217,11 +218,24 @@ impl Writer<'_> {
     fn need<'a>(&'a self, needs: &mut Needs<'a>, file: usize, user: Option<u32>, other: u32) {
         let place = self.plan.files.of[other as usize] as usize;
         let is_known = user.is_some_and(|user| self.is_known(other, user));
+        let foreign = self.foreign(other);
         if place != file {
             needs.others.insert(&self.plan.headers[place]);
-        } else if !self.plan.shared[other as usize] && !is_known {
+            if let Some(kept) = foreign {
+                needs.headers.add_named(kept);
+                let named = self.named(None, std::iter::once(&other)).into_iter();
+                let told: Vec<String> = named.chain([self.prototype(other)]).collect();
+                needs.told.insert(&kept.heading, told.join("\n"));
+            }
+        } else if (!self.plan.shared[other as usize] || foreign.is_some()) && !is_known {
             needs.early.insert(other);
         }
+    }
+
+    /// What there is of a function whose declaration only those can read who have the
+    /// header of a library. So whoever calls it declares it, and no header of the program.
+    fn foreign(&self, function: u32) -> Option<&Kept> {
+        self.kept(function).filter(|kept| is_foreign(kept))
     }
 
     pub(super) fn kept(&self, function: u32) -> Option<&Kept> {
@@ -245,7 +259,8 @@ impl Writer<'_> {
     /// The declaration of a function that is used in its file before it is
     /// defined.
     fn early(&self, number: u32) -> String {
-        let start = if self.has_c(number) { "static " } else { "" };
+        let is_static = self.has_c(number) && !self.plan.shared[number as usize];
+        let start = if is_static { "static " } else { "" };
         format!("{start}{}", self.prototype(number))
     }
 

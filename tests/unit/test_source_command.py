@@ -118,6 +118,74 @@ def test_a_library_calls_its_own_functions_by_their_names(tmp_path: Path) -> Non
     assert "return further(param_2, param_1);" in text
 
 
+# A small program that uses a library. What only one file has in it tells the files apart.
+EVERYWHERE = """
+#include <stdint.h>
+#include <stdio.h>
+#define KEPT __attribute__((noipa))
+typedef struct uv_loop_s uv_loop_t;
+struct held { uint32_t count; uv_loop_t *loop; uint16_t last; };
+uint64_t uv_now(const uv_loop_t *);
+uint64_t now(const uv_loop_t *), hands(const uv_loop_t *), asked(uint64_t), handed(uint64_t);
+void asks(struct held *), counts(struct held *), says(struct held *), said(const char *);
+"""
+USES_A_LIBRARY = {
+    "asks.c": """
+static KEPT uint64_t later(uint64_t time) { return time + 1; }
+KEPT uint64_t now(const uv_loop_t *loop) { return later(uv_now(loop)); }
+KEPT void asks(struct held *held) { held->last = later(uv_now(held->loop)) + held->count; }
+static KEPT uint64_t last(uint64_t time) { return later(time) + 2; }
+KEPT uint64_t asked(uint64_t time) { return last(time); }
+""",
+    "hands.c": """
+static KEPT uint64_t three(uint64_t time) { return time * 3; }
+KEPT uint64_t hands(const uv_loop_t *loop) { return three(now(loop)); }
+static KEPT uint64_t four(uint64_t time) { return three(time) * 4; }
+KEPT uint64_t handed(uint64_t time) { return four(time); }
+""",
+    "counts.c": """
+static KEPT uint32_t more(uint32_t count) { return count * 5; }
+KEPT void counts(struct held *held) { asks(held); held->count = more(held->count); }
+static KEPT void less(struct held *held) { counts(held); held->count /= 7; }
+KEPT void counted(struct held *held) { less(held); }
+""",
+    "says.c": """
+static KEPT void says_so(const char *text) { fputs(text, stderr); }
+KEPT void says(struct held *held) { says_so("counted"); held->count = 0; counts(held); }
+static KEPT void says_more(const char *text) { says_so(text); fputc('.', stderr); }
+KEPT void said(const char *text) { says_more(text); }
+""",
+    "main.c": """
+static KEPT int ends(uint64_t time) { fflush(stderr); return (int)time; }
+int main(int count, char **words)
+{
+    struct held held = {0};
+    says(&held);
+    said(words[0]);
+    return ends(asked(count) + handed(count));
+}
+""",
+}
+
+
+def test_only_files_that_call_a_library_need_its_header(tmp_path: Path) -> None:
+    """Whoever lacks the header reads all the others. The data of a library is not ours."""
+    for name, text in USES_A_LIBRARY.items():
+        (tmp_path / name).write_text(EVERYWHERE + text, encoding="utf-8")
+    (tmp_path / "uv.c").write_text("long uv_now(void *loop) { return 1; }\n", encoding="utf-8")
+    (tmp_path / "uv.h").write_text('#error "no such library"\n', encoding="utf-8")
+    for command in ("-shared -fPIC -o libuv.so uv.c", "-O2 -o small -L. -luv"):
+        given = [] if "uv.c" in command else list(USES_A_LIBRARY)
+        subprocess.run(["gcc", *given, *command.split()], cwd=tmp_path, check=True)
+    out = tmp_path / "out"
+    assert main(["source", str(tmp_path / "small"), "-o", str(out)]) == 0
+    # Each is read by itself, so that one which fails says nothing of the others.
+    reads = ["gcc", "-w", "-fsyntax-only", f"-I{tmp_path}"]
+    ran = {path.name: subprocess.run([*reads, path], check=False) for path in out.glob("*.c")}
+    assert USES_A_LIBRARY.keys() <= ran.keys()
+    assert {name for name, one in ran.items() if one.returncode} == {"asks.c", "hands.c"}
+
+
 @pytest.mark.parametrize("kind", PROGRAMS)
 def test_no_step_fails_on_a_program_of_the_corpus(kind: str, tmp_path: Path) -> None:
     """One that fails does not stop the engine, and only its report tells of it."""

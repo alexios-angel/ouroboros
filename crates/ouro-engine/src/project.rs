@@ -912,6 +912,72 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
         names.map(text).chain([text(path)]).collect()
     }
 
+    /// Writes a number of so many bytes to a place in what the function is given.
+    fn sets(given: &str, place: u64, bytes: u64) -> Vec<PcodeOp> {
+        let there = op(IntAdd, "u10:8", &format!("{given}:8 #{place:x}:8"));
+        vec![there, op(Store, "", &format!("#3:4 u10:8 #1:{bytes}"))]
+    }
+
+    /// The files of a program in which two structures are handed on: one with a loop of a
+    /// library in it, and one that has nothing to do with the library.
+    fn calling_a_library() -> Vec<(String, String)> {
+        let bytes = asking_for("uv_now", corpus("basic.O2"));
+        let program = Program::read(&bytes).unwrap();
+        let call = |name| vec![op(Call, "", &format!("@{:x}:8", address(&program, name)))];
+        let read = || {
+            vec![
+                op(IntAdd, "u10:8", "r38:8 #8:8"),
+                op(Load, "r38:8", "#3:4 u10:8"),
+            ]
+        };
+        let holds = |callee| vec![sets("r38", 0x10, 4), read(), call(callee), back()];
+        let uses = |given, at, callee| {
+            vec![
+                sets(given, at, 8),
+                sets(given, at + 8, 4),
+                call(callee),
+                back(),
+            ]
+        };
+        let other = uses("r38", 0x18, "sum_to");
+        let names = format!("#{:x}:8", address(&program, "gcd"));
+        let names = vec![vec![op(Copy, "r0:8", &names)], back()];
+        let code = [
+            ("a.c", "main", holds("gcd")),
+            ("a.c", "gcd", uses("r30", 0x28, "uv_now")),
+            ("a.c", "sum_to", vec![back()]),
+            ("b.c", "fib", holds("uv_now")),
+            ("c.c", "classify", names),
+            ("d.c", "collatz", other.clone()),
+            ("e.c", "_init", other),
+        ];
+        changed("library", &program, &code)
+    }
+
+    #[test]
+    fn only_files_that_call_a_library_need_its_header() {
+        let files = calling_a_library();
+        let asks = ["a.c", "b.c", "c.c", "d.c", "e.c"].map(|path| {
+            let text = with_headers(&files, path);
+            // No other library has to be there, whoever has `uint64_t` most often.
+            let asks = text.matches("#include <").count();
+            assert_eq!(asks, text.matches("#include <uv.h>").count(), "{text}");
+            assert_eq!(asks > 0, text.contains("uv_"), "{text}");
+            asks
+        });
+        assert_eq!(asks, [1, 1, 1, 0, 0]);
+        // The last two know the structure all the same.
+        assert!(with_headers(&files, "e.c").contains("    void *field_8;\n"));
+        // Each that uses what takes a loop says that itself, and no header does. One that
+        // knows nothing of the structure beside it names that first.
+        let told = "uint64_t gcd(uv_loop_t *param_1, struct s_001012b0_1 *param_2);\n";
+        let telling = files.iter().filter(|file| file.1.contains(told));
+        let telling: Vec<&str> = telling.map(|file| &*file.0).collect();
+        assert_eq!(telling, ["a.c", "c.c"]);
+        let wanted = format!("#include \"a.h\"\n\nstruct s_001012b0_1;\n{told}");
+        assert!(with_headers(&files, "c.c").contains(&wanted));
+    }
+
     /// Put an address in place of the first one that stands before a number.
     fn move_to(bytes: &mut [u8], (old, next): (u64, u64), new: u64) {
         let old = [old, next].map(u64::to_le_bytes).concat();
