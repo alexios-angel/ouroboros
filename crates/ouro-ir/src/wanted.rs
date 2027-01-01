@@ -206,12 +206,17 @@ mod tests {
         #[test]
         fn what_is_dead_is_what_a_look_at_the_whole_function_finds(chances in chances()) {
             let mut function = made_up(&chances);
+            // What no way leads to says nothing about the rest.
+            let before = Liveness::of(&function).unwrap();
             erase_unreachable_blocks(&mut function).unwrap();
-            let mut other = function.clone();
-            let [told, looked] = [told(&function), Liveness::of(&function).unwrap()];
-            delete_dead(&mut function, &told).unwrap();
-            delete_dead(&mut other, &looked).unwrap();
-            prop_assert_eq!(write_whole(&function).unwrap(), write_whole(&other).unwrap());
+            let after = Liveness::of(&function).unwrap();
+            let [told, before, after] = [told(&function), before, after].map(|live| {
+                let mut function = function.clone();
+                delete_dead(&mut function, &live).unwrap();
+                write_whole(&function).unwrap()
+            });
+            prop_assert_eq!(&told, &before);
+            prop_assert_eq!(&told, &after);
         }
     }
 

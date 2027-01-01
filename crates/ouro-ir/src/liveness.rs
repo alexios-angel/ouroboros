@@ -46,23 +46,15 @@ impl Liveness {
             live: Self {
                 ops: vec![false; function.ops.len()],
                 arguments: vec![false; function.values.len()],
-                blocks: vec![true; function.blocks.len()],
+                blocks: vec![false; function.blocks.len()],
             },
+            is_left: vec![false; function.ops.len()],
             work: Vec::new(),
             waiting: Vec::new(),
         };
-        marking.roots();
-        // Each thing found live passes the word to what it reads, once.
-        // Marking only ever adds, so any order of work ends with the same set.
-        loop {
-            if let Some(op) = marking.work.pop() {
-                marking.operation(op)?;
-            } else if let Some(argument) = marking.waiting.pop() {
-                marking.argument(argument)?;
-            } else {
-                return Ok(marking.live);
-            }
-        }
+        marking.walk()?;
+        marking.live.note_handed_on(function);
+        Ok(marking.live)
     }
 
     fn has_op(&self, op: OpId) -> bool {
@@ -71,6 +63,27 @@ impl Liveness {
 
     fn has_argument(&self, argument: ValueId) -> bool {
         self.arguments[argument.index()]
+    }
+
+    /// Note the blocks that take or hand on something that is not live. What holds others
+    /// is gone through as a whole.
+    fn note_handed_on(&mut self, function: &Function) {
+        if function.regions.len() > 1 {
+            self.blocks.fill(true);
+            return;
+        }
+        let arguments = &self.arguments;
+        let some_go = |block: &BlockId| {
+            let mut taken = function[*block].args.iter();
+            taken.any(|argument| !arguments[argument.index()])
+        };
+        for block in function.blocks_of(RegionId::TOP).skip(1).filter(some_go) {
+            let branches = function.branches_to(block);
+            let sources = branches.filter_map(|branch| function[branch.op].block);
+            for concerned in sources.chain([block]) {
+                self.blocks[concerned.index()] = true;
+            }
+        }
     }
 
     /// What made `value` is not live, and that concerns these blocks.
@@ -96,15 +109,20 @@ struct Marking<'a> {
     /// Whether a block can be reached, by its number.
     reached: Vec<bool>,
     live: Liveness,
-    /// What was found live and has not yet passed the word on.
+    /// Whether the walk came to an operation that nothing live was known to read, by its
+    /// number.
+    is_left: Vec<bool>,
+    /// What of that was found live since and has not yet passed the word on.
     work: Vec<OpId>,
     waiting: Vec<ValueId>,
 }
 
 impl Marking<'_> {
-    /// An operation is live.
+    /// Something live reads what an operation makes. The walk passes the word on when it
+    /// comes to that, if it did not yet.
     fn mark(&mut self, op: OpId) {
-        if !std::mem::replace(&mut self.live.ops[op.index()], true) {
+        let is_known = std::mem::replace(&mut self.live.ops[op.index()], true);
+        if !is_known && self.is_left[op.index()] {
             self.work.push(op);
         }
     }
@@ -116,33 +134,61 @@ impl Marking<'_> {
         }
     }
 
-    /// Mark what is live whatever reads it, in every block that can be
-    /// reached.
-    fn roots(&mut self) {
-        let function = self.function;
-        let mut blocks = in_reach(function, RegionId::TOP);
-        while let Some(block) = blocks.pop() {
+    /// The blocks of a region that can be reached.
+    fn reach(&mut self, region: RegionId) -> Vec<BlockId> {
+        let blocks = in_reach(self.function, region);
+        for block in &blocks {
             self.reached[block.index()] = true;
-            for op in function.ops_of(block) {
-                let held = function[op].regions.iter();
-                blocks.extend(held.flat_map(|region| in_reach(function, *region)));
-                if !only_computes(function, op) {
-                    self.root(op);
-                }
-            }
         }
+        blocks
     }
 
-    /// Mark an operation that is live whatever reads it.
-    fn root(&mut self, op: OpId) {
+    /// Go through every block that can be reached after those it leads to, and from its
+    /// last operation to its first. So nearly all that reads a value is come to before
+    /// what makes it, and each operation passes the word on at once.
+    fn walk(&mut self) -> Result<(), Stop> {
+        let mut blocks = self.reach(RegionId::TOP);
+        let mut at = 0;
+        while let Some(block) = blocks.get(at).copied() {
+            self.block(block, &mut blocks)?;
+            self.pass_on()?;
+            at += 1;
+        }
+        Ok(())
+    }
+
+    /// Go over a block. The blocks in what its operations hold are added to `blocks`.
+    fn block(&mut self, block: BlockId, blocks: &mut Vec<BlockId>) -> Result<(), Stop> {
         let function = self.function;
-        self.mark(op);
-        if function[op].kind.does() == Does::Ends && function.handed(op).is_none() {
-            // What an ending the crate knows nothing more of hands on cannot
-            // be told apart, so all it leads to is read.
-            let next = function[op].successors.iter();
-            for argument in next.flat_map(|block| &function[*block].args) {
-                self.hand(*argument);
+        let mut next = function[block].last_op;
+        while let Some(op) = next {
+            next = function[op].prev;
+            for region in &function[op].regions {
+                blocks.extend(self.reach(*region));
+            }
+            // One that ends a block or does something besides making its results is live
+            // whatever reads it.
+            if self.live.has_op(op) || !only_computes(function, op) {
+                self.live.ops[op.index()] = true;
+                self.operation(op)?;
+            } else {
+                self.is_left[op.index()] = true;
+                self.live.blocks[block.index()] = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Have all that was found live behind the walk pass the word on, each once. Marking
+    /// only ever adds, so any order of work ends with the same set.
+    fn pass_on(&mut self) -> Result<(), Stop> {
+        loop {
+            if let Some(op) = self.work.pop() {
+                self.operation(op)?;
+            } else if let Some(argument) = self.waiting.pop() {
+                self.argument(argument)?;
+            } else {
+                return Ok(());
             }
         }
     }
@@ -163,39 +209,43 @@ impl Marking<'_> {
                     self.hand(value);
                 }
             }
-            Def::Result { op, .. } => {
-                let in_reach = self.function[op]
-                    .block
-                    .is_some_and(|block| self.reached[block.index()]);
-                if in_reach {
-                    self.mark(op);
-                }
-            }
+            Def::Result { op, .. } => self.mark(op),
         }
         Ok(())
     }
 
     /// A live operation reads its operands, but for those a branch hands on.
-    /// Those are its last, and wait for the argument each goes to.
     fn operation(&mut self, op: OpId) -> Result<(), Stop> {
-        let function = self.function;
-        let operands = &function[op].operands;
-        let handed_on: usize = function
-            .handed(op)
-            .map_or(0, |spans| spans.iter().map(|(_, count)| count).sum());
-        let own = operands
-            .len()
-            .checked_sub(handed_on)
-            .ok_or(Stop::NotRepeated(
-                "a branch that says it hands more than it reads",
-            ))?;
-        for value in &operands[..own] {
-            self.read(*value)?;
+        let held = &self.function[op];
+        let mut read = &held.operands[..];
+        if held.kind.does() == Does::Ends {
+            read = &read[..self.read_by_ending(op)?];
         }
-        Ok(())
+        read.iter().try_for_each(|value| self.read(*value))
     }
 
-    /// A live argument reads what every live branch into its block hands it.
+    /// How many of its operands an ending reads itself. Those it hands on are its last,
+    /// and wait for the argument each goes to.
+    fn read_by_ending(&mut self, op: OpId) -> Result<usize, Stop> {
+        let function = self.function;
+        let held = &function[op];
+        let Some(spans) = function.handed(op) else {
+            // What an ending the crate knows nothing more of hands on cannot
+            // be told apart, so all it leads to is read.
+            let next = held.successors.iter();
+            for argument in next.flat_map(|block| &function[*block].args) {
+                self.hand(*argument);
+            }
+            return Ok(held.operands.len());
+        };
+        let handed_on: usize = spans.iter().map(|(_, count)| count).sum();
+        let own = held.operands.len().checked_sub(handed_on);
+        own.ok_or(Stop::NotRepeated(
+            "a branch that says it hands more than it reads",
+        ))
+    }
+
+    /// A live argument reads what every branch into its block that can be reached hands it.
     fn argument(&mut self, argument: ValueId) -> Result<(), Stop> {
         let function = self.function;
         let Def::Argument { block, index } = function[argument].def else {
@@ -205,7 +255,8 @@ impl Marking<'_> {
             let Some(spans) = function.handed(branch.op) else {
                 continue;
             };
-            if !self.live.has_op(branch.op) {
+            let source = function[branch.op].block;
+            if !source.is_some_and(|block| self.reached[block.index()]) {
                 continue;
             }
             let too_few = Stop::NotRepeated("a branch hands on fewer values than its block takes");
