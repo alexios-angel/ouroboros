@@ -14,10 +14,12 @@ use ouro_program::Program;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::acts::Fields;
 use crate::ground::{Functions, Ground};
 use crate::library::Library;
 use crate::maker::{Look, Maker};
 use crate::names::Renamed;
+use crate::structures::Structures;
 use crate::target::Target;
 
 /// What the looks found, for each function of the program. None for one that
@@ -65,6 +67,7 @@ pub(crate) fn survey<'a>(
         named: Vec::new(),
         choices: FxHashMap::default(),
         varying: FxHashMap::default(),
+        structures: Structures::default(),
     });
     survey.look_at_all(wanted);
     let Survey {
@@ -75,7 +78,12 @@ pub(crate) fn survey<'a>(
     ground.learn_choices(&looks);
     ground.learn_varying(&looks);
     let starts = ground.functions.starts().iter();
-    let looks = starts.map(|entry| looks.remove(entry)).collect();
+    let mut looks: Looks = starts.map(|entry| looks.remove(entry)).collect();
+    ground.structures = Structures::told_by(&looks, &ground);
+    // Nobody else asks for what they were made from, and it is large.
+    for look in looks.iter_mut().flatten() {
+        look.fields = Fields::default();
+    }
     (ground, looks)
 }
 

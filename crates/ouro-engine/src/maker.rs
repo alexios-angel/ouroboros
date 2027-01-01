@@ -72,7 +72,6 @@ pub(crate) struct Look {
     /// From where to where its code goes.
     pub range: Range<u64>,
     /// What it does with the addresses that it gets.
-    #[expect(dead_code, reason = "nobody asks for it yet")]
     pub fields: Fields,
 }
 

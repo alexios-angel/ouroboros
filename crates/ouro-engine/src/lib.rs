@@ -17,6 +17,7 @@
 //! | `holders`  | the registers that can hold an address                    |
 //! | `acts`     | the things that can be done with an address               |
 //! | `fields`   | what one function does with those that it gets            |
+//! | `structures`| what those are the addresses of, as all functions tell   |
 //! | `varying`  | the functions that take any number of arguments           |
 //! | `calls`    | whom each function calls, and what goes to and fro        |
 //! | `results`  | whose results are read                                    |
@@ -52,6 +53,7 @@ mod project;
 mod reach;
 mod results;
 mod slice;
+mod structures;
 mod survey;
 mod switches;
 mod tables;

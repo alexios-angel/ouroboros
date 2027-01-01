@@ -47,7 +47,6 @@ pub(crate) enum Act {
 }
 
 /// What a function does with addresses.
-#[cfg_attr(not(test), expect(dead_code, reason = "nobody asks for it yet"))]
 #[derive(Default, Debug)]
 pub(crate) struct Fields {
     /// What they are counted from.
@@ -92,6 +91,17 @@ impl Past {
 }
 
 impl Fields {
+    /// What is done with the addresses that are counted from a base, those
+    /// before it first.
+    pub fn on(&self, base: Base) -> &[(Past, Act)] {
+        let Some(number) = self.bases.iter().position(|one| *one == base) else {
+            return &[];
+        };
+        let start = self.acts.partition_point(|act| act.0.base() < number);
+        let count = self.acts[start..].partition_point(|act| act.0.base() == number);
+        &self.acts[start..start + count]
+    }
+
     /// These things, each once and in order, with the bases that they have to
     /// do with and no others.
     pub fn of(bases: &[Base], mut acts: Vec<(Past, Act)>) -> Self {
