@@ -32,6 +32,9 @@ pub enum Refused {
     /// Its control flow could not be written as statements.
     #[error("{0}")]
     Unshaped(#[from] ouro_tree::Unshaped),
+    /// Its C would be longer than anybody can use.
+    #[error("it would be longer than {} bytes", ouro_print::LONGEST)]
+    TooLong,
     /// A step failed on it: a fault in this program.
     #[error("a step failed, which is a fault of its own")]
     Failed,
@@ -180,8 +183,7 @@ impl Maker {
         self.tree.takes_more = job.ground.varying.contains_key(&job.entry);
         tidy(&mut self.tree, job.entry, &here);
         found.prototype = Some(Prototype::of(&self.tree));
-        self.print(job);
-        Ok(())
+        self.print(job)
     }
 
     /// Say what the addresses in a function are addresses of, and how much of
@@ -242,7 +244,7 @@ impl Maker {
     }
 
     /// Write the C of the tree.
-    fn print(&mut self, job: Job<'_>) {
+    fn print(&mut self, job: Job<'_>) -> Result<(), Refused> {
         let mut name = String::new();
         job.ground.function(job.entry, &mut name);
         self.text.clear();
@@ -252,11 +254,41 @@ impl Maker {
             language: Language::C,
         };
         printer.write(&name, &mut self.text);
+        if self.text.len() > ouro_print::LONGEST {
+            self.text = String::new();
+            return Err(Refused::TooLong);
+        }
         self.text.push('\n');
         self.structures.clear();
         for layout in self.tree.layouts_of(job.entry) {
             ouro_print::write_layout(&self.tree, layout, &mut self.structures);
             self.structures.push('\n');
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ouro_tree::{ExprKind, StmtKind, Ty};
+
+    use super::*;
+    use crate::testing::{CODE, ground};
+
+    #[test]
+    fn a_function_whose_c_has_no_end_has_none() {
+        // 200 names of a million letters.
+        let (ground, jumps, mut maker) = (ground(b""), Jumps::default(), Maker::default());
+        let tree = &mut maker.tree;
+        let (body, name) = (tree.block(), tree.texts.add(&"a".repeat(1 << 20)));
+        for _ in 0..200 {
+            let name = tree.expr(ExprKind::Name(name), Ty::INT);
+            let name = tree.stmt(StmtKind::Expr(name));
+            tree[body].push(name);
+        }
+        tree.body = Some(body);
+        let made = maker.print(ground.job(CODE, &jumps));
+        assert!(matches!(made, Err(Refused::TooLong)));
+        assert!(maker.made().1.is_empty());
     }
 }

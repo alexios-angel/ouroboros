@@ -41,6 +41,11 @@ const ASSIGN: u8 = 13;
 /// `if`s one in the other, and the blanks before them would take 20 GB.
 const DEEPEST: usize = 64;
 
+/// How many bytes of C a function may have. Of all that were seen, one has 69 MB
+/// and the next one 8. A program can ask for very many more than it has itself,
+/// as by a long name that it uses again and again.
+pub const LONGEST: usize = 1 << 27;
+
 const fn level_of(op: Operator) -> u8 {
     match op {
         Operator::Mul | Operator::Div | Operator::Rem => MULTIPLY,
@@ -71,7 +76,7 @@ pub struct Printer<'a> {
 
 impl Printer<'_> {
     /// Write the function by this name: its heading, its variables and its
-    /// statements.
+    /// statements. Once that is longer than [`LONGEST`], the rest is left out.
     pub fn write(self, name: &str, out: &mut String) {
         let mut writer = Writer {
             how: self,
@@ -543,6 +548,9 @@ impl Writer<'_> {
     }
 
     fn expr(&mut self, expr: ExprId) {
+        if self.out.len() > LONGEST {
+            return;
+        }
         match self.how.tree[expr].kind {
             ExprKind::Const(_) | ExprKind::Wide(_) => self.constant(expr, false),
             ExprKind::Read(value) | ExprKind::Implied(value) => self.expr(value),
@@ -821,6 +829,27 @@ mod tests {
     impl Names for Nameless {
         fn function(&self, _: u64, _: &mut String) {}
         fn global(&self, _: u64, _: &mut String) {}
+    }
+
+    #[test]
+    fn c_that_has_no_end_is_left_out() {
+        // 200 names of a million letters.
+        let mut tree = Tree::default();
+        let (body, name) = (tree.block(), tree.texts.add(&"a".repeat(1 << 20)));
+        for _ in 0..200 {
+            let name = tree.expr(ExprKind::Name(name), Ty::INT);
+            let name = tree.stmt(StmtKind::Expr(name));
+            tree[body].push(name);
+        }
+        tree.body = Some(body);
+        let mut out = String::new();
+        let how = Printer {
+            tree: &tree,
+            names: &Nameless,
+            language: Language::C,
+        };
+        how.write("f", &mut out);
+        assert!((LONGEST + 1..LONGEST + (2 << 20)).contains(&out.len()));
     }
 
     #[test]

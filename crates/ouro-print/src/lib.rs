@@ -25,4 +25,4 @@ pub use layout::write_layout;
 pub use number::write_number;
 pub use ouro_tree::Language;
 pub use text::{fits, fitting, quote};
-pub use writer::{Names, Printer, write_type};
+pub use writer::{LONGEST, Names, Printer, write_type};
