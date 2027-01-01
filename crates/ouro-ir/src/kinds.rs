@@ -4,6 +4,7 @@ use ouro_core::Opcode;
 
 use crate::attribute::{Attributes, Name};
 pub use crate::dialects::{Carried, Cf, Described, Does, High, NO_PCODE, Pcode, Scf, Upstream};
+use crate::web::makes_real;
 
 mod named;
 
@@ -108,6 +109,37 @@ impl Kind {
             Self::Pcode(Pcode::Call { .. } | Pcode::CallInd { .. }) | Self::High(High::Call { .. })
         )
     }
+
+    /// The one of [`sorts`] it is of, or none of them.
+    pub(crate) const fn sort(&self) -> u8 {
+        match self {
+            Self::Pcode(Pcode::Load) => sorts::LOADS,
+            Self::Pcode(Pcode::Store) => sorts::STORES,
+            Self::Pcode(Pcode::Read { .. } | Pcode::Write { .. }) => sorts::PLACES,
+            Self::Pcode(Pcode::CallOther { .. }) => sorts::SYSTEM_CALLS,
+            Self::Compute(Opcode::Piece) => sorts::PIECES,
+            Self::Compute(opcode) if makes_real(*opcode) => sorts::REALS,
+            call if call.is_call() => sorts::CALLS,
+            _ => 0,
+        }
+    }
+}
+
+/// The sorts of operations that some step looks for, a bit each. Each block has it noted
+/// which of them may be in it: [`Function::all_of`](crate::function::Function::all_of).
+pub(crate) mod sorts {
+    /// What [`Kind::is_call`](super::Kind::is_call) says is one.
+    pub(crate) const CALLS: u8 = 1;
+    /// What the system or the processor does by a name.
+    pub(crate) const SYSTEM_CALLS: u8 = 1 << 1;
+    pub(crate) const LOADS: u8 = 1 << 2;
+    pub(crate) const STORES: u8 = 1 << 3;
+    /// Reads and writes of a register or a slot of the stack by its place.
+    pub(crate) const PLACES: u8 = 1 << 4;
+    /// Computations of a floating-point number.
+    pub(crate) const REALS: u8 = 1 << 5;
+    /// What puts a value together of two parts.
+    pub(crate) const PIECES: u8 = 1 << 6;
 }
 
 /// Whether the two inputs of a computation may change places.

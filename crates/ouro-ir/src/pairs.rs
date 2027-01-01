@@ -24,7 +24,7 @@ use rustc_hash::FxHashMap;
 use crate::Stop;
 use crate::conventions::Conventions;
 use crate::function::{Function, NewOp, OpId, Operands, ValueId};
-use crate::kinds::{Kind, Pcode};
+use crate::kinds::{Kind, Pcode, sorts};
 use crate::make::{Before, int_type};
 use crate::place::Place;
 use crate::rules::{at, inputs_of};
@@ -247,11 +247,11 @@ pub(crate) fn find_pairs(
     targets: &FxHashMap<OpId, u64>,
 ) -> Result<Vec<u64>, Stop> {
     let mut found = BTreeSet::new();
-    for op in function.ops_in_order() {
-        let second = function.results(op).nth(SECOND);
-        if function[op].kind.is_call() && second.is_some_and(|second| function.is_read(second)) {
-            found.extend(targets.get(&op));
-            function.before(op).with_pair()?;
+    for call in function.all_of(sorts::CALLS) {
+        let second = function.results(call).nth(SECOND);
+        if second.is_some_and(|second| function.is_read(second)) {
+            found.extend(targets.get(&call));
+            function.before(call).with_pair()?;
         }
     }
     Ok(found.into_iter().collect())

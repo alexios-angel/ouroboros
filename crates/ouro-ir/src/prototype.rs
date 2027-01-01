@@ -13,7 +13,7 @@ use crate::Stop;
 use crate::conventions::Conventions;
 use crate::function::{Function, ValueId};
 use crate::given::{hands_back, result_width};
-use crate::kinds::{Kind, Pcode};
+use crate::kinds::sorts;
 use crate::pairs::{Second, is_untouched};
 use crate::place::Place;
 use crate::reals::{find_real_results, holds_reals, real_parameters, return_reals};
@@ -169,10 +169,7 @@ pub(crate) fn forget_unset(
 /// Leave out what a system call reads last, as far as nothing is known of it.
 /// Its operation reads all the registers the service may take, set or not.
 pub(crate) fn leave_out_unset(function: &mut Function) {
-    for op in function.ops_in_order() {
-        if !matches!(function[op].kind, Kind::Pcode(Pcode::CallOther { .. })) {
-            continue;
-        }
+    for op in function.all_of(sorts::SYSTEM_CALLS) {
         let read = &function[op].operands;
         let last = read
             .iter()
@@ -253,6 +250,7 @@ mod tests {
     use crate::function::BlockId;
     use crate::function::testing::{Build, text};
     use crate::function::{NewOp, OpId};
+    use crate::kinds::Pcode;
     use crate::testing::{conventions, register};
     use ouro_core::Opcode::IntAdd;
 

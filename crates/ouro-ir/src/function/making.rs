@@ -101,6 +101,7 @@ impl Function {
             self.new_value(*ty, Def::Result { op, index });
         }
         let before = self[block].last_op;
+        self[block].sorts |= written.kind.sort();
         self.ops.push(Op {
             kind: written.kind,
             operands: SmallVec::from_slice(written.operands),
@@ -195,6 +196,7 @@ impl Function {
             first_use: None,
             quiet: 0,
             is_numbered: false,
+            sorts: 0,
         });
         block
     }

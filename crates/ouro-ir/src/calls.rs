@@ -17,7 +17,7 @@ use crate::attribute::Name;
 use crate::conventions::{Conventions, StackArguments};
 use crate::frame::reaches::Reached;
 use crate::function::{Def, Function, NewOp, OpId, Operands, TypeId, ValueId};
-use crate::kinds::{High, Kind, Pcode};
+use crate::kinds::{High, Kind, Pcode, sorts};
 use crate::make::{compute, constant_of, int_type};
 use crate::pairs::{Gives, SECOND, arithmetic_of, empty_exit, is_leftover};
 use crate::place::{Place, Runs};
@@ -1109,7 +1109,7 @@ pub(crate) fn trim_calls(
     calls: &mut dyn Calls,
 ) -> Result<FxHashMap<OpId, u64>, Stop> {
     let mut targets = FxHashMap::default();
-    let ops = function.ops_in_order();
+    let ops = function.all_of(sorts::CALLS);
     let restored = Restored::of(function, conventions, changes);
     let mut trimmer = Trimmer {
         function,

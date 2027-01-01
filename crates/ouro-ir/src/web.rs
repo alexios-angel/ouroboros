@@ -12,7 +12,7 @@ use rustc_hash::FxHashSet;
 
 use crate::function::{Def, Function, OpId, Operands, Use, ValueId};
 use crate::inputs::inputs_of;
-use crate::kinds::{High, Kind, Pcode};
+use crate::kinds::{High, Kind, Pcode, sorts};
 use crate::place::Place;
 use crate::stop::Stop;
 use crate::worklist::Values;
@@ -89,9 +89,8 @@ impl Stored {
     /// The constants, each once and with how many bytes wide it is.
     fn constants(&self, function: &Function) -> &[(u32, Number)] {
         self.constants.get_or_init(|| {
-            let stores = function.every_op().map(|op| &function[op]);
-            let values = stores.filter(|op| op.kind == Pcode::Store);
-            let values = values.filter_map(|op| op.operands.get(1).copied());
+            let stores = function.all_of(sorts::STORES).into_iter();
+            let values = stores.filter_map(|op| function[op].operands.get(1).copied());
             let constants = values.filter_map(|value| {
                 Some((function.size_of(value).ok()?, function.constant(value)?))
             });

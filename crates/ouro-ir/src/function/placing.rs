@@ -1,7 +1,7 @@
 //! Putting operations into blocks and blocks into regions, and taking them out.
 
 use super::{BlockId, Function, OpId, RegionId, ValueId};
-use crate::kinds::{Does, Pcode};
+use crate::kinds::{Does, Kind, Pcode};
 use crate::stop::Stop;
 
 impl Function {
@@ -21,11 +21,20 @@ impl Function {
             self[block].quiet &= self[op].quiet;
         }
         self[block].is_numbered = false;
+        self[block].sorts |= self[op].kind.sort();
         self.may_be_dead(op);
         self.may_repeat(op);
         if self[op].kind.does() == Does::Ends {
             self.leads_anew();
             self.hands_anew(op);
+        }
+    }
+
+    /// Have an operation in a block do something else with what it reads.
+    pub(crate) fn becomes(&mut self, op: OpId, kind: Kind) {
+        self[op].kind = kind;
+        if let Some(block) = self[op].block {
+            self[block].sorts |= self[op].kind.sort();
         }
     }
 

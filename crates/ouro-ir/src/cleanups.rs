@@ -5,7 +5,7 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::function::{BlockId, Function, OpId, Use, ValueId};
-use crate::kinds::Pcode;
+use crate::kinds::sorts;
 use ouro_core::Opcode::SubPiece;
 use ouro_core::number::ZERO;
 
@@ -109,16 +109,8 @@ pub(crate) fn drop_unused_loads(function: &mut Function) -> Result<bool, Stop> {
     if noted.is_some_and(|noted| !noted.iter().any(is_unused)) {
         return Ok(false);
     }
-    let mut loads = Vec::new();
-    for block in function.blocks_in_order() {
-        loads.extend(
-            function
-                .ops_of(block)
-                .filter(|op| function[*op].kind == Pcode::Load),
-        );
-    }
     let mut changed = false;
-    for load in loads {
+    for load in function.all_of(sorts::LOADS) {
         // Asked when its turn comes: a load dropped before it may have been
         // its only reader.
         if !function.is_read(function.result(load)) {
@@ -133,6 +125,7 @@ pub(crate) fn drop_unused_loads(function: &mut Function) -> Result<bool, Stop> {
 mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
+    use crate::kinds::Pcode;
     use ouro_core::Opcode::{IntAdd, IntEqual};
 
     #[test]

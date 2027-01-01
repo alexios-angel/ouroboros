@@ -108,6 +108,9 @@ pub struct Block {
     pub(crate) quiet: u8,
     /// Whether each of its operations says where it is among them.
     pub(super) is_numbered: bool,
+    /// The [`sorts`](crate::kinds::sorts) of operations that it holds or ever held. Where
+    /// the `kind` of an operation is changed in place, [`Function::becomes`] notes the new one.
+    pub(super) sorts: u8,
 }
 
 /// A list of blocks: xDSL's `Region`.

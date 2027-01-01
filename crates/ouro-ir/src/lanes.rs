@@ -13,9 +13,8 @@ use ouro_core::Opcode::{
 use crate::Stop;
 use crate::conventions::Conventions;
 use crate::function::{BlockId, Def, Function, NewOp, OpId, Use, ValueId};
-use crate::kinds::{Cf, Kind, Pcode};
+use crate::kinds::{Cf, Kind, Pcode, sorts};
 use crate::make::{Before, int_type};
-use crate::web::makes_real;
 use ouro_core::number::{Number, below};
 
 /// How many bytes wide such a register is, and each of the two numbers in it.
@@ -215,7 +214,7 @@ impl Before<'_> {
 /// Load the two halves of a wide value one by one, where only halves of it
 /// are read. Says whether that was so.
 fn split_load(function: &mut Function, load: OpId) -> Result<bool, Stop> {
-    if function[load].kind != Pcode::Load || function.size_of(function.result(load))? != WIDE {
+    if function.size_of(function.result(load))? != WIDE {
         return Ok(false);
     }
     let Some(halves) = halves_of(function, function.result(load))? else {
@@ -237,15 +236,13 @@ pub(crate) fn take_from_lanes(
     function: &mut Function,
     conventions: &Conventions,
 ) -> Result<bool, Stop> {
-    let ops = function.ops_in_order();
-    let is_real = |op: &OpId| function[*op].kind.opcode().is_some_and(makes_real);
-    if !ops.iter().any(is_real) {
+    if function.all_of(sorts::REALS).is_empty() {
         return Ok(false);
     }
     let mut changed = false;
     if !conventions.memory_bigendian {
-        for op in ops {
-            changed |= split_load(function, op)?;
+        for load in function.all_of(sorts::LOADS) {
+            changed |= split_load(function, load)?;
         }
     }
     Ok(narrow_arguments(function)? || changed)

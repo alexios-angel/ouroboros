@@ -17,6 +17,7 @@ use crate::Stop;
 use crate::function::{Function, ValueId};
 use crate::heritage::simplify_once;
 use crate::inputs::sides;
+use crate::kinds::sorts;
 use crate::lanes::demands;
 use crate::make::compute;
 use crate::prototype::{Signature, registers_read};
@@ -36,8 +37,7 @@ impl Function {
 /// Make a value put together of two parts its lower one alone, where no more
 /// of it is read. Says whether there was one.
 fn forget_upper(function: &mut Function) -> Result<bool, Stop> {
-    let joined = function.every_op();
-    let joined: Vec<_> = joined.filter(|op| function[*op].kind == Piece).collect();
+    let joined = function.all_of(sorts::PIECES);
     if joined.is_empty() {
         return Ok(false);
     }

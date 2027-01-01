@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 
 use crate::conventions::Conventions;
 use crate::function::{BlockId, Function, OpId};
-use crate::kinds::{Kind, Pcode};
+use crate::kinds::{Kind, Pcode, sorts};
 use crate::ssa::{Changes, leaves};
 
 /// Some of the registers for whole numbers that arguments come in, one bit for
@@ -74,7 +74,7 @@ impl Search<'_> {
         mut before: Registers,
         mut tell: impl FnMut(OpId, Registers),
     ) -> Registers {
-        for op in self.function.ops_of(block) {
+        for op in self.function.all_in(block, sorts::CALLS) {
             if let Some(changed) = self.changed_by(op) {
                 tell(op, before);
                 before |= changed;

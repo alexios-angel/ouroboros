@@ -29,7 +29,7 @@ use crate::Stop;
 use crate::conventions::Conventions;
 use crate::dominance::DominatorTree;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, Operands, ValueId};
-use crate::kinds::{Cf, Kind, Pcode};
+use crate::kinds::{Cf, Kind, Pcode, sorts};
 use crate::make::{compute, constant_of, int_type, read_of, write_of};
 use crate::place::Place;
 pub(crate) use crate::place::Runs;
@@ -275,22 +275,18 @@ fn joined(runs: BTreeSet<(u64, u64)>, touching: bool) -> Runs {
 /// the spaces are first met.
 fn whole_places(function: &Function, variables: Variables) -> Result<Vec<(u32, Runs)>, Stop> {
     let mut touched: Vec<(u32, BTreeSet<(u64, u64)>)> = Vec::new();
-    for block in function.blocks_in_order() {
-        for op in function.ops_of(block) {
-            let Some(place) = place_of(&function[op].kind) else {
-                continue;
-            };
-            if !variables.holds(place.space) {
-                continue;
-            }
-            let stop = stop_of(place)?;
-            let at = touched.iter().position(|(space, _)| *space == place.space);
-            let at = at.unwrap_or_else(|| {
-                touched.push((place.space, BTreeSet::new()));
-                touched.len() - 1
-            });
-            touched[at].1.insert((place.offset, stop));
-        }
+    for op in function.all_of(sorts::PLACES) {
+        let place = place_of(&function[op].kind);
+        let Some(place) = place.filter(|place| variables.holds(place.space)) else {
+            continue;
+        };
+        let stop = stop_of(place)?;
+        let at = touched.iter().position(|(space, _)| *space == place.space);
+        let at = at.unwrap_or_else(|| {
+            touched.push((place.space, BTreeSet::new()));
+            touched.len() - 1
+        });
+        touched[at].1.insert((place.offset, stop));
     }
     Ok(touched
         .into_iter()
@@ -302,7 +298,7 @@ fn whole_places(function: &Function, variables: Variables) -> Result<Vec<(u32, R
 /// of all of it. Gives the whole places, which are the variables to promote.
 pub(crate) fn cover(function: &mut Function, variables: Variables) -> Result<Vec<Place>, Stop> {
     let places = whole_places(function, variables)?;
-    for op in function.ops_in_order() {
+    for op in function.all_of(sorts::PLACES) {
         let place = place_of(&function[op].kind);
         let Some(part) = place.filter(|part| variables.holds(part.space)) else {
             continue;
@@ -580,14 +576,12 @@ impl Promotion<'_> {
         let mut writers: FxHashMap<Place, Vec<BlockId>> = FxHashMap::default();
         let mut exposed: FxHashSet<Place> = FxHashSet::default();
         let mut written = FxHashSet::default();
-        let blocks = function.blocks_in_order();
-        let ops = blocks.flat_map(|block| function.ops_of(block).map(move |op| (block, op)));
-        for (block, op) in ops {
-            let kind = &function[op].kind;
-            let Some(key) = self.variable(kind) else {
+        for op in function.all_of(sorts::PLACES) {
+            let held = &function[op];
+            let (Some(key), Some(block)) = (self.variable(&held.kind), held.block) else {
                 continue;
             };
-            let is_read = matches!(kind, Kind::Pcode(Pcode::Read { .. }));
+            let is_read = matches!(held.kind, Kind::Pcode(Pcode::Read { .. }));
             if is_read && !written.contains(&(block, key)) {
                 exposed.insert(key);
             } else if !is_read && written.insert((block, key)) {
@@ -620,7 +614,8 @@ impl Promotion<'_> {
         block: BlockId,
         current: &mut Reaching,
     ) -> Result<(), Stop> {
-        for op in ops_now(function, block) {
+        let touching: Vec<OpId> = function.all_in(block, sorts::PLACES).collect();
+        for op in touching {
             let Some(key) = self.variable(&function[op].kind) else {
                 continue;
             };
@@ -684,7 +679,7 @@ pub(crate) fn promote(
 /// Make values of every variable the function reads or writes by its place.
 /// One that is read before anything wrote it is 0.
 pub(crate) fn promote_all(function: &mut Function) -> Result<(), Stop> {
-    let ops = function.ops_in_order().into_iter();
+    let ops = function.all_of(sorts::PLACES).into_iter();
     let mut variables: Vec<Place> = ops.filter_map(|op| place_of(&function[op].kind)).collect();
     variables.sort_unstable_by_key(|place| (place.space, place.offset, place.size));
     variables.dedup();

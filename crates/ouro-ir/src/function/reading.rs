@@ -210,6 +210,25 @@ impl Function {
         blocks.flat_map(|block| self.ops_of(block)).collect()
     }
 
+    /// Those of some [`sorts`](crate::kinds::sorts), in the same order. Only blocks that
+    /// may hold one are gone through.
+    pub(crate) fn all_of(&self, sorts: u8) -> Vec<OpId> {
+        let blocks = self.blocks_in_order();
+        blocks.flat_map(|block| self.all_in(block, sorts)).collect()
+    }
+
+    /// The same for one block.
+    pub(crate) fn all_in(&self, block: BlockId, sorts: u8) -> impl Iterator<Item = OpId> {
+        let of_these = move |op: &OpId| self[*op].kind.sort() & sorts != 0;
+        let may_be = self[block].sorts & sorts != 0;
+        debug_assert!(
+            may_be || !self.ops_of(block).any(|op| of_these(&op)),
+            "what came into a block was not noted"
+        );
+        let ops = may_be.then(|| self.ops_of(block)).into_iter().flatten();
+        ops.filter(of_these)
+    }
+
     /// The returns, each of which ends its block.
     pub(crate) fn exits(&self) -> Vec<OpId> {
         let ends = self.blocks_in_order().map(|block| self[block].last_op);
@@ -343,8 +362,31 @@ impl Function {
 
 #[cfg(test)]
 mod tests {
-    use crate::function::TypeId;
     use crate::function::testing::one_block;
+    use crate::function::{NewOp, TypeId};
+    use crate::kinds::{Pcode, sorts};
+
+    #[test]
+    fn what_came_into_a_block_is_found_there() {
+        let (mut function, first, address) = one_block();
+        let second = function.append_block(&[]);
+        let load = function.make(Pcode::Load, &[address], TypeId::new(0));
+        let store = function.create(NewOp::reading(Pcode::Store, &[address, address]));
+        function.add_last(first, load);
+        function.add_last(first, store);
+        let in_memory = sorts::LOADS | sorts::STORES;
+        assert_eq!(function.all_of(in_memory), [load, store]);
+        assert_eq!(function.all_of(sorts::CALLS), []);
+
+        // One goes to another block, and then it is something else.
+        function.detach_op(load);
+        function.add_last(second, load);
+        assert_eq!(function.all_of(in_memory), [store, load]);
+        let userop = "return_address".into();
+        function.becomes(load, Pcode::CallOther { userop }.into());
+        assert_eq!(function.all_of(sorts::LOADS), []);
+        assert_eq!(function.all_of(sorts::SYSTEM_CALLS), [load]);
+    }
 
     #[test]
     fn a_new_width_is_a_new_type_once() {

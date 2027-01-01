@@ -19,7 +19,7 @@ use crate::Stop;
 use crate::function::{Def, Function, OpId, ValueId};
 use crate::heritage::simplify_once;
 use crate::inputs::{inputs_of, sides};
-use crate::kinds::{High, Kind, Pcode};
+use crate::kinds::{High, Kind, Pcode, sorts};
 use crate::known::{Context, Known};
 use crate::pairs::Second;
 use crate::place::Place;
@@ -38,9 +38,9 @@ fn callee(function: &Function, call: OpId, known: &dyn Known) -> Option<u64> {
 /// The program's functions whose result is read where they are called, each by
 /// where it is entered.
 fn read_results(function: &Function, known: &dyn Known) -> BTreeSet<u64> {
-    let calls = function.every_op().filter(|op| {
-        let mut results = function.results(*op);
-        function[*op].kind.is_call() && results.next().is_some_and(|value| function.is_read(value))
+    let calls = function.all_of(sorts::CALLS).into_iter().filter(|call| {
+        let mut results = function.results(*call);
+        results.next().is_some_and(|value| function.is_read(value))
     });
     calls
         .filter_map(|call| callee(function, call, known))

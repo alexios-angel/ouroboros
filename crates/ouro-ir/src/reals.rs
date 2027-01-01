@@ -21,7 +21,7 @@ use rustc_hash::FxHashSet;
 use crate::Stop;
 use crate::conventions::Conventions;
 use crate::function::{BlockId, Function, NewOp, OpId, Use, ValueId};
-use crate::kinds::{High, Kind, Pcode};
+use crate::kinds::{High, Kind, Pcode, sorts};
 use crate::make::{Before, compute, int_type};
 use crate::place::Place;
 use crate::web::{Stored, Web, gives_real, hands_on, is_width, low_part};
@@ -276,14 +276,13 @@ fn is_plain_number(function: &Function, value: ValueId) -> Result<bool, Stop> {
 
 /// Take a call whose floating-point result alone is read to return one.
 pub(crate) fn find_real_results(function: &mut Function) -> Result<(), Stop> {
-    for op in function.ops_in_order() {
-        let real = function.results(op).nth(1);
+    for call in function.all_of(sorts::CALLS) {
+        let real = function.results(call).nth(1);
         if let Some(real) = real
-            && function[op].kind.is_call()
-            && !function.is_read(function.result(op))
+            && !function.is_read(function.result(call))
             && let Some(width) = read_width(function, real)?
         {
-            function.before(op).with_real_result(width)?;
+            function.before(call).with_real_result(width)?;
         }
     }
     Ok(())

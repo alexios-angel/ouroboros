@@ -10,7 +10,7 @@ use crate::Stop;
 use crate::constants::propagate_constants;
 use crate::function::{BlockId, Edge, Function, NewOp, OpId, ValueId};
 use crate::inputs::at;
-use crate::kinds::{Cf, Kind, Pcode};
+use crate::kinds::{Cf, Kind, Pcode, sorts};
 use crate::make::constant_of;
 use crate::regions::erase_unreachable_blocks;
 use crate::rewrite::Apply;
@@ -61,10 +61,7 @@ pub(crate) fn stored(memory: &mut Memory<'_>, address: Number, size: u32) -> Opt
 /// True if there was one.
 fn fold_loads(function: &mut Function, memory: &mut Memory<'_>) -> Result<bool, Stop> {
     let mut changed = false;
-    for op in function.ops_in_order() {
-        if function[op].kind != Pcode::Load {
-            continue;
-        }
+    for op in function.all_of(sorts::LOADS) {
         let Some(address) = function.constant(at(&function[op].operands, 0)?) else {
             continue;
         };

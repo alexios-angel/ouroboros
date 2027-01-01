@@ -716,7 +716,7 @@ fn name_return_address(function: &mut Function, conventions: &Conventions) -> Re
     }
     for load in loads {
         let userop = "return_address".into();
-        function[load].kind = Pcode::CallOther { userop }.into();
+        function.becomes(load, Pcode::CallOther { userop }.into());
         function.set_operands(load, &[]);
     }
     Ok(())
