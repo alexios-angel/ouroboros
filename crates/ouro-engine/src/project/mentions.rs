@@ -5,6 +5,7 @@ use ouro_print::{Language, fitting, write_type};
 use ouro_tree::{Callee, ExprId, ExprKind, Operator, Text, Tree, Ty, Type};
 use rustc_hash::FxHashSet;
 
+use super::needs::is_in_ouro;
 use crate::ground::Ground;
 
 /// How far an address is followed back to what it is counted from.
@@ -208,8 +209,7 @@ fn names_of(tree: &Tree, types: &FxHashSet<Ty>) -> Box<[Box<str>]> {
     let names = tree.types.names();
     let names = names.filter(|name| used.contains(name) || !tree.has_layout(*name));
     let names = names.map(|name| tree.texts.get(name));
-    // C itself has these, or `ouro.h`.
-    let names = names.filter(|name| !["code", "int"].contains(name));
+    let names = names.filter(|name| !is_in_ouro(name));
     let mut names: Vec<Box<str>> = names.map(Into::into).collect();
     names.sort_unstable();
     names.dedup();
@@ -305,6 +305,17 @@ mod tests {
         work_out(&mut tree, none);
         let found = Mentions::of(&tree, CODE, &ground(b"")).types;
         assert_eq!(*found, ["s_00001000_1".into(), "s_00001800_1".into()]);
+    }
+
+    #[test]
+    fn a_type_that_every_file_has_is_not_mentioned() {
+        let mut tree = Tree::default();
+        for name in ["uint64_t", "int32_t", "uint256_t", "code", "int", "size_t"] {
+            let name = tree.texts.add(name);
+            tree.types.add(Type::Named(name, Ty::unsigned(64)));
+        }
+        let found = Mentions::of(&tree, CODE, &ground(b"")).types;
+        assert_eq!(*found, ["size_t".into()]);
     }
 
     #[test]

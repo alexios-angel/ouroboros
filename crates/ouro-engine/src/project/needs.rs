@@ -1,8 +1,10 @@
 //! What has to stand before the functions of a file.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 use ouro_library::{Function, Type};
+use rustc_hash::FxHashSet;
 
 use super::mentions::Outside;
 use super::{Kept, OURO};
@@ -20,6 +22,9 @@ const PLAIN: [(&str, &str); 7] = [
     ("va_list", "stdarg.h"),
     ("wchar_t", "stddef.h"),
 ];
+
+/// The words of `ouro.h`.
+static OURS: LazyLock<FxHashSet<&str>> = LazyLock::new(|| words(OURO).collect());
 
 /// What a file needs to be told.
 #[derive(Default)]
@@ -149,9 +154,11 @@ fn declaration(name: &str, known: Function) -> String {
     format!("{} {name}({takes});", known.gives().text())
 }
 
-/// Whether `ouro.h` has a word.
-fn is_in_ouro(name: &str) -> bool {
-    words(OURO).any(|word| word == name)
+/// Whether `ouro.h` has a word, or the header for numbers of so many bits that it
+/// includes.
+pub(super) fn is_in_ouro(name: &str) -> bool {
+    let number = name.strip_prefix('u').unwrap_or(name);
+    OURS.contains(name) || number.starts_with("int") && number.ends_with("_t")
 }
 
 /// The names in a text of C.
