@@ -11,7 +11,6 @@
 //! passes after this one make follows that order.
 
 use std::cmp::Ordering;
-use std::collections::hash_map::Entry;
 use std::ops::Range;
 use std::slice;
 
@@ -214,6 +213,7 @@ pub(crate) fn of(
             ..Flow::default()
         },
         numbers: FxHashMap::with_capacity_and_hasher(PLACES, FxBuildHasher),
+        near: Box::new([(NOWHERE, 0); NEAR]),
         blocks: FxHashMap::default(),
         filled: Vec::new(),
         current: None,
@@ -232,6 +232,23 @@ pub(crate) fn of(
 /// How many registers and temporaries there is room for from the start. Most
 /// functions use fewer.
 const PLACES: usize = 100;
+
+/// How many places the table of those met last holds: a power of two.
+const NEAR: usize = 256;
+
+/// What no varnode is: it is in no space.
+const NOWHERE: Varnode = Varnode {
+    space: u32::MAX,
+    size: 0,
+    offset: 0,
+};
+
+/// Where a varnode is in the table of those met last, if it is there.
+fn near(varnode: &Varnode) -> usize {
+    let told = varnode.offset ^ u64::from(varnode.size) << 32;
+    // Only the top bits of a product depend on all bits of the number.
+    (told.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - NEAR.ilog2())) as usize
+}
 
 /// How many steps to make room for. Most instructions do no more than one thing
 /// for each of their bytes. What is larger than most functions may grow.
@@ -342,6 +359,9 @@ struct Reader<'a> {
     flow: Flow,
     /// The number of each place met so far.
     numbers: FxHashMap<Varnode, u32>,
+    /// Some of these again, those met last, each where [`near`] says. Most places are met
+    /// again soon, and here one look finds them.
+    near: Box<[(Varnode, u32); NEAR]>,
     /// The blocks met so far.
     blocks: FxHashMap<Label, BlockId>,
     /// Whether a block has a step yet, by its number.
@@ -425,26 +445,33 @@ impl Reader<'_> {
     }
 
     /// The place a varnode names, in a space the language has.
-    // A call of its own, so that only its number is handed back. A whole spot
-    // would be one more value to wait for.
-    #[inline(never)]
     fn place(&mut self, varnode: &Varnode) -> Result<u32, Stop> {
         if varnode.space >= self.machine.spaces {
             return Err(Stop::NotRepeated(
                 "a varnode in a space the language has not",
             ));
         }
+        let near = near(varnode);
+        let (met, number) = self.near[near];
+        if met == *varnode {
+            return Ok(number);
+        }
+        let number = self.number_of(*varnode);
+        self.near[near] = (*varnode, number);
+        Ok(number)
+    }
+
+    /// The number of a place, by the table of all.
+    #[inline(never)]
+    fn number_of(&mut self, varnode: Varnode) -> u32 {
         let places = &mut self.flow.places;
-        Ok(match self.numbers.entry(*varnode) {
-            Entry::Occupied(found) => *found.get(),
-            Entry::Vacant(new) => {
-                places.push(Place {
-                    space: varnode.space,
-                    offset: varnode.offset,
-                    size: varnode.size,
-                });
-                *new.insert(places.len() as u32 - 1)
-            }
+        *self.numbers.entry(varnode).or_insert_with(|| {
+            places.push(Place {
+                space: varnode.space,
+                offset: varnode.offset,
+                size: varnode.size,
+            });
+            places.len() as u32 - 1
         })
     }
 
@@ -794,5 +821,24 @@ impl Reader<'_> {
         self.flow.order.push(first);
         self.flow.order.extend(made.iter().map(|(_, block)| block));
         Ok(self.flow)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lift::testing::{copy, machine, program, register};
+
+    #[test]
+    fn places_that_share_an_entry_keep_their_numbers() {
+        let first = register(0, 8);
+        let mut others = (1..).map(|offset| register(offset, 8));
+        let other = others.find(|other| near(other) == near(&first)).unwrap();
+        let mut program = program(&[(0x1000, vec![copy(first, other), copy(other, first)])]);
+        let flow = of(&mut program, &machine(), (0x1000, &[(0x1000, 0x1004)])).unwrap();
+        let moved = flow.steps[..2].iter();
+        let moved: Vec<_> = moved.map(|it| (flow.inputs(it)[0], it.output)).collect();
+        let place = |number| (Spot::Place(number), Some(Spot::Place(1 - number)));
+        assert_eq!((moved, flow.places.len()), (vec![place(0), place(1)], 2));
     }
 }
