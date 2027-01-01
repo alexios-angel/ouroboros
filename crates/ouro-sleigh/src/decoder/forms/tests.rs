@@ -6,7 +6,7 @@
 //! ```text
 //! 0   a = b + n                there is no register 6
 //! 1   a = b, or a = n          a bit of the context says which, set from the lowest bit
-//! 2   a = mem; mem(2) = n; t = &mem      mem is memory at b, or for register 7 at goal
+//! 2   a = mem; mem(2) = n; t = &mem      mem is memory at b, or for register 7 at next + n
 //! 3   if (a == b) goto goal    next + n + a bit of the context, set from the lowest bit of a;
 //!                              for b, register 7 has eight bytes and not four;
 //!     a = the address          when n is 0x90; b picks one of four numbers for nothing
@@ -122,7 +122,9 @@ struct Parts {
     number: [i64; 7],
     /// One of four numbers, for the first four values of `b`.
     few: [i64; 7],
-    /// The number after the next address and bit 6 of the context, cut to 48 bits.
+    /// The number after the next address.
+    near: [i64; 7],
+    /// The same with bit 6 of the context, cut to 48 bits.
     goal: [i64; 7],
 }
 
@@ -131,7 +133,9 @@ fn parts(words: &mut Words) -> Parts {
     let number = words.field(1, true, 0, 0xFF);
     let list = words.put(&[7, 70, 700, 7000]);
     let few = words.put(&[2, 1, b, 0, 4, list, 0]);
-    let goal = goal(words, number);
+    let end = words.put(&[5]);
+    let near = words.put(&[10, end, number]);
+    let goal = goal(words, near);
     Parts {
         a: words.register(a, [4; 8]),
         b: words.register(b, [4; 8]),
@@ -139,16 +143,18 @@ fn parts(words: &mut Words) -> Parts {
         uneven: words.register(b, [4, 4, 4, 4, 4, 4, 4, 8]),
         number: [0, -1, 2, 0, 0, number, 0],
         few: [0, -1, 1, 0, few, 0, 0],
+        near: [0, -1, 2, 0, 0, near, 0],
         goal: [0, -1, 2, 0, 0, goal, 0],
     }
 }
 
 /// The expression of `Parts::goal`.
-fn goal(words: &mut Words, number: i64) -> i64 {
-    let (end, wide) = (words.put(&[5]), words.put(&[3, 0xFFFF_FFFF_FFFF]));
-    let bit = words.put(&[2, 0, 6, 1, 0]);
-    let near = words.put(&[10, end, bit]);
-    let sum = words.put(&[10, near, number]);
+fn goal(words: &mut Words, near: i64) -> i64 {
+    let (bit, wide) = (
+        words.put(&[2, 0, 6, 1, 0]),
+        words.put(&[3, 0xFFFF_FFFF_FFFF]),
+    );
+    let sum = words.put(&[10, near, bit]);
     words.put(&[15, sum, wide])
 }
 
@@ -157,18 +163,18 @@ fn below(tree: i64) -> [i64; 7] {
     [0, -1, 2, tree, 0, 0, 0]
 }
 
-/// Memory at register `b`, or at the goal for register 7.
+/// Memory at register `b`, or for register 7 near the instruction.
 fn memory(words: &mut Words, parts: &Parts) -> i64 {
     // The handle of what is at the address that operand zero is.
     let pointer = [1, 0, 1 | 1 << 8, 0, 0, 4];
     let handle = words.put(&[&[7, RAM, 0, 4], &pointer[..], &[7, UNIQUE, 0, 0x100]].concat());
     let handed_on = words.template(0, handle, &[]);
-    let [at_register, at_goal] = [parts.b, parts.goal].map(|operand| {
+    let [at_register, near] = [parts.b, parts.near].map(|operand| {
         let constructor = words.constructor(&[operand], &[], handed_on);
         words.leaf(&[(constructor, 0)])
     });
     let mut leaves = [at_register; 8];
-    leaves[7] = at_goal;
+    leaves[7] = near;
     words.branch(0, 0, &leaves)
 }
 
@@ -290,6 +296,22 @@ fn every_instruction_comes_out_as_without_forms() {
     let count = 7 + 2 + 2 + (8 * 2 + 4);
     assert_eq!(forms.learned.load(Ordering::Relaxed), count);
     assert!(forms.bytes() >= empty + count * size_of::<Form>());
+}
+
+#[test]
+fn only_what_is_more_than_a_field_takes_steps() {
+    let forms = Forms::new(processor(), Context(0));
+    // A sum, and a copy. Then memory near the instruction, of which the second address is
+    // cut to 32 bits both before and after two is added. A jump, and the address.
+    let instructions = [[0x0A, 1], [0x4A, 1], [0x87, 1], [0xC8, 1], [0xC8, 0x90]];
+    let counts = instructions.map(|data| {
+        with_forms(&forms, &data, 0x40).expect("an instruction");
+        let known = forms.table.find(first_bytes(&data));
+        let form = known.and_then(Option::as_ref).expect("a form");
+        (form.fields.list.len(), form.steps.is_empty())
+    });
+    let expected = [(2, true), (2, true), (4, false), (1, false), (1, false)];
+    assert_eq!(counts, expected);
 }
 
 #[test]

@@ -7,6 +7,7 @@
 
 mod emit;
 mod eval;
+mod fields;
 mod flows;
 mod forms;
 mod handles;

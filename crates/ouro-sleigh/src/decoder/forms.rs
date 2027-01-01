@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use smallvec::{Array, SmallVec};
 
 use super::emit::own_bits;
+use super::fields::Fields;
 use super::resolve::Resolver;
 use super::steps::{Place, Step, run};
 use super::table::Table;
@@ -46,8 +47,9 @@ pub(super) struct Form {
     /// The operations, and the varnodes of all of them.
     pub heads: SmallVec<[Head; 8]>,
     pub varnodes: SmallVec<[Blank; 16]>,
-    /// What works out the numbers that are put into these.
-    pub steps: SmallVec<[Step; 8]>,
+    /// What works out the numbers that are put into these. Few need any steps.
+    pub fields: Fields,
+    pub steps: Box<[Step]>,
 }
 
 /// A varnode of a form.
@@ -79,7 +81,8 @@ impl Form {
             let bytes = list.capacity() * size_of::<A::Item>();
             if list.spilled() { bytes } else { 0 }
         }
-        outside(&self.heads) + outside(&self.varnodes) + outside(&self.steps)
+        let fields = outside(&self.fields.list) + outside(&self.fields.entries);
+        outside(&self.heads) + outside(&self.varnodes) + fields + size_of_val(&*self.steps)
     }
 }
 
@@ -175,13 +178,15 @@ impl Forms {
         ops: &mut Pcode,
     ) -> Option<u32> {
         let form = form.filter(|form| form.length as usize <= data.len())?;
+        let next_address = Number::from(address) + Number::from(form.length);
         let mut numbers = [0; MOST_NUMBERS];
         numbers[usize::from(OWN_BITS)] = own_bits(&self.image, address);
+        form.fields.fill(data, next_address as u64, &mut numbers);
         let place = Place {
             image: &self.image,
             data,
             address,
-            next_address: Number::from(address) + Number::from(form.length),
+            next_address,
         };
         run(&form.steps, place, &mut numbers)?;
         let varnodes = form.varnodes.iter().map(|blank| blank.filled(&numbers));

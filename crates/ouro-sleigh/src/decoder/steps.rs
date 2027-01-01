@@ -108,12 +108,15 @@ fn keep(mask: u64) -> Option<Step> {
 }
 
 /// The step from the offset of a handle in `space` to the offset with a constant's "plus".
-fn plus(constant: &Constant, space: u32) -> Step {
+/// `None` when they are the same.
+fn plus(constant: &Constant, space: u32) -> Option<Step> {
     let plus = constant.value();
     if space == CONST_SPACE {
-        Step::Drop(8 * (plus >> 16).clamp(0, 15) as u8)
+        let bits = 8 * (plus >> 16).clamp(0, 15) as u8;
+        (bits != 0).then_some(Step::Drop(bits))
     } else {
-        Step::Add(plus as u16)
+        let more = plus as u16;
+        (more != 0).then_some(Step::Add(more))
     }
 }
 
@@ -216,7 +219,8 @@ impl<'a> Steps<'a> {
                 let child = self.view.tree.child(node, constant.operand())?;
                 self.value(child)?;
                 if constant.field() == HandleField::OffsetPlus {
-                    self.push(plus(constant, self.view.tree[child].handle.space));
+                    let space = self.view.tree[child].handle.space;
+                    self.list.extend(plus(constant, space));
                 }
             }
             _ => return None,

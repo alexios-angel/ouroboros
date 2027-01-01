@@ -189,6 +189,20 @@ impl TokenField {
         self.signed == 0 && (self.mask as u64) < count as u64
     }
 
+    /// How to cut the field out of an instruction whose bytes start at `base`. `None` when
+    /// it is longer than 32 bits.
+    pub(crate) fn cut(&self, base: usize) -> Option<Cut> {
+        let is_big = self.big_endian != 0;
+        let behind = if is_big { 8 * (8 - self.byte_count) } else { 0 };
+        Some(Cut {
+            start: u8::try_from(base + self.byte_start as usize).ok()?,
+            is_big,
+            shift: (behind + self.shift) as u8,
+            ones: u32::try_from(self.mask).ok()?,
+            sign: u32::from(self.signed != 0) << self.top_bit,
+        })
+    }
+
     /// The field's value in the instruction bytes that start at `base`.
     ///
     /// Bytes past the end of `data` read as zero.
@@ -206,6 +220,35 @@ impl TokenField {
             self.top_bit,
             self.mask,
         )
+    }
+}
+
+/// A field of the instruction's bytes, ready to be read again and again. Without any bits it
+/// is nought.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Cut {
+    /// The first of eight bytes, all of which are read at once, and whether that one is the
+    /// most significant.
+    start: u8,
+    is_big: bool,
+    /// How many of their bits are right of the field.
+    shift: u8,
+    /// All bits that it can have, and the one that makes it less than nought.
+    pub ones: u32,
+    pub sign: u32,
+}
+
+impl Cut {
+    /// What [`TokenField::read`] gives.
+    pub fn read(self, data: &[u8]) -> i64 {
+        let start = self.start.into();
+        let eight = if self.is_big {
+            bytes::big_endian(data, start, 8)
+        } else {
+            bytes::little_endian(data, start, 8)
+        };
+        let field = (eight >> self.shift) as u32 & self.ones;
+        i64::from(field ^ self.sign) - i64::from(self.sign)
     }
 }
 
@@ -287,6 +330,24 @@ mod tests {
             Number::from(u64::MAX)
         );
         assert_eq!(token(false, true, 8, 0, -1, 63).read(&data, 0), -1);
+    }
+
+    #[test]
+    fn a_field_that_was_made_ready_is_read_as_before() {
+        let data: Vec<u8> = (0..12).map(|place| 0x91_u8.wrapping_mul(place)).collect();
+        let orders = [(false, false), (false, true), (true, false), (true, true)];
+        let fields = [(1, 3, 7, 2), (4, 5, 0x3_FFFF, 17), (4, 0, 0xFFFF_FFFF, 31)];
+        let tokens = orders.into_iter().flat_map(|(big, signed)| {
+            fields.map(|(count, shift, mask, top)| token(big, signed, count, shift, mask, top))
+        });
+        for token in tokens {
+            for base in 0..12 {
+                let cut = token.cut(base).expect("a short one");
+                assert_eq!(Number::from(cut.read(&data)), token.read(&data, base));
+            }
+        }
+        assert_eq!(token(false, false, 8, 0, -1, 63).cut(0), None);
+        assert_eq!(Cut::default().read(&data), 0);
     }
 
     #[test]

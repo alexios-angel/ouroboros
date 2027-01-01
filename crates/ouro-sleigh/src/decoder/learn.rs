@@ -4,6 +4,7 @@ use smallvec::SmallVec;
 
 use super::emit::{Blanks, emit_form, has_own_bits};
 use super::eval::Point;
+use super::fields::Fields;
 use super::forms::{Blank, FIRST_NUMBER, Form, MOST_NUMBERS, NOTHING, OWN_BITS};
 use super::handles::table_of;
 use super::node::NodeId;
@@ -62,14 +63,19 @@ impl Numbered<'_> {
         (place < MOST_NUMBERS).then_some(place as u8)
     }
 
-    /// The steps to all of them, one after the other.
-    fn all_steps(&self) -> SmallVec<[Step; 8]> {
-        let numbered = (FIRST_NUMBER..).zip(&self.steps);
-        let steps = numbered.flat_map(|(place, steps)| {
-            let put = Step::Put(place);
-            steps.iter().copied().chain([put])
-        });
-        steps.collect()
+    /// What works them out: those that are only fields, and the steps to the others, one
+    /// after the other.
+    fn split(&self) -> (Fields, Box<[Step]>) {
+        let (mut fields, mut others) = (Fields::default(), Vec::new());
+        for (place, steps) in (FIRST_NUMBER..).zip(&self.steps) {
+            if !fields.add(place, steps, self.view.image) {
+                others.extend(steps);
+                others.push(Step::Put(place));
+            }
+        }
+        fields.list.shrink_to_fit();
+        fields.entries.shrink_to_fit();
+        (fields, others.into())
     }
 }
 
@@ -156,13 +162,13 @@ impl View<'_> {
         let varnodes = varnodes_in(&made);
         let varnodes = varnodes.map(|(place, varnode)| numbered.blank(place, varnode));
         let mut varnodes: SmallVec<_> = varnodes.collect::<Option<_>>()?;
-        let mut steps = numbered.all_steps();
-        steps.shrink_to_fit();
         varnodes.shrink_to_fit();
+        let (fields, steps) = numbered.split();
         Some(Form {
             length,
             heads: pcode.heads().into(),
             varnodes,
+            fields,
             steps,
         })
     }

@@ -38,6 +38,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::context::{self, Context};
 pub use constructor::{Constructor, ContextChange, Operand, Piece, Pieces, Place};
+pub(crate) use expression::Cut;
 pub use expression::{BinaryOperator, ContextField, Expression, TokenField, wrap_signed_64};
 pub use symbol::{MISSING_VALUE, Symbol, SymbolKind};
 pub use template::{
