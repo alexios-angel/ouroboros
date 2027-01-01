@@ -19,7 +19,8 @@ beforeAll(() => {
   );
   if (made.exitCode !== 0) throw new Error(made.stderr.toString());
   project = new Project(path);
-});
+  // Bun gives 5 s, which is too short where much else runs, and ends the program.
+}, 120_000);
 
 test("the stylesheet becomes Ink properties", () => {
   expect(style("functions focused")).toEqual({
