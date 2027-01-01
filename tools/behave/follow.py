@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from bisect import bisect_left
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -11,9 +12,22 @@ from itertools import takewhile
 from ouroboros.abi.libraries import interfaces
 
 from .listing import ANOTHER, WORD, Another, Kind, Site, given_back
-from .program import KERNEL, SERVICE, services
-from .run import CALLS, INTEGER, REAL, RETURNS, RSP, STAYS, Call, Code, Passed, Run, Setting
-from .start import STACK_END, Start, places
+from .program import KERNEL, SERVICE, Program, services
+from .run import (
+    CALLS,
+    INTEGER,
+    REAL,
+    REGISTERS,
+    RETURNS,
+    RSP,
+    STAYS,
+    Call,
+    Code,
+    Passed,
+    Run,
+    Setting,
+)
+from .start import STACK_END, Start, made_up, places
 
 # What a call gives back if nobody says which: a whole number, or a real one.
 EITHER = (WORD, Kind(64, real=True))
@@ -28,6 +42,11 @@ NOTHING = 0x2B2B_2B2B_2B2B_2B2B
 DEEPEST, CONVINCED = 6, 20
 # How many of the calls that are still to come one of the C may be.
 NEAR = 8
+# Where a function may leave something else than it found, by the rules for calls and beside its
+# result. How many runs show where it does, and how many functions that it leads to are run.
+WHOLE = [*INTEGER, REGISTERS["R10"], REGISTERS["R11"]]
+FREE = [*WHOLE, *(REGISTERS[f"XMM{number}"] for number in range(16))]
+SHOWS, FAR = 3, 20
 # How much `futex` takes for what it can do, by its manual page: to wait, to wake, to tell a
 # file, and to take, leave and try a lock that lends its priority. The rest takes more, and a
 # start can ask for it with a number that no caller would give, so nothing is said of that.
@@ -56,6 +75,52 @@ def asked(call: Call) -> tuple[str, int | None, tuple[int, ...]]:
         # What this one takes depends on what is to be done.
         count = FUTEX.get(words[1] & 0x7F)
     return name, count, words[: len(INTEGER) if count is None else count]
+
+
+class Leaving(Run):
+    """A run that also notes in which registers it leaves something else."""
+
+    def _go(self) -> None:
+        held = [*map(self.uc.reg_read, FREE)]
+        super()._go()
+        left = map(self.uc.reg_read, FREE)
+        self.spoiled = {one for one, was, now in zip(FREE, held, left, strict=True) if was != now}
+
+
+def _spoils(program: Program, who: str | int) -> tuple[set[int], list[str | int]]:
+    """In which registers a function was seen to leave something else, and whom it called."""
+    if isinstance(who, str) or not program.own(who):
+        # Of who is in a library, or at an address that is worked out, a compiler knows nothing.
+        asks = who == SERVICE or str(who).startswith(KERNEL)
+        return set() if asks else {*FREE}, []
+    if who not in program.spoils:
+        setting, code = Setting(program, ALL), Code.of(program, who)
+        runs = [Leaving(setting, code, Start.of(seed, ALL)) for seed in range(SHOWS)]
+        called = dict.fromkeys(call.who for run in runs for call in run.calls)
+        program.spoils[who] = set().union(*(run.spoiled for run in runs)), [*called]
+    return program.spoils[who]
+
+
+def spoiled(program: Program, who: str | int) -> set[int]:
+    """The registers that no compiler counts on behind a call of a function, as that leaves
+    something else there, or somebody does whom it leads to. On the others one may count that
+    knows the function."""
+    found, led = set[int](), [who]
+    for one in led:
+        registers, called = _spoils(program, one)
+        found |= registers
+        led += [other for other in called if other not in led][: FAR - len(led)]
+    return found
+
+
+class Spoiling(Run):
+    """A run in which each call leaves something else where who is called does so."""
+
+    def _note(self, call: Call) -> None:
+        for register in sorted(spoiled(self.setting.program, call.who)):
+            dice = random.Random(f"{self._key(call)} {len(self.calls)} {register}")
+            self.uc.reg_write(register, made_up(dice, EITHER[register not in WHOLE]))
+        super()._note(call)
 
 
 class Follower(Run):
@@ -219,7 +284,9 @@ class Followed:
         if id(one) not in self.runs:
             self.runs[id(one)] = self._run(code, one)
         mine = self.runs[id(one)]
-        if not self._alike(mine, self._run(code, other)):
+        if not self._alike(mine, self._run(code, other)) and not self._alike(
+            self._run(code, one, Spoiling), self._run(code, other, Spoiling)
+        ):
             if self.leaves_out and mine.end not in (RETURNS, STAYS):
                 # From a made-up number it can run on through memory that is not its own, and
                 # then it makes something of every word there.
@@ -300,13 +367,13 @@ class Followed:
             raise UnknownError(self._unknown())
         return one == other
 
-    def _run(self, code: Code, call: Call) -> Run:
+    def _run(self, code: Code, call: Call, kind: type[Run] = Run) -> Run:
         """The code of who is called, run from how things are at a call."""
         passed = call.passed
         given = (*passed.whole, *passed.real, *passed.above[:WORDS_ABOVE])
         memory = call.memory | call.stack
         start = replace(self.start, given=given, memory=memory, top=call.top, frame={})
-        return Run(Setting(self.setting.program, ALL), code, start)
+        return kind(Setting(self.setting.program, ALL), code, start)
 
     def _given_back(self, run: Run, call: Call) -> Iterator[tuple[int, int | None]]:
         """The parts of what a run of who is called gives back, each with what was there before.

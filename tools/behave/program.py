@@ -151,6 +151,8 @@ class Program:
         self.silent: dict[str | int, bool] = {}
         # And which clear what is above the 32 bits that they give back.
         self.short: dict[str | int, bool] = {}
+        # In which registers each leaves something else, and whom it calls.
+        self.spoils: dict[int, tuple[set[int], list[str | int]]] = {}
 
     def _chosen(self) -> Iterator[tuple[str, int, int]]:
         """The names of what is chosen when the program starts, with the stub that jumps there

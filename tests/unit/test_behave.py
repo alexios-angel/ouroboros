@@ -172,6 +172,19 @@ uint64_t picked(const uint64_t *from, uint64_t a)
     memcpy(of, from, 8 + a % 8 * 8);
     return of[0];
 }
+/* The first has a real number from somebody who is passed none. The second keeps one in its
+   register behind a call, as a compiler may do it that knows who is called. */
+CALLED double scaled(uint32_t a) { count++; return a * 3.25; }
+CALLED void rounds(uint32_t a) { last = scaled(a) * 3; }
+uint32_t leads_to_rounds(uint32_t a) { rounds(a + 1); return a; }
+double stored;
+void stores_behind(double);
+__asm__(
+    ".globl stores_behind\\n .type stores_behind, @function\\n"
+    "stores_behind: sub $8, %rsp\\n call leaves_all\\n movsd %xmm0, stored(%rip)\\n"
+    "add $8, %rsp\\n ret\\n .size stores_behind, . - stores_behind\\n"
+);
+uint32_t leads_behind(uint32_t a, double b) { stores_behind(b + 1); return a; }
 double root(double a) { __asm__("sqrtsd %1, %0" : "=x"(a) : "x"(a)); return a; }
 _Bool overflows(uint32_t a, uint32_t b) { return a + b < a; }
 static CALLED uint32_t hidden(uint32_t a) { count += 2; return a; }
@@ -751,6 +764,10 @@ BARE_RIGHT |= {
         "uint32_t FUN_{leads_to_spills}(uint32_t param_1)\n"
         "{\n    FUN_{spills}(param_1 + 1);\n    return param_1;\n}"
     ),
+    "an argument to somebody who has a real number from another": (
+        "uint32_t FUN_{leads_to_rounds}(uint32_t param_1)\n"
+        "{\n    FUN_{rounds}(param_1 + 1);\n    return param_1;\n}"
+    ),
     "a piece that goes by the guard of its function": piece("cleans_up", "FUN_{stop}(in_R15)"),
     "a piece that has the guard above it": piece("cleans_up_above", "FUN_{stop}(in_R15)"),
     "a piece with the guard where an argument would be": piece(
@@ -803,6 +820,11 @@ BARE_WRONG = {
         "uint32_t FUN_{leads_to_spills}(uint32_t param_1)\n"
         "{\n    FUN_{spills}(param_1 + 2);\n    return param_1;\n}",
         "call 1: the original has spills(1), and the C spills(2)",
+    ),
+    "a real number that goes by a call, left out": (
+        "uint32_t FUN_{leads_behind}(uint32_t param_1, double param_2)\n"
+        "{\n    FUN_{stores_behind}();\n    return param_1;\n}",
+        "), and the C stores_behind()",
     ),
     "a real number that is left out": (
         "float FUN_{third}(float param_1)\n{\n    return param_1 / 3;\n}\n\n"
