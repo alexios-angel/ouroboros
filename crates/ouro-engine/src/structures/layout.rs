@@ -51,10 +51,10 @@ impl Place {
 
 impl Common {
     /// What these functions use, each for itself.
-    pub fn of(all: impl Iterator<Item = Vec<(Place, bool)>>) -> Self {
+    pub fn of(all: &[Vec<(Place, bool)>]) -> Self {
         let mut parts: FxHashMap<Place, f64> = FxHashMap::default();
-        for (place, _) in all.flatten() {
-            *parts.entry(place).or_default() += 1.0;
+        for (place, _) in all.iter().flatten() {
+            *parts.entry(*place).or_default() += 1.0;
         }
         let uses: f64 = parts.values().sum();
         for part in parts.values_mut() {
@@ -159,7 +159,7 @@ mod tests {
         let (rare, usual) = (used(&[(0x48, 4)]), used(&[(0, 8)]));
         let mut all = vec![usual.clone(); 200];
         all.extend([rare.clone(), rare.clone()]);
-        let common = Common::of(all.into_iter());
+        let common = Common::of(&all);
         let mut layout = Layout::default();
         layout.add(&[rare[0], usual[0]]);
         let speaks_for = |fields: &[_]| layout.speaks_for(fields, &common);
@@ -168,7 +168,7 @@ mod tests {
         // Nothing was seen of that kind yet.
         assert!(Layout::default().speaks_for(&rare, &common).abs() < 1e-9);
         let other = used(&[(0x90, 4)]);
-        let common = Common::of([rare.clone(), other.clone()].into_iter());
+        let common = Common::of(&[rare.clone(), other.clone()]);
         assert!(layout.speaks_for(&other, &common) < 0.0);
     }
 }

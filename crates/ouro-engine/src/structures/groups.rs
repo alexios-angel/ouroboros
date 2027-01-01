@@ -6,9 +6,11 @@
 
 use std::f64::consts::LN_10;
 
+use rayon::prelude::*;
+
 use super::classes::Classes;
 use super::deeds::Deeds;
-use super::layout::{Common, Layout};
+use super::layout::{Common, Layout, Place};
 
 /// No function joins one that is more than so many before it.
 const REACH: usize = 4;
@@ -26,8 +28,9 @@ pub(super) struct Group {
 }
 
 /// Goes through the functions of a program and puts them into groups.
-struct Sweep<'a> {
-    deeds: Deeds<'a>,
+struct Sweep {
+    /// What each function uses of its object.
+    fields: Vec<Vec<(Place, bool)>>,
     common: Common,
     groups: Vec<Group>,
     /// The groups that the functions before the one at hand are in, each with
@@ -39,9 +42,11 @@ struct Sweep<'a> {
 /// numbers.
 pub(super) fn groups(deeds: Deeds<'_>, classes: &Classes) -> Vec<Group> {
     let functions = 0..deeds.looks.len();
+    let fields = functions.clone().into_par_iter();
+    let fields: Vec<_> = fields.map(|function| deeds.fields(function)).collect();
     let mut sweep = Sweep {
-        deeds,
-        common: Common::of(functions.clone().map(|function| deeds.fields(function))),
+        common: Common::of(&fields),
+        fields,
         groups: Vec::new(),
         near: Vec::new(),
     };
@@ -49,7 +54,7 @@ pub(super) fn groups(deeds: Deeds<'_>, classes: &Classes) -> Vec<Group> {
     // First all that is sure of a class, then who may belong to it.
     for (function, class) in classes.of.iter().enumerate() {
         if let Some(class) = class {
-            sweep.groups[*class].layout.add(&deeds.fields(function));
+            sweep.groups[*class].layout.add(&sweep.fields[function]);
         }
     }
     for function in functions {
@@ -63,17 +68,17 @@ pub(super) fn groups(deeds: Deeds<'_>, classes: &Classes) -> Vec<Group> {
     sweep.groups
 }
 
-impl Sweep<'_> {
+impl Sweep {
     /// Find the group of a function: the one near it that its fields speak for,
     /// or else a new one. None where it uses no field.
     fn join(&mut self, function: usize) -> Option<usize> {
-        let fields = self.deeds.fields(function);
+        let fields = &self.fields[function];
         if fields.is_empty() {
             return None;
         }
         let near = self.near.iter().map(|near| {
             let layout = &self.groups[near.1].layout;
-            (layout.speaks_for(&fields, &self.common), near.1)
+            (layout.speaks_for(fields, &self.common), near.1)
         });
         let best = near.max_by(|one, other| one.0.total_cmp(&other.0));
         let best = best.filter(|best| best.0 > NEEDED);
@@ -81,7 +86,7 @@ impl Sweep<'_> {
         if group == self.groups.len() {
             self.groups.push(Group::default());
         }
-        self.groups[group].layout.add(&fields);
+        self.groups[group].layout.add(fields);
         Some(group)
     }
 }

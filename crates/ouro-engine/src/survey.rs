@@ -94,9 +94,8 @@ pub(crate) fn survey<'a>(
     let mut looks: Looks = starts.map(|entry| looks.remove(entry)).collect();
     ground.structures = Structures::told_by(&looks, &ground);
     // Nobody else asks for what they were made from, and it is large.
-    for look in looks.iter_mut().flatten() {
-        look.fields = Fields::default();
-    }
+    let looked = looks.par_iter_mut().flatten();
+    looked.for_each(|look| look.fields = Fields::default());
     (ground, looks)
 }
 
