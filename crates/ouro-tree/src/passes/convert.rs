@@ -231,12 +231,12 @@ impl Convert<'_> {
             ExprKind::Call(call) => self.call(call, ty),
             ExprKind::Assign(op, place, value) => self.assign(op, place, value),
             ExprKind::Address(place) => {
-                self.expr(place);
+                self.found_by(place);
                 let to = self.tree[place].ty;
                 Given::exactly(self.tree.types.pointer(to))
             }
             ExprKind::Step { place, .. } => {
-                self.expr(place);
+                self.found_by(place);
                 self.unchanged(self.tree[place].ty)
             }
             _ => {
@@ -249,6 +249,13 @@ impl Convert<'_> {
     /// What C makes of a value that it takes for what it is.
     fn unchanged(&self, ty: Ty) -> Given {
         Given::exactly(self.tree.types.bare(ty))
+    }
+
+    /// Go over what a place is found by. Nobody asks what C makes of the place
+    /// itself.
+    fn found_by(&mut self, place: ExprId) {
+        let Expr { kind, ty } = self.tree[place];
+        self.place(kind, ty);
     }
 
     /// Have what a place of a type is found by be what it needs, and what a
@@ -267,7 +274,7 @@ impl Convert<'_> {
                 self.expr(index);
                 self.exact(index);
             }
-            ExprKind::Member(inner, _) => self.expr(inner),
+            ExprKind::Member(inner, _) => self.found_by(inner),
             ExprKind::Compound(value) => {
                 self.expr(value);
                 self.fit(value, ty);
@@ -305,7 +312,7 @@ impl Convert<'_> {
 
     /// What a place holds, as it is read.
     fn read(&mut self, place: ExprId, ty: Ty) -> Given {
-        self.expr(place);
+        self.found_by(place);
         let Expr { kind, ty: held } = self.tree[place];
         if let ExprKind::Outside(name) = kind
             && self.tree.texts.get(name).ends_with(')')

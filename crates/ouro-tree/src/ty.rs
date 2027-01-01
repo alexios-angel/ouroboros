@@ -195,6 +195,7 @@ impl Types {
 
     /// What a type is.
     #[must_use]
+    #[inline]
     pub fn get(&self, ty: Ty) -> Type {
         let above = ty.0 >> 2;
         match ty.0 & 3 {
@@ -232,8 +233,11 @@ impl Types {
     /// What a type is without the names above it: `int` is a signed number of
     /// 32 bits.
     #[must_use]
+    #[inline]
     pub fn bare(&self, mut ty: Ty) -> Ty {
-        while let Type::Named(_, under) = self.get(ty) {
+        while ty.0 & 3 == LISTED
+            && let Type::Named(_, under) = self.listed[(ty.0 >> 2) as usize]
+        {
             ty = under;
         }
         ty
@@ -251,6 +255,7 @@ impl Types {
     /// What an address of this type is the address of. None for what is no
     /// address.
     #[must_use]
+    #[inline]
     pub fn pointee(&self, ty: Ty) -> Option<Ty> {
         match self.get(self.bare(ty)) {
             Type::Pointer(to) => Some(to),

@@ -59,6 +59,7 @@ impl Types {
     /// What C takes a value of a type for where it wants a number: an address
     /// for one of 64 bits without a sign.
     #[must_use]
+    #[inline]
     pub fn number(&self, ty: Ty) -> Ty {
         let bare = self.bare(ty);
         bare.bits().map_or(Ty::unsigned(64), |_| bare)

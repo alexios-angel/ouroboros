@@ -197,7 +197,7 @@ impl Convert<'_> {
 impl Convert<'_> {
     /// A value set to a place, or worked out with what is there.
     pub fn assign(&mut self, op: Option<Operator>, place: ExprId, value: ExprId) -> Given {
-        self.expr(place);
+        self.found_by(place);
         self.expr(value);
         let held = self.tree[place].ty;
         match op {
