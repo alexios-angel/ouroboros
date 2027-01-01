@@ -14,7 +14,7 @@ from itertools import islice
 from ouroboros.abi import mangled
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_analyzer
-from ouroboros.db.program import InstructionRow, ProgramDB, Xref
+from ouroboros.db.program import HIGHEST, InstructionRow, ProgramDB, Xref
 from ouroboros.emulation.vm import INDIRECT, VM
 
 # Library functions that do not return to their caller.
@@ -51,17 +51,22 @@ def import_tag(pointer_size: int) -> int:
     return 0xF << (8 * pointer_size - IMPORT_TAG_SHIFT)
 
 
-def import_vm(analysis: Analysis) -> VM:
-    """A machine in which reading an import slot gives a value that names the slot."""
-    vm = VM(analysis)
-    tag = import_tag(analysis.pointer_size)
-    for slot, _, _ in analysis.program.imports():
-        vm.write_memory(slot, analysis.pointer_size, tag | slot)
-    return vm
+class ImportVM(VM):
+    """A machine in which reading an import slot gives a value that names the slot. A program
+    can have hundreds of thousands of them, so nobody looks for one before it is read."""
+
+    __slots__ = ()
+
+    def read_memory(self, address: int, size: int) -> int | None:
+        is_slot = size == self.analysis.pointer_size and address <= HIGHEST
+        is_slot = is_slot and self.analysis.program.import_at(address) is not None
+        if is_slot and not self._memory_byte(address)[0]:
+            return import_tag(size) | address
+        return super().read_memory(address, size)
 
 
 def imported_name(analysis: Analysis, value: int | None) -> str | None:
-    """The import a value from `import_vm` stands for, if it is one."""
+    """The import a value from an `ImportVM` stands for, if it is one."""
     tag = import_tag(analysis.pointer_size)
     if value is None or value & tag != tag:
         return None
@@ -71,7 +76,7 @@ def imported_name(analysis: Analysis, value: int | None) -> str | None:
 def thunk_target(analysis: Analysis, entry: int) -> str | None:
     """The import a function jumps straight to, for a stub that does nothing else. One that
     sets an argument or stores something first is a function that ends in a call."""
-    vm = import_vm(analysis)
+    vm = ImportVM(analysis)
     vm.budget = 64
     prototype = analysis.conventions.default
     passed = (*prototype.integer_arguments, *prototype.float_arguments)

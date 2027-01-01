@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from ouroboros.analysis.flow import import_vm, imported_name
+from ouroboros.analysis.flow import ImportVM, imported_name
 from ouroboros.analysis.patterns import LONGEST, byte_pattern, function_starts
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_analyzer
@@ -100,7 +100,7 @@ class EntryPoint:
         program = analysis.program
         if program.function_named("main") is not None or analysis.conventions is None:
             return
-        vm = import_vm(analysis)
+        vm = ImportVM(analysis)
         vm.budget = 256
         if vm.run(address) not in (CALLED, INDIRECT):
             return

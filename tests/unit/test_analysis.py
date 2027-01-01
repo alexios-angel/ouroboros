@@ -1,7 +1,7 @@
 import gzip
 import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -376,6 +376,21 @@ def test_a_stub_that_sets_an_argument_first_is_a_function(
             assert flow.thunk_target(analysis, 0x1000) == wanted
         finally:
             analysis.close()
+
+
+def test_an_import_is_looked_for_where_one_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    options: dict[str, str | int] = {"language": X64, "base": 0x1000, "compiler": "gcc"}
+    binary = code(tmp_path, bytes.fromhex("ff25 fa0f0000"))  # jmp qword ptr [rip + 0xffa]
+    load_binary(binary, tmp_path / "p.ouro", options=options).close()
+    with ProgramDB(tmp_path / "p.ouro", binary) as program, closing(Analysis(program)) as analysis:
+        program.add_import(0x2000, "atoi")
+        monkeypatch.setattr(ProgramDB, "imports", lambda _: pytest.fail("there can be many"))
+        assert flow.thunk_target(analysis, 0x1000) == "atoi"
+        vm = flow.ImportVM(analysis)
+        vm.write_memory(0x2000, 8, 7)
+        assert vm.read_memory(0x2000, 8) == 7, "what was put there since"
 
 
 @pytest.mark.parametrize("named", [False, True])

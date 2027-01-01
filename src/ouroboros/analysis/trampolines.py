@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from ouroboros.analysis.flow import import_vm, imported_name
+from ouroboros.analysis.flow import ImportVM, imported_name
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.registry import register_analyzer
 from ouroboros.emulation.vm import CALLED, INDIRECT, RETURNED, STOPPED, VM
@@ -66,7 +66,7 @@ def classify(analysis: Analysis, entry: int) -> Hop | None:
     top = 8 * size - 16
     stack = (0x7E55 << top) + 0x8000
 
-    vm = import_vm(analysis)
+    vm = ImportVM(analysis)
     vm.budget = BUDGET
     # Each register a caller or the function could care about starts with a
     # value of its own, so that it shows when one was changed or jumped to.
