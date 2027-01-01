@@ -856,6 +856,40 @@ fn with_variables(
     Ok((addresses, slots))
 }
 
+/// Whether a register carries nothing as a function is entered: it is for
+/// results, and no argument comes in it.
+fn is_empty_on_entry(register: Place, conventions: &Conventions) -> bool {
+    let mut arguments = conventions.arguments.iter();
+    conventions.results.contains(&register) && !arguments.any(|one| one.overlaps(register))
+}
+
+/// Take out what stores such a register in the frame. It keeps nothing:
+/// `push rax` is a short way to make room for a variable.
+fn forget_empty_stores(function: &mut Function, conventions: &Conventions) -> Result<(), Stop> {
+    let mut stores = Vec::new();
+    let entry = function.entry().into_iter();
+    for op in entry.flat_map(|entry| function.ops_of(entry)) {
+        let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind else {
+            continue;
+        };
+        if is_empty_on_entry(varnode, conventions) {
+            let readers = function.readers(function.result(op));
+            let is_store =
+                |reader: &Use| reader.index == 1 && function[reader.op].kind == Pcode::Store;
+            stores.extend(readers.filter(is_store).map(|reader| reader.op));
+        }
+    }
+    for store in stores {
+        let (base, _) = apart(function, at(&function[store].operands, 0)?)?;
+        let varnode = conventions.pointer;
+        let maker = function.maker(base);
+        if maker.is_some_and(|maker| function[maker].kind == Pcode::Input { varnode }) {
+            function.erase_op(store, true)?;
+        }
+    }
+    Ok(())
+}
+
 /// `recover_frame`: make variables of the stack slots nothing else can
 /// reach, and name what is left in memory. Gives the frame: where each named
 /// object starts, counted from the stack pointer on entry, and how many
@@ -866,6 +900,7 @@ pub(crate) fn recover_frame(
     calls: &mut dyn Calls,
     simplify: &mut dyn FnMut(&mut Function) -> Result<bool, Stop>,
 ) -> Result<Vec<(i64, i64)>, Stop> {
+    forget_empty_stores(function, conventions)?;
     if gather_constants(function, conventions)? {
         simplify(function)?;
     }
@@ -1057,6 +1092,32 @@ mod tests {
         };
         let argument = conventions().arguments[1].offset;
         assert!(is_guard(72) && !is_guard(argument));
+    }
+
+    #[test]
+    fn a_register_that_carries_nothing_is_not_kept_in_the_frame() {
+        let stores = |stored: Place, outside: bool| {
+            let (mut build, block, pointer) = entered();
+            let value = input(&mut build, block, stored);
+            let other = input(&mut build, block, register(16, 8));
+            let down = slot(&mut build, block, pointer, -8);
+            store(&mut build, block, if outside { other } else { down }, value);
+            // Somebody else is given the address, so the store would stay.
+            build.append(block, NewOp::reading(High::call("f".into()), &[down]));
+            ret(&mut build, block, &[]);
+            let mut function = build.done();
+            let conventions = Conventions {
+                results: vec![register(0, 8), register(48, 8)],
+                ..conventions()
+            };
+            recovered(&mut function, &conventions).unwrap();
+            let mut ops = function.every_op();
+            ops.any(|op| function[op].kind == Pcode::Store)
+        };
+        assert!(!stores(register(48, 8), false));
+        // Memory that others see, an argument, and one kept for the caller.
+        assert!(stores(register(48, 8), true));
+        assert!(stores(register(0, 8), false) && stores(register(16, 8), false));
     }
 
     #[test]
