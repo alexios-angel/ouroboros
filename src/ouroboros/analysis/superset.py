@@ -968,8 +968,9 @@ def run(analysis: Analysis, k: int = K, say: Callable[[str], None] = print) -> N
     for segment in analysis.program.segments():
         if not segment.executable:
             continue
-        for start in range(segment.start, segment.stop, SPAN):
-            span = range(start, min(start + SPAN, segment.stop))
+        stop = segment.start + analysis.program.filled(segment.start, segment.size)
+        for start in range(segment.start, stop, SPAN):
+            span = range(start, min(start + SPAN, stop))
             began = time.perf_counter()
             record, decoded = scan(analysis, registers, span.start, span.stop)
             if decoded:

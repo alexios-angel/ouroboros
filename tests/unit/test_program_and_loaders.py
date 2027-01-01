@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from ouroboros.analysis import superset
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.events import FUNCTION_CREATED
@@ -387,7 +388,9 @@ def test_what_only_memory_has_is_not_looked_through(
         assert (segment.size, segment.file_size) == (1 << 40, 120)
         assert program.read(segment.stop - 4, 8) == bytes(4), "memory is as large as it says"
         monkeypatch.setattr(ProgramDB, "read", near)
-        Scheduler(Analysis(program)).run()
+        analysis = Analysis(program)
+        Scheduler(analysis).run()
+        superset.run(analysis, say=lambda _: None)
 
 
 def test_a_program_of_the_same_bytes_again_and_again_is_refused(tmp_path: Path) -> None:
