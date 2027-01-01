@@ -98,7 +98,8 @@ impl Sources {
     /// callers have to be in this one.
     pub const EXPORT: Self = Self(1 << 6);
     /// It is where a function goes on that started elsewhere: its compiler
-    /// moved away what hardly ever runs. Its name says so.
+    /// moved away what hardly ever runs. Its name says so, or the frame that is
+    /// there already when its first byte runs.
     pub(crate) const PART: Self = Self(1 << 7);
 
     /// Whether any of the `others` is among them.

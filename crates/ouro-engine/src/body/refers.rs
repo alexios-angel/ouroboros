@@ -164,7 +164,7 @@ mod tests {
 
     use super::*;
     use crate::ground::Jumps;
-    use crate::testing::{CODE, CONSTANTS, body, ground, ground_with, op, put};
+    use crate::testing::{CODE, CONSTANTS, body, ground, ground_in_parts, ground_with, op, put};
 
     #[test]
     fn it_names_the_addresses_in_the_program() {
@@ -198,7 +198,6 @@ mod tests {
 
     #[test]
     fn what_stands_after_a_call_that_never_comes_back_names_addresses_too() {
-        let (mut ground, jumps) = (ground(&[0; 64]), Jumps::default());
         let ends = op(Call, "", "@1900:8");
         let code = [
             op(CBranch, "", "@1014:8 r38:1"),
@@ -212,19 +211,24 @@ mod tests {
             op(Copy, "r0:8", "#2020:8"),
             op(Return, "", "r0:8"),
         ];
-        ground
-            .functions
-            .end_with(&std::iter::once(0x1900).collect());
-        let mut body = body(&ground, &jumps, &code.map(|op| [op]));
-        body.look_beyond(ground.job(CODE, &jumps));
-        let named = |names: Vec<Reference>| -> Vec<u64> {
-            names.iter().map(|named| named.address).collect()
+        let code = code.map(|op| [op]);
+        let named_in = |mut ground: Ground<'_>| {
+            let (ends, jumps) = (std::iter::once(0x1900), Jumps::default());
+            ground.functions.end_with(&ends.collect());
+            let mut body = body(&ground, &jumps, &code);
+            body.look_beyond(ground.job(CODE, &jumps));
+            assert_eq!(body.rows.len(), 3, "none of it is code of the function");
+            assert!(!body.comes_back());
+            let names = [body.names(&ground), body.names_beyond(&ground)];
+            names.map(|names| names.iter().map(|one| one.address).collect::<Vec<_>>())
         };
-        assert_eq!(named(body.names(&ground)), [CODE + 0x14, 0x1900]);
-        let beyond = [CODE + 0x1C, CONSTANTS + 0x10, CONSTANTS + 0x20];
-        assert_eq!(named(body.names_beyond(&ground)), beyond);
-        assert_eq!(body.rows.len(), 3, "none of it is code of the function");
-        assert!(!body.comes_back());
+        let own = vec![CODE + 0x14, 0x1900];
+        let mut beyond = vec![CODE + 0x1C, CONSTANTS + 0x10, CONSTANTS + 0x20];
+        assert_eq!(named_in(ground(&[0; 64])), [own.clone(), beyond.clone()]);
+        // A part that a compiler moved away is looked at with its function.
+        beyond.pop();
+        let ground = ground_in_parts(&[0; 64], &[(CODE + 0x1C, CODE + 0x24)]);
+        assert_eq!(named_in(ground), [own, beyond]);
     }
 
     #[test]

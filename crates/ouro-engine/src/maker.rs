@@ -68,8 +68,8 @@ pub(crate) struct Look {
     pub chosen: Vec<(u64, u64)>,
     /// How many arguments it takes by name, if any number may follow them.
     pub named_arguments: Option<u32>,
-    /// From where to where its code goes.
-    pub range: Range<u64>,
+    /// Where its code is: see [`Body::pieces`].
+    pub pieces: Vec<Range<u64>>,
     /// What it does with the addresses that it gets.
     pub fields: Fields,
 }
@@ -133,7 +133,7 @@ impl Maker {
             names_beyond: self.body.names_beyond(ground),
             ends: !self.body.comes_back() || !ground.returns_from_stub(entry),
             chosen: self.body.chosen(ground.program),
-            range: self.body.range(),
+            pieces: self.body.pieces(ground.program),
             fields,
         }
     }

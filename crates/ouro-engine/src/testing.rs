@@ -75,6 +75,35 @@ pub(crate) fn ground_with(code: &[u8], constants: &[u8], movable: bool) -> Groun
     ground_of(file)
 }
 
+/// The same where compilers moved parts of functions away: each of these goes
+/// from its start to its end. The file says so by where their frames are, in a
+/// table behind the constants.
+pub(crate) fn ground_in_parts(constants: &[u8], parts: &[(u64, u64)]) -> Ground<'static> {
+    let header = CONSTANTS + constants.len() as u64;
+    let to_table = (header + 12).to_le_bytes();
+    // Who is called has the frame 8 bytes from what register 7 holds.
+    let mut table = b"\x0c\0\0\0\0\0\0\0\x01\0\x01\x78\x10\x0c\x07\x08".to_vec();
+    let mut add = |(start, end): (u64, u64), frame: [u8; 4]| {
+        let back = table.len() as u32 + 4;
+        table.extend([24, back].map(u32::to_le_bytes).concat());
+        table.extend([start, end - start].map(u64::to_le_bytes).concat());
+        table.extend(frame);
+    };
+    add((CODE, CODE + 0x800), [0; 4]);
+    for (part, away) in parts.iter().zip((16..).step_by(8)) {
+        add(*part, [0x0c, 6, away, 0]);
+    }
+    let constants = [constants, b"\x01\x04\xff\xff", &to_table, &table].concat();
+    let mut file = elf(&constants);
+    // One more segment: the header of that table.
+    file[56] += 1;
+    file[64 + 3 * 56..][..4].copy_from_slice(&0x6474_e550_u32.to_le_bytes());
+    file[64 + 3 * 56 + 16..][..8].copy_from_slice(&header.to_le_bytes());
+    let ground = ground_of(file);
+    assert_eq!(ground.program.parts().len(), parts.len());
+    ground
+}
+
 fn ground_of(file: Vec<u8>) -> Ground<'static> {
     let program = Program::read(file.leak()).unwrap();
     let code = program.base() + CODE;

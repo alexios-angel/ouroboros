@@ -151,7 +151,8 @@ impl<'a> Ground<'a> {
     pub fn extent(&self, entry: u64) -> Range<u64> {
         let told = self.program.functions();
         let at = told.binary_search_by_key(&entry, |start| start.address);
-        let end = at.ok().and_then(|at| told[at].end);
+        let start = at.map_or_else(|_| self.program.part_at(entry), |at| Some(&told[at]));
+        let end = start.and_then(|start| start.end);
         let end = end.or_else(|| self.functions.next_start(entry));
         entry..end.unwrap_or(u64::MAX)
     }
@@ -290,6 +291,8 @@ mod tests {
         let ground = crate::testing::ground(b"");
         assert_eq!(ground.extent(0x1000), 0x1000..0x1800);
         assert_eq!(ground.extent(0x1800), 0x1800..u64::MAX);
+        let ground = crate::testing::ground_in_parts(b"", &[(0x1900, 0x1910)]);
+        assert_eq!(ground.extent(0x1900), 0x1900..0x1910, "as the file says");
     }
 
     #[test]

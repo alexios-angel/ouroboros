@@ -83,11 +83,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             bases,
             base: self.program.base,
         };
-        let starts = table.functions().map(|(start, end)| Start {
-            end: Some(end),
-            ..Start::at(start, Sources::UNWIND)
-        });
-        self.program.starts.extend(starts);
+        self.program.starts.extend(table.starts());
         self.program.unwind = Some(table);
     }
 

@@ -2,13 +2,40 @@
 //! them while it runs. A program keeps it even when every name is taken out,
 //! because exceptions need it.
 
-use gimli::{BaseAddresses, CallFrameInstruction, CieOrFde, EhFrame, EhFrameHdr, EndianSlice};
-use gimli::{FrameDescriptionEntry, RunTimeEndian, UnwindSection, Vendor};
+use std::collections::BTreeMap;
+
+use gimli::{BaseAddresses, CallFrameInstruction, CfaRule, CieOrFde, EhFrame, EhFrameHdr};
+use gimli::{EndianSlice, FrameDescriptionEntry, RunTimeEndian, UnwindContext, UnwindSection};
+use gimli::{Register, Vendor};
 use object::{Endian, Endianness};
 
-use crate::Unwound;
+use crate::{Sources, Start, Unwound};
 
 type Slice<'data> = EndianSlice<'data, RunTimeEndian>;
+
+/// Where the frame of a function is.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Frame {
+    /// So many bytes from what a register holds.
+    At(Register, i64),
+    /// It takes more than that to tell.
+    WorkedOut,
+}
+
+/// Where most of these frames are. Of two places that are as frequent it is the
+/// nearer one, as a function that was just called has put nothing there yet.
+fn usual(frames: impl Iterator<Item = Frame>) -> Frame {
+    let mut counts = BTreeMap::new();
+    for frame in frames {
+        if let Frame::At(register, away) = frame {
+            *counts.entry((away, register)).or_insert(0) += 1;
+        }
+    }
+    let most = counts.into_iter().rev().max_by_key(|(_, count)| *count);
+    most.map_or(Frame::WorkedOut, |((away, register), _)| {
+        Frame::At(register, away)
+    })
+}
 
 /// How many bytes an entry begins before its function.
 ///
@@ -89,11 +116,43 @@ impl<'data> Table<'data> {
         self.at(entry.initial_address().wrapping_add(early(entry)))
     }
 
-    /// The start and the end of each function.
-    pub fn functions(&self) -> impl Iterator<Item = (u64, u64)> {
-        self.entries().map(|entry| {
-            let end = self.at(entry.end_address());
-            (self.start(&entry), end)
+    /// The start and the end of what each entry is for.
+    ///
+    /// A compiler moves code that hardly ever runs away from its function, and
+    /// gives it an entry of its own. Whoever jumps there has a frame already,
+    /// and the entry says so of its first byte. A function that is called finds
+    /// the stack as every other one does, and most entries are for functions.
+    pub fn starts(&self) -> Vec<Start> {
+        let mut context = UnwindContext::new();
+        let entries = self.entries().map(|entry| {
+            let start = Start {
+                end: Some(self.at(entry.end_address())),
+                ..Start::at(self.start(&entry), Sources::UNWIND)
+            };
+            (start, self.frame_at_start(&entry, &mut context))
+        });
+        let mut entries: Vec<(Start, Option<Frame>)> = entries.collect();
+        let usual = usual(entries.iter().filter_map(|entry| entry.1));
+        for (start, frame) in &mut entries {
+            if frame.is_some_and(|frame| frame != usual) {
+                start.said_by = start.said_by.with(Sources::PART);
+            }
+        }
+        entries.into_iter().map(|entry| entry.0).collect()
+    }
+
+    /// Where the frame is when the first byte runs that an entry is for. None
+    /// where nobody can read it.
+    fn frame_at_start(
+        &self,
+        entry: &FrameDescriptionEntry<Slice<'data>>,
+        context: &mut UnwindContext<usize>,
+    ) -> Option<Frame> {
+        let frame = self.frame();
+        let mut rows = entry.rows(&frame, &self.bases, context).ok()?;
+        Some(match rows.next_row().ok()??.cfa() {
+            CfaRule::RegisterAndOffset { register, offset } => Frame::At(*register, *offset),
+            CfaRule::Expression(_) => Frame::WorkedOut,
         })
     }
 
@@ -185,7 +244,52 @@ mod tests {
         add(&mut bytes, (0x2000, 0), &[]);
         add(&mut bytes, (0x3000, 0x10), &[]);
         let table = table(&bytes[..bytes.len() - 1]);
-        assert_eq!(table.functions().collect::<Vec<_>>(), [(0, 0x10)]);
+        assert_eq!(starts(&table), [(0, 0x10, Sources::UNWIND)]);
+    }
+
+    /// The start and the end of what each entry is for, and who says so.
+    fn starts(table: &Table<'_>) -> Vec<(u64, u64, Sources)> {
+        let starts = table.starts().into_iter();
+        starts
+            .map(|start| (start.address, start.end.unwrap(), start.said_by))
+            .collect()
+    }
+
+    /// For entries with these instructions, whether only a part of a function
+    /// starts there.
+    fn parts(entries: &[&[u8]]) -> Vec<bool> {
+        // Every function finds the frame four bytes from what register 7 holds.
+        let mut bytes = b"\x10\0\0\0\0\0\0\0\x01\0\x01\x7c\x08\x0c\x07\x04\0\0\0\0".to_vec();
+        for (start, instructions) in (1..).zip(entries) {
+            add(&mut bytes, (start * 0x1000, 0x10), instructions);
+        }
+        let starts = table(&bytes).starts().into_iter();
+        starts.map(|start| start.is_part()).collect()
+    }
+
+    #[test]
+    fn a_part_of_a_function_starts_with_a_frame() {
+        // Register 6 and a number, before and after the first byte.
+        let elsewhere = [0x0c, 6, 16];
+        let later = [&[0x41][..], &elsewhere].concat();
+        let further = [0x0e, 32, 0x41, 0x0e, 4];
+        let entries = [&elsewhere[..], &later, &further, &[], &[0x0c, 7, 4]];
+        assert_eq!(parts(&entries), [true, false, true, false, false]);
+    }
+
+    #[test]
+    fn a_frame_that_nobody_can_read_makes_no_part() {
+        // One that is worked out, and an instruction that nobody knows.
+        let entries = [&[0x0f, 1, 0x50][..], &[0x3f], &[], &[]];
+        assert_eq!(parts(&entries), [true, false, false, false]);
+        assert_eq!(parts(&entries[..2]), [false; 2], "nobody is called");
+    }
+
+    #[test]
+    fn a_function_has_the_nearer_one_of_two_frames() {
+        let further = &[0x0e, 16][..];
+        assert_eq!(parts(&[further, &[]]), [true, false]);
+        assert_eq!(parts(&[further, &[], further]), [false, true, false]);
     }
 
     #[test]
@@ -194,7 +298,7 @@ mod tests {
         add(&mut bytes, (0x1fff, 0x11), &[]);
         add(&mut bytes, (0x2fff, 1), &[]);
         let table = table(&bytes);
-        assert_eq!(table.functions().collect::<Vec<_>>(), [(0x1000, 0x1010)]);
+        assert_eq!(starts(&table), [(0x1000, 0x1010, Sources::UNWIND)]);
         assert_eq!(table.unwound()[0].start, 0x1000);
     }
 

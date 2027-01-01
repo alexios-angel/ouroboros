@@ -20,7 +20,8 @@ const WINDOW: usize = 32;
 /// The walk over one function.
 pub(super) struct Walk<'a> {
     job: Job<'a>,
-    /// The addresses from the start of the function up to the next one.
+    /// The addresses from the start of the function up to the next one, or to
+    /// the first part of any.
     pub own: Range<u64>,
     /// The bytes from the start of the function on, as far as they go.
     code: &'a [u8],
@@ -28,7 +29,11 @@ pub(super) struct Walk<'a> {
 
 impl<'a> Walk<'a> {
     pub fn new(job: Job<'a>) -> Self {
-        let next = job.ground.functions.next_start(job.entry);
+        let parts = job.ground.program.parts();
+        let after = parts.partition_point(|part| part.address <= job.entry);
+        let part = parts.get(after).map(|part| part.address);
+        let function = job.ground.functions.next_start(job.entry);
+        let next = function.into_iter().chain(part).min();
         Self {
             job,
             own: job.entry..next.unwrap_or(u64::MAX),
@@ -40,6 +45,12 @@ impl<'a> Walk<'a> {
     /// own, and to look among all functions takes far longer.
     fn is_other_function(&self, address: u64) -> bool {
         !self.own.contains(&address) && self.job.is_other_function(address)
+    }
+
+    /// The same for a part of any function.
+    fn is_part(&self, address: u64) -> bool {
+        let part = || self.job.ground.program.part_at(address);
+        !self.own.contains(&address) && part().is_some_and(|part| part.address == address)
     }
 
     /// Follow a straight run of instructions as far as it goes.
@@ -56,6 +67,9 @@ impl<'a> Walk<'a> {
             }
             if self.is_other_function(address) {
                 self.run_into(address, body);
+                break;
+            }
+            if self.is_part(address) && self.ends_in_call(address, body) {
                 break;
             }
         }
@@ -208,7 +222,8 @@ impl<'a> Walk<'a> {
     /// Follow what stands after a call that never comes back as far as it goes.
     /// More of these calls stand there, one after the other.
     pub fn run_beyond(&self, mut address: u64, body: &mut Body) {
-        while *body.marks.on(address) & TAKEN == 0 && !self.is_other_function(address) {
+        let is_start = |address| self.is_other_function(address) || self.is_part(address);
+        while *body.marks.on(address) & TAKEN == 0 && !is_start(address) {
             let Some(row) = self.read(address, body) else {
                 return;
             };

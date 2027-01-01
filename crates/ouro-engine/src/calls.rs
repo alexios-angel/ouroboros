@@ -38,7 +38,7 @@ impl Calls {
 
     fn add(&mut self, index: usize, look: Option<&Look>, ground: &Ground<'_>) {
         let number = |address| Some(ground.functions.index_of(address)? as u32);
-        let read = look.filter(|look| !look.range.is_empty());
+        let read = look.filter(|look| !look.pieces.is_empty());
         self.reads
             .push(read.map_or(u8::MAX, |look| look.passed.reads));
         let passed = look.map(|look| &look.passed);
@@ -104,7 +104,7 @@ impl Calls {
         let look = |passed| {
             Some(Look {
                 passed,
-                range: 0..1,
+                pieces: std::iter::once(0..1).collect(),
                 ..Look::default()
             })
         };

@@ -194,11 +194,15 @@ impl Body {
         self.rows.chunk_by(|row, _| !row.is_last)
     }
 
-    /// From its first instruction to the end of its last. What is between
-    /// them may be of others.
-    pub fn range(&self) -> Range<u64> {
-        let start = self.rows.first().map_or(0, |row| row.address);
-        start..self.rows.last().map_or(0, Row::end)
+    /// Where its code is, each time from a first instruction to the end of a
+    /// last: first of all that is together, and of each part that a compiler
+    /// moved away from there. What is between the two may be of others.
+    pub fn pieces(&self, program: &Program<'_>) -> Vec<Range<u64>> {
+        let part = |span: &(u64, u64)| program.part_at(span.0).map(|part| part.address);
+        let pieces = self.spans.chunk_by(|one, next| part(one) == part(next));
+        pieces
+            .map(|spans| spans[0].0..spans[spans.len() - 1].1)
+            .collect()
     }
 
     /// The p-code of an instruction.
@@ -274,7 +278,9 @@ mod tests {
 
     use super::*;
     use crate::ground::Jumps;
-    use crate::testing::{CODE, DECODER, LENGTH, body, ground, op, put, target_with};
+    use crate::testing::{
+        CODE, DECODER, LENGTH, body, ground, ground_in_parts, op, put, target_with,
+    };
 
     /// The address where the other function of the program starts.
     const NEXT: u64 = CODE + 0x800;
@@ -342,6 +348,30 @@ mod tests {
         assert!(!body.rows[0].falls && !body.rows[0].jumps);
         assert_eq!(body.calls, [0x1900]);
         assert!(!body.comes_back());
+    }
+
+    /// Where the code of a function is that has this instruction right before a
+    /// part that was moved away from some function.
+    fn before_part(instruction: PcodeOp) -> Vec<Range<u64>> {
+        let jumps = Jumps::default();
+        let ground = ground_in_parts(b"", &[(0x1900, 0x1908)]);
+        let entry = 0x1900 - u64::from(LENGTH);
+        let nothing = || op(Copy, "u0:1", "#0:1");
+        let back = op(Return, "", "r0:8");
+        put(&ground, &[(entry, &[[instruction], [nothing()], [back]])]);
+        let mut body = Body::default();
+        body.follow(ground.job(entry, &jumps));
+        assert_eq!(body.calls.len(), 1);
+        body.pieces(ground.program)
+    }
+
+    #[test]
+    fn a_function_goes_on_in_a_part_but_not_after_a_call() {
+        let (start, part) = (0x18fc..0x1900, 0x1900..0x1908);
+        // It jumps to the other function or goes on.
+        let jump = op(CBranch, "", "@1800:8 r38:1");
+        assert_eq!(before_part(jump), [start.clone(), part]);
+        assert_eq!(before_part(op(Call, "", "@1800:8")), [start]);
     }
 
     #[test]

@@ -39,10 +39,14 @@ fn heading(name: &str, program: &Program<'_>) -> String {
     )
 }
 
-fn start_at<'a>(program: &'a Program<'_>, address: u64) -> Option<&'a Start> {
-    let starts = program.functions();
-    let at = starts.binary_search_by_key(&address, |start| start.address);
-    at.ok().map(|at| &starts[at])
+/// The function or the part of one that starts at an address, and which of the
+/// two it is.
+fn start_at<'a>(program: &'a Program<'_>, address: u64) -> Option<(&'static str, &'a Start)> {
+    let kinds = [("function", program.functions()), ("part", program.parts())];
+    kinds.into_iter().find_map(|(kind, starts)| {
+        let at = starts.binary_search_by_key(&address, |start| start.address);
+        Some((kind, &starts[at.ok()?]))
+    })
 }
 
 /// All that is said of one address, or nothing.
@@ -51,10 +55,10 @@ fn line(program: &Program<'_>, address: u64) -> String {
     if let Some(name) = program.name_at(address) {
         write!(said, " {name}").unwrap();
     }
-    if let Some(start) = start_at(program, address) {
+    if let Some((kind, start)) = start_at(program, address) {
         let size = start.end.map(|end| format!(" of {} bytes", end - address));
         let size = size.unwrap_or_default();
-        write!(said, " (function{size}: {:?})", start.said_by).unwrap();
+        write!(said, " ({kind}{size}: {:?})", start.said_by).unwrap();
     }
     match program.pointer_at(address) {
         Some(Pointer::Address(to)) => write!(said, " -> {to:#x}").unwrap(),
@@ -167,7 +171,7 @@ fn functions_are_found_without_a_table_of_sections() {
         assert_ne!(whole.unwound(), [], "{name}");
         assert_eq!(whole.unwound(), cut.unwound(), "{name}");
         for entry in cut.unwound() {
-            let start = start_at(&cut, entry.start).unwrap();
+            let (_, start) = start_at(&cut, entry.start).unwrap();
             assert!(start.said_by.has(Sources::UNWIND), "{name}: {start:?}");
         }
     }

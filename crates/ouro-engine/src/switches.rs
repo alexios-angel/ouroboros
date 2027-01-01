@@ -125,9 +125,12 @@ struct Around<'a> {
 }
 
 impl Around<'_> {
-    /// Whether an address may be one of the function's code.
+    /// Whether an address may be one of the function's code. Nobody knows
+    /// whose a part is that stands elsewhere, so it may be of this one.
     fn is_inside(&self, address: u64) -> bool {
-        self.extent.contains(&address) || self.body.index_of(address).is_some()
+        self.extent.contains(&address)
+            || self.body.index_of(address).is_some()
+            || self.ground.program.part_at(address).is_some()
     }
 
     /// Whether an instruction of the function may start at an address: it is
@@ -381,7 +384,7 @@ mod tests {
     use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
-    use crate::testing::{CODE, CONSTANTS, body, ground, jump, op, put, table};
+    use crate::testing::{CODE, CONSTANTS, body, ground, ground_in_parts, jump, op, put, table};
 
     /// Where the entry of a table leads that has this number.
     const fn way(number: u64) -> u64 {
@@ -409,7 +412,14 @@ mod tests {
     /// Where the last jump of this code goes, by the numbers of the ways, and
     /// whether its table has no test.
     fn found(constants: &[u8], named: &[u64], code: &[Vec<PcodeOp>]) -> Option<(Vec<u64>, bool)> {
-        let mut ground = ground(constants);
+        found_in(ground(constants), named, code)
+    }
+
+    fn found_in(
+        mut ground: Ground<'_>,
+        named: &[u64],
+        code: &[Vec<PcodeOp>],
+    ) -> Option<(Vec<u64>, bool)> {
         ground.named = named.iter().copied().map(crate::testing::named).collect();
         let jumps = Jumps::default();
         let code: Vec<&[PcodeOp]> = code.iter().map(Vec::as_slice).collect();
@@ -448,6 +458,11 @@ mod tests {
             let found = found(&constants, &[], &[jump(CONSTANTS)]);
             assert_eq!(found, Some((vec![1, 3], true)), "{out:x}");
         }
+        // That can be a part of this one which a compiler moved away.
+        let constants = entries(&[3, 1, 0x8C, 5]);
+        let ground = ground_in_parts(&constants, &[(way(0x8C), way(0x8D))]);
+        let found = found_in(ground, &[], &[jump(CONSTANTS)]);
+        assert_eq!(found, Some((vec![1, 3, 5, 0x8C], true)));
     }
 
     #[test]
