@@ -41,7 +41,7 @@ from .program import (
     services,
 )
 from .start import STACK, STACK_END, TOP, Start, filled, made_up, places
-from .vectors import VECTORS, WIDEST, Instruction, Place, unknown_in
+from .vectors import MASKS, OLDER, VECTORS, WIDEST, Instruction, Place, unknown_in
 
 # How long a code may run, how many calls it may make, and how many pages it may need.
 STEPS, CALLS, ROOM = 100_000, 1000, 512
@@ -315,10 +315,12 @@ class Run:
         dice = random.Random(f"registers {self.start.seed}")
         for register in (*OTHER, *INTEGER, *REAL):
             self.uc.reg_write(register, dice.getrandbits(64))
-        for vector in range(x86.UC_X86_REG_ZMM0, x86.UC_X86_REG_ZMM0 + VECTORS):
-            # What is above the 128 bits that older code knows of.
-            more = dice.getrandbits(WIDEST) & -1 << 128
+        for number in range(VECTORS):
+            vector = x86.UC_X86_REG_ZMM0 + number
+            # What is above the 128 bits that older code knows of, and all of those it does not.
+            more = dice.getrandbits(WIDEST) & (-1 << 128 if number < OLDER else -1)
             self.uc.reg_write(vector, self.uc.reg_read(vector) | more)
+        self.beside = {f"k{number}": dice.getrandbits(64) for number in range(MASKS)}
 
     def _unwritten(self, name: str) -> bytes:
         """The byte that is everywhere where nobody has written. Where a compiler puts things
@@ -451,15 +453,19 @@ class Run:
 
     def _held(self, place: Place) -> int:
         """The number that is in a register or in memory."""
+        if not place.register:
+            return int.from_bytes(self._get(self._address(place), place.bits // 8), "little")
         if place.register in self.beside:
-            return self.beside[place.register]
-        if place.register:
-            return self.uc.reg_read(named(place.register)) & (1 << place.bits) - 1
-        return int.from_bytes(self._get(self._address(place), place.bits // 8), "little")
+            number = self.beside[place.register]
+        else:
+            number = self.uc.reg_read(named(place.register))
+        return number & (1 << place.bits) - 1
 
     def _hold(self, place: Place, number: int) -> None:
         """Put a number there."""
-        if place.register:
+        if place.register in self.beside:
+            self.beside[place.register] = number
+        elif place.register:
             self.uc.reg_write(named(place.register), number)
         else:
             self._put(self._address(place), number.to_bytes(place.bits // 8, "little"))

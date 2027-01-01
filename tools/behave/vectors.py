@@ -1,9 +1,14 @@
-"""What the instructions do that the emulator does not know: those on vectors, with a VEX prefix,
-and those that ask the processor for something.
+"""What the instructions do that the emulator does not know: those on vectors, with a VEX prefix or
+an EVEX prefix, and those that ask the processor for something.
 
-The emulator refuses those on 256 bits. Of those on 128 it takes some for older ones that have an
-operand less, and says nothing. So none is left to it: each is taken apart here, and what it makes
-is worked out on whole numbers. One that is in no table below ends the run.
+The emulator refuses those on 256 bits, and all with the second prefix, which AVX-512 has. Of those
+on 128 it takes some for older ones that have an operand less, and says nothing. So none is left to
+it: each is taken apart here, and what it makes is worked out on whole numbers. One that is in no
+table below ends the run.
+
+A vector consists of lanes, numbers next to each other. A mask is a register of its own, `k0` to
+`k7`, with a bit for each lane: an instruction can take one that says which lanes it works on, or
+make one.
 
 `tools/ask_processor.py` asks a real processor what each of them does.
 """
@@ -22,12 +27,12 @@ import capstone  # ty: ignore[import-not-found]
 
 from .program import Program
 
-# What an instruction on vectors starts with, and what may stand before that. The second kind of
-# prefix, EVEX, is not taken apart here.
+# What an instruction on vectors starts with, and what may stand before that.
 VEX, EVEX = (b"\xc4", b"\xc5"), b"\x62"
 BEFORE = b"\x26\x2e\x36\x3e\x64\x65\x67"
-# How many bits the widest register has, and how many vectors a VEX prefix can name.
-WIDEST, VECTORS = 512, 16
+# How many bits the widest register has, how many vectors there are, how many of them a VEX prefix
+# can name, and how many masks there are.
+WIDEST, VECTORS, OLDER, MASKS = 512, 32, 16, 8
 # The flags that say something of a number.
 STATUS = 0x8D5
 
@@ -53,35 +58,85 @@ def signs(number: int) -> int:
     return sum((number >> 8 * at + 7 & 1) << at for at in range(WIDEST // 8))
 
 
+def shuffled(number: int, places: int) -> int:
+    """Each byte is the one of the 16 around it that `places` has the number of there. It is 0 if
+    that has its highest bit set."""
+    data, picks = (one.to_bytes(WIDEST // 8, "little") for one in (number, places))
+    made = (0 if pick & 0x80 else data[at & -16 | pick & 15] for at, pick in enumerate(picks))
+    return int.from_bytes(bytes(made), "little")
+
+
+def looked_up(table: int, *numbers: int) -> int:
+    """Each bit is the one of `table` that the bits of three numbers at its place count up to."""
+    made = 0
+    for at in range(8):
+        if table >> at & 1:
+            first, second, third = (
+                one if at & bit else ~one for one, bit in zip(numbers, (4, 2, 1), strict=True)
+            )
+            made |= first & second & third
+    return made
+
+
 # What is made of each lane, and what kind of number a lane is, as `struct` has it: a small letter
 # is for one with a sign. A lane that is true is full of ones.
 BY_LANE: dict[str, tuple[str, Callable[..., int]]] = {
     "vpaddb": ("B", operator.add),
     "vpcmpeqb": ("B", lambda a, b: -(a == b)),
     "vpcmpeqd": ("I", lambda a, b: -(a == b)),
+    "vpcmpequb": ("B", lambda a, b: -(a == b)),
     "vpcmpgtb": ("b", lambda a, b: -(a > b)),
+    "vpcmpleub": ("B", lambda a, b: -(a <= b)),
+    "vpcmpltub": ("B", lambda a, b: -(a < b)),
+    "vpcmpneqb": ("B", lambda a, b: -(a != b)),
+    "vpcmpneqd": ("I", lambda a, b: -(a != b)),
+    "vpcmpnequb": ("B", lambda a, b: -(a != b)),
+    "vpcmpnleub": ("B", lambda a, b: -(a > b)),
+    "vpcmpnltub": ("B", lambda a, b: -(a >= b)),
     "vpminub": ("B", min),
     "vpminud": ("I", min),
+    "vpsubb": ("B", operator.sub),
+    "vptestmb": ("B", lambda a, b: -(a & b != 0)),
+    "vptestnmb": ("B", lambda a, b: -(a & b == 0)),
+    "vptestnmd": ("I", lambda a, b: -(a & b == 0)),
 }
 # What is made of all the bits at once.
 AT_ONCE: dict[str, Callable[..., int]] = {
+    "kmovd": same,
+    "kmovq": same,
+    "kord": operator.or_,
+    "kxnorq": lambda a, b: ~(a ^ b),
+    "vbroadcastss": repeated(4),
+    "vmovaps": same,
     "vmovd": cut(32),
     "vmovdqa": same,
+    "vmovdqa64": same,
     "vmovdqu": same,
+    "vmovdqu64": same,
+    "vmovdqu8": same,
     "vmovntdq": same,
     "vmovq": cut(64),
+    "vmovups": same,
     "vpand": operator.and_,
     "vpandn": lambda a, b: ~a & b,
     "vpbroadcastb": repeated(1),
     "vpbroadcastd": repeated(4),
     "vpmovmskb": signs,
     "vpor": operator.or_,
+    "vpshufb": shuffled,
     "vpxor": operator.xor,
+    "vpxorq": operator.xor,
 }
+# The one that has a table for its last operand, and keeps what it makes in its first.
+TERNARY = "vpternlogd"
+# How wide the lanes are that a mask chooses from, for those that do not go by lanes themselves.
+WIDTHS = {"vmovdqu8": 8, TERNARY: 32}
+# What says in the flags whether two masks have a bit set at all, and whether they have every one.
+FLAGGED = {"kortestd", "kortestq"}
 # How many bits these leave in each vector.
 LEAVES = {"vzeroall": 0, "vzeroupper": 128}
 # What takes no address that the size of what is there does not divide.
-ALIGNED = {"vmovdqa", "vmovntdq"}
+ALIGNED = {"vmovaps", "vmovdqa", "vmovdqa64", "vmovntdq"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +204,24 @@ def by_lane(kind: str, what: Callable[..., int], bits: int, *numbers: int) -> in
     return vector
 
 
+def by_bit(kind: str, what: Callable[..., int], bits: int, *numbers: int) -> int:
+    """The mask that has a bit for each lane, set where that is true."""
+    each = map(what, *(lanes(number, kind, bits) for number in numbers))
+    return sum((one & 1) << at for at, one in enumerate(each))
+
+
+def chosen(what: Callable[..., int], width: int, mask: int, old: int, *numbers: int) -> int:
+    """What is made in the lanes that a mask has a bit for, and what was there in the others."""
+    ones = sum(cut(width)(-1) << width * at for at in range(WIDEST // width) if mask >> at & 1)
+    return what(*numbers) & ones | old & ~ones
+
+
+def none_or_all(bits: int, flags: int, one: int, other: int) -> int:
+    """The flags with that for zero set if two masks have no bit, and the carry if they have all."""
+    both = one | other
+    return only_zero(flags, both == 0) | (both == cut(bits)(-1))
+
+
 def whole(register: str) -> str:
     """The register that another is the lowest part of. What is put into the part clears the
     rest."""
@@ -165,6 +238,9 @@ def _memory(one: Any, bits: int, held: Any) -> Place:
         if register
     ]
     number = held.disp
+    if one.bytes[:1] == EVEX and one.disp_size == 1:
+        # One byte counts in steps as wide as what is there. The reader takes others for `vmovq`.
+        number = int.from_bytes(one.bytes[one.disp_offset :][:1], signed=True) * (bits // 8)
     if parts and parts[0][0] == "rip":
         # Counted from what comes behind the instruction.
         number += one.address + one.size
@@ -172,27 +248,68 @@ def _memory(one: Any, bits: int, held: Any) -> Place:
     return Place(bits, "", tuple(parts), number, one.mnemonic in ALIGNED)
 
 
+def _register(one: Any, held: Any) -> Place:
+    """The register that an operand of an instruction is."""
+    name, bits = one.reg_name(held.reg), 8 * held.size
+    if name.startswith("k"):
+        # The reader says 16 for each mask. How much of it is meant is in the name of what works on
+        # masks alone, and all others make a whole one.
+        bits = 32 if one.mnemonic[0] == "k" and one.mnemonic[-1] == "d" else 64
+    return Place(bits, name)
+
+
 def _places(one: Any) -> Iterator[Place]:
-    """The operands of an instruction, in the order in which they are written."""
+    """The operands of an instruction that are somewhere, in the order in which they are written."""
     for held in one.operands:
-        bits = 8 * held.size
         if held.type == capstone.CS_OP_REG:
-            yield Place(bits, one.reg_name(held.reg))
-        else:
-            yield _memory(one, bits, held.mem)
+            yield _register(one, held)
+        elif held.type == capstone.CS_OP_MEM:
+            yield _memory(one, 8 * held.size, held.mem)
 
 
-def _steps(one: Any) -> Iterator[Step]:
+def _how(one: Any, to: Place, bits: int) -> tuple[Callable[..., int], int]:
+    """How an instruction makes what it makes, and how wide each lane of that is. For one that does
+    not go by lanes, and that nobody has asked with a mask, it is 0."""
+    name = one.mnemonic
+    if name == TERNARY:
+        return partial(looked_up, one.operands[-1].imm), WIDTHS[name]
+    if name in AT_ONCE:
+        return AT_ONCE[name], WIDTHS.get(name, 0)
+    kind, what = BY_LANE[name]
+    if to.register.startswith("k"):
+        return partial(by_bit, kind, what, bits), 1
+    return partial(by_lane, kind, what, bits), 8 * struct.calcsize(kind)
+
+
+def _made(one: Any, last: int) -> Iterator[Step]:
+    """The step that makes a vector, a mask or a number. `last` is the last byte of an EVEX prefix:
+    which mask chooses the lanes, if one does, and whether the others are cleared."""
+    to, *takes = _places(one)
+    if last & 7:
+        # The reader has the mask here too.
+        del takes[0]
+    if one.mnemonic == TERNARY:
+        takes = [to, *takes]
+    what, width = _how(one, to, takes[0].bits)
+    if last & 7 and width:
+        old = replace(to, bits=0) if last & 0x80 or width == 1 else to
+        what, takes = partial(chosen, what, width), [Place(64, f"k{last & 7}"), old, *takes]
+    if width or not last & 7:
+        yield Step(replace(to, register=whole(to.register)), tuple(takes), what)
+
+
+def _steps(one: Any, last: int) -> Iterator[Step]:
     """What an instruction does, nothing if it is in no table."""
     name = one.mnemonic
     if name in LEAVES:
-        for at in range(VECTORS):
+        for at in range(OLDER):
             vector = Place(WIDEST, f"zmm{at}")
             yield Step(vector, (vector,), cut(LEAVES[name]))
-    elif name in BY_LANE or name in AT_ONCE:
-        to, *takes = _places(one)
-        what = AT_ONCE.get(name) or partial(by_lane, *BY_LANE[name], to.bits)
-        yield Step(replace(to, register=whole(to.register)), tuple(takes), what)
+    elif name in FLAGGED:
+        both = tuple(_places(one))
+        yield Step(FLAGS, (FLAGS, *both), partial(none_or_all, both[0].bits))
+    elif name in BY_LANE or name in AT_ONCE or name == TERNARY:
+        yield from _made(one, last)
 
 
 def taken_apart(code: bytes, address: int) -> Instruction | None:
@@ -207,7 +324,11 @@ def taken_apart(code: bytes, address: int) -> Instruction | None:
     if one.mnemonic[0] not in "vk":
         # It works on common registers.
         return None
-    return Instruction(one.mnemonic, one.size, tuple(_steps(one) if code[:1] in VEX else ()))
+    last = code[3] if code[:1] == EVEX else 0
+    # What stands before a prefix is not looked at here, nor is a number in memory that is meant for
+    # every lane.
+    is_told = code[:1] in (*VEX, EVEX) and not last & 0x10
+    return Instruction(one.mnemonic, one.size, tuple(_steps(one, last) if is_told else ()))
 
 
 @cache

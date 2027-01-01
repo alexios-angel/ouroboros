@@ -45,8 +45,8 @@ started: one function runs at a time, and what it calls never runs.
   for the processor. That choice is made here too, for one that can do nothing special.
 - Asking the system for a service is a call too: of `sys_` with its name, or of `syscall` with
   its number. The name alone is the library's function, which gives back something else.
-- The emulator does not know the instructions of AVX. What those do is worked out here
-  (`vectors.py`), and each was held against a real processor (`ask_processor.py`).
+- The emulator does not know the instructions of AVX and AVX-512. What those do is worked out
+  here (`vectors.py`), and each was held against a real processor (`ask_processor.py`).
 - What an instruction asks the processor, such as whether a transaction is running (`xtest`), is
   a call too. So the code is run for one answer and for the other.
 - A start at which the original touches the lowest addresses, divides by zero, runs for more

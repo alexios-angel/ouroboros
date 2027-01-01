@@ -18,12 +18,13 @@ import ctypes
 import hashlib
 import mmap
 import random
+import re
 import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import closing
-from itertools import accumulate, chain
+from itertools import accumulate, chain, product
 from pathlib import Path
 
 from ouroboros.analysis.session import Analysis
@@ -47,44 +48,85 @@ SIZES = {
     **{f"zmm{number}": 64 for number in range(4)},
     "memory": 64,
     **dict.fromkeys(("rax", "rcx", "rdx", "eflags"), 8),
+    "zmm17": 64,
+    **dict.fromkeys(("k1", "k2", "k3"), 8),
 }
 PLACES = dict(zip(SIZES, accumulate(SIZES.values(), initial=0), strict=False))
 # How far behind the state at the start the one at the end is.
 BEHIND = 1024
-# Where the emulator has the memory that is part of a state.
-MEMORY = 0x6200_0000_0000
-BITS = {"x": 128, "y": 256, "z": 512, "e": 32, "r": 64}
+# Where the emulator has the memory that is part of a state, and how far behind that `rsi` leads.
+# What is taken from it is a part of the instruction that has to be read as well.
+MEMORY, AWAY = 0x6200_0000_0000, 64
+BITS = {"x": 128, "y": 256, "z": 512, "k": 64}
 
-# Those that make a vector of two.
-OF_TWO = ("vpaddb", "vpand", "vpandn", "vpcmpeqb", "vpcmpeqd", "vpcmpgtb", "vpminub", "vpminud",
-          "vpor", "vpxor")  # fmt: skip
-OTHERS = """
-vmovd xmm0, eax; vmovd eax, xmm1; vmovd xmm0, [rsi]; vmovd [rsi], xmm1
-vmovq xmm0, rax; vmovq rax, xmm1; vmovq xmm0, [rsi]; vmovq [rsi], xmm1; vmovq xmm0, xmm1
-vzeroall; vzeroupper
-"""
+# What is asked: some instructions, for how wide vectors (128, 256 and 512 bits are x, y and z),
+# their operands in one way after the other, and what the C has for the first of these. `V` stands
+# for a vector of that size, and `M` for as much of memory.
+OLD = (
+    ("vpaddb vpand vpandn vpcmpeqb vpcmpeqd vpcmpgtb vpminub vpminud vpor vpshufb vpxor", "xy",
+     "V0, V1, V2; V1, V1, M", "V0 = NAME(V1, V2)"),
+    ("vmovaps vmovdqa vmovdqu vmovups", "xy", "V0, V1; V0, M; M, V1", ""),
+    ("vmovntdq", "xy", "M, V1", "M = vmovntdq_avx(V1)"),
+    ("vbroadcastss vpbroadcastb vpbroadcastd", "xy", "V0, xmm1; V0, M", ""),
+    ("vpmovmskb", "xy", "eax, V1", ""),
+    ("vmovd", "x", "xmm0, eax; eax, xmm1; xmm0, M; M, xmm1", ""),
+    ("vmovq", "x", "xmm0, rax; rax, xmm1; xmm0, M; M, xmm1; xmm0, xmm1", ""),
+    ("vzeroall vzeroupper", "x", "", ""),
+    ("kmovd", "x", "k1, eax; eax, k1; k1, k2; k1, M; M, k1", ""),
+    ("kmovq", "x", "k1, rax; rax, k1; k1, k2; k1, M; M, k1", ""),
+    ("kord kxnorq", "x", "k1, k2, k3; k1, k1, k2", ""),
+    ("kortestd kortestq", "x", "k1, k2; k1, k1", ""),
+)  # fmt: skip
+# Those with an EVEX prefix, which can name more vectors and take a mask. First all ways to make
+# a vector of two and to make a mask of two, `#` being a number that some take as well.
+TO_VECTOR = (
+    "V17, V1, V2#; V0, V17, M#; V0{k1}, V1, V2#; V17{k1}, V1, M#; V17{k2}{z}, V1, V2#;"
+    " V0{k2}{z}, V17, M#"
+)
+TO_MASK = "k1, V1, V2#; k1, V17, M#; k2{k2}, V1, V2#; k1{k2}, V17, M#"
+NEW = (
+    ("vpaddb vpminub vpminud vpsubb", "xyz", TO_VECTOR.replace("#", ""), "V17 = NAME(V1, V2)"),
+    ("vpcmpeqb vpcmpeqd vpcmpgtb vptestmb vptestnmb vptestnmd", "xyz", TO_MASK.replace("#", ""),
+     "k1 = NAME(V1, V2) & ALL"),
+    *(("vpcmpub", "xyz", TO_MASK.replace("#", f", {how}"), f"k1 = NAME(V1, V2, {how}) & ALL")
+      for how in (0, 1, 2, 4, 5, 6)),
+    *(("vpcmpb vpcmpd", "xyz", TO_MASK.replace("#", f", {how}"), "") for how in (0, 4)),
+    ("vpternlogd", "xyz", TO_VECTOR.replace("#", ", 222"), "V17 = NAME(V17, V1, V2, 222)"),
+    *(("vpternlogd", "y", f"V17, V1, V2, {1 << at}", f"V17 = NAME(V17, V1, V2, {1 << at})")
+      for at in range(8)),
+    ("vmovaps vmovdqa64 vmovdqu64 vmovups", "xyz", "M, V17; V17, V1; V0, M", "M = NAME(V17)"),
+    ("vmovdqu8", "xyz", "M, V17; V17, V1; V0, M; M{k2}, V1; V17{k1}, V1; V0{k2}, M; V0{k1}{z}, V1;"
+     " V17{k1}{z}, M", "M = NAME(V17)"),
+    ("vmovntdq", "xyz", "M, V17", "M = NAME(V17)"),
+    ("vbroadcastss", "xyz", "V17, xmm1; V17, M", "V17 = NAME(xmm1)"),
+    ("vpbroadcastb vpbroadcastd", "xyz", "V17, eax; V17, xmm1; V17, M", ""),
+    ("vpshufb vpxorq", "xyz", "V17, V1, V2; V0, V17, M", ""),
+    ("vmovd", "x", "xmm17, eax; ecx, xmm17; xmm17, M; M, xmm17", ""),
+    ("vmovq", "x", "xmm17, rax; rcx, xmm17; xmm17, M; M, xmm17; xmm17, xmm1", ""),
+)  # fmt: skip
+# How the names of functions in the C end for these.
+ENDS = {"x": ("avx", "avx512vl"), "y": ("avx2", "avx512vl"), "z": ("", "avx512f")}
 
 
 def snippets() -> dict[str, str]:
     """The instructions, each with what the C has for it, if that is a function of `ouro.h`."""
     found = {}
-    for kind, version, bits in (("x", "avx", 128), ("y", "avx2", 256)):
-        to, one, other = (f"{kind}mm{number}" for number in range(3))
-        for name in OF_TWO:
-            found[f"{name} {to}, {one}, {other}"] = f"{to} = {name}_{version}({one}, {other})"
-            found[f"{name} {one}, {one}, [rsi]"] = ""
-        for name in ("vmovdqa", "vmovdqu"):
-            found |= dict.fromkeys(
-                (f"{name} {to}, {one}", f"{name} {to}, [rsi]", f"{name} [rsi], {one}"), ""
-            )
-        for name in ("vpbroadcastb", "vpbroadcastd"):
-            found |= dict.fromkeys((f"{name} {to}, xmm1", f"{name} {to}, [rsi]"), "")
-        found[f"vpmovmskb eax, {one}"] = ""
-        found[f"vmovntdq [rsi], {one}"] = f"m{bits} = vmovntdq_avx({one})"
-    found |= dict.fromkeys(OTHERS.strip().replace("\n", "; ").split("; "), "")
-    known = HEADER.read_text(encoding="utf-8")
+    for is_new, (names, kinds, ways, c) in [*((0, row) for row in OLD), *((1, row) for row in NEW)]:
+        for name, kind in product(names.split(), kinds):
+            found |= _ways(name, kind, ways, c.replace("NAME", f"{name}_{ENDS[kind][is_new]}"))
+    known = set(re.findall(r"\w+", HEADER.read_text(encoding="utf-8")))
     called = {text: c.partition(" = ")[2].partition("(")[0] for text, c in found.items()}
-    return {text: c if f" {called[text]}(" in known else "" for text, c in found.items()}
+    return {text: c if called[text] in known else "" for text, c in found.items()}
+
+
+def _ways(name: str, kind: str, ways: str, c: str) -> Iterator[tuple[str, str]]:
+    """An instruction with its operands in each way, the first with what the C has for it."""
+    lanes = BITS[kind] // (8 if name.endswith("b") else 32)
+    c = c.replace("ALL", hex((1 << lanes) - 1)).replace("M", f"m{BITS[kind]}")
+    for way in ways.split("; "):
+        text = f"{name} {way}".strip().replace("M", f"[rsi - {AWAY}]")
+        yield text.replace("V", f"{kind}mm"), c.replace("V", f"{kind}mm")
+        c = ""
 
 
 def states(text: str, rounds: int) -> list[State]:
@@ -141,11 +183,11 @@ class Processor:
         """Goes through a code from the state in a page, and puts what comes of it behind that.
         What is in memory stays where it is."""
         yield from ("push rbx", "push rbp", "mov rbx, rdi", "mov rbp, rsi")
-        moves = {"z": "vmovdqu64", "r": "mov"}
+        moves = {"z": "vmovdqu64", "r": "mov", "k": "kmovq"}
         held = {name: at for name, at in PLACES.items() if name not in ("memory", "eflags")}
         yield from (f"{moves[name[0]]} {name}, [rbx + {at}]" for name, at in held.items())
         yield from (f"push [rbx + {PLACES['eflags']}]", "popfq")
-        yield from (f"lea rsi, [rbx + {PLACES['memory']}]", "call rbp")
+        yield from (f"lea rsi, [rbx + {PLACES['memory'] + AWAY}]", "call rbp")
         yield from ("pushfq", f"pop [rbx + {BEHIND + PLACES['eflags']}]")
         yield from (f"{moves[name[0]]} [rbx + {BEHIND + at}], {name}" for name, at in held.items())
         yield from ("vzeroupper", "pop rbp", "pop rbx")
@@ -180,7 +222,7 @@ class Emulated(Run):
         for state in self.given:
             for name, number in state.items():
                 self._hold(places[name], number)
-            self.uc.reg_write(named("rsi"), MEMORY)
+            self.uc.reg_write(named("rsi"), MEMORY + AWAY)
             self.uc.reg_write(RSP, self.start.top)
             self.end = ""
             super()._go()
@@ -192,7 +234,11 @@ class Compiled:
     """What the C has for the instructions."""
 
     def __init__(self, scratch: Path, written: Sequence[str], compiler: str) -> None:
-        self.written, self.path = written, scratch / f"{compiler}.so"
+        # A gcc before 14 does not make a wide vector of a narrow one.
+        self.written = [
+            "" if compiler == "gcc" and re.search(r"512vl\(xmm", text) else text for text in written
+        ]
+        self.path = scratch / f"{compiler}.so"
         source = scratch / "asked.c"
         source.write_text("\n".join(self._source()) + "\n", encoding="utf-8")
         options = ("-O1", "-shared", "-fPIC", "-fno-strict-aliasing", f"-I{HEADER.parent}")
@@ -201,7 +247,7 @@ class Compiled:
     def _source(self) -> Iterator[str]:
         yield '#include "ouro.h"'
         for name, at in PLACES.items():
-            for kind in "xyz" if SIZES[name] == 64 else "":
+            for kind in "xyz" if SIZES[name] == 64 else "k" if name[0] == "k" else "":
                 bits = BITS[kind]
                 part = f"m{bits}" if name == "memory" else f"{kind}{name[1:]}"
                 yield f"#define {part} (*(uint{bits}_t *)(state + {at}))"
@@ -251,8 +297,8 @@ def answers(scratch: Path, asked: dict[str, str], rounds: int) -> Iterator[tuple
         given = states(text, max(rounds, FEW))
         real = processor.made(number, given)
         made = {"the emulator": Emulated(program, number, given).made}
-        if asked[text]:
-            made |= {f"the C by {one.path.stem}": one.made(number, given) for one in compiled}
+        in_c = [one for one in compiled if one.written[number]]
+        made |= {f"the C by {one.path.stem}": one.made(number, given) for one in in_c}
         wrong = {who: differs(real, its) for who, its in made.items()}
         yield digest(real[:FEW]), [f"{text}: {who}: {why}" for who, why in wrong.items() if why]
 

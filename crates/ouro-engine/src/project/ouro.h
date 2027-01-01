@@ -287,8 +287,109 @@ static inline uint256_t vpminud_avx2(uint256_t a, uint256_t b)
     ON_EACH(uint32_t, (x.each & (numbers)(x.each < y.each)) | (y.each & (numbers)(x.each >= y.each)));
 }
 
-/* This is for a store that does not go through the cache, of 128 bits or of 256. */
+/* Each byte is the one of `a` that `b` has the number of there, or 0 if that has its highest bit
+   set. */
+static inline uint128_t vpshufb_avx(uint128_t a, uint128_t b)
+{
+    union { uint128_t all; uint8_t each[16]; } x = { a }, y = { b };
+    for (int at = 0; at < 16; at++)
+        y.each[at] = y.each[at] & 0x80 ? 0 : x.each[y.each[at] & 15];
+    return y.all;
+}
+
+/* These move a vector, and differ in how wide it is and in whether the place has to be aligned.
+   The first three are for a store that does not go through the cache. */
 #define vmovntdq_avx(a) (a)
+#define vmovntdq_avx512vl(a) (a)
+#define vmovntdq_avx512f(a) (a)
+#define vmovdqa64_avx512vl(a) (a)
+#define vmovdqa64_avx512f(a) (a)
+#define vmovdqu64_avx512vl(a) (a)
+#define vmovdqu64_avx512f(a) (a)
+#define vmovdqu8_avx512vl(a) (a)
+
+/* The newer instructions, of AVX-512, are for vectors of 128 bits as well as of 256 if their name
+   ends so. A vector of 128 bits has zeros above it here. */
+#define vpminub_avx512vl vpminub_avx2
+#define vpminud_avx512vl vpminud_avx2
+
+static inline uint256_t vpaddb_avx512vl(uint256_t a, uint256_t b)
+{
+    ON_EACH(uint8_t, x.each + y.each);
+}
+
+static inline uint256_t vpsubb_avx512vl(uint256_t a, uint256_t b)
+{
+    ON_EACH(uint8_t, x.each - y.each);
+}
+
+static inline uint512_t vbroadcastss_avx512f(uint32_t a)
+{
+    union { uint32_t each[16]; uint512_t all; } made;
+    for (int at = 0; at < 16; at++)
+        made.each[at] = a;
+    return made.all;
+}
+
+/* Each bit is the one of `table` that the bits of `a`, `b` and `c` at its place count up to. */
+static inline uint256_t vpternlogd_avx512vl(uint256_t a, uint256_t b, uint256_t c, uint8_t table)
+{
+    typedef uint64_t numbers __attribute__((vector_size(sizeof a)));
+    union { uint256_t all; numbers each; } x = { a }, y = { b }, z = { c };
+    numbers made = { 0 };
+    for (int at = 0; at < 8; at++) {
+        numbers here = (at & 4 ? x.each : ~x.each) & (at & 2 ? y.each : ~y.each);
+        if (table >> at & 1)
+            made |= here & (at & 1 ? z.each : ~z.each);
+    }
+    x.each = made;
+    return x.all;
+}
+
+/* These make a mask, which has a bit for each number. It is set where something is true. */
+#define FOR_EACH(number, true_at) \
+    typedef number numbers __attribute__((vector_size(sizeof a))); \
+    union { __typeof__(a) all; numbers each; } x = { a }, y = { b }; \
+    uint64_t mask = 0; \
+    for (unsigned at = 0; at < sizeof a / sizeof(number); at++) \
+        mask |= (uint64_t)(true_at) << at; \
+    return mask
+
+static inline uint64_t vpcmpeqb_avx512vl(uint256_t a, uint256_t b)
+{
+    FOR_EACH(uint8_t, x.each[at] == y.each[at]);
+}
+
+static inline uint64_t vpcmpeqd_avx512vl(uint256_t a, uint256_t b)
+{
+    FOR_EACH(uint32_t, x.each[at] == y.each[at]);
+}
+
+static inline uint64_t vptestmb_avx512vl(uint256_t a, uint256_t b)
+{
+    FOR_EACH(uint8_t, (x.each[at] & y.each[at]) != 0);
+}
+
+static inline uint64_t vptestnmb_avx512vl(uint256_t a, uint256_t b)
+{
+    FOR_EACH(uint8_t, (x.each[at] & y.each[at]) == 0);
+}
+
+static inline uint64_t vptestnmd_avx512vl(uint256_t a, uint256_t b)
+{
+    FOR_EACH(uint32_t, (x.each[at] & y.each[at]) == 0);
+}
+
+/* What is asked is in `how`: 0 for `a == b`, 1 for `a < b`, 2 for `a <= b`, 3 for nothing, and 4
+   more for the opposite. */
+static inline uint64_t vpcmpub_avx512vl(uint256_t a, uint256_t b, uint8_t how)
+{
+    bool opposite = how & 4;
+    how &= 3;
+    FOR_EACH(uint8_t, opposite != ((how == 0 && x.each[at] == y.each[at]) ||
+                                   (how == 1 && x.each[at] < y.each[at]) ||
+                                   (how == 2 && x.each[at] <= y.each[at])));
+}
 
 /* Whether the processor runs this outside of a transaction. One without any does not know the
    instruction. */

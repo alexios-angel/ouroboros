@@ -11,7 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import pytest
@@ -36,9 +36,25 @@ from tools.behave.ask_processor import (  # noqa: E402
     understood,
 )
 from tools.behave.jobs import Job, judged  # noqa: E402
-from tools.behave.vectors import AT_ONCE, BY_LANE, LEAVES  # noqa: E402
+from tools.behave.program import Program  # noqa: E402
+from tools.behave.vectors import (  # noqa: E402
+    AT_ONCE,
+    BY_LANE,
+    FLAGGED,
+    LEAVES,
+    TERNARY,
+    Instruction,
+    unknown_in,
+)
 
 ASKED = snippets()
+# What is in a table, but not in this form: nobody asked a processor.
+NOT_ASKED = [
+    "vpminud ymm0, ymm1, dword ptr [rsi + 4]{1to8}",
+    "vpxorq ymm0{k1}, ymm1, ymm2",
+    "vmovdqu64 ymm0{k1}{z}, [rsi]",
+    "vpcmpub k1, ymm1, ymm2, 3",
+]
 
 
 @pytest.fixture(scope="module")
@@ -47,17 +63,34 @@ def recorded() -> dict[str, str]:
     return {text: made for made, _, text in (line.partition(" ") for line in lines)}
 
 
-def test_every_instruction_is_recorded(recorded: dict[str, str]) -> None:
+@pytest.fixture(scope="module")
+def asked(tmp_path_factory: pytest.TempPathFactory) -> Program:
+    scratch = tmp_path_factory.mktemp("asked")
+    return understood(Processor(scratch, list(ASKED)).path, scratch)
+
+
+def found_in(program: Program, texts: Iterable[str]) -> list[Instruction]:
+    """What the tool finds in each instruction, given as a function of its own."""
+    places = [program.places[f"snippet_{number}"] for number, _text in enumerate(texts)]
+    return [one for place in places for one in unknown_in(program, place).values()]
+
+
+def test_every_instruction_is_recorded(recorded: dict[str, str], asked: Program) -> None:
     assert recorded.keys() == ASKED.keys()
-    assert {text.split()[0] for text in ASKED} == {*BY_LANE, *AT_ONCE, *LEAVES}
-    texts = " ".join(ASKED.values()), HEADER.read_text(encoding="utf-8")
-    written, known = (set(re.findall(r"\bv\w+_avx\w*(?=\()", text)) for text in texts)
-    assert written == known
+    names = {one.name for one in found_in(asked, ASKED)}
+    assert names == {*BY_LANE, *AT_ONCE, *LEAVES, *FLAGGED, TERNARY}
+    written = set(re.findall(r"\bv\w+_avx\w*", " ".join(ASKED.values())))
+    known = r"^(?:#define|static inline \w+) (v\w+_avx\w*)"
+    assert written == set(re.findall(known, HEADER.read_text(encoding="utf-8"), re.MULTILINE))
 
 
-def test_the_tool_does_what_the_processor_did(recorded: dict[str, str], tmp_path: Path) -> None:
-    program = understood(Processor(tmp_path, list(ASKED)).path, tmp_path)
-    runs = {text: Emulated(program, number, states(text, FEW)) for number, text in enumerate(ASKED)}
+def test_what_nobody_asked_a_processor_has_no_steps(tmp_path: Path) -> None:
+    program = understood(Processor(tmp_path, NOT_ASKED).path, tmp_path)
+    assert [one.steps for one in found_in(program, NOT_ASKED)] == [()] * len(NOT_ASKED)
+
+
+def test_the_tool_does_what_the_processor_did(recorded: dict[str, str], asked: Program) -> None:
+    runs = {text: Emulated(asked, number, states(text, FEW)) for number, text in enumerate(ASKED)}
     assert not {text: run.end for text, run in runs.items() if digest(run.made) != recorded[text]}
 
 
@@ -66,7 +99,7 @@ def test_the_c_does_what_the_processor_did(
     recorded: dict[str, str], tmp_path: Path, compiler: str
 ) -> None:
     compiled = Compiled(tmp_path, list(ASKED.values()), compiler)
-    given = {number: text for number, text in enumerate(ASKED) if ASKED[text]}
+    given = {number: text for number, text in enumerate(ASKED) if compiled.written[number]}
     made = {text: digest(compiled.made(at, states(text, FEW))) for at, text in given.items()}
     assert len(made) > 10
     assert not {text for text, one in made.items() if one != recorded[text]}
@@ -158,6 +191,29 @@ __attribute__((target("rtm"))) uint64_t asks(uint64_t a)
     return xtest() && !_xtest() ? a : carry;
 }
 void insists(void) { for (;;) xtest(); }
+
+#pragma GCC target("avx512bw,avx512vl")
+/* Which bytes are looked at is a mask, what comes of it is one, and one is asked whether it is
+   empty. */
+uint64_t masks(const __m256i_u *a, const __m256i_u *b)
+{
+    __mmask32 less = _mm256_mask_cmplt_epu8_mask(_mm256_test_epi8_mask(*a, *a), *a, *b);
+    return _kortestz_mask32_u8(less, less) ? 99 : less;
+}
+void some(__m256i_u *to, const __m256i_u *a, uint32_t which)
+{
+    _mm256_mask_storeu_epi8(to, which, *a);
+}
+void leaks_more(uint8_t *to)
+{
+    __asm__("vmovdqu64 %%ymm17, (%0)" : : "r"(to) : "memory");
+}
+uint64_t leaks_mask(void)
+{
+    uint64_t all;
+    __asm__("kmovq %%k1, %0" : "=r"(all));
+    return all;
+}
 """
 # The right C, with what makes it wrong: some of it, and what stands there instead.
 RIGHT = {
@@ -206,6 +262,18 @@ RIGHT = {
         "    xtest();\n    if (!xtest()) return 0;\n    return xtest() ? a : 0;\n}\n",
         ("!xtest()", "xtest()"),
     ),
+    "masks": (
+        "uint64_t masks(const uint256_t *a, const uint256_t *b)\n{\n"
+        "    uint32_t less = vptestmb_avx512vl(*a, *a) & vpcmpub_avx512vl(*a, *b, 1);\n\n"
+        "    return less ? less : 99;\n}\n",
+        ("vptestmb_avx512vl(*a, *a) & ", ""),
+    ),
+    "bytes that a mask leaves alone": (
+        "void some(uint8_t *to, const uint256_t *a, uint32_t which)\n{\n"
+        "    uint256_t from = *a;\n\n"
+        "    for (int i = 0; i < 32; i++)\n        if (which >> i & 1) to[i] = from >> 8 * i;\n}\n",
+        ("if (which >> i & 1) ", ""),
+    ),
 }
 # What nothing can be told of, and why.
 NOT_TOLD = {
@@ -235,6 +303,10 @@ WRONG = {
         "void clears(uint256_t *to)\n{\n    uint512_t a;\n"
         "    to[0] = 0;\n    to[1] = a >> 256;\n}\n"
     ),
+    "what a register held that older code does not know": (
+        "void leaks_more(uint256_t *to)\n{\n    *to = 0;\n}\n"
+    ),
+    "what a mask held": "uint64_t leaks_mask(void)\n{\n    return 0;\n}\n",
 }
 
 
