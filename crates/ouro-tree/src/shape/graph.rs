@@ -457,7 +457,7 @@ fn renumber(nodes: &mut Vec<Node<'_>>) -> Vec<usize> {
 }
 
 /// The nodes that lead to each.
-fn before(nodes: &[Node<'_>]) -> Vec<SmallVec<[usize; 2]>> {
+pub(super) fn before(nodes: &[Node<'_>]) -> Vec<SmallVec<[usize; 2]>> {
     let mut before = vec![SmallVec::new(); nodes.len()];
     for (at, node) in nodes.iter().enumerate() {
         for edge in &node.exits {

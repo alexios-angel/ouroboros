@@ -5,7 +5,7 @@
 //! wrote `r` once and jumps past it. With `r` on both ways nothing jumps any
 //! more: `if (a) { s; if (b) { r; } } else if (c) { r; }`.
 
-use super::graph::Graph;
+use super::graph::{Graph, before};
 
 /// The most statements that copies may add for one that was there: about what
 /// goes with the label and the jumps.
@@ -30,20 +30,32 @@ pub(super) fn copy_passed(graph: &mut Graph<'_>) -> bool {
 
 /// Which nodes are short and gone past, by a way that stays in their loop.
 fn passed(graph: &Graph<'_>) -> Vec<bool> {
+    let count = graph.nodes.len();
+    let ways: Vec<_> = (0..count).map(|at| graph.short_way(at)).collect();
+    if ways.iter().all(Option::is_none) {
+        return vec![false; count];
+    }
+    let before = before(&graph.nodes);
+    let (gate, around) = (gates(graph), loops_around(graph));
+    let is_passed = |(at, to): (usize, &Option<usize>)| {
+        to.is_some_and(|to| {
+            let has_both = |first: usize| graph.loops[first].contains(&to);
+            let goes_past = |other: &usize| *other != at && graph.dominates(gate[at], *other);
+            before[to].iter().any(goes_past) && around[at].is_none_or(has_both)
+        })
+    };
+    ways.iter().enumerate().map(is_passed).collect()
+}
+
+/// The last gate on every way to each node.
+fn gates(graph: &Graph<'_>) -> Vec<usize> {
     let mut gate = vec![0; graph.nodes.len()];
     for (at, children) in graph.children.iter().enumerate() {
         for child in children {
             gate[*child] = at;
         }
     }
-    let around = loops_around(graph);
-    let is_passed = |at: usize| {
-        graph.short_way(at).is_some_and(|to| {
-            let has_both = |first: usize| graph.loops[first].contains(&to);
-            gate[at] == gate[to] && around[at].is_none_or(has_both)
-        })
-    };
-    (0..gate.len()).map(is_passed).collect()
+    gate
 }
 
 /// The start of the innermost loop around each node.

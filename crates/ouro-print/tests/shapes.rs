@@ -605,6 +605,40 @@ fn what_some_ways_go_past_is_written_on_the_others() {
     assert_eq!(c.matches("ask(3").count(), 2, "{c}");
 }
 
+#[test]
+fn ways_that_go_further_out_count_as_going_past() {
+    // As above, but 0 goes to 5 as well, past all of it.
+    let c = right_c(&[
+        block(&[1, 5], None, true),
+        block(&[2, 3], None, true),
+        block(&[4, 5], None, true),
+        block(&[4, 5], None, true),
+        block(&[5], None, true),
+        block(&[6], None, true),
+        block(&[], None, true),
+    ]);
+    assert!(!c.contains("goto"), "{c}");
+    assert_eq!(c.matches("ask(4").count(), 2, "{c}");
+}
+
+#[test]
+fn what_only_a_way_from_elsewhere_goes_past_stands_once() {
+    // `if (a) { if (b) { ask(2); } else { ask(3); } ask(4); }`, where only 0
+    // goes to 5 without 4, and that is not one of those that meet there.
+    let c = right_c(&[
+        block(&[1, 5], None, true),
+        block(&[2, 3], None, true),
+        block(&[4], None, true),
+        block(&[4], None, true),
+        block(&[5], None, true),
+        block(&[6, 7], None, true),
+        block(&[], None, true),
+        block(&[], None, true),
+    ]);
+    assert!(!c.contains("goto"), "{c}");
+    assert_eq!(c.matches("ask(4").count(), 1, "{c}");
+}
+
 /// Blocks with a loop that begins with 4. The ways out of it go through 1, which
 /// others go past: it is copied, and hands this on.
 fn left_through_a_copy(hands: Hands) -> [Block; 6] {
