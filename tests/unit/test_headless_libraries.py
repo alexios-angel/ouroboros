@@ -692,6 +692,15 @@ def test_a_library_is_not_saved_over_a_file_that_is_there(
     assert mine.read_bytes() == STATIC.read_bytes()
 
 
+def test_a_library_is_spoken_of_on_one_line_that_steers_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    program = tmp_path / "prog"
+    program.write_bytes(BASIC.read_bytes().replace(b"libc.so.6\0", b"l\x1b[2J\nxyz\0"))
+    assert headless(tmp_path, "-import", program) == 0
+    assert r"  [l\x1b[2J\nxyz] -> not found in project" in said(capsys)
+
+
 def test_an_absolute_name_is_looked_for_where_it_says(tmp_path: Path) -> None:
     folder = shelf(tmp_path, {"lib/libc.so.6": STATIC})
     empty = tmp_path / "empty"

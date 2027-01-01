@@ -21,6 +21,7 @@ from ouroboros._ouro import Pointers
 from ouroboros.core.bits import as_signed
 from ouroboros.core.events import FUNCTION_CREATED, SYMBOL_RENAMED, EventBus
 from ouroboros.core.io import BinaryBuffer
+from ouroboros.core.text import one_line
 from ouroboros.db.schema import migrate
 
 FETCH = 100
@@ -306,7 +307,16 @@ class ProgramDB:
         added = self._db.execute(
             "INSERT INTO segments (name, start, size, file_offset, file_size, readable,"
             " writable, executable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (name, start, size, file_offset, min(file_size, size), readable, writable, executable),
+            (
+                one_line(name),
+                start,
+                size,
+                file_offset,
+                min(file_size, size),
+                readable,
+                writable,
+                executable,
+            ),
         )
         if data is not None:
             self._db.execute("INSERT INTO block_bytes VALUES (?, ?)", (added.lastrowid, data))
@@ -519,7 +529,7 @@ class ProgramDB:
     ) -> None:
         self._db.execute(
             "INSERT INTO symbols (address, name, kind, size, source) VALUES (?, ?, ?, ?, ?)",
-            (address, name, kind, size, source),
+            (address, one_line(name), kind, size, source),
         )
 
     def symbols_at(self, address: int) -> list[Symbol]:
@@ -659,7 +669,9 @@ class ProgramDB:
         return row is not None
 
     def add_import(self, slot: int, name: str, library: str = "") -> None:
-        self._db.execute("INSERT OR REPLACE INTO imports VALUES (?, ?, ?)", (slot, name, library))
+        self._db.execute(
+            "INSERT OR REPLACE INTO imports VALUES (?, ?, ?)", (slot, one_line(name), library)
+        )
 
     def import_at(self, slot: int) -> str | None:
         row = self._db.execute("SELECT name FROM imports WHERE slot = ?", (slot,)).fetchone()
@@ -673,7 +685,8 @@ class ProgramDB:
         self._db.execute("UPDATE imports SET library = ? WHERE name = ?", (library, name))
 
     def add_library(self, name: str) -> None:
-        """A library the program names, after those it named before; again, nothing."""
+        """A library the program names, after those it named before; again, nothing. The name
+        is kept as the program has it: whether it is looked for depends on its signs."""
         self._db.execute("INSERT OR IGNORE INTO libraries (name) VALUES (?)", (name,))
 
     def libraries(self) -> list[tuple[str, str | None]]:
@@ -686,13 +699,13 @@ class ProgramDB:
 
     def add_export(self, address: int, name: str) -> None:
         """A name another program may link to, at its address."""
-        self._db.execute("INSERT OR IGNORE INTO exports VALUES (?, ?)", (name, address))
+        self._db.execute("INSERT OR IGNORE INTO exports VALUES (?, ?)", (one_line(name), address))
 
     def exports(self) -> Iterator[tuple[int, str]]:
         yield from self._rows("SELECT address, name FROM exports ORDER BY address, name")  # type: ignore[misc]
 
     def add_entry(self, address: int, name: str) -> None:
-        self._db.execute("INSERT OR IGNORE INTO entries VALUES (?, ?)", (address, name))
+        self._db.execute("INSERT OR IGNORE INTO entries VALUES (?, ?)", (address, one_line(name)))
 
     def entries(self) -> Iterator[tuple[int, str]]:
         yield from self._rows("SELECT address, name FROM entries ORDER BY address")  # type: ignore[misc]
@@ -744,6 +757,7 @@ class ProgramDB:
         already known."""
         if self._db.execute("SELECT 1 FROM functions WHERE entry = ?", (entry,)).fetchone():
             return False
+        name = name and one_line(name)
         if name is None:
             name, source = self.label_at(entry) or (f"FUN_{entry:08x}", "DEFAULT")
         elif source is None:
@@ -887,7 +901,7 @@ class ProgramDB:
 
     def add_thread_local(self, offset: int, name: str, size: int) -> None:
         self._db.execute(
-            "INSERT OR REPLACE INTO thread_locals VALUES (?, ?, ?)", (offset, name, size)
+            "INSERT OR REPLACE INTO thread_locals VALUES (?, ?, ?)", (offset, one_line(name), size)
         )
 
     def thread_local_at(self, offset: int) -> tuple[str, int] | None:
@@ -903,7 +917,8 @@ class ProgramDB:
         self, address: int, kind: str, detail: str, function: int | None = None
     ) -> None:
         self._db.execute(
-            "INSERT OR REPLACE INTO findings VALUES (?, ?, ?, ?)", (address, kind, detail, function)
+            "INSERT OR REPLACE INTO findings VALUES (?, ?, ?, ?)",
+            (address, kind, one_line(detail), function),
         )
 
     def clear_findings(self, function: int) -> None:

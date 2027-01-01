@@ -18,6 +18,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ouroboros.core.text import one_line
 from ouroboros.db.program import ProgramDB
 
 CLEAR = "\x1b[2J\x1b[H"
@@ -76,7 +77,7 @@ class View:
 
 
 def _cut(text: str, width: int) -> str:
-    return text[:width].ljust(width)
+    return one_line(text)[:width].ljust(width)
 
 
 def render(program: ProgramDB, view: View, width: int, height: int) -> str:

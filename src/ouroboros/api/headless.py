@@ -80,6 +80,7 @@ from ouroboros.api.project import (
 from ouroboros.api.script import SHIPPED, Current, Headless, ScriptError, run
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import PluginError, registry
+from ouroboros.core.text import one_line, visible
 from ouroboros.db.program import ProgramDB
 from ouroboros.loaders.common import LoaderError, load_binary
 from ouroboros.passes.pcode.shared import report_unguarded
@@ -100,6 +101,7 @@ class Log:
         self.file: TextIO | None = None if path is None else path.open("a", encoding="utf-8")
 
     def __call__(self, text: str) -> None:
+        text = visible(text)
         print(text, file=sys.stderr)
         if self.file is not None:
             self.file.write(text + "\n")
@@ -544,7 +546,7 @@ class Run:
             mirror=self.args.mirror,
             origin=origin,
             load=lambda path: self._load_library(path, loader),
-            say=lambda text: self.log(f"library: {text}"),
+            say=lambda text: self.log(f"library: {one_line(text)}"),
         ).run()
 
     def _load_library(self, bytes_path: Path, loader: str) -> ProgramDB | None:

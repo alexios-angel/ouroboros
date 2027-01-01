@@ -13,6 +13,7 @@ import dataclasses
 import json
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from functools import cache, partial
 from pathlib import Path
 
@@ -31,7 +32,7 @@ from ouroboros.api import (
     source,
     workspace,
 )
-from ouroboros.api.command import opened, say
+from ouroboros.api.command import opened, say, shown
 from ouroboros.api.export import function_texts, listing
 from ouroboros.api.flat import FlatProgramAPI
 from ouroboros.api.ghidra.objects import importable
@@ -739,6 +740,19 @@ def _ghidra(words: list[str]) -> int:
     return GHIDRA[words[0]](words[1:], prog=words[0])
 
 
+def _carried_out(args: argparse.Namespace) -> int:
+    """Run a command, and say what stopped it if something did."""
+    try:
+        result: int = args.run(args)
+    except KeyboardInterrupt:
+        say("stopped; `ouro resume` carries on from here")
+        return INTERRUPTED
+    except (OSError, ValueError, PluginError, LoaderError) as error:
+        say(f"ouro: {error}")
+        return 1
+    return result
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     words = list(sys.argv[1:] if argv is None else argv)
     # Run under the name of one of Ghidra's programs (a link named analyzeHeadless), it is
@@ -757,15 +771,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if words[:1] == ["ghidra"]:
         return _ghidra(words[1:])
     args = build_parser().parse_args(words)
-    try:
-        result: int = args.run(args)
-    except KeyboardInterrupt:
-        say("stopped; `ouro resume` carries on from here")
-        return INTERRUPTED
-    except (OSError, ValueError, PluginError, LoaderError) as error:
-        say(f"ouro: {error}")
-        return 1
-    return result
+    # These two talk with the terminal themselves.
+    with nullcontext() if args.command in ("tui", "shell") else shown():
+        return _carried_out(args)
 
 
 if __name__ == "__main__":

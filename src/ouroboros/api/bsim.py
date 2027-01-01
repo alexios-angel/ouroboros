@@ -52,6 +52,7 @@ from ouroboros.api.bsim_database import (
     say,
     set_metadata,
 )
+from ouroboros.api.command import shown
 from ouroboros.api.headless import MARK, SUFFIX
 from ouroboros.core.registry import PluginError
 from ouroboros.loaders.common import LoaderError, open_project
@@ -781,6 +782,7 @@ def parser(prog: str) -> argparse.ArgumentParser:
     return made
 
 
+@shown()
 def main(argv: Sequence[str], prog: str = "ouro bsim") -> int:
     made = parser(prog)
     if not argv:

@@ -8,6 +8,7 @@ from tests.support import CORPUS
 
 from ouroboros.__main__ import main
 from ouroboros.api.flat import FlatProgramAPI
+from ouroboros.core.text import STEERING
 from ouroboros.db.program import ProgramDB
 from ouroboros.ui.tui import REVERSE, View, handle, render
 
@@ -70,3 +71,56 @@ def test_tui_draws_and_moves(project: Path) -> None:
         # However far down, the view stays on a function.
         view.chosen = 10_000
         assert "(" in render(program, view, 80, 10).splitlines()[0]
+
+
+# What a name can hold: a new title for the window, the end of a line, and the sign that turns
+# the direction of writing. And what is left of it.
+STEERS = "a\x1b]0;title\x07\n\u202eb"
+SHOWN = "a\\x1b]0;title\\x07\\n\\u202eb"
+
+
+def test_a_name_is_kept_as_one_line_that_steers_nothing(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "x.ouro") as program:
+        program.add_segment(STEERS, 0, 16, 0, 0)
+        program.add_symbol(1, STEERS, "function")
+        program.add_import(2, STEERS)
+        program.add_export(3, STEERS)
+        program.add_entry(4, STEERS)
+        program.add_thread_local(5, STEERS, 8)
+        program.add_finding(6, "toolchain", STEERS)
+        program.add_function(7, STEERS)
+        function, variable = program.function_at(7), program.thread_local_at(5)
+        assert function is not None and variable is not None
+        kept = {
+            "segment": program.segments()[0].name,
+            "symbol": program.symbols_at(1)[0].name,
+            "import": next(program.imports())[1],
+            "export": next(program.exports())[1],
+            "entry": next(program.entries())[1],
+            "variable": variable[0],
+            "finding": next(program.findings())[2],
+            "function": function.name,
+        }
+    assert kept == dict.fromkeys(kept, SHOWN)
+
+
+def test_a_project_of_somebody_else_steers_nothing(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with ProgramDB(project) as program:
+        # Written past `ProgramDB`, as whoever makes a project file by hand can.
+        for table, column in (("functions", "name"), ("symbols", "name"), ("findings", "detail")):
+            program.execute(f"UPDATE {table} SET {column} = {column} || ?", (STEERS,))
+        program.commit()
+        assert "\x1b]" not in render(program, View(), 120, 30)
+    name = str(project)
+    assert main(["report", name]) == 0
+    assert main(["export", name, "--format", "ascii"]) == 0
+    assert main(["diff", name, name]) == 0
+    # Messages about what goes wrong, and those of `ouro headless` and `ouro bsim`.
+    assert main(["report", name + STEERS]) == 1
+    assert main(["headless", str(project.parent), "p", "-import", name + STEERS]) != 0
+    assert main(["bsim", "getmetadata", f"file:{name}{STEERS}"]) != 0
+    said = capsys.readouterr()
+    assert said.out.count("\\x1b]0;title") > 3 and said.err.count("\\x1b]0;title") > 2
+    assert STEERING.search(said.out + said.err) is None
