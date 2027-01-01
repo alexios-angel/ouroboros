@@ -11,10 +11,19 @@
 //! After rev.ng's Clift transforms, read for their ideas. None of their code
 //! is here.
 
+use std::iter::successors;
+
+use rustc_hash::FxHashMap;
+
 use crate::editor::Editor;
 use crate::tree::{BlockId, ExprId, ExprKind, Operator, StmtId, StmtKind, Tree};
 use crate::ty::Ty;
 use crate::uses::Above;
+
+/// How many expressions this has lie one in another at most. What walks over a
+/// tree calls itself for each, and a program may have 400,000 statements that
+/// could go one into the next.
+const DEEPEST: usize = 2_000;
 
 /// Write a value where it is read where only the next statement reads the
 /// variable it is put in, and two arms that set one variable as one `?:`.
@@ -25,7 +34,11 @@ pub fn copies(tree: &mut Tree, entry: u64) -> bool {
     let mut edit = Editor::new(tree);
     let stmts = edit.all_stmts();
     let changes = edit.settle(entry);
-    let mut pass = Copies { edit, gone: vec![] };
+    let mut pass = Copies {
+        edit,
+        gone: vec![],
+        depths: FxHashMap::default(),
+    };
     // The innermost first, so that an arm made one assignment can be chosen in
     // turn.
     for stmt in stmts.iter().rev() {
@@ -35,7 +48,7 @@ pub fn copies(tree: &mut Tree, entry: u64) -> bool {
     for block in pass.blocks(&stmts) {
         pass.carry(block);
     }
-    let Copies { mut edit, gone } = pass;
+    let Copies { mut edit, gone, .. } = pass;
     edit.take_out(&gone);
     edit.keep();
     changes
@@ -45,6 +58,9 @@ struct Copies<'t> {
     edit: Editor<'t>,
     /// What declares the variables that nothing uses any more.
     gone: Vec<StmtId>,
+    /// How many expressions lie one in another in each statement that was
+    /// written into another, or had one written into it.
+    depths: FxHashMap<StmtId, usize>,
 }
 
 /// One statement in the place of two that follow one another.
@@ -114,12 +130,46 @@ impl Copies<'_> {
         let Some(read) = read.filter(|read| self.edit.may_move(value, *read)) else {
             return false;
         };
+        // All of the one before but what sets the variable comes there.
+        let depth = self.depth_of(before) - 1 + self.depth_at(read);
+        let depth = depth.max(self.depth_of(stmt));
+        if !self.deepen(stmt, depth) {
+            return false;
+        }
         let var = self.edit.own(place);
         let declared = var.and_then(|var| self.edit.uses.declared_by(var));
         self.gone.extend(declared);
         self.edit.uses.drop_stmt(self.edit.tree, before);
         self.edit.write_at(value, read);
         true
+    }
+
+    /// Have a statement be this deep from here on, if that is not too deep. Gives
+    /// whether it is not.
+    fn deepen(&mut self, stmt: StmtId, depth: usize) -> bool {
+        let fits = depth <= DEEPEST;
+        if fits {
+            self.depths.insert(stmt, depth);
+        }
+        fits
+    }
+
+    /// How many expressions lie one in another in a statement.
+    fn depth_of(&mut self, stmt: StmtId) -> usize {
+        let tree = &*self.edit.tree;
+        *self.depths.entry(stmt).or_insert_with(|| {
+            let exprs = tree.exprs_of(stmt).into_iter();
+            exprs.map(|expr| tree.depth(expr)).max().unwrap_or(0)
+        })
+    }
+
+    /// How many expressions one lies in.
+    fn depth_at(&self, expr: ExprId) -> usize {
+        let above = |expr: &ExprId| match self.edit.uses.above(*expr) {
+            Above::Expr(above) => Some(above),
+            _ => None,
+        };
+        successors(above(&expr), above).count()
     }
 
     /// Where a statement reads a variable once, before it does anything else,
@@ -172,7 +222,7 @@ impl Copies<'_> {
         let Some((place, values)) = self.sides(arms) else {
             return;
         };
-        if !self.edit.tree.is_choice(values, is_short) {
+        if !self.edit.tree.is_choice(values, is_short) || !self.may_choose(stmt, arms) {
             return;
         }
         let value = self.choice(test, values, self.edit.tree[place].ty);
@@ -185,6 +235,13 @@ impl Copies<'_> {
         self.edit.hold_parts(assign);
         self.edit.uses.set_above(assign, Above::Stmt(stmt));
         self.edit.tree[stmt].kind = StmtKind::Expr(assign);
+    }
+
+    /// Whether an `if` is not too deep as a choice between what its arms set.
+    fn may_choose(&mut self, stmt: StmtId, arms: [BlockId; 2]) -> bool {
+        let sides = arms.map(|arm| self.depth_of(self.edit.tree[arm][0]) + 1);
+        let test = self.depth_of(stmt) + 2;
+        self.deepen(stmt, sides.into_iter().fold(test, usize::max))
     }
 
     /// The variable that both arms of an `if` do nothing but set, and to what.
@@ -217,6 +274,13 @@ impl Copies<'_> {
 }
 
 impl Tree {
+    /// How many expressions lie one in another in one, with itself.
+    fn depth(&self, expr: ExprId) -> usize {
+        let mut most = 0;
+        self.each_part(expr, |part| most = most.max(self.depth(part)));
+        most + 1
+    }
+
     /// Where `kept = first; place = second;` reads the place, if one step of
     /// that does what the two do: which way it goes, and whether what is kept is
     /// what the place held before it.
@@ -295,5 +359,81 @@ impl Tree {
         };
         let is_choice = |part: ExprId| matches!(self[part].kind, ExprKind::Choose(..));
         does_nothing && !self.any_under(value, &is_choice)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::small::Small;
+
+    /// How many statements of a kind a function has after the pass.
+    fn left(mut small: Small, is_one: fn(&StmtKind) -> bool) -> usize {
+        // To go through it takes more stack than a test has.
+        let on = std::thread::Builder::new().stack_size(1 << 28);
+        std::thread::scope(|all| {
+            let pass = on.spawn_scoped(all, || copies(&mut small.tree, 0));
+            pass.unwrap().join().unwrap()
+        });
+        let stmts = small.tree.all_stmts();
+        let is_one = |stmt: &&StmtId| is_one(&small.tree[**stmt].kind);
+        stmts.iter().filter(is_one).count()
+    }
+
+    fn set(small: &mut Small, var: usize, value: ExprId) -> StmtKind {
+        let place = small.tree.var(small.vars[var]);
+        StmtKind::Expr(small.tree.assign(place, value))
+    }
+
+    #[test]
+    fn what_would_lie_too_deep_stays_in_its_variable() {
+        // `b = a + 1; c = b + 1;` and so on, each read by the next one alone.
+        let mut small = Small::new(3_996);
+        for at in 1..=3_995 {
+            let (before, one) = (small.read(at - 1), small.number(1));
+            let sum = small.binary(Operator::Add, before, one);
+            let set = set(&mut small, at, sum);
+            small.run([set]);
+        }
+        // The first 1,997 are one, and so on: with what sets it, what is read
+        // and the variable that is, those lie 2,000 deep.
+        assert_eq!(left(small, |kind| matches!(kind, StmtKind::Expr(_))), 3);
+    }
+
+    #[test]
+    fn arms_that_would_lie_too_deep_stay_in_their_if() {
+        // `if (a) { b = 1; } else { if (a) { b = 1; } else { ... } }`.
+        let mut small = Small::new(2);
+        let (read, number) = (small.read(0), small.number(7));
+        let truth = small.tree.binary(Operator::Equal, read, number, Ty::BOOL);
+        let mut inner = set(&mut small, 1, truth);
+        for _ in 0..2_100 {
+            let one = small.number(1);
+            let arms = [set(&mut small, 1, one), inner].map(|kind| small.block([kind]));
+            inner = StmtKind::If(small.read(0), arms[0], arms[1]);
+        }
+        small.run([inner]);
+        assert_eq!(left(small, |kind| matches!(kind, StmtKind::If(..))), 104);
+    }
+
+    #[test]
+    fn a_test_that_would_lie_too_deep_stays_in_its_if() {
+        // `if (a + 1 + 1 ...) { b = 1; } else { b = 2; }`, with so many sums.
+        for (sums, stay) in [(1_996, 0), (1_997, 1)] {
+            let mut small = Small::new(2);
+            let mut test = small.read(0);
+            for _ in 0..sums {
+                let one = small.number(1);
+                test = small.binary(Operator::Add, test, one);
+            }
+            let arms = [1, 2].map(|number| {
+                let number = small.number(number);
+                let kind = set(&mut small, 1, number);
+                small.block([kind])
+            });
+            small.run([StmtKind::If(test, arms[0], arms[1])]);
+            let is_if = |kind: &StmtKind| matches!(kind, StmtKind::If(..));
+            assert_eq!(left(small, is_if), stay);
+        }
     }
 }
