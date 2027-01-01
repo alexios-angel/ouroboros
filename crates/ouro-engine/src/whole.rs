@@ -165,7 +165,7 @@ impl Looked<'_> {
         take: Taker<'_>,
     ) -> io::Result<(Report, Written)> {
         let known = self.known;
-        let project = Project::new(draft, known.ground, &self.looks);
+        let project = Project::new(draft, known.ground, &self.looks).within(limits.memory);
         let keep = |made: Made<'_>| {
             project.keep(&made);
             take(made);

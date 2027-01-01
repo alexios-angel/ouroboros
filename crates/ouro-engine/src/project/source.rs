@@ -40,7 +40,7 @@ impl Writer<'_> {
             if kept.has_c() && !self.plan.shared[*number as usize] {
                 text.extend(b"static ");
             }
-            text.extend(kept.text().into_bytes());
+            text.extend_from_slice(kept.text().as_bytes());
             // The empty line that ends each function stands before it here.
             text.pop();
         }

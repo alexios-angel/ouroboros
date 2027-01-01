@@ -14,6 +14,7 @@
 //! | `structures` | where the structures of a program are defined    |
 //! | `source`   | a source file and its header                       |
 
+use std::borrow::Cow;
 use std::sync::OnceLock;
 use std::{fmt, io};
 
@@ -23,6 +24,7 @@ use rayon::prelude::*;
 
 use crate::ground::Ground;
 use crate::known::Surveyed;
+use crate::limits::Shelf;
 use crate::maker::Look;
 use crate::whole::Made;
 
@@ -70,19 +72,28 @@ pub(crate) struct Project<'a> {
     refers: Vec<(u32, u64)>,
     /// What there is of each function that is done.
     kept: Vec<OnceLock<Kept>>,
+    /// Where the C of those is kept that need not be packed.
+    shelf: Shelf,
 }
 
 /// What there is of a function until its file is written.
 pub(crate) struct Kept {
     /// The structures that it has, each with an empty line after it.
     structures: Box<str>,
-    /// Its C, packed: that of a large program is more than memory should hold.
-    packed: Box<[u8]>,
+    /// Its C.
+    text: Text,
     /// What structures are called instead in that.
     names: Names,
     /// What stands before its body. Empty for a function that has no C.
     heading: Box<str>,
     mentions: Mentions,
+}
+
+/// The C of a function.
+enum Text {
+    Plain(Box<str>),
+    /// That of a very large program is more than memory should hold.
+    Packed(Box<[u8]>),
 }
 
 impl<'a> Project<'a> {
@@ -109,7 +120,14 @@ impl<'a> Project<'a> {
                 .iter()
                 .map(|_| OnceLock::new())
                 .collect(),
+            shelf: Shelf::new(None),
         }
+    }
+
+    /// The same where the process should hold no more memory than this.
+    pub fn within(self, memory: Option<u64>) -> Self {
+        let shelf = Shelf::new(memory);
+        Self { shelf, ..self }
     }
 
     /// Find out which functions are of one source file.
@@ -132,14 +150,14 @@ impl<'a> Project<'a> {
         let kept = match &made.text {
             Ok(text) => Kept {
                 structures: made.structures.into(),
-                packed: packed(text),
+                text: self.text(text),
                 names: Names::default(),
                 heading: text.split("\n{\n").next().unwrap_or_default().into(),
                 mentions: Mentions::of(made.tree, made.entry, self.ground),
             },
             Err(refused) => Kept {
                 structures: Box::default(),
-                packed: packed(&refused.instead_of(made.entry)),
+                text: self.text(&refused.instead_of(made.entry)),
                 names: Names::default(),
                 heading: Box::default(),
                 mentions: Mentions::default(),
@@ -147,6 +165,15 @@ impl<'a> Project<'a> {
         };
         // Each function is made once.
         let _ = self.kept[made.index].set(kept);
+    }
+
+    /// Keep the C of a function as it is, or packed where that takes too much.
+    fn text(&self, text: &str) -> Text {
+        if self.shelf.takes(text.len()) {
+            Text::Plain(text.into())
+        } else {
+            Text::Packed(compress_prepend_size(text.as_bytes()).into())
+        }
     }
 
     /// Write the files, once every function is done.
@@ -191,15 +218,25 @@ impl<'a> Project<'a> {
 
 impl Kept {
     /// Its C.
-    fn text(&self) -> String {
-        let text = decompress_size_prepended(&self.packed).expect("it was packed here");
-        let text = String::from_utf8(text).expect("it is C");
-        self.names.put_into(text)
+    fn text(&self) -> Cow<'_, str> {
+        self.names.put_into(self.text.read())
     }
 
     /// Whether it has C. One that has none has a comment that says why.
     fn has_c(&self) -> bool {
         !self.heading.is_empty()
+    }
+}
+
+impl Text {
+    fn read(&self) -> Cow<'_, str> {
+        match self {
+            Self::Plain(text) => Cow::Borrowed(text),
+            Self::Packed(packed) => {
+                let text = decompress_size_prepended(packed).expect("it was packed here");
+                Cow::Owned(String::from_utf8(text).expect("it is C"))
+            }
+        }
     }
 }
 
@@ -210,10 +247,6 @@ impl Written {
             headers: self.headers + other.headers,
         }
     }
-}
-
-fn packed(text: &str) -> Box<[u8]> {
-    compress_prepend_size(text.as_bytes()).into()
 }
 
 /// Write a source file and its header, each if there is anything in it.
@@ -864,6 +897,18 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
             });
         }
         made
+    }
+
+    #[test]
+    fn what_was_packed_is_read_as_it_was_written() {
+        let (folder, given) = (Folder::new("packed"), ground(b""));
+        let text = "int f(void)\n{\n}\n\n";
+        for memory in [None, Some(1 << 10)] {
+            let project = Project::new(draft(&folder), &given, &[]).within(memory);
+            let kept = project.text(text);
+            assert_eq!(matches!(kept, Text::Packed(_)), memory.is_some());
+            assert_eq!(kept.read(), text);
+        }
     }
 
     /// Keep a function as if it was made that gives the file which is in a

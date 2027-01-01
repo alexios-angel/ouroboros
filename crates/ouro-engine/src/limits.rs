@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::process::exit;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -59,6 +60,31 @@ fn watch(most: u64, then: impl FnOnce() + Send + 'static) {
 /// How much memory this process holds. 0 where the system does not say.
 fn held() -> u64 {
     memory_stats::memory_stats().map_or(0, |held| held.physical_mem as u64)
+}
+
+/// How much is kept as it is where nobody says how much memory there may be.
+const UNTOLD: u64 = 4 << 30;
+
+/// Where things are kept as they are until it is full.
+pub(crate) struct Shelf {
+    most: u64,
+    taken: AtomicU64,
+}
+
+impl Shelf {
+    /// It is full once the process holds about half of the memory that it may.
+    pub fn new(most: Option<u64>) -> Self {
+        Self {
+            most: most.map_or(UNTOLD, |most| (most / 2).saturating_sub(held())),
+            taken: AtomicU64::new(0),
+        }
+    }
+
+    /// Whether there is still place for this many bytes. If so they have it.
+    pub fn takes(&self, bytes: usize) -> bool {
+        let bytes = bytes as u64;
+        self.taken.fetch_add(bytes, Relaxed) + bytes <= self.most
+    }
 }
 
 /// Where threads wait until there is memory for what they do.
@@ -120,6 +146,16 @@ mod tests {
         assert_eq!(together(Some(1)), 1);
         assert!(together(Some(u64::MAX)) > 1);
         assert!(together(None) > 1);
+    }
+
+    #[test]
+    fn a_shelf_takes_what_half_of_the_memory_has_place_for() {
+        // Here the least that any process holds is more than nothing.
+        assert!(!Shelf::new(Some(1 << 10)).takes(1));
+        let shelf = Shelf::new(Some(2 * held() + (1 << 30)));
+        assert!(shelf.takes(1 << 20) && !shelf.takes(1 << 30));
+        let shelf = Shelf::new(None);
+        assert!(shelf.takes(3 << 30) && !shelf.takes(2 << 30));
     }
 
     #[test]

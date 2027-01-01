@@ -5,6 +5,7 @@
 //! its own, `structures.h`. Any other stands in the file of its function: in the
 //! header where another file uses it, and else before the functions.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hash};
 use std::iter::once;
@@ -194,14 +195,14 @@ impl Joined<'_> {
 
 impl Names {
     /// A text of C in which structures are called so.
-    pub fn put_into(&self, text: String) -> String {
+    pub fn put_into<'t>(&self, text: Cow<'t, str>) -> Cow<'t, str> {
         let mut names = self.0.split(' ');
         let pairs = std::iter::from_fn(|| Some((names.next()?, names.next()?)));
         let pairs: FxHashMap<&str, &str> = pairs.collect();
         if pairs.is_empty() {
             return text;
         }
-        renamed(&text, |name| pairs.get(name).unwrap_or(&name))
+        renamed(&text, |name| pairs.get(name).unwrap_or(&name)).into()
     }
 }
 
@@ -366,8 +367,8 @@ impl Writer<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Text;
     use super::super::mentions::Mentions;
-    use super::super::packed;
     use super::*;
 
     /// Functions that are of these files.
@@ -383,7 +384,7 @@ mod tests {
         let names = Names("s_1_1 s_0_2".into());
         let text = "int f(struct s_1_1 *a, struct s_1_10 *b)\n{\n    struct s_1_1 c;\n}\n";
         let wanted = "int f(struct s_0_2 *a, struct s_1_10 *b)\n{\n    struct s_0_2 c;\n}\n";
-        assert_eq!(names.put_into(text.to_owned()), wanted);
+        assert_eq!(names.put_into(text.into()), wanted);
     }
 
     fn list(name: &str, next: &str) -> String {
@@ -425,7 +426,7 @@ mod tests {
         let heading = format!("void f(struct {name} *a)");
         Kept {
             structures: format!("struct {name} {{\n    int b;\n}};\n\n").into(),
-            packed: packed(&format!("{heading}\n{{\n    a->b = 1;\n}}\n")),
+            text: Text::Plain(format!("{heading}\n{{\n    a->b = 1;\n}}\n").into()),
             heading: heading.into(),
             names: Names::default(),
             mentions: Mentions {
