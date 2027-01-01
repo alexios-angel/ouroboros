@@ -10,15 +10,17 @@
 //! What this ends with does not hang on the order in which the rules are
 //! asked: a rule only ever lets more run, or takes a value from nothing known
 //! to one number to no constant, so there is one answer that every order comes
-//! to. Here they are asked block after block, until a whole round changes
-//! nothing.
+//! to. Here the operations of a block are asked once something leads to it.
+//! Later only those are asked again that read a value of which more is known.
+
+use std::mem::{replace, take};
 
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::folds::{fork_of, go_one_way};
-use crate::function::{BlockId, Function, OpId, Use, ValueId};
+use crate::function::{BlockId, Function, OpId, ValueId};
 use crate::inputs::at;
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::regions::erase_unreachable_blocks;
@@ -39,14 +41,13 @@ enum Seen {
 impl Seen {
     /// Take in what one more way gives. True if this changed.
     fn join(&mut self, given: Self) -> bool {
-        let joined = match (*self, given) {
-            (Self::Nothing, other) | (other, Self::Nothing) => other,
-            (Self::One(held), Self::One(new)) if held == new => *self,
+        *self = match (&*self, given) {
+            (_, Self::Nothing) | (Self::Many, _) => return false,
+            (Self::One(held), Self::One(new)) if *held == new => return false,
+            (Self::Nothing, _) => given,
             _ => Self::Many,
         };
-        let changed = joined != *self;
-        *self = joined;
-        changed
+        true
     }
 }
 
@@ -57,9 +58,13 @@ struct Constants<'a> {
     seen: Vec<Seen>,
     /// Whether a block can run, by the block's number.
     runs: Vec<bool>,
-    /// The edges that can be taken, each as the block it leaves and the
-    /// block it enters. Two ways from one block to another are one edge.
-    taken: FxHashSet<(BlockId, BlockId)>,
+    /// The blocks that can run and whose operations were not asked yet.
+    entered: Vec<BlockId>,
+    /// The operations that were asked and read a value of which more is known
+    /// since.
+    again: FxHashSet<OpId>,
+    /// Whether an operation was asked that reads what nothing was known of.
+    waits: bool,
 }
 
 impl<'a> Constants<'a> {
@@ -68,160 +73,144 @@ impl<'a> Constants<'a> {
             function,
             seen: vec![Seen::Nothing; function.values.len()],
             runs: vec![false; function.blocks.len()],
-            taken: FxHashSet::default(),
+            entered: Vec::new(),
+            again: FxHashSet::default(),
+            waits: false,
         };
         let Some(entry) = function.entry() else {
             return Ok(found);
         };
         // The first block runs, and nobody knows what it is entered with.
-        found.runs[entry.index()] = true;
+        found.enter(entry);
         for argument in &function[entry].args {
-            found.seen[argument.index()] = Seen::Many;
+            found.learn(*argument, Seen::Many);
         }
-        while found.round()? {}
-        Ok(found)
+        loop {
+            while let Some(block) = found.entered.pop() {
+                found.run(block)?;
+            }
+            if found.again.is_empty() {
+                return Ok(found);
+            }
+            for op in take(&mut found.again) {
+                found.ask(op)?;
+            }
+        }
     }
 
-    /// Ask every rule of every block that can run. True if one of them
-    /// changed what is known.
-    fn round(&mut self) -> Result<bool, Stop> {
+    /// Something leads to a block.
+    fn enter(&mut self, block: BlockId) {
+        if !replace(&mut self.runs[block.index()], true) {
+            self.entered.push(block);
+        }
+    }
+
+    /// Ask the operations of a block, one after the other.
+    fn run(&mut self, block: BlockId) -> Result<(), Stop> {
         let function = self.function;
-        let mut changed = false;
-        for block in function.blocks_in_order() {
-            if !self.runs[block.index()] {
-                continue;
+        for op in function.ops_of(block) {
+            if !function[op].successors.is_empty() && function[block].last_op != Some(op) {
+                return Err(Stop::NotRepeated(
+                    "an operation that leads on from the middle of a block",
+                ));
             }
-            changed |= self.enter(block)?;
-            for op in function.ops_of(block) {
-                if !function[op].successors.is_empty() && function[block].last_op != Some(op) {
-                    return Err(Stop::NotRepeated(
-                        "an operation that leads on from the middle of a block",
-                    ));
-                }
-                changed |= self.compute(op)?;
-            }
-            changed |= self.leave(block)?;
+            self.ask(op)?;
         }
-        Ok(changed)
+        Ok(())
     }
 
-    /// A block's arguments are what the edges that can be taken hand it. The
-    /// first block has no such edge to go by.
-    fn enter(&mut self, block: BlockId) -> Result<bool, Stop> {
+    /// Take in what a value is given. If it is no longer what its readers were
+    /// told, they are asked again.
+    fn learn(&mut self, value: ValueId, given: Seen) {
         let function = self.function;
-        let arguments = &function[block].args;
-        if arguments.is_empty() || function.entry() == Some(block) {
-            return Ok(false);
+        let seen = &mut self.seen[value.index()];
+        let is_first = *seen == Seen::Nothing;
+        if !seen.join(given) || is_first && !self.waits {
+            return;
         }
-        let mut changed = false;
-        for branch in function.branches_to(block) {
-            let from = function[branch.op].block.ok_or(Stop::NotRepeated(
-                "an operation in no block leads to a block",
-            ))?;
-            if self.taken.contains(&(from, block)) {
-                changed |= self.take_over(branch, arguments)?;
+        for reader in function.readers(value) {
+            let block = function[reader.op].block;
+            if block.is_some_and(|block| self.runs[block.index()]) {
+                self.again.insert(reader.op);
             }
         }
-        Ok(changed)
     }
 
-    /// Take in what a branch hands the block that has these arguments. True if
-    /// that is news of one of them.
-    fn take_over(&mut self, branch: Use, arguments: &[ValueId]) -> Result<bool, Stop> {
-        let function = self.function;
-        let Some(spans) = function.spans(branch.op) else {
-            // A jump that hands nothing on says nothing of the arguments.
-            return Ok(self.know_no_constant(arguments));
-        };
-        let span = spans.get(branch.index as usize);
-        let handed = span
-            .and_then(|(first, count)| function[branch.op].operands.get(*first..first + count))
-            .filter(|handed| handed.len() == arguments.len())
-            .ok_or(Stop::NotRepeated(
-                "a branch that hands on other than its block takes",
-            ))?;
-        let mut changed = false;
-        for (argument, value) in arguments.iter().zip(handed) {
-            let given = self.seen[value.index()];
-            changed |= self.seen[argument.index()].join(given);
-        }
-        Ok(changed)
-    }
-
-    /// None of `values` is a constant. True if that is news of one of them.
-    fn know_no_constant(&mut self, values: &[ValueId]) -> bool {
-        let mut changed = false;
-        for value in values {
-            changed |= self.seen[value.index()].join(Seen::Many);
-        }
-        changed
-    }
-
-    /// Those of `values` that are one number each, as these. None while
-    /// nothing is known yet of one of them.
-    fn numbers_among(&self, values: &[ValueId]) -> Option<SmallVec<[Number; 2]>> {
-        let mut numbers = SmallVec::new();
-        for value in values {
-            match self.seen[value.index()] {
-                Seen::Nothing => return None,
-                Seen::One(number) => numbers.push(number),
-                Seen::Many => {}
-            }
-        }
-        Some(numbers)
-    }
-
-    /// What an operation makes of what it reads, once all it reads was given
-    /// something.
-    fn compute(&mut self, op: OpId) -> Result<bool, Stop> {
+    /// What an operation makes of what it reads, and where it leads, once all
+    /// it reads was given something.
+    fn ask(&mut self, op: OpId) -> Result<(), Stop> {
         let function = self.function;
         let held = &function[op];
-        let results: SmallVec<[ValueId; 1]> = function.results(op).collect();
-        // What is no constant stays none, whatever more is learnt.
-        if results
-            .iter()
-            .all(|result| self.seen[result.index()] == Seen::Many)
-        {
-            return Ok(false);
+        let mut is_known = true;
+        for operand in &held.operands {
+            match self.seen[operand.index()] {
+                Seen::Nothing => {
+                    self.waits = true;
+                    return Ok(());
+                }
+                Seen::One(_) => {}
+                Seen::Many => is_known = false,
+            }
         }
-        let Some(numbers) = self.numbers_among(&held.operands) else {
-            return Ok(false);
-        };
-        let folded = if numbers.len() < held.operands.len() {
-            None
-        } else if held.kind.opcode().is_some()
-            && matches!(self.seen[results[0].index()], Seen::One(_))
-        {
-            // It was worked out from these same numbers before: one that is
-            // read has not changed while it is still one number.
-            return Ok(false);
-        } else {
-            function.made_of(op, &numbers)?
-        };
-        Ok(match folded {
-            Some(number) => self.seen[results[0].index()].join(Seen::One(number)),
-            None => self.know_no_constant(&results),
-        })
+        if !held.successors.is_empty() {
+            self.lead_on(op)?;
+        }
+        let number = if is_known { self.number(op)? } else { None };
+        for result in function.results(op) {
+            self.learn(result, number.map_or(Seen::Many, Seen::One));
+        }
+        Ok(())
     }
 
-    /// The blocks that a block's last operation can lead to run, and the
-    /// edges to them can be taken. Nothing is said until all that the
-    /// operation reads was given something.
-    fn leave(&mut self, block: BlockId) -> Result<bool, Stop> {
-        let Some(last) = self.function[block].last_op else {
-            return Ok(false);
+    /// What an operation makes of numbers alone.
+    fn number(&self, op: OpId) -> Result<Option<Number>, Stop> {
+        let operands = self.function[op].operands.iter();
+        let numbers = operands.filter_map(|operand| match self.seen[operand.index()] {
+            Seen::One(number) => Some(number),
+            Seen::Nothing | Seen::Many => None,
+        });
+        let numbers: SmallVec<[Number; 2]> = numbers.collect();
+        self.function.made_of(op, &numbers)
+    }
+
+    /// The blocks that an operation can lead to run, and take what it hands
+    /// them. Two ways to one block are both taken, or none is.
+    fn lead_on(&mut self, op: OpId) -> Result<(), Stop> {
+        let function = self.function;
+        let held = &function[op];
+        let (ways, spans) = (self.ways_from(op)?, function.spans(op));
+        for (index, block) in held.successors.iter().enumerate() {
+            if ways.len() == 1 && ways[0] != *block {
+                continue;
+            }
+            self.enter(*block);
+            let handed = spans.as_ref().map(|spans| {
+                let (first, count) = spans.get(index).copied().unwrap_or_default();
+                held.operands.get(first..first + count).unwrap_or_default()
+            });
+            self.take_over(handed, &function[*block].args)?;
+        }
+        Ok(())
+    }
+
+    /// Take in what a way hands the block that has these arguments.
+    fn take_over(&mut self, handed: Option<&[ValueId]>, arguments: &[ValueId]) -> Result<(), Stop> {
+        let Some(handed) = handed else {
+            // A jump that hands nothing on says nothing of the arguments.
+            for argument in arguments {
+                self.learn(*argument, Seen::Many);
+            }
+            return Ok(());
         };
-        let held = &self.function[last];
-        let nothing_yet = |operand: &ValueId| self.seen[operand.index()] == Seen::Nothing;
-        if held.successors.is_empty() || held.operands.iter().any(nothing_yet) {
-            return Ok(false);
+        if handed.len() != arguments.len() {
+            return Err(Stop::NotRepeated(
+                "a branch that hands on other than its block takes",
+            ));
         }
-        let mut changed = false;
-        for way in self.ways_from(last)? {
-            self.runs[way.index()] = true;
-            changed |= self.taken.insert((block, *way));
+        for (argument, value) in arguments.iter().zip(handed) {
+            self.learn(*argument, self.seen[value.index()]);
         }
-        Ok(changed)
+        Ok(())
     }
 
     /// Where an operation can lead. A branch that goes by one number has one
@@ -293,14 +282,15 @@ pub(crate) fn propagate_constants(function: &mut Function) -> Result<bool, Stop>
 impl Function {
     /// Do it for the values a block is handed and makes. True if there was one.
     fn write_numbers(&mut self, block: BlockId, seen: &[Seen]) -> Result<bool, Stop> {
-        let mut values = self[block].args.clone();
-        values.extend(self.ops_of(block).flat_map(|op| self.results(op)));
-        values.retain(|value| is_to_be_written(self, *value));
+        let made = self.ops_of(block).flat_map(|op| self.results(op));
+        let values = self[block].args.iter().copied().chain(made);
+        let numbers = values.filter_map(|value| match seen[value.index()] {
+            Seen::One(number) if is_to_be_written(self, value) => Some((value, number)),
+            _ => None,
+        });
+        let numbers: Vec<(ValueId, Number)> = numbers.collect();
         let mut changed = false;
-        for value in values {
-            let Seen::One(number) = seen[value.index()] else {
-                continue;
-            };
+        for (value, number) in numbers {
             let made = self.make_constant(self[value].ty, number);
             match self.maker(value) {
                 Some(maker) => self.insert_before(made, maker)?,
@@ -354,8 +344,10 @@ fn case_of(cases: &[i64], number: Number, bits: u32) -> usize {
 mod tests {
     use super::*;
     use crate::function::testing::{Build, text};
+    use crate::testing::made_up::{chances, made_up};
     use crate::testing::register;
     use ouro_core::Opcode::{IntAdd, IntDiv};
+    use proptest::prelude::*;
 
     /// The types of these tests, by their place: a word, a flag, and one
     /// that is no plain integer.
@@ -519,6 +511,38 @@ mod tests {
         let found = found(&function);
         assert_eq!(found.runs, [true, true, false, true]);
         assert_eq!(found.seen[met.index()], five());
+    }
+
+    #[test]
+    fn a_block_that_never_runs_is_not_asked_when_more_is_known_of_what_it_reads() {
+        // The count is zero when the loop is entered, and no constant once it
+        // goes round. The block that would hand it on is never entered, so zero
+        // is all that is handed on.
+        let mut build = Build::new(WIDTHS);
+        let [entry, after, never] = [(); 3].map(|()| build.block(&[]));
+        let [turn, meet] = [(); 2].map(|()| build.block(&[WORD]));
+        let (zero, count) = (build.constant(entry, 0, WORD), build.argument(turn, 0));
+        build.branch(entry, turn, &[zero]);
+        build.other(turn, &[], &[turn, after]);
+        build.split(after, zero, (never, &[]), (meet, &[zero]));
+        build.branch(never, meet, &[count]);
+        build.other(meet, &[], &[]);
+        let function = build.done();
+
+        let found = found(&function);
+        assert!(!found.runs[never.index()]);
+        assert_eq!(found.seen[count.index()], Seen::Many);
+        assert_eq!(found.seen[function[meet].args[0].index()], Seen::One(ZERO));
+    }
+
+    #[test]
+    fn a_branch_that_hands_on_other_than_its_block_takes_is_an_error() {
+        let mut build = Build::new(WIDTHS);
+        let entry = build.block(&[]);
+        let after = build.block(&[WORD]);
+        build.branch(entry, after, &[]);
+        build.other(after, &[], &[]);
+        assert!(Constants::of(&build.done()).is_err());
     }
 
     #[test]
@@ -802,5 +826,18 @@ mod tests {
         assert!(!seen.join(five()));
         assert!(!seen.join(Seen::Nothing));
         assert_eq!(seen, Seen::Many);
+    }
+
+    proptest! {
+        #[test]
+        fn nothing_more_is_known_once_all_that_runs_is_asked_again(chances in chances()) {
+            let function = made_up(&chances);
+            let mut found = found(&function);
+            let (seen, runs) = (found.seen.clone(), found.runs.clone());
+            for block in function.blocks_in_order().filter(|block| runs[block.index()]) {
+                found.run(block).unwrap();
+            }
+            prop_assert_eq!((found.seen, found.runs), (seen, runs));
+        }
     }
 }
