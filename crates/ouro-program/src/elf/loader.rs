@@ -2,9 +2,10 @@
 
 use object::Endianness;
 use object::elf::{self, Machine, RelocationType};
-use object::read::elf::{Crel, FileHeader, SectionHeader, Sym, SymbolTable};
+use object::read::elf::{Crel, FileHeader, SectionHeader, Sym};
 
 use super::Reader;
+use super::names::Symbols;
 use crate::fill::text;
 use crate::{Import, Sources, Start, Unreadable};
 
@@ -46,18 +47,13 @@ const fn action(machine: Machine, kind: RelocationType) -> Option<Action> {
 
 impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     /// Read all relocations. `tables` has the symbols they name.
-    pub(super) fn relocations(
-        &mut self,
-        tables: &[SymbolTable<'data, Elf>],
-    ) -> Result<(), Unreadable> {
+    pub(super) fn relocations(&mut self, tables: &[Symbols<'data, Elf>]) -> Result<(), Unreadable> {
         for section in self.sections.iter() {
-            let linked = tables
-                .iter()
-                .find(|t| t.section() == section.link(self.endian));
-            let symbols = linked.copied().unwrap_or_default();
+            let link = section.link(self.endian);
+            let symbols = tables.iter().find(|one| one.table.section() == link);
             match section.sh_type(self.endian) {
-                elf::SHT_RELA => self.with_numbers(section, &symbols)?,
-                elf::SHT_REL => self.without_numbers(section, &symbols)?,
+                elf::SHT_RELA => self.with_numbers(section, symbols)?,
+                elf::SHT_REL => self.without_numbers(section, symbols)?,
                 elf::SHT_RELR => self.packed(section)?,
                 _ => {}
             }
@@ -70,12 +66,12 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     fn with_numbers(
         &mut self,
         section: &Elf::SectionHeader,
-        symbols: &SymbolTable<'data, Elf>,
+        symbols: Option<&Symbols<'data, Elf>>,
     ) -> Result<(), Unreadable> {
         self.table(section)?;
         let list = section.rela(self.endian, self.data)?;
         for entry in list.map_or(&[][..], |(list, _)| list) {
-            self.relocate(&Crel::from_rela(entry, self.endian, false), symbols);
+            self.relocate(&Crel::from_rela(entry, self.endian, false), symbols)?;
         }
         Ok(())
     }
@@ -84,14 +80,14 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     fn without_numbers(
         &mut self,
         section: &Elf::SectionHeader,
-        symbols: &SymbolTable<'data, Elf>,
+        symbols: Option<&Symbols<'data, Elf>>,
     ) -> Result<(), Unreadable> {
         self.table(section)?;
         let list = section.rel(self.endian, self.data)?;
         for entry in list.map_or(&[][..], |(list, _)| list) {
             let mut entry = Crel::from_rel(entry, self.endian);
             entry.r_addend = self.number_at(self.at(entry.r_offset)).cast_signed();
-            self.relocate(&entry, symbols);
+            self.relocate(&entry, symbols)?;
         }
         Ok(())
     }
@@ -108,29 +104,32 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     }
 
     /// Note what one relocation does.
-    fn relocate(&mut self, entry: &Crel, symbols: &SymbolTable<'data, Elf>) {
+    fn relocate(
+        &mut self,
+        entry: &Crel,
+        symbols: Option<&Symbols<'data, Elf>>,
+    ) -> Result<(), Unreadable> {
         let slot = self.at(entry.r_offset);
         let own = entry.r_addend.cast_unsigned();
-        let symbol = symbols.symbols().get(entry.r_sym as usize);
+        let symbol = |one: &Symbols<'data, Elf>| one.table.symbols().get(entry.r_sym as usize);
+        let symbol = symbols.and_then(|symbols| Some((symbols, symbol(symbols)?)));
         match (action(self.machine, entry.r_type), symbol) {
             (Some(Action::Relative), _) => self.point(slot, own),
             (Some(Action::Chosen), _) => self.choose(slot, own),
-            (Some(action), Some(symbol)) => {
-                let name = symbols.symbol_name(self.endian, symbol);
-                let name = text(name.unwrap_or_default());
+            (Some(Action::Copy), Some((symbols, symbol))) => {
+                let name = self.unread.name(symbols.name(self.endian, symbol))?;
+                self.program.copies.push(slot);
+                self.program.add_name(slot, text(name));
+            }
+            (Some(action), Some((symbols, symbol))) => {
+                let is_sum = action == Action::Sum;
+                let added = if is_sum { entry.r_addend } else { 0 };
                 let value: u64 = symbol.st_value(self.endian).into();
-                let added = if action == Action::Sum {
-                    entry.r_addend
-                } else {
-                    0
-                };
-                if action == Action::Copy {
-                    self.program.copies.push(slot);
-                    self.program.add_name(slot, name);
-                } else if symbol.is_undefined(self.endian) {
+                if symbol.is_undefined(self.endian) {
+                    let name = self.unread.name(symbols.name(self.endian, symbol))?;
                     self.program.imports.push(Import {
                         slot,
-                        name: name.into(),
+                        name: text(name).into(),
                         added,
                         library: None,
                     });
@@ -142,6 +141,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// Note that the loader puts an address of the file into a slot.

@@ -5,10 +5,10 @@
 
 use object::Endianness;
 use object::elf;
-use object::read::elf::{FileHeader, Sym, SymbolTable};
+use object::read::elf::{FileHeader, Sym};
 
 use super::Reader;
-use super::names::is_mark;
+use super::names::{Symbols, is_mark};
 use crate::Origin;
 use crate::fill::text;
 
@@ -17,15 +17,17 @@ use crate::fill::text;
 type Told = (u64, Option<u32>, bool);
 
 impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
-    pub(super) fn origins(&mut self, tables: &[SymbolTable<'data, Elf>]) {
+    pub(super) fn origins(&mut self, tables: &[Symbols<'data, Elf>]) {
         let mut told = Vec::new();
         let mut file = None;
-        let symbols = tables.iter().flat_map(|t| t.iter().map(move |s| (t, s)));
+        let symbols = tables
+            .iter()
+            .flat_map(|t| t.table.iter().map(move |s| (t, s)));
         for (table, symbol) in symbols {
             // The other names can be long, and nothing here asks for them.
             let is_asked = [elf::STT_FILE, elf::STT_NOTYPE].contains(&symbol.st_type());
-            let name = is_asked.then(|| table.symbol_name(self.endian, symbol));
-            let name = name.and_then(Result::ok).unwrap_or_default();
+            let name = is_asked.then(|| table.name(self.endian, symbol));
+            let name = name.unwrap_or_default();
             if symbol.st_type() == elf::STT_FILE {
                 // What stands behind an empty name is of many files.
                 let files = &mut self.program.source_files;

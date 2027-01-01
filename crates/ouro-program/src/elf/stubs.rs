@@ -81,6 +81,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
                 ..Start::at(stub, Sources::STUB)
             });
             if let Some(name) = slot.and_then(|slot| self.name_behind(slot)) {
+                self.unread.share(name.len())?;
                 self.program.add_name(stub, name);
             }
         }

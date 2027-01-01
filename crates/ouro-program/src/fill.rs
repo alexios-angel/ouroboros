@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use object::read::StringTable;
 use object::{Endian, Endianness};
 
 use crate::{Format, Program, Segment, Sources, Start, Unreadable};
@@ -28,6 +29,17 @@ pub(crate) fn number(bytes: &[u8], endian: Endianness) -> u64 {
     } else {
         bytes.iter().rev().fold(0, join)
     }
+}
+
+/// The names that stand in a row, without the last one if it has no end: each
+/// who asked for that would look for its end up to the end of the row.
+pub(crate) fn names_of(row: &[u8]) -> StringTable<'_> {
+    StringTable::new(ended(row))
+}
+
+fn ended(row: &[u8]) -> &[u8] {
+    let last = row.iter().rposition(|byte| *byte == 0);
+    &row[..last.map_or(0, |last| last + 1)]
 }
 
 /// How much of a file may still be read.
@@ -65,6 +77,12 @@ impl Unread {
         let again = || Unreadable::Damaged("it says the same again and again".into());
         self.shared = self.shared.checked_sub(bytes).ok_or_else(again)?;
         Ok(())
+    }
+
+    /// Read a name.
+    pub(crate) fn name<'data>(&mut self, name: &'data [u8]) -> Result<&'data [u8], Unreadable> {
+        self.share(name.len())?;
+        Ok(name)
     }
 }
 
@@ -181,6 +199,14 @@ mod tests {
 
     fn program() -> Program<'static> {
         Program::new(Format::Elf, "x86:LE:64:default")
+    }
+
+    #[test]
+    fn a_name_that_no_zero_ends_is_not_in_the_row() {
+        assert_eq!(ended(b"\0one\0two"), b"\0one\0");
+        assert_eq!(ended(b"one"), b"");
+        let found = [1, 2, 5].map(|at| names_of(b"\0one\0two").get(at));
+        assert_eq!(found, [Ok(&b"one"[..]), Ok(&b"ne"[..]), Err(())]);
     }
 
     #[test]

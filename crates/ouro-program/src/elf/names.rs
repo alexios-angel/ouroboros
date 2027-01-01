@@ -2,10 +2,11 @@
 
 use object::Endianness;
 use object::elf;
+use object::read::StringTable;
 use object::read::elf::{FileHeader, SectionHeader, Sym, SymbolTable};
 
 use super::Reader;
-use crate::fill::text;
+use crate::fill::{names_of, text};
 use crate::{Sources, Start, Unreadable};
 
 /// Whether a symbol is a mark of the assembler for ARM, as `$x` and `$d.1`. It
@@ -25,6 +26,19 @@ pub(super) fn is_cold(name: &[u8]) -> bool {
     number.iter().all(|c| *c == b'.' || c.is_ascii_digit())
 }
 
+/// A table of symbols, and what they are called.
+pub(super) struct Symbols<'data, Elf: FileHeader> {
+    pub table: SymbolTable<'data, Elf>,
+    names: StringTable<'data>,
+}
+
+impl<'data, Elf: FileHeader> Symbols<'data, Elf> {
+    /// The name of a symbol. One that is broken is empty.
+    pub fn name(&self, endian: Elf::Endian, symbol: &Elf::Sym) -> &'data [u8] {
+        symbol.name(endian, self.names).unwrap_or_default()
+    }
+}
+
 /// The name of what the function at an address chooses when the program starts.
 pub(super) struct Choice<'data> {
     pub chooser: u64,
@@ -33,29 +47,48 @@ pub(super) struct Choice<'data> {
 }
 
 impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
-    /// Read the names, and give the tables they stand in.
-    pub(super) fn symbols(&mut self) -> Result<Vec<SymbolTable<'data, Elf>>, Unreadable> {
+    /// Read the names, and give the tables they stand in, in the order of the
+    /// file.
+    pub(super) fn symbols(&mut self) -> Result<Vec<Symbols<'data, Elf>>, Unreadable> {
         let mut tables = Vec::new();
         for (index, section) in self.sections.enumerate() {
             let table = section.symbols(self.endian, self.data, &self.sections, index)?;
             if let Some(table) = table {
                 self.table(section)?;
-                tables.push(table);
+                tables.push(self.with_names(table)?);
             }
         }
-        for table in &tables {
-            self.exports(table);
+        for symbols in &tables {
+            self.exports(&symbols.table);
         }
-        self.origins(&tables);
-        let symbols = tables.iter().flat_map(|t| t.iter().map(move |s| (t, s)));
+        let symbols = tables
+            .iter()
+            .flat_map(|t| t.table.iter().map(move |s| (t, s)));
         for (table, symbol) in symbols {
-            let name = table.symbol_name(self.endian, symbol).unwrap_or_default();
+            let name = self.unread.name(table.name(self.endian, symbol))?;
             if !name.is_empty() && !is_mark(name) && self.is_place(symbol) {
                 self.symbol(symbol, name);
             }
         }
+        self.origins(&tables);
         self.settle_choices();
         Ok(tables)
+    }
+
+    /// A table of symbols with its names. Several tables can have the same
+    /// names, and to find what belongs to one took a look at all sections.
+    fn with_names(
+        &mut self,
+        table: SymbolTable<'data, Elf>,
+    ) -> Result<Symbols<'data, Elf>, Unreadable> {
+        let names = self.sections.section(table.string_section());
+        let names = names.and_then(|names| names.data(self.endian, self.data));
+        let names = names.unwrap_or_default();
+        self.unread.share(names.len() + self.sections.len())?;
+        Ok(Symbols {
+            table,
+            names: names_of(names),
+        })
     }
 
     /// Keep one name of each choice: rather `strstr` than `__libc_strstr`, which

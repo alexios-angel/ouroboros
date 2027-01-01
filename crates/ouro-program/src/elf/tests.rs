@@ -535,11 +535,56 @@ fn copied(first: Part, copies: usize) -> Vec<u8> {
 #[test]
 fn a_section_that_is_there_again_and_again_is_refused() {
     let letters: &str = "a".repeat(5000).leak();
-    for (name, size) in [(letters, 16), ("", 5000)] {
+    for (name, size) in [(letters, 0), (letters, 16), ("", 5000)] {
         let section = || part(name, elf::SHT_PROGBITS, 0x3000, vec![0; size]);
         assert!(Program::read(&copied(section(), 4)).is_ok());
         let error = Program::read(&copied(section(), 60)).unwrap_err();
         assert_eq!(error, again());
+    }
+}
+
+/// A 32-bit program that says one long name again and again: so many symbols
+/// have it, so many slots wait for it, so many stubs jump through those, so
+/// many variables are copied from it, and so many more tables of symbols have
+/// their names where it is.
+fn repeating([symbols, slots, stubs, copies, tables]: [usize; 5]) -> Vec<u8> {
+    let form = Form {
+        wide: false,
+        ..LITTLE
+    };
+    // Another program has what the symbols name.
+    let symbol = form.halves(&[1, 0, 0, 0x10]);
+    let stub = [&b"\xff\x25\0\x20\0\0"[..], &[0xcc; 10]].concat();
+    let names = [&b"\0"[..], &[b'a'; 5000], b"\0"].concat();
+    let linked = |link, part| Part { link, ..part };
+    let asking = |kind: elf::RelocationType, times| {
+        let entry = form.halves(&[0x2000, 1 << 8 | u64::from(kind.0)]);
+        linked(2, part("", elf::SHT_REL, 0, entry.repeat(times)))
+    };
+    let symbols = symbol.repeat(symbols);
+    let mut parts = vec![
+        part("", elf::SHT_STRTAB, 0, names),
+        linked(1, part("", elf::SHT_DYNSYM, 0, symbols)),
+        asking(elf::R_386_JMP_SLOT, slots),
+        asking(elf::R_386_COPY, copies),
+        part(".plt", elf::SHT_PROGBITS, 0x3000, stub.repeat(stubs)),
+    ];
+    let table = || linked(1, part("", elf::SHT_SYMTAB, 0, Vec::new()));
+    parts.extend(std::iter::repeat_with(table).take(tables));
+    form.file(elf::EM_386, parts)
+}
+
+#[test]
+fn a_long_name_that_is_said_again_and_again_is_refused() {
+    let file = repeating([2; 5]);
+    let program = Program::read(&file).unwrap();
+    assert_eq!(program.imports()[0].name.len(), 5000);
+    assert_eq!(program.names().map(|name| name.1.len()).max(), Some(5000));
+    for what in 0..5 {
+        let mut counts = [2; 5];
+        counts[what] = 400;
+        let error = Program::read(&repeating(counts)).unwrap_err();
+        assert_eq!(error, again(), "{what}");
     }
 }
 

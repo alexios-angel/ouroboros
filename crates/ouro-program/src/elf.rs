@@ -13,7 +13,7 @@ use object::Endianness;
 use object::elf::{self, Machine, ProgramType};
 use object::read::elf::{FileHeader, ProgramHeader, SectionHeader, SectionTable};
 
-use crate::fill::{Unread, number, text};
+use crate::fill::{Unread, names_of, number, text};
 use crate::{Format, Program, Segment, Unreadable};
 use names::Choice;
 
@@ -61,6 +61,25 @@ fn language(machine: Machine, wide: bool, big: bool) -> Option<&'static str> {
     }
 }
 
+/// The sections of a file, which have their names in one of them.
+fn sections<'data, Elf: FileHeader>(
+    header: &Elf,
+    data: &'data [u8],
+    unread: &mut Unread,
+) -> Result<SectionTable<'data, Elf>, Unreadable> {
+    let endian = header.endian()?;
+    let headers = header.section_headers(endian, data)?;
+    let names = header.shstrndx(endian, data).ok();
+    let names = names.and_then(|index| headers.get(index as usize));
+    let names = names.and_then(|names| names.data(endian, data).ok());
+    let sections = SectionTable::new(headers, names_of(names.unwrap_or_default()));
+    for section in headers {
+        let name = sections.section_name(endian, section);
+        unread.name(name.unwrap_or_default())?;
+    }
+    Ok(sections)
+}
+
 impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     fn new(data: &'data [u8]) -> Result<Self, Unreadable> {
         let header = Elf::parse(data)?;
@@ -69,16 +88,15 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
         let wide = header.is_type_64();
         let language = language(machine, wide, header.is_big_endian())
             .ok_or(Unreadable::Processor(machine.0.into()))?;
-        let headers = header.section_headers(endian, data)?;
-        let names = header.section_strings(endian, data, headers);
+        let mut unread = Unread::of(data);
         Ok(Self {
             data,
             header,
             endian,
             machine,
             word: if wide { 8 } else { 4 },
-            sections: SectionTable::new(headers, names.unwrap_or_default()),
-            unread: Unread::of(data),
+            sections: sections(header, data, &mut unread)?,
+            unread,
             choices: Vec::new(),
             program: Program::new(Format::Elf, language),
         })
