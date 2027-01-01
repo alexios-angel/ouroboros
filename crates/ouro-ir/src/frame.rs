@@ -32,6 +32,8 @@ use crate::worklist::Values;
 use ouro_core::Opcode::{IntAdd, IntEqual, IntLess, IntLessEqual, IntNotEqual};
 use ouro_core::number::{self, Number};
 
+use reaches::Reached;
+
 /// Where an object above the return address is taken to end: `FAR`. Such an
 /// object has no known end.
 const FAR: i64 = 1 << 31;
@@ -219,24 +221,61 @@ impl Look<'_> {
         self.addresses.reads(self.function)
     }
 
-    /// Where the caller's registers and the stack guard are kept. An argument
-    /// that nobody loads again is not kept: whoever is given the address of
-    /// what lies before it reads it there.
-    fn kept(&self) -> Result<Vec<i64>, Stop> {
+    /// Where the caller's registers and the stack guard are kept, and the
+    /// arguments that the function keeps for itself. One that nobody loads
+    /// again is not such a one: whoever is given the address of what lies
+    /// before it reads it there. Neither is one that is sure to be a part of
+    /// that.
+    fn kept(&self, calls: &dyn Calls) -> Result<Vec<i64>, Stop> {
         let entered = Entered {
             function: self.function,
             conventions: self.conventions,
         };
         let loads = self.loads()?;
-        let found = self.addresses.found.iter();
-        let kept = found.filter(|(value, offset)| {
-            let is_loaded = |size: u32| {
-                let stop = offset.saturating_add(i64::from(size));
-                loads.iter().any(|(from, to)| *from < stop && offset < to)
+        let is_loaded = |start: i64, size: u32| {
+            let stop = start.saturating_add(i64::from(size));
+            loads.iter().any(|(from, to)| *from < stop && start < *to)
+        };
+        let mut kept = Vec::new();
+        for (value, offset) in &self.addresses.found {
+            let is_own = match self.argument_at(*value) {
+                Some(size) => is_loaded(*offset, size) && !self.is_inside(*offset, calls)?,
+                None => entered.keeps(*value),
             };
-            entered.keeps(*value) && self.argument_at(*value).is_none_or(is_loaded)
-        });
-        Ok(kept.map(|(_, offset)| *offset).collect())
+            if is_own {
+                kept.push(*offset);
+            }
+        }
+        Ok(kept)
+    }
+
+    /// Whether a place is sure to be in an object that begins before it: a loop
+    /// or a call fills that as far as there, or a function that is given its
+    /// address uses the very word.
+    fn is_inside(&self, place: i64, calls: &dyn Calls) -> Result<bool, Stop> {
+        let word = i64::from(self.conventions.pointer.size);
+        for (value, start) in &self.addresses.found {
+            if *start < place && place.saturating_sub(*start) < filled(self.function, *value)? {
+                return Ok(true);
+            }
+        }
+        let mut before = self.reads().filter(|read| read.offset < place);
+        Ok(before.any(|read| {
+            let past = place.saturating_sub(read.offset);
+            let uses = |reached: Reached| {
+                past % word == 0 && reached.uses(past / word) && !self.is_given(read.by.op, past)
+            };
+            self.told_by(read.by).is_some_and(|size| past < size)
+                || self.reached_by(read.by, calls).is_some_and(uses)
+        }))
+    }
+
+    /// Whether a call gets a number. In `hash(&x, 8)` that says where `x` ends,
+    /// whatever else the function does with a longer one.
+    fn is_given(&self, call: OpId, number: i64) -> bool {
+        let given = self.function[call].operands.iter();
+        let mut numbers = given.filter_map(|one| self.function.constant(*one));
+        numbers.any(|one| i64::try_from(one) == Ok(number))
     }
 
     /// How many bytes the argument of the function has that is stored at an
@@ -321,13 +360,26 @@ impl Look<'_> {
     /// How many bytes a call says it may use from the address on that it is
     /// given. None for one that says nothing of that, and for what is no call.
     fn written_by(&self, reader: Use, calls: &dyn Calls) -> Option<i64> {
+        let reached = self.reached_by(reader, calls);
+        let reached = reached.map(|reached| reached.bytes.into());
+        reached.or_else(|| self.told_by(reader))
+    }
+
+    /// What a function of the program uses of what an address leads to that it
+    /// is given.
+    fn reached_by(&self, reader: Use, calls: &dyn Calls) -> Option<Reached> {
+        match self.function[reader.op].kind {
+            Kind::Pcode(Pcode::Call { target, .. }) => calls.reaches(target, reader.index),
+            _ => None,
+        }
+    }
+
+    /// How many bytes a function of a library is told to write from the
+    /// address on that it is given.
+    fn told_by(&self, reader: Use) -> Option<i64> {
         let op = &self.function[reader.op];
-        let callee = match &op.kind {
-            Kind::High(High::Call { callee, .. }) => callee,
-            Kind::Pcode(Pcode::Call { target, .. }) => {
-                return calls.reaches(*target, reader.index).map(i64::from);
-            }
-            _ => return None,
+        let Kind::High(High::Call { callee, .. }) = &op.kind else {
+            return None;
         };
         let mut writes = self.conventions.writes.iter();
         let (_, address, size) = writes.find(|one| one.0 == *callee)?;
@@ -423,7 +475,7 @@ impl Slots {
         }
     }
 
-    fn of(look: &Look<'_>, known: Known) -> Result<Self, Stop> {
+    fn of(look: &Look<'_>, known: Known, calls: &dyn Calls) -> Result<Self, Stop> {
         let mut slots = Self::new(look.conventions, known);
         let mut taken = Vec::new();
         for read in look.reads() {
@@ -431,7 +483,7 @@ impl Slots {
                 taken.push(read);
             }
         }
-        slots.known.kept.extend(look.kept()?);
+        slots.known.kept.extend(look.kept(calls)?);
         let used = slots.direct.iter();
         let used = used.map(|(start, size)| start.saturating_add(i64::from(*size)));
         slots.known.used.extend(used);
@@ -906,6 +958,7 @@ impl Naming<'_> {
 fn with_variables(
     function: &mut Function,
     conventions: &Conventions,
+    calls: &dyn Calls,
     known: Known,
 ) -> Result<(Addresses, Slots), Stop> {
     let addresses = stack_addresses(function, conventions)?;
@@ -914,7 +967,7 @@ fn with_variables(
         conventions,
         addresses: &addresses,
     };
-    let slots = Slots::of(&look, known)?;
+    let slots = Slots::of(&look, known, calls)?;
     let mut naming = Naming {
         function,
         addresses: &addresses,
@@ -974,12 +1027,13 @@ pub(crate) fn recover_frame(
     if gather_constants(function, conventions)? {
         simplify(function)?;
     }
-    let (mut addresses, mut slots) = with_variables(function, conventions, Known::default())?;
+    let (mut addresses, mut slots) =
+        with_variables(function, conventions, calls, Known::default())?;
     // An address may have been kept in such a slot before the last was added
     // to it.
     if gather_constants(function, conventions)? {
         simplify(function)?;
-        (addresses, slots) = with_variables(function, conventions, slots.known)?;
+        (addresses, slots) = with_variables(function, conventions, calls, slots.known)?;
     }
     let look = Look {
         function,

@@ -15,6 +15,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::Stop;
 use crate::attribute::Name;
 use crate::conventions::{Conventions, StackArguments};
+use crate::frame::reaches::Reached;
 use crate::function::{Def, Function, NewOp, OpId, Operands, TypeId, ValueId};
 use crate::kinds::{High, Kind, Pcode};
 use crate::make::{compute, constant_of, int_type};
@@ -194,9 +195,9 @@ pub trait Calls {
         false
     }
 
-    /// How many bytes from where argument `index` leads the function at
-    /// `target` may read or write. `None` where that is not known.
-    fn reaches(&self, _target: u64, _index: u32) -> Option<u32> {
+    /// What the function at `target` uses of what argument `index` leads to.
+    /// `None` where that is not known.
+    fn reaches(&self, _target: u64, _index: u32) -> Option<Reached> {
         None
     }
 

@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ouro_ir::{Runs, Signature};
+use ouro_ir::{Reached, Runs, Signature};
 use ouro_tree::Prototype;
 use rustc_hash::FxHashSet;
 
@@ -18,9 +18,8 @@ pub(crate) struct Found {
     pub prototype: Option<Prototype>,
     /// Which registers a call of it may leave changed, where that is known.
     pub overwrites: Option<Runs>,
-    /// How many bytes from where each parameter leads it may read or write,
-    /// where that is known.
-    pub reaches: Option<Vec<u32>>,
+    /// What it uses of what each parameter leads to, where that is known.
+    pub reaches: Option<Vec<Reached>>,
 }
 
 /// The functions of a program, and what is found of each.

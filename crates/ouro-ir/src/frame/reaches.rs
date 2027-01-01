@@ -12,6 +12,23 @@ use crate::function::{Function, ValueId};
 use crate::kinds::{Kind, Pcode};
 use crate::prototype::Signature;
 
+/// What a function uses of what a pointer leads to.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Reached {
+    /// How many bytes from there on it may read or write.
+    pub bytes: u32,
+    /// In which words it reads or writes something at a distance that its code
+    /// names: one bit for each of the first 32.
+    pub words: u32,
+}
+
+impl Reached {
+    /// Whether it uses the word with a number. Of those far away nobody tells.
+    pub(super) fn uses(self, word: i64) -> bool {
+        u32::try_from(word).is_ok_and(|word| self.words.unbounded_shr(word) & 1 == 1)
+    }
+}
+
 /// Who tells how far a function reaches: by which conventions it is called,
 /// and what is known of those it calls.
 pub struct Reach<'a> {
@@ -41,17 +58,42 @@ impl Look<'_> {
         }
         Ok(most)
     }
+
+    /// In which words from the first of the addresses on something is read or
+    /// written, here or by who is given one of them.
+    fn words(&self, calls: &dyn Calls) -> Result<u32, Stop> {
+        let word = self.conventions.pointer.size;
+        let mut all = 0;
+        for read in self.reads() {
+            let Ok(place) = u32::try_from(read.offset) else {
+                continue;
+            };
+            let words = match direct_access(self.function, read.by)? {
+                Some(size) => {
+                    let last = (place % word + size.saturating_sub(1)) / word;
+                    u32::MAX.unbounded_shr(31_u32.saturating_sub(last))
+                }
+                None if place % word == 0 => {
+                    let reached = self.reached_by(read.by, calls);
+                    reached.map_or(0, |reached| reached.words)
+                }
+                None => 0,
+            };
+            all |= words.unbounded_shl(place / word);
+        }
+        Ok(all)
+    }
 }
 
 impl Reach<'_> {
-    /// How many bytes from where each parameter of `signature` leads the
-    /// function reads or writes, or says that others do.
+    /// What the function uses of what each parameter of `signature` leads to,
+    /// or says that others do.
     ///
     /// # Errors
     ///
     /// A [`Stop`], when an address is farther away than 64 bits hold.
-    pub fn of(&self, function: &Function, signature: &Signature) -> Result<Vec<u32>, Stop> {
-        let mut found = vec![0; signature.params as usize];
+    pub fn of(&self, function: &Function, signature: &Signature) -> Result<Vec<Reached>, Stop> {
+        let mut found = vec![Reached::default(); signature.params as usize];
         for op in function
             .entry()
             .into_iter()
@@ -70,7 +112,7 @@ impl Reach<'_> {
     }
 
     /// The same from where one value leads.
-    fn behind(&self, function: &Function, pointer: ValueId) -> Result<u32, Stop> {
+    fn behind(&self, function: &Function, pointer: ValueId) -> Result<Reached, Stop> {
         let mut addresses = Addresses::default();
         addresses.add(function, pointer)?;
         let look = Look {
@@ -78,7 +120,10 @@ impl Reach<'_> {
             conventions: self.conventions,
             addresses: &addresses,
         };
-        Ok(look.used(self.calls)?.try_into().unwrap_or(u32::MAX))
+        Ok(Reached {
+            bytes: look.used(self.calls)?.try_into().unwrap_or(u32::MAX),
+            words: look.words(self.calls)?,
+        })
     }
 }
 
@@ -89,17 +134,22 @@ mod tests {
     use crate::testing::{Callees, RDI, RSI, XMM0, back, x86, x86_function};
     use crate::told::{load, number, store, sum};
 
-    /// How far a function reaches behind what these registers hold. That at
-    /// 0x1000, which it may call, reaches 40 bytes behind its second argument.
-    fn reached_behind(registers: [Place; 2], body: &str) -> Vec<u32> {
+    /// What a function uses behind what these registers hold. That at 0x1000,
+    /// which it may call, reaches 40 bytes behind its second argument, and uses
+    /// the first word there and the last.
+    fn used_behind(registers: [Place; 2], body: &str) -> Vec<Reached> {
         let function = x86_function(&(body.to_owned() + &back(&["eight"])));
         let signature = Signature {
             params: 2,
             registers: registers.into(),
             ..Signature::default()
         };
+        let (bytes, words) = (40, 0b10001);
+        let second = Reached { bytes, words };
         let calls = Callees {
-            reaches: [(4096, vec![0, 40])].into_iter().collect(),
+            reaches: [(4096, vec![Reached::default(), second])]
+                .into_iter()
+                .collect(),
             ..Callees::default()
         };
         let (conventions, calls) = (&x86(), &calls);
@@ -107,8 +157,22 @@ mod tests {
         reach.of(&function, &signature).unwrap()
     }
 
+    /// How far a function reaches behind what these registers hold.
+    fn reached_behind(registers: [Place; 2], body: &str) -> Vec<u32> {
+        let used = used_behind(registers, body).into_iter();
+        used.map(|one| one.bytes).collect()
+    }
+
     fn reached(body: &str) -> Vec<u32> {
         reached_behind([RDI, RSI], body)
+    }
+
+    /// The call of a function at an address.
+    fn call(target: u64, given: &str) -> String {
+        format!(
+            "\"pcode.call\"({given}) <{{target = {target} : ui64, inputs = []}}> : \
+             (i64, i64) -> ()\n"
+        )
     }
 
     /// The address so many bytes behind the first argument.
@@ -143,13 +207,7 @@ mod tests {
 
     #[test]
     fn what_is_handed_on_is_reached_as_far_as_others_do() {
-        let hands = |target: u64, given: &str| {
-            let call = format!(
-                "\"pcode.call\"({given}) <{{target = {target} : ui64, inputs = []}}> : \
-                 (i64, i64) -> ()\n"
-            );
-            reached(&(field("last", 16) + &call))
-        };
+        let hands = |target, given| reached(&(field("last", 16) + &call(target, given)));
         assert_eq!(hands(4096, "%rsi, %last"), [56, 0]);
         // It is known to use nothing there, or nobody knows: then there is a
         // byte at least.
@@ -159,6 +217,28 @@ mod tests {
             reached(&(field("last", 16) + &store("rsi", "last", 64))),
             [17, 8]
         );
+    }
+
+    #[test]
+    fn a_word_is_used_where_something_in_it_is() {
+        let words = |place, more: &str| {
+            let used = used_behind([RDI, RSI], &(field("there", place) + more));
+            used[0].words
+        };
+        let read = |place, bits| words(place, &load("v", "there", bits));
+        assert_eq!([(16, 64), (20, 32)].map(|one| read(one.0, one.1)), [4, 4]);
+        // Two at once, and one that begins in the word before.
+        assert_eq!([(8, 128), (12, 64)].map(|one| read(one.0, one.1)), [6, 6]);
+        // Of what lies before it or far behind nobody tells.
+        let before = u64::MAX - 7;
+        let last = [248, 256, before].map(|place| read(place, 64));
+        assert_eq!(last, [1 << 31, 0, 0]);
+        // Who is given an address there uses these words from there on.
+        let hands = |place, given| words(place, &call(4096, given));
+        assert_eq!(hands(16, "%rsi, %there"), 0b100_0100);
+        assert_eq!(hands(16, "%there, %rsi"), 0);
+        assert_eq!(hands(12, "%rsi, %there"), 0);
+        assert_eq!(hands(232, "%rsi, %there"), 1 << 29);
     }
 
     #[test]

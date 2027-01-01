@@ -4,8 +4,8 @@ use std::fmt::Write;
 
 use ouro_core::Opcode;
 use ouro_core::number::Number;
-use ouro_ir::{Called, Callee, Calls, Count, Gives, Name, Place, Program, REAL, Runs, Second};
-use ouro_ir::{Signature, Stop, Userop};
+use ouro_ir::{Called, Callee, Calls, Count, Gives, Name, Place, Program, REAL, Reached, Runs};
+use ouro_ir::{Second, Signature, Stop, Userop};
 use ouro_library::printf::{self, Reads};
 use ouro_library::scanf;
 use ouro_print::Names;
@@ -228,9 +228,9 @@ impl Calls for Others<'_> {
         reports.any(|report| **report == *name)
     }
 
-    fn reaches(&self, target: u64, index: u32) -> Option<u32> {
+    fn reaches(&self, target: u64, index: u32) -> Option<Reached> {
         let reaches = self.found(target)?.reaches.as_ref()?;
-        Some(reaches.get(index as usize).copied().unwrap_or(0))
+        Some(reaches.get(index as usize).copied().unwrap_or_default())
     }
 
     fn overwrites(&mut self, target: u64) -> Result<Option<Runs>, Stop> {
@@ -539,9 +539,9 @@ mod tests {
     fn a_function_knows_how_far_those_reach_that_it_calls() {
         let mut ground = ground(b"");
         ground.functions = Functions::new(vec![16, 32, 48]);
-        let reaches = Some(vec![4, 0]);
+        let first = Reached { bytes: 4, words: 1 };
         let told = Found {
-            reaches,
+            reaches: Some(vec![first, Reached::default()]),
             ..Found::default()
         };
         ground.functions.tell(0, told);
@@ -558,7 +558,10 @@ mod tests {
         // More may be passed than it takes. Of the second nothing was found,
         // and the last is not called.
         let reach = |(target, index)| others.reaches(target, index);
-        let found = [(16, 0), (16, 1), (16, 2), (32, 0), (64, 0)].map(reach);
-        assert_eq!(found, [Some(4), Some(0), Some(0), None, None]);
+        let nothing = Some(Reached::default());
+        assert_eq!(
+            [(16, 0), (16, 1), (16, 2), (32, 0), (64, 0)].map(reach),
+            [Some(first), nothing, nothing, None, None]
+        );
     }
 }

@@ -183,7 +183,7 @@ pub use attribute::{Attr, Attributes, Name};
 pub use calls::{Called, Calls, Count, REAL};
 pub use conventions::{Conventions, StackArguments};
 pub use folds::Memory;
-pub use frame::reaches::Reach;
+pub use frame::reaches::{Reach, Reached};
 pub use function::{Block, BlockId, Function, Op, OpId, Use, ValueId};
 pub use heritage::{Done, Upto};
 pub use known::{Context, Known, Referred};

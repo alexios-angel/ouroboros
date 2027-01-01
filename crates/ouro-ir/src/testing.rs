@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 use crate::conventions::StackArguments;
 use crate::function::Function;
 use crate::text;
-use crate::{Called, Calls, Conventions, Count, Gives, Place, Runs, Stop};
+use crate::{Called, Calls, Conventions, Count, Gives, Place, Reached, Runs, Stop};
 
 pub(crate) mod made_up;
 pub(crate) mod runs;
@@ -101,8 +101,8 @@ pub(crate) struct Callees {
     pub handed: Option<(usize, usize)>,
     pub named: Option<usize>,
     pub jumps_out: Vec<u64>,
-    /// How far a function reaches behind each argument.
-    pub reaches: FxHashMap<u64, Vec<u32>>,
+    /// What a function uses of what each argument leads to.
+    pub reaches: FxHashMap<u64, Vec<Reached>>,
     /// The function that reports an overwritten stack guard.
     pub report: Option<u64>,
     pub asked: Vec<Question>,
@@ -128,7 +128,7 @@ impl Calls for Callees {
         self.report == Some(target)
     }
 
-    fn reaches(&self, target: u64, index: u32) -> Option<u32> {
+    fn reaches(&self, target: u64, index: u32) -> Option<Reached> {
         self.reaches.get(&target)?.get(index as usize).copied()
     }
 

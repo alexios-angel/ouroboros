@@ -1,5 +1,6 @@
 //! The objects found in the stack frame of functions written out as text.
 
+use super::reaches::Reached;
 use super::recover_frame;
 use crate::Conventions;
 use crate::function::{Function, OpId, ValueId};
@@ -20,12 +21,17 @@ fn conventions() -> Conventions {
 }
 
 /// A function once its frame is recovered, and the objects in that. Its
-/// stack pointer is first put `depth` bytes from where it was.
+/// stack pointer is first put `depth` bytes from where it was. That at 0x1000
+/// reaches 40 bytes behind its second argument, and uses the last word there.
 fn recovered(body: &str, conventions: &Conventions, depth: i64) -> (Function, Vec<(i64, i64)>) {
     let mut function = x86_function(&(body.to_owned() + &back(&["rax"])));
+    let (bytes, words) = (40, 0b10000);
+    let second = Reached { bytes, words };
     let mut calls = Callees {
         depth,
-        reaches: [(4096, vec![0, 40])].into_iter().collect(),
+        reaches: [(4096, vec![Reached::default(), second])]
+            .into_iter()
+            .collect(),
         ..Callees::default()
     };
     let frame = recover_frame(&mut function, conventions, &mut calls, &mut |_| Ok(false));
@@ -112,16 +118,66 @@ fn which_argument_says_how_much_a_call_writes_depends_on_what_is_called() {
     );
 }
 
+/// The call of a function of the program.
+fn own_called(target: u64, given: &str) -> String {
+    format!(
+        "\"pcode.call\"({given}) <{{target = {target} : ui64, inputs = []}}> : \
+         (i64, i64) -> ()\n"
+    )
+}
+
+/// A loop that stores so many words from `line` on, as x86's `rep stos` does.
+fn cleared(times: i64) -> String {
+    let head = "cf.br ^head(%line, %times : i64, i64)\n^head(%p : i64, %n : i64):\n";
+    let on = "%more = \"pcode.trunc\"(%left) : (i64) -> i1\n\
+              cf.cond_br %more, ^head(%q, %left : i64, i64), ^done\n^done:\n";
+    let numbers = number("times", times, 64) + &number("down", -1, 64);
+    let body = store("p", "rsi") + &add("q", "p", "eight") + &add("left", "n", "down");
+    numbers + head + &body + on
+}
+
+#[test]
+fn an_argument_is_in_an_object_that_is_sure_to_go_on_to_it() {
+    // It is stored so many bytes behind `line`, and the function loads it
+    // again, as it does with one that it only keeps.
+    let stored = |behind: i64, more: &str| {
+        let slots = at("line", -96) + &at("next", behind - 96) + &saved(-16);
+        let again = "%again = \"pcode.load\"(%next) : (i64) -> i64\n";
+        framed(&(slots + &store("next", "rdi") + more + again))
+    };
+    let apart = |behind| [(-96, behind)];
+    // Who is given the address uses the word there.
+    let given = own_called(4096, "%rax, %line");
+    assert_eq!(stored(32, &given), WHOLE);
+    // It may do that with longer ones only, where it is told how long this is.
+    let sized = |size| number("size", size, 64) + &own_called(4096, "%size, %line");
+    assert_eq!(stored(32, &sized(32)), apart(32));
+    assert_eq!(stored(32, &sized(40)), WHOLE);
+    // It goes on to there, but nothing says that it uses the word, as where an
+    // index says how far it goes.
+    assert_eq!(stored(24, &given), apart(24));
+    assert_eq!(stored(36, &given), apart(36));
+    assert_eq!(stored(32, &own_called(4096, "%line, %rax")), apart(32));
+    assert_eq!(stored(32, &own_called(8192, "%rax, %line")), apart(32));
+    let indexed = called("puts", &["line"]) + &add("item", "line", "rsi");
+    let indexed = indexed + &number("past", 40, 64) + &add("there", "item", "past");
+    assert_eq!(stored(32, &(indexed + &store("there", "eight"))), apart(32));
+    // A call is told how much it may write.
+    let told = |size| number("size", size, 64) + &called("fgets", &["line", "size", "rax"]);
+    assert_eq!(stored(32, &told(33)), WHOLE);
+    assert_eq!(stored(32, &told(32)), apart(32));
+    let further = called("puts", &["line"]) + &at("further", -56) + &number("size", 16, 64);
+    let further = further + &called("fgets", &["further", "size", "rax"]);
+    assert_eq!(stored(32, &further), [(-96, 32), (-56, 40)]);
+    // A loop goes over so many words.
+    assert_eq!(stored(32, &cleared(5)), WHOLE);
+    assert_eq!(stored(32, &cleared(4)), apart(32));
+}
+
 #[test]
 fn what_a_function_uses_behind_an_address_is_one_object() {
     let others = slots() + &store("rdi", "other");
-    let calls = |target: u64, given: &str| {
-        let call = format!(
-            "\"pcode.call\"({given}) <{{target = {target} : ui64, inputs = []}}> : \
-             (i64, i64) -> ()\n"
-        );
-        framed(&(others.clone() + &call))
-    };
+    let calls = |target, given| framed(&(others.clone() + &own_called(target, given)));
     assert_eq!(calls(4096, "%rdi, %line"), WHOLE);
     // It uses nothing behind its first argument, and of another function
     // nothing is known.
