@@ -123,7 +123,7 @@ impl Function {
                 loads: true,
                 ways: true,
                 ends: true,
-                handed: true,
+                handed: None,
             },
             stack: None,
         }

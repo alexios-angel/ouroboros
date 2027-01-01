@@ -25,6 +25,7 @@ impl Function {
         self.may_repeat(op);
         if self[op].kind.does() == Does::Ends {
             self.leads_anew();
+            self.hands_anew(op);
         }
     }
 
@@ -84,7 +85,24 @@ impl Function {
         self.due.repeats = true;
         self.due.ways = true;
         self.due.ends = true;
-        self.due.handed = true;
+    }
+
+    /// A block is handed something else, or on other ways. One that takes more than before
+    /// is noted by that as well, as each way has to hand on more.
+    pub(super) fn is_handed_anew(&mut self, block: BlockId) {
+        if let Some(handed) = &mut self.due.handed
+            && handed.last() != Some(&block)
+            && !self.blocks[block.index()].args.is_empty()
+        {
+            handed.push(block);
+        }
+    }
+
+    /// The blocks that an ending leads to are handed something else, or on other ways.
+    pub(super) fn hands_anew(&mut self, ending: OpId) {
+        for at in 0..self[ending].successors.len() {
+            self.is_handed_anew(self[ending].successors[at]);
+        }
     }
 
     /// `block.insert_op_before(new, existing)`.

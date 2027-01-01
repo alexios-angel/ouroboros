@@ -4,7 +4,7 @@
 //! Four steps, in the Python's order: erase the blocks nothing reaches, take
 //! away what nothing live reads ([`crate::liveness`]), merge the blocks that
 //! do the same thing ([`crate::merge_blocks`]), and drop the arguments that
-//! every branch hands the same value.
+//! every branch hands the same value ([`crate::redundant`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -14,6 +14,7 @@ use crate::dominance::walk;
 use crate::function::{BlockId, Edge, Function, Use, ValueId};
 use crate::liveness::drop_unwanted;
 use crate::merge_blocks::merge_identical_blocks;
+use crate::redundant::drop_redundant_arguments;
 
 /// What [`clean_regions`] answers.
 pub(crate) struct Cleaned {
@@ -70,41 +71,6 @@ pub(crate) fn erase_unreachable_blocks(function: &mut Function) -> Result<bool, 
     }
     function.due.ways = false;
     Ok(!dead.is_empty())
-}
-
-/// `drop_redundant_arguments`: an argument that every way to its block hands
-/// the same value is that value, and so are arguments that blocks hand one
-/// another in a circle that only one value enters. True if one went.
-fn drop_redundant_arguments(function: &mut Function) -> Result<bool, Stop> {
-    if !std::mem::take(&mut function.due.handed) || each_is_its_own(function, |a, b| a == b) {
-        return Ok(false);
-    }
-    let fed = handed_on(function)?;
-    let same = one_value(&fed);
-    let redundant: Vec<(ValueId, ValueId)> = fed
-        .iter()
-        .filter_map(|(argument, _)| Some((*argument, *same.get(argument)?)))
-        .filter(|(argument, value)| argument != value)
-        .collect();
-    for (argument, value) in &redundant {
-        function.replace_all_uses_with(*argument, *value);
-    }
-    let blocks: Vec<BlockId> = function.blocks_in_order().collect();
-    for block in blocks {
-        for index in (0..function[block].args.len()).rev() {
-            let argument = function[block].args[index];
-            if same.get(&argument).is_none_or(|value| *value == argument) {
-                continue;
-            }
-            function.erase_arg(argument, true)?;
-            for edge in function.predecessors(block)? {
-                let mut handed = function.edge_operands(edge)?;
-                handed.remove(index);
-                function.assign(edge, &handed)?;
-            }
-        }
-    }
-    Ok(!redundant.is_empty())
 }
 
 /// Whether each argument is plainly a value of its own, so that none is

@@ -19,7 +19,9 @@ use crate::regions::erase_unreachable_blocks;
 use crate::rewrite::any_fits;
 use crate::testing::made_up::{chances, made_up};
 use crate::wire::write_whole;
-use ouro_core::Opcode::{Copy, IntAdd, IntAnd, IntLeft, IntMult, IntOr, IntRight, IntXor};
+use ouro_core::Opcode::{
+    Copy, IntAdd, IntAnd, IntLeft, IntMult, IntOr, IntRight, IntXor, SubPiece,
+};
 use ouro_core::number::Number;
 
 /// Have everything in a function count as new.
@@ -31,7 +33,7 @@ fn forget(function: &mut Function) {
     function.changed.clone_from(&new.changed);
     function.maybe_dead.clone_from(&new.maybe_dead);
     function.searched.clone_from(&new.searched);
-    function.due = new.due;
+    function.due.clone_from(&new.due);
 }
 
 /// [`simplify`], for a function that forgets.
@@ -59,20 +61,34 @@ fn change(function: &mut Function, [kind, op, place, chance]: [usize; 4]) {
     let op = ops[op % ops.len()];
     let block = function[op].block.unwrap();
     let ending = function[block].last_op.unwrap();
-    match kind % 8 {
+    match kind % 9 {
         0..3 => function.read_another(op, (place, chance)),
         3 => lead_elsewhere(function, ending, (place, chance)),
         4 => function.read_a_copy(op, place),
         5 if function.entry() != Some(block) => take_another(function, op, (place, chance)),
         6 => end_otherwise(function, ending),
+        7 => store_a_part(function, op, chance),
         _ if function[op].kind == Pcode::Store => function.erase_op(op, true).unwrap(),
         _ => store_what_is_read(function, op),
     }
 }
 
 impl Function {
+    /// What the only block that leads to a block takes and makes, which is there as well.
+    fn brought_along(&self, block: BlockId) -> Vec<ValueId> {
+        let before = self.predecessors(block).unwrap();
+        let [only] = before[..] else {
+            return Vec::new();
+        };
+        if only.source == block {
+            return Vec::new();
+        }
+        let made = self.ops_of(only.source).flat_map(|op| self.results(op));
+        self[only.source].args.iter().copied().chain(made).collect()
+    }
+
     /// Have an operation read another value of the same type at a place: what the one
-    /// before is made of, what the function is given, or a number.
+    /// before is made of, what the function is given or the block before makes, or a number.
     fn read_another(&mut self, op: OpId, (place, chance): (usize, usize)) {
         let Some(place) = place.checked_rem(self[op].operands.len()) else {
             return;
@@ -80,6 +96,7 @@ impl Function {
         let old = self[op].operands[place];
         let ty = self[old].ty;
         let mut others: Vec<ValueId> = self[self.entry().unwrap()].args.clone();
+        others.extend(self.brought_along(self[op].block.unwrap()));
         others.extend(
             self.maker(old)
                 .iter()
@@ -164,6 +181,25 @@ fn end_otherwise(function: &mut Function, ending: OpId) {
     function.erase_op(ending, true).unwrap();
 }
 
+/// Put a store of one half of a number before an operation, which the block before takes
+/// or makes.
+fn store_a_part(function: &mut Function, op: OpId, chance: usize) {
+    let mut wide = function.brought_along(function[op].block.unwrap());
+    wide.retain(|value| function.size_of(*value) == Ok(8));
+    let Some(whole) = wide.get(chance % wide.len().max(1)) else {
+        return;
+    };
+    let ty = function.int_type(4);
+    let skipped = function.make_constant(ty, Number::from([0, 4][chance % 2]));
+    let part = function.make(SubPiece, &[*whole, function.result(skipped)], ty);
+    for new in [skipped, part] {
+        function.insert_before(new, op).unwrap();
+    }
+    let read = function.result(part);
+    let store = function.create(NewOp::reading(Pcode::Store, &[read, read]));
+    function.insert_before(store, op).unwrap();
+}
+
 /// Put a store of what an operation reads first before it.
 fn store_what_is_read(function: &mut Function, op: OpId) {
     if let Some(read) = function[op].operands.first().copied() {
@@ -244,6 +280,32 @@ proptest! {
             let live = Liveness::of(&function).unwrap();
             let more = delete_dead(&mut function.clone(), &live).unwrap();
             prop_assert!(!more.erased && !more.dropped);
+        }
+    }
+
+    #[test]
+    fn a_clean_up_looks_at_all_that_changed(
+        chances in chances(),
+        changes in prop::collection::vec(prop::collection::vec(any::<[usize; 4]>(), 1..5), 1..12),
+    ) {
+        let clean = |function: &mut Function| Ok(clean_regions(function)?.changed);
+        let mut function = made_up(&chances);
+        let mut forgetful = function.clone();
+        for some in [Vec::new()].into_iter().chain(changes) {
+            for one in some {
+                change(&mut function, one);
+                change(&mut forgetful, one);
+            }
+            for step in [narrow_arguments, drop_unused_loads, clean] {
+                forget(&mut forgetful);
+                let done = step(&mut function);
+                prop_assert_eq!(&done, &step(&mut forgetful));
+                // A change can lead past the block that makes a value still read.
+                if done.is_err() {
+                    return Ok(());
+                }
+                prop_assert_eq!(write_whole(&function), write_whole(&forgetful));
+            }
         }
     }
 

@@ -147,6 +147,7 @@ mod places;
 mod program;
 mod prototype;
 mod reals;
+mod redundant;
 mod regions;
 mod repeats;
 mod restored;

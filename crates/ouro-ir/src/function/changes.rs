@@ -25,7 +25,7 @@ impl Function {
     /// the rules look at.
     fn reads_anew(&mut self, op: OpId) {
         self.may_repeat(op);
-        self.due.handed |= !self[op].successors.is_empty();
+        self.hands_anew(op);
         let Some(opcode) = self[op].kind.opcode() else {
             return;
         };
@@ -98,6 +98,8 @@ impl Function {
         );
         self[op].successors[index] = block;
         self.leads_there_no_more(op, old);
+        self.is_handed_anew(old);
+        self.is_handed_anew(block);
         // What it hands on is taken by the other block now.
         for at in 0..self[op].operands.len() {
             self.may_be_unwanted(self[op].operands[at]);
@@ -171,6 +173,7 @@ impl Function {
                 slot,
             );
             self.leads_there_no_more(op, *block);
+            self.is_handed_anew(*block);
         }
     }
 

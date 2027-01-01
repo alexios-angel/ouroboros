@@ -1,5 +1,7 @@
 //! What there is still to do in a function, and what of it others know.
 
+use super::BlockId;
+
 /// How much of a function was written by the Python. What comes after in each
 /// list was made here.
 #[derive(Clone, Copy, Default, Debug)]
@@ -15,7 +17,7 @@ pub(crate) struct Written {
 /// nothing to find. `drop_unwanted` has two lists of its own instead:
 /// [`maybe_dead`](super::Function::maybe_dead) and
 /// [`maybe_unwanted`](super::Function::maybe_unwanted).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[expect(clippy::struct_excessive_bools, reason = "each is of another clean-up")]
 pub(crate) struct Due {
     /// `narrow_arguments`: an argument has other readers.
@@ -29,6 +31,7 @@ pub(crate) struct Due {
     pub ways: bool,
     /// `merge_identical_blocks`: a block leads elsewhere.
     pub ends: bool,
-    /// `drop_redundant_arguments`: a branch hands on something else.
-    pub handed: bool,
+    /// `drop_redundant_arguments`: the blocks that are handed something else, or on
+    /// other ways. None as long as it never ran, and has to look at all.
+    pub handed: Option<Vec<BlockId>>,
 }
