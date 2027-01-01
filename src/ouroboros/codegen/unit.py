@@ -29,6 +29,7 @@ from ouroboros.codegen.helpers import REALS, helpers, is_defined
 from ouroboros.codegen.names import defined_name, functions, rename, tokens
 from ouroboros.codegen.spelling import INDENT, decimal, quote
 from ouroboros.core.languages import LANGUAGES, Target
+from ouroboros.core.text import in_comment
 from ouroboros.db.program import LIBRARY
 from ouroboros.passes.pcode.shared import ATOMIC, THREAD, Global, shared_globals
 from ouroboros.passes.pcode.statements import SCALARS
@@ -357,7 +358,7 @@ class Unit:
         for name, (kind, count) in kinds.items():
             values = self.contents(name, kind.removeprefix("_Atomic "), count)
             line = _wrapped(declared[name], values, bool(count))
-            yield f"{line} /* {guards[name].note} */" if name in guards else line
+            yield f"{line} /* {in_comment(guards[name].note)} */" if name in guards else line
 
     def started(self, whole: Object) -> bytes:
         """What an object holds when the program starts, without most of the zeros it may

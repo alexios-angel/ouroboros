@@ -22,6 +22,7 @@ from __future__ import annotations
 import heapq
 import html
 import json
+import shlex
 import textwrap
 from collections.abc import Callable, Iterator
 from itertools import groupby
@@ -35,6 +36,7 @@ from ouroboros.codegen import names
 from ouroboros.codegen.unit import Unit
 from ouroboros.core.languages import Target
 from ouroboros.core.registry import registry
+from ouroboros.core.text import in_comment, one_line
 from ouroboros.db.program import Function, ProgramDB
 from ouroboros.passes.pcode.shared import report_unguarded
 from ouroboros.passes.pipeline import PassPipeline
@@ -96,7 +98,7 @@ def thunk_text(program: ProgramDB, function: Function) -> str:
         body = f"extern {function.thunk}();"
     else:
         body = f"void {function.name}(void) {{ {function.thunk}(); }}"
-    return f"/* {kind} trampoline at {function.entry:#x}: {body} */\n"
+    return f"/* {kind} trampoline at {function.entry:#x}: {in_comment(body)} */\n"
 
 
 def function_texts(analysis: Analysis, emitter: str, thunks: bool = False) -> dict[int, str]:
@@ -118,7 +120,8 @@ def function_texts(analysis: Analysis, emitter: str, thunks: bool = False) -> di
         if function.entry in failures:
             said = f"{function.name}: not decompiled: {failures[function.entry]}"
             # Python has no comment that opens and closes.
-            text = f"# {said}\n" if emitter == "python" else f"/* {said} */\n"
+            python = emitter == "python"
+            text = f"# {one_line(said)}\n" if python else f"/* {in_comment(said)} */\n"
         if text is not None:
             texts[function.entry] = text.rstrip("\n") + "\n"
     return texts
@@ -170,7 +173,8 @@ def left_out(program: ProgramDB, texts: dict[int, str]) -> list[str]:
             texts.pop(each.entry, None)
     if not said:
         return []
-    text = textwrap.fill(" ".join(said), 96, initial_indent="/* ", subsequent_indent="   ")
+    text = in_comment(" ".join(said))
+    text = textwrap.fill(text, 96, initial_indent="/* ", subsequent_indent="   ")
     return [text + " */\n"]
 
 
@@ -180,10 +184,11 @@ def compile_with(program: ProgramDB, language: str) -> str:
     # Only an ELF library is linked by the name its file has.
     files = [name for name, _ in program.libraries() if name.startswith("lib") and ".so" in name]
     names = [name.removeprefix("lib").partition(".so")[0] for name in files]
-    linked = "".join(f" -l{name}" for name in names if name != "c")
+    # The line is there to be copied into a shell, and a name can hold any sign.
+    linked = "".join(f" {shlex.quote(f'-l{name}')}" for name in names if name != "c")
     # In a processor numbers wrap around, and so do addresses. `-fwrapv` tells of numbers only.
     options = "-fno-strict-overflow -fno-strict-aliasing"
-    return f"/* Compile with: {compiler} {options} {file}{linked} */\n"
+    return f"/* Compile with: {in_comment(f'{compiler} {options} {file}{linked}')} */\n"
 
 
 def demangled(analysis: Analysis, function: Function, text: str, language: str) -> str:
@@ -196,7 +201,7 @@ def demangled(analysis: Analysis, function: Function, text: str, language: str) 
     whole = names.functions(text)[-1]
     cut = len(text) - len(whole)
     cut += whole.rfind("};\n\n") + 4 if whole.startswith("struct ") else 0
-    return f"{text[:cut]}/* {readable.demangled} */\n{text[cut:]}"
+    return f"{text[:cut]}/* {in_comment(readable.demangled)} */\n{text[cut:]}"
 
 
 def once(text: str, declared: set[str]) -> str:

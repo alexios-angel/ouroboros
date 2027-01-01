@@ -22,3 +22,8 @@ def visible(text: str) -> str:
 def one_line(text: str) -> str:
     """`visible`, and each line end written as well: for a name, or an entry of a list."""
     return visible(text).replace("\n", "\\n")
+
+
+def in_comment(text: str) -> str:
+    """`one_line`, for a comment that neither ends in the text nor begins again in it."""
+    return one_line(text).replace("*/", "* /").replace("/*", "/ *")

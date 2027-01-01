@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 import shutil
 from dataclasses import replace
 from html.parser import HTMLParser
@@ -17,7 +18,15 @@ from tests.support import CORPUS, EXPORT_GOLDENS, export_sample, golden_c, golde
 
 from ouroboros.__main__ import main
 from ouroboros.analysis.session import Analysis
-from ouroboros.api.export import TABLES, demangled, left_out, listing, startup, write
+from ouroboros.api.export import (
+    TABLES,
+    compile_with,
+    demangled,
+    left_out,
+    listing,
+    startup,
+    write,
+)
 from ouroboros.codegen.names import Naming
 from ouroboros.db.program import ProgramDB
 
@@ -218,6 +227,35 @@ def test_the_name_a_language_writes_stands_right_above_its_function() -> None:
         for before in ("", pair, pair + pair, part, pair + part):
             text = demangled(analysis, function, before + area, "c")
             assert text == before + comment + area
+
+
+def test_no_name_ends_the_comment_it_is_written_in(tmp_path: Path) -> None:
+    end = "*/int/*"
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        for start, name in ((0x1000, ".init"), (0x1200, ".text")):
+            program.add_segment(name, start, 0x100, 0, 0, executable=True)
+        for entry, name in ((0x1000, "start"), (0x1200, "jump"), (0x1210, "fail"), (0x1220, "f")):
+            program.add_function(entry, name + end * (name != "f"))
+        program.execute("UPDATE functions SET thunk = ? WHERE entry = ?", ("to" + end, 0x1200))
+        program.execute("INSERT INTO decompile_state VALUES (?, '', ?)", (0x1210, "no" + end))
+        program.add_library(f"lib{end}.so")
+        program.set_meta("mangled.f", f"_Z{len(end) + 1}x{end}v")
+        for entry in (0x1000, 0x1220):
+            program.store_output(entry, "c", "void f(void)\n{\n}\n")
+        analysis = cast(Analysis, SimpleNamespace(program=program))
+        text = listing(analysis, "c", thunks=True)
+    # The start-up code, the library, where the jump goes, what failed and why, and the
+    # readable name.
+    assert text.count("* /int/ *") == 6
+    assert end not in text and text.count("/*") == text.count("*/") == 5
+
+
+def test_a_library_is_one_word_of_the_line_that_compiles(tmp_path: Path) -> None:
+    with ProgramDB(tmp_path / "p.ouro") as program:
+        for name in ("libz.so.1", "lib$(date) -o x.so", "libit's.so"):
+            program.add_library(name)
+        line = compile_with(program, "c").removeprefix("/* Compile with: ").removesuffix(" */\n")
+    assert shlex.split(line)[-3:] == ["-lz", "-l$(date) -o x", "-lit's"] and "'-l$(" in line
 
 
 def test_start_up_code_is_known_by_its_section_its_name_and_the_entry(tmp_path: Path) -> None:
