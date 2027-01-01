@@ -6,7 +6,7 @@
 //!
 //! [`OpId`]: crate::function::OpId
 
-use crate::function::{Block, BlockId, Function, Op, OpId, ValueId};
+use crate::function::{Block, BlockId, Function, Op, OpId, RegionId, ValueId};
 use crate::kinds::{Cf, Kind};
 use crate::rewrite::Apply;
 use crate::{Group, Memory, Stop, folds, rewrite, simplify, switches, wire};
@@ -83,6 +83,17 @@ impl Function {
     #[must_use]
     pub fn block_count(&self) -> usize {
         self.blocks.len()
+    }
+
+    /// The blocks of the function, from the last one on.
+    pub fn blocks_backwards(&self) -> impl Iterator<Item = BlockId> {
+        let last = self[RegionId::TOP].last_block;
+        std::iter::successors(last, |block| self[*block].prev)
+    }
+
+    /// The operations of a block, from the last one on.
+    pub fn ops_backwards(&self, block: BlockId) -> impl Iterator<Item = OpId> {
+        std::iter::successors(self[block].last_op, |op| self[*op].prev)
     }
 
     /// Where control goes on from an operation that ends a block, and what it

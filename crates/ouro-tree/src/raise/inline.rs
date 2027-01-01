@@ -64,47 +64,71 @@ const fn is_leaf(kind: &Kind) -> bool {
     )
 }
 
-/// The values that are written where they are read, by their numbers.
-pub(super) struct InPlace(Vec<bool>);
+/// The values that are written where they are read.
+pub(super) struct InPlace<'a> {
+    function: &'a Function,
+    /// Whether each value is one, by its number.
+    chosen: Vec<bool>,
+    /// How many operations from each one on may change memory. Two of one block
+    /// have the same count where none lies between them.
+    changes: Vec<u32>,
+    /// That count for all that were seen.
+    change_count: u32,
+}
 
-impl InPlace {
-    /// Choose them, the last operation first.
-    pub(super) fn of(function: &Function, ops: &[OpId]) -> Self {
-        let mut chosen = Self(vec![false; function.value_count()]);
-        let changes = changes_before(function, ops);
-        for op in ops.iter().rev() {
-            let held = &function[*op];
-            if !is_statement(held.kind())
-                && held.makes() > 0
-                && chosen.fits(function, *op, &changes)
-            {
-                chosen.0[function.result(*op).index()] = true;
-            }
+impl<'a> InPlace<'a> {
+    pub(super) fn new(function: &'a Function) -> Self {
+        Self {
+            function,
+            chosen: vec![false; function.value_count()],
+            changes: vec![0; function.op_count()],
+            change_count: 0,
         }
-        chosen
+    }
+
+    /// Choose for an operation, which was done for all that come after it. Says
+    /// whether it is written as a statement of its own.
+    pub(super) fn choose(&mut self, op: OpId) -> bool {
+        let held = &self.function[op];
+        let kind = held.kind();
+        let changes = matches!(kind, Kind::Pcode(Pcode::Store)) || is_call(kind);
+        self.change_count += u32::from(changes);
+        self.changes[op.index()] = self.change_count;
+        if !is_statement(kind) && held.makes() > 0 && self.fits(op) {
+            self.chosen[self.function.result(op).index()] = true;
+        }
+        self.stands(op)
     }
 
     pub(super) fn has(&self, value: ValueId) -> bool {
-        self.0[value.index()]
+        self.chosen[value.index()]
+    }
+
+    /// Whether an operation is written as a statement of its own.
+    pub(super) fn stands(&self, op: OpId) -> bool {
+        let mut results = self.function.results(op);
+        is_statement(self.function[op].kind())
+            || results.any(|value| self.function.is_read(value) && !self.has(value))
     }
 
     /// Whether what an operation works out is written where it is read.
-    fn fits(&self, function: &Function, op: OpId, changes: &[u32]) -> bool {
-        let kind = function[op].kind();
+    fn fits(&self, op: OpId) -> bool {
+        let kind = self.function[op].kind();
         if is_leaf(kind) || is_transparent(kind) {
             return true;
         }
-        let value = function.result(op);
-        let once = readings(function, value) == 1;
+        let value = self.function.result(op);
+        let once = self.readings(value) == 1;
         if matches!(kind, Kind::Pcode(Pcode::Load)) {
-            once && self.is_movable(function, op, changes)
+            once && self.is_movable(op)
         } else {
-            once || self.is_cheap(function, value)
+            once || self.is_cheap(value)
         }
     }
 
     /// Whether writing a value out again wherever it is read costs nothing.
-    fn is_cheap(&self, function: &Function, value: ValueId) -> bool {
+    fn is_cheap(&self, value: ValueId) -> bool {
+        let function = self.function;
         let Some(op) = function.maker(value) else {
             return true;
         };
@@ -115,7 +139,7 @@ impl InPlace {
         let inner = |at: usize| held.operands()[at];
         match held.kind() {
             Kind::Pcode(Pcode::Bool) | Kind::Upstream(Upstream::TruncI | Upstream::IndexCast) => {
-                self.is_cheap(function, inner(0))
+                self.is_cheap(inner(0))
             }
             // An address inside an object of the frame.
             Kind::Compute(Opcode::IntAdd) => {
@@ -135,7 +159,8 @@ impl InPlace {
 
     /// Whether a load can be read where its value is used: nothing between
     /// may change memory.
-    fn is_movable(&self, function: &Function, load: OpId, changes: &[u32]) -> bool {
+    fn is_movable(&self, load: OpId) -> bool {
+        let function = self.function;
         let mut value = function.result(load);
         loop {
             let mut users = function.readers(value);
@@ -145,33 +170,26 @@ impl InPlace {
             let held = &function[user.op];
             if is_statement(held.kind()) || !self.has(function.result(user.op)) {
                 return held.block() == function[load].block()
-                    && changes[user.op.index()] == changes[load.index()];
+                    && self.changes[user.op.index()] == self.changes[load.index()];
             }
             value = function.result(user.op);
         }
     }
-}
 
-/// How many operations before each one, all through the function, may change
-/// memory. Two of one block have the same count where none lies between them.
-fn changes_before(function: &Function, ops: &[OpId]) -> Vec<u32> {
-    let mut found = vec![0; function.op_count()];
-    let mut count = 0;
-    for op in ops {
-        found[op.index()] = count;
-        let kind = function[*op].kind();
-        count += u32::from(matches!(kind, Kind::Pcode(Pcode::Store)) || is_call(kind));
+    /// How many times a value would be written out if it were written in place,
+    /// counted no further than to two.
+    fn readings(&self, value: ValueId) -> usize {
+        let mut count = 0;
+        for user in self.function.readers(value) {
+            count += if is_transparent(self.function[user.op].kind()) {
+                self.readings(self.function.result(user.op))
+            } else {
+                1
+            };
+            if count > 1 {
+                break;
+            }
+        }
+        count
     }
-    found
-}
-
-/// How many times a value would be written out if it were written in place.
-fn readings(function: &Function, value: ValueId) -> usize {
-    let users = function.readers(value);
-    users
-        .map(|user| match function[user.op].kind() {
-            kind if is_transparent(kind) => readings(function, function.result(user.op)),
-            _ => 1,
-        })
-        .sum()
 }

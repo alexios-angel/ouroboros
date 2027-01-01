@@ -2,12 +2,12 @@
 //! reached through one, and the loops.
 
 use ouro_ir::kinds::{Cf, Kind};
-use ouro_ir::{self as ir, Function, ValueId};
+use ouro_ir::{self as ir, OpId, ValueId};
 use smallvec::{SmallVec, smallvec};
 
 use super::copies::copy_passed;
 use super::shared::share_tests;
-use crate::raise::Raiser;
+use crate::raise::{Raiser, Settled};
 use crate::tree::Operator;
 
 /// The most statements of a way out of the function that is written again at
@@ -71,8 +71,9 @@ impl Edge<'_> {
 #[derive(Debug)]
 pub(super) struct Node<'a> {
     pub block: ir::BlockId,
-    /// How many statements its block is written as, but for how it goes on.
-    pub work: usize,
+    /// The operations of its block that are written as statements, but for how
+    /// it goes on.
+    pub work: &'a [OpId],
     /// How many it is with what it is handed set before it, and, on a short way
     /// out of the function, with what follows.
     size: usize,
@@ -90,48 +91,46 @@ pub(super) struct Node<'a> {
 }
 
 impl<'a> Node<'a> {
-    /// `at` says which node a block is, by the block's number.
-    fn of(raiser: &Raiser<'a>, block: ir::BlockId, at: &[usize]) -> Self {
-        let function = raiser.function;
-        let ops = function.ops_of(block);
-        let work =
-            ops.filter(|op| !crate::raise::goes_on(function[*op].kind()) && raiser.stands(*op));
-        let work = work.count();
-        let mut node = Self {
+    /// A node that does this work and leads nowhere.
+    fn new(block: ir::BlockId, work: &'a [OpId]) -> Self {
+        Self {
             block,
             work,
-            size: work,
+            size: work.len(),
             exits: smallvec![],
             test: None,
             is_short: false,
             is_copy: false,
             hands: smallvec![],
             hands_first: false,
-        };
-        if let Some(last) = function[block].last() {
-            node.exits = function
-                .ways(last)
-                .map(|(to, values)| Edge {
-                    to: at[to.index()],
-                    values,
-                    numbers: smallvec![],
-                })
-                .collect();
-            match function[last].kind() {
-                Kind::Cf(Cf::CondBranch { .. }) => {
-                    node.test = Some(Test::Truth {
-                        value: function[last].operands()[0],
-                        turned: false,
-                    });
-                }
-                Kind::Cf(Cf::Switch { .. }) => node.tell_apart(&raiser.numbers(last)),
-                _ => {}
-            }
         }
-        let arguments = function[block].args().iter();
-        let handed = arguments.filter(|value| function.is_read(**value)).count();
-        node.size += handed;
-        node
+    }
+
+    /// Find what it is handed and its ways on. `at` says which node a block is,
+    /// by the block's number.
+    fn read(&mut self, raiser: &Raiser<'a>, at: &[usize]) {
+        let function = raiser.function;
+        let arguments = function[self.block].args().iter();
+        self.size += arguments.filter(|value| function.is_read(**value)).count();
+        let Some(last) = function[self.block].last() else {
+            return;
+        };
+        let ways = function.ways(last).map(|(to, values)| Edge {
+            to: at[to.index()],
+            values,
+            numbers: smallvec![],
+        });
+        self.exits.extend(ways);
+        match function[last].kind() {
+            Kind::Cf(Cf::CondBranch { .. }) => {
+                self.test = Some(Test::Truth {
+                    value: function[last].operands()[0],
+                    turned: false,
+                });
+            }
+            Kind::Cf(Cf::Switch { .. }) => self.tell_apart(&raiser.numbers(last)),
+            _ => {}
+        }
     }
 
     /// Leave each of the ways on of a `switch` that differ once, with all the
@@ -159,15 +158,9 @@ impl<'a> Node<'a> {
     /// The test of this node in one of its own, with its ways on.
     pub(super) fn only_test(&self) -> Self {
         Self {
-            block: self.block,
-            work: 0,
-            size: 0,
             exits: self.exits.clone(),
             test: self.test.clone(),
-            is_short: false,
-            is_copy: false,
-            hands: smallvec![],
-            hands_first: false,
+            ..Self::new(self.block, &[])
         }
     }
 
@@ -248,14 +241,17 @@ fn walked(nodes: &[Node<'_>]) -> (Vec<usize>, Vec<usize>) {
 }
 
 /// The blocks of a function in their order, each as a node.
-fn nodes_of<'a>(raiser: &Raiser<'a>) -> Vec<Node<'a>> {
-    let function: &'a Function = raiser.function;
-    let mut at = vec![0; function.block_count()];
-    for (index, block) in function.blocks_in_order().enumerate() {
-        at[block.index()] = index;
+fn nodes_of<'a>(raiser: &Raiser<'a>, settled: &'a Settled<'a>) -> Vec<Node<'a>> {
+    let blocks = settled.blocks();
+    let mut nodes: Vec<_> = blocks.map(|(block, work)| Node::new(block, work)).collect();
+    let mut at = vec![0; raiser.function.block_count()];
+    for (index, node) in nodes.iter().enumerate() {
+        at[node.block.index()] = index;
     }
-    let blocks = function.blocks_in_order();
-    blocks.map(|block| Node::of(raiser, block, &at)).collect()
+    for node in &mut nodes {
+        node.read(raiser, &at);
+    }
+    nodes
 }
 
 /// Join the tests that share a way out, the last ones first.
@@ -311,8 +307,8 @@ pub(super) struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    pub(super) fn of(raiser: &Raiser<'a>) -> Self {
-        let mut nodes = nodes_of(raiser);
+    pub(super) fn of(raiser: &Raiser<'a>, settled: &'a Settled<'a>) -> Self {
+        let mut nodes = nodes_of(raiser, settled);
         let (_, mut postorder) = walked(&nodes);
         if share_tests(raiser, &mut nodes, &postorder) {
             postorder = walked(&nodes).1;

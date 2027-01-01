@@ -21,10 +21,10 @@ mod graph;
 mod layout;
 mod shared;
 
-use ouro_ir as ir;
+use ouro_ir::OpId;
 use ouro_ir::kinds::Kind;
 
-use crate::raise::{Apart, Raiser};
+use crate::raise::{Apart, Raiser, Settled};
 use crate::tree::{Arm, BlockId, ExprId, Label, StmtKind, SwitchId};
 use crate::ty::Ty;
 use graph::{Edge, Graph, Node, Test};
@@ -48,8 +48,11 @@ type Done = Result<(), Unshaped>;
 
 /// All the blocks of a function as statements. Says too whether any of them
 /// sets what comes after a test before it.
-pub(crate) fn statements(raiser: &mut Raiser<'_>) -> Result<(BlockId, bool), Unshaped> {
-    let graph = Graph::of(raiser);
+pub(crate) fn statements<'a>(
+    raiser: &mut Raiser<'a>,
+    settled: &'a Settled<'a>,
+) -> Result<(BlockId, bool), Unshaped> {
+    let graph = Graph::of(raiser, settled);
     let count = graph.nodes.len();
     let mut starts = vec![None; count];
     for node in &graph.gone_back_to {
@@ -125,9 +128,7 @@ impl<'g, 'a> Shaper<'g, 'a> {
     /// the other is seen to, then what those meet at.
     fn onto(&mut self, at: usize, place: Where, side: Option<usize>) -> Done {
         let node = &self.graph.nodes[at];
-        if node.work > 0 {
-            self.work(node.block)?;
-        }
+        self.work(node.work)?;
         self.raiser.copies(&node.hands)?;
         let meets = self.meets(at);
         if node.exits.len() > 1 && node.test.is_none() {
@@ -144,14 +145,8 @@ impl<'g, 'a> Shaper<'g, 'a> {
     }
 
     /// The statements of a block, but for how it goes on.
-    fn work(&mut self, block: ir::BlockId) -> Done {
-        let function = self.raiser.function;
-        for op in function.ops_of(block) {
-            if !crate::raise::goes_on(function[op].kind()) {
-                self.raiser.statement(op)?;
-            }
-        }
-        Ok(())
+    fn work(&mut self, ops: &[OpId]) -> Done {
+        ops.iter().try_for_each(|op| self.raiser.statement(*op))
     }
 
     /// The nodes that several ways through a node lead to, in order. A short
@@ -250,11 +245,11 @@ impl<'g, 'a> Shaper<'g, 'a> {
 
     /// A short way out of the function, written with variables of its own.
     fn again(&mut self, edge: &Edge<'a>) -> Done {
-        let block = self.graph.nodes[edge.to].block;
+        let node = &self.graph.nodes[edge.to];
         let kept = self.set_apart(edge);
         self.hand_on(edge)?;
-        self.work(block)?;
-        if let [onward] = &self.graph.nodes[edge.to].exits[..] {
+        self.work(node.work)?;
+        if let [onward] = &node.exits[..] {
             self.again(onward)?;
         }
         self.raiser.put_back(kept);
@@ -302,7 +297,7 @@ impl<'g, 'a> Shaper<'g, 'a> {
         let mut side = None;
         if let Some(left) = left
             && node.test.is_some()
-            && node.work == 0
+            && node.work.is_empty()
             && node.exits.iter().any(|edge| edge.is_like(left))
         {
             side = node.exits.iter().position(|edge| !edge.is_like(left));

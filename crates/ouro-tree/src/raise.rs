@@ -1,21 +1,23 @@
 //! A function in SSA form raised to the tree.
 //!
-//! Three things are settled first: which values are written where they are
-//! read ([`inline`]), and which variables are signed or hold floating-point
-//! numbers ([`signs`]). Every other value lives in a variable of its own.
-//! Then each operation is written as a statement, and what it reads as
-//! expressions ([`values`], [`memory`], [`calls`]). How the blocks follow one
-//! another is for [`crate::shape`] to say.
+//! Three things are settled first, in one look at all operations
+//! ([`settled`]): which values are written where they are read ([`inline`]),
+//! and which variables are signed or hold floating-point numbers ([`signs`]).
+//! Every other value lives in a variable of its own. Then each operation is
+//! written as a statement, and what it reads as expressions ([`values`],
+//! [`memory`], [`calls`]). How the blocks follow one another is for
+//! [`crate::shape`] to say.
 
 mod calls;
 mod inline;
 mod memory;
 mod same;
+mod settled;
 mod signs;
 mod values;
 
 use ouro_ir as ir;
-use ouro_ir::kinds::{Cf, Kind, Pcode};
+use ouro_ir::kinds::{Kind, Pcode};
 use ouro_ir::{Function, OpId, Place, Signature, ValueId};
 use rustc_hash::FxHashMap;
 
@@ -25,6 +27,7 @@ use crate::tree::{BlockId, ExprId, ExprKind, StmtKind, Tree, VarId, VarName};
 use crate::ty::Ty;
 use inline::InPlace;
 use memory::number;
+pub(crate) use settled::Settled;
 use signs::Signs;
 
 /// What is known of what a call calls.
@@ -44,8 +47,8 @@ pub(crate) struct Raiser<'a> {
     pub tree: &'a mut Tree,
     around: &'a dyn Around,
     signature: &'a Signature,
-    in_place: InPlace,
-    signs: Signs<'a>,
+    in_place: &'a InPlace<'a>,
+    signs: &'a Signs<'a>,
     /// The variable of each value that has one, by the value's number.
     pub places: Vec<Option<VarId>>,
     /// How many bits of each parameter are read at most. None for one that is
@@ -79,13 +82,13 @@ pub fn raise(
     around: &dyn Around,
     tree: &mut Tree,
 ) -> Result<(), Unshaped> {
-    let ops = function.ops_in_order();
+    let settled = Settled::of(function, signature);
     let written = |tree: &mut Tree, may_hand_first| {
-        let mut raiser = Raiser::new(function, signature, around, tree, &ops);
+        let mut raiser = Raiser::new(function, signature, around, tree, &settled);
         raiser.may_hand_first = may_hand_first;
-        raiser.make_parameters(&ops);
-        let (statements, hands_first) = crate::shape::statements(&mut raiser)?;
-        let gives = raiser.gives(&ops);
+        raiser.make_parameters(&settled.inputs);
+        let (statements, hands_first) = crate::shape::statements(&mut raiser, &settled)?;
+        let gives = raiser.gives(settled.given);
         raiser.finish(statements, gives);
         Ok(hands_first)
     };
@@ -107,27 +110,23 @@ impl<'a> Raiser<'a> {
         signature: &'a Signature,
         around: &'a dyn Around,
         tree: &'a mut Tree,
-        ops: &[OpId],
+        settled: &'a Settled<'a>,
     ) -> Self {
-        let in_place = InPlace::of(function, ops);
-        let signs = Signs::of(function, ops, signature);
-        let mut blocks = function.blocks_in_order();
-        let only = blocks.next().filter(|_| blocks.next().is_none());
         let block = tree.block();
         Self {
             function,
             tree,
             around,
             signature,
-            in_place,
-            signs,
+            in_place: &settled.in_place,
+            signs: &settled.signs,
             places: vec![None; function.value_count()],
             widest: vec![None; signature.registers.len()],
             frame: FxHashMap::default(),
             declared: Vec::new(),
             locals: 0,
             placed: Vec::new(),
-            only,
+            only: settled.only(),
             block,
             may_hand_first: true,
         }
@@ -150,13 +149,12 @@ impl<'a> Raiser<'a> {
     }
 
     /// A variable for each parameter, as wide as it is read at its widest.
-    fn make_parameters(&mut self, ops: &[OpId]) {
-        for op in ops {
-            if let Kind::Pcode(Pcode::Input { varnode }) = self.function[*op].kind()
-                && let Some(index) = self.parameter_of(*varnode)
-            {
+    /// `inputs` is where the values came in that the function was given.
+    fn make_parameters(&mut self, inputs: &[Place]) {
+        for held in inputs {
+            if let Some(index) = self.parameter_of(*held) {
                 let widest = &mut self.widest[index];
-                *widest = (*widest).max(Some(8 * varnode.size));
+                *widest = (*widest).max(Some(8 * held.size));
             }
         }
         for index in 0..self.signature.params as usize {
@@ -179,15 +177,11 @@ impl<'a> Raiser<'a> {
     }
 
     /// The type of what the function gives.
-    fn gives(&self, ops: &[OpId]) -> Ty {
-        let given = ops.iter().find_map(|op| match self.function[*op].kind() {
-            Kind::Pcode(Pcode::Return { .. }) => self.function[*op].operands().first(),
-            _ => None,
-        });
+    fn gives(&self, given: Option<ValueId>) -> Ty {
         match given {
             None => Ty::VOID,
-            Some(value) if self.signature.real_result.is_some() => Ty::real(self.bits(*value)),
-            Some(value) => Ty::int(self.bits(*value), self.signature.gives_signed),
+            Some(value) if self.signature.real_result.is_some() => Ty::real(self.bits(value)),
+            Some(value) => Ty::int(self.bits(value), self.signature.gives_signed),
         }
     }
 
@@ -272,7 +266,7 @@ impl<'a> Raiser<'a> {
             return function[block].args().contains(&value);
         };
         let mut read = function[op].operands().iter();
-        self.stands(op) || read.any(|value| self.is_of(*value, block))
+        self.in_place.stands(op) || read.any(|value| self.is_of(*value, block))
     }
 
     /// Whether a value is one that nothing gave.
@@ -288,13 +282,6 @@ impl<'a> Raiser<'a> {
         self.tree[self.block].push(stmt);
     }
 
-    /// Whether an operation is written as a statement of its own.
-    pub(super) fn stands(&self, op: OpId) -> bool {
-        let mut results = self.function.results(op);
-        inline::is_statement(self.function[op].kind())
-            || results.any(|value| self.function.is_read(value) && !self.in_place.has(value))
-    }
-
     /// Write one operation that is not how its block goes on.
     pub(super) fn statement(&mut self, op: OpId) -> Result<(), Unshaped> {
         let held = &self.function[op];
@@ -303,7 +290,7 @@ impl<'a> Raiser<'a> {
                 let [address, value] = held.operands()[..] else {
                     return Err(Unshaped::of(held.kind()));
                 };
-                let is_real = self.signs.stores_real(&self.in_place, op);
+                let is_real = self.signs.stores_real(self.in_place, op);
                 let place = self.place(address, number(self.bits(value), is_real))?;
                 let value = if is_real {
                     self.real(value)?
@@ -546,12 +533,4 @@ fn unread(pending: &[Copy]) -> Option<usize> {
         second = second.or(Some(at));
     }
     second
-}
-
-/// Whether an operation is how its block goes on to another.
-pub(crate) const fn goes_on(kind: &Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Cf(Cf::Branch | Cf::CondBranch { .. } | Cf::Switch { .. })
-    )
 }
