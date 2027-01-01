@@ -12,10 +12,11 @@ use crate::accesses::Access;
 use crate::addresses::Index;
 use crate::function::{Def, OpId, ValueId};
 use crate::inputs::{inputs_of, sides};
-use crate::kinds::{High, Kind, Pcode};
+use crate::kinds::{High, Kind};
 use crate::objects::Object;
+use crate::sought::Sought;
 use crate::types::{Naming, Stands};
-use crate::worklist::{Values, Walk};
+use crate::worklist::Values;
 
 /// An index goes no further with each step than this.
 const LONGEST_STEP: u64 = 1 << 31;
@@ -167,23 +168,14 @@ impl Naming<'_, '_> {
 
     /// Name each address an index is added to that lies right before an object
     /// it is one of. Says whether there is one.
-    pub(crate) fn name_bases(&mut self) -> Result<bool, Stop> {
-        let function = &*self.function;
-        let constants = function
-            .every_op()
-            .filter_map(|op| match function[op].kind {
-                Kind::Pcode(Pcode::Const { value }) => u64::try_from(value).ok(),
-                _ => None,
-            });
-        self.known.note_constants(constants);
+    pub(crate) fn name_bases(&mut self, sought: &Sought) -> Result<bool, Stop> {
+        let numbers = sought.numbers.iter().map(|(number, _)| *number);
+        self.known.note_constants(numbers);
         let mut changed = false;
-        let mut walk = Walk::over(self.function);
-        while let Some(op) = walk.next(self.function) {
-            if self.function[op].kind == IntAdd
-                && let Some((whole, address)) = self.base(op)?
-            {
+        for sum in sought.sums.iter().copied() {
+            if let Some((whole, address)) = self.base(sum)? {
                 let named = self.known.part(whole, address);
-                changed |= self.replace((op, 1), Some(Stands::from(named)))?;
+                changed |= self.replace((sum, 1), Some(Stands::from(named)))?;
             }
         }
         Ok(changed)

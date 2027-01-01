@@ -127,12 +127,10 @@ impl Naming<'_, '_> {
 
     /// Read and write in halves what is to be, and the halves again. Says
     /// whether anything is.
-    pub(crate) fn split_accesses(&mut self) -> Result<bool, Stop> {
+    pub(crate) fn split_accesses(&mut self, reaching: &[OpId]) -> Result<bool, Stop> {
         let mut work = Vec::new();
-        for op in self.function.every_op() {
-            if self.to_split(op)?.is_some() {
-                work.push(op);
-            }
+        for op in reaching {
+            work.extend(self.to_split(*op)?.map(|access| access.op));
         }
         let changed = !work.is_empty();
         while let Some(op) = work.pop() {

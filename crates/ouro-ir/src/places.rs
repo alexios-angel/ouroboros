@@ -4,7 +4,6 @@
 //! whose end it is, and not from whatever lies after it.
 
 use ouro_core::Opcode::{IntAdd, IntEqual, IntLess, IntLessEqual, IntNotEqual, IntSub};
-use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::addresses::Role;
@@ -12,8 +11,9 @@ use crate::function::{Def, OpId, ValueId};
 use crate::inputs::sides;
 use crate::kinds::{High, Kind, Pcode};
 use crate::objects::{NEAR, Object};
+use crate::sought::Sought;
 use crate::types::{Naming, Slot, Stands};
-use crate::worklist::{Values, Walk};
+use crate::worklist::Values;
 
 /// Whether an operation compares two addresses.
 fn compares(kind: &Kind) -> bool {
@@ -194,18 +194,6 @@ impl Naming<'_, '_> {
         self.replace((op, index), Some(Stands::from(end)))
     }
 
-    /// Which operands of an operation are numbers as wide as an address.
-    fn numbers(&self, op: OpId) -> Result<SmallVec<[usize; 2]>, Stop> {
-        let function = &*self.function;
-        let mut found = SmallVec::new();
-        for (index, value) in function[op].operands.iter().enumerate() {
-            if function.constant(*value).is_some() && function.size_of(*value)? == self.pointer {
-                found.push(index);
-            }
-        }
-        Ok(found)
-    }
-
     /// Whether something tells where a named address is from another.
     fn is_placed(&self, name: OpId) -> bool {
         let function = &*self.function;
@@ -220,10 +208,9 @@ impl Naming<'_, '_> {
     /// is taken from one of them, or is compared with one: a text written
     /// twice may be in two places, and where a walk begins and ends is in one.
     fn place_texts(&mut self) {
-        let mut names = Vec::new();
-        for op in self.function.every_op() {
-            names.extend(self.home(op).map(|home| (home.address, home, op)));
-        }
+        let names = self.names.iter();
+        let names = names.filter_map(|op| self.home(*op).map(|home| (home.address, home, *op)));
+        let mut names: Vec<_> = names.collect();
         names.sort_by_key(|(address, ..)| *address);
         let groups = names.chunk_by(|one, next| one.0 == next.0);
         let placed = groups
@@ -235,26 +222,19 @@ impl Naming<'_, '_> {
 
     /// Name the addresses of data that are kept, compared or counted from.
     /// Says whether there is one.
-    pub(crate) fn name_places(&mut self) -> Result<bool, Stop> {
+    pub(crate) fn name_places(&mut self, sought: &Sought) -> Result<bool, Stop> {
+        let slots = sought.slots(self).into_iter();
+        let (compared, kept): (Vec<_>, Vec<_>) =
+            slots.partition(|(op, _)| compares(&self.function[*op].kind));
         let mut changed = false;
-        let mut compared = Vec::new();
-        let mut walk = Walk::over(self.function);
-        while let Some(op) = walk.next(self.function) {
-            let numbers = self.numbers(op)?;
-            if compares(&self.function[op].kind) {
-                compared.extend(numbers.into_iter().map(|index| (op, index)));
-                continue;
-            }
-            for index in numbers {
-                changed |= self.name_kept((op, index))?;
-            }
+        for slot in kept {
+            changed |= self.name_kept(slot)?;
         }
         for slot in compared {
             changed |= self.name_end(slot)?;
         }
-        let mut walk = Walk::over(self.function);
-        while let Some(op) = walk.next(self.function) {
-            changed |= self.name_difference(op)?;
+        for sum in &sought.sums {
+            changed |= self.name_difference(*sum)?;
         }
         self.place_texts();
         Ok(changed)

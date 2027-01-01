@@ -25,7 +25,6 @@ use crate::known::Context;
 use crate::make::constant_of;
 use crate::prototype::Signature;
 use crate::widths::Narrowing;
-use crate::worklist::Walk;
 
 /// A constant further than this is not taken for how far a field of anything
 /// is from its start.
@@ -56,6 +55,8 @@ pub(crate) struct Naming<'f, 'a> {
     pub pointer: u32,
     /// Whether the most significant byte comes first in memory.
     pub bigendian: bool,
+    /// The names it has so far.
+    pub names: Vec<OpId>,
 }
 
 /// The index and the size of an item in `index * size` or
@@ -72,6 +73,18 @@ pub(crate) fn scaled(function: &Function, value: ValueId) -> Result<Option<(Valu
         Some(by @ 1..=4) => Some((index, 1 << by)),
         _ => None,
     }))
+}
+
+impl<'f, 'a> Naming<'f, 'a> {
+    pub(crate) fn of(function: &'f mut Function, context: &Context<'a>) -> Self {
+        Self {
+            known: Addresses::of(context),
+            pointer: context.conventions.pointer.size,
+            bigendian: context.conventions.memory_bigendian,
+            function,
+            names: Vec::new(),
+        }
+    }
 }
 
 impl Naming<'_, '_> {
@@ -93,7 +106,9 @@ impl Naming<'_, '_> {
         };
         let function = &mut *self.function;
         let old = function[op].operands[index];
+        let is_name = matches!(kind, High::Symbol { .. });
         let made = function.make(kind, &reads, function[old].ty);
+        self.names.extend(is_name.then_some(made));
         let is_branch = !function[op].successors.is_empty();
         let maker = function.maker(old).filter(|_| is_branch);
         function.insert_before(made, maker.unwrap_or(op))?;
@@ -117,10 +132,11 @@ impl Naming<'_, '_> {
     }
 
     /// Call an address no function was found at as the memory that is there: a
-    /// program may write code to it before it calls it.
-    fn call_through_pointers(&mut self) -> Result<(), Stop> {
-        let mut walk = Walk::over(self.function);
-        while let Some(call) = walk.next(self.function) {
+    /// program may write code to it before it calls it. Says whether there is
+    /// one.
+    fn call_through_pointers(&mut self, reaching: &[OpId]) -> Result<bool, Stop> {
+        let mut changed = false;
+        for call in reaching.iter().copied() {
             let Kind::Pcode(Pcode::Call {
                 target,
                 ref inputs,
@@ -141,8 +157,9 @@ impl Naming<'_, '_> {
                 returns_real,
             };
             self.call_through(call, (target, through))?;
+            changed = true;
         }
-        Ok(())
+        Ok(changed)
     }
 
     fn call_through(&mut self, call: OpId, (target, kind): (u64, Pcode)) -> Result<(), Stop> {
@@ -224,10 +241,9 @@ impl Naming<'_, '_> {
 
     /// Say what each address stands for that is read or written through, and
     /// each that is stored or handed to a call.
-    fn name_what_is_reached(&mut self) -> Result<bool, Stop> {
+    pub(crate) fn name_what_is_reached(&mut self, reaching: &[OpId]) -> Result<bool, Stop> {
         let mut changed = false;
-        let mut walk = Walk::over(self.function);
-        while let Some(op) = walk.next(self.function) {
+        for op in reaching.iter().copied() {
             changed |= match self.function[op].kind {
                 Kind::Pcode(Pcode::Load) => self.name_reached(op, self.function.result(op))?,
                 Kind::Pcode(Pcode::Store) => {
@@ -244,12 +260,16 @@ impl Naming<'_, '_> {
     /// Name every address there is, and have the calls hand over what is used.
     /// Says whether there is one to be named.
     fn name_all(&mut self) -> Result<bool, Stop> {
-        self.call_through_pointers()?;
-        let mut changed = self.split_accesses()?;
-        changed |= self.name_bases()?;
-        changed |= self.name_what_is_reached()?;
-        changed |= self.name_places()?;
-        changed |= self.narrow_calls()?;
+        let mut sought = self.look();
+        let is_called = self.call_through_pointers(&sought.reaching)?;
+        let mut changed = self.split_accesses(&sought.reaching)?;
+        if is_called || changed {
+            sought = self.look();
+        }
+        changed |= self.name_bases(&sought)?;
+        changed |= self.name_what_is_reached(&sought.reaching)?;
+        changed |= self.name_places(&sought)?;
+        changed |= self.narrow_calls(&sought.reaching)?;
         Ok(changed)
     }
 }
@@ -268,13 +288,7 @@ impl Function {
         context: &Context<'_>,
         signature: &mut Signature,
     ) -> Result<(), Stop> {
-        let mut naming = Naming {
-            known: Addresses::of(context),
-            pointer: context.conventions.pointer.size,
-            bigendian: context.conventions.memory_bigendian,
-            function: self,
-        };
-        if naming.name_all()? {
+        if Naming::of(self, context).name_all()? {
             // The sums the addresses were made of have nothing left to do.
             simplify_once(self)?;
         }

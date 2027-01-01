@@ -153,11 +153,10 @@ impl Naming<'_, '_> {
 
     /// Give each call's arguments and result the widths its callee was found
     /// to use. Says whether one was wider.
-    pub(crate) fn narrow_calls(&mut self) -> Result<bool, Stop> {
+    pub(crate) fn narrow_calls(&mut self, reaching: &[OpId]) -> Result<bool, Stop> {
         let known = self.known.known;
         let mut changed = false;
-        let mut walk = Walk::over(self.function);
-        while let Some(op) = walk.next(self.function) {
+        for op in reaching.iter().copied() {
             let Some(signature) = signature_of(known, &self.function[op].kind) else {
                 continue;
             };

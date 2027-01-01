@@ -156,6 +156,7 @@ mod rules;
 mod same_sum;
 mod same_work;
 mod simplify;
+mod sought;
 mod ssa;
 mod stack_checks;
 mod stack_parameters;

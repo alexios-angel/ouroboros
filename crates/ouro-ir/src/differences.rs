@@ -35,6 +35,13 @@ impl Sum {
 }
 
 impl Naming<'_, '_> {
+    /// Put a name right before an operation.
+    fn named_before(&mut self, op: OpId, name: High) -> Result<ValueId, Stop> {
+        let named = self.function.before(op).name(name, self.pointer)?;
+        self.names.extend(self.function.maker(named));
+        Ok(named)
+    }
+
     fn sum(&self, op: OpId) -> Result<Option<Sum>, Stop> {
         let function = &*self.function;
         if function[op].kind != IntAdd {
@@ -99,11 +106,11 @@ impl Naming<'_, '_> {
             return Ok(false);
         };
         let size = self.pointer;
+        let named = self.named_before(sum.op, named)?;
         let mut before = Before {
             function: self.function,
             op: sum.op,
         };
-        let named = before.name(named, size)?;
         let mut value = before.compute(IntSub, [whole, named])?;
         if start != sum.address() {
             let by = before.constant(Number::from(start.wrapping_sub(sum.address())), size)?;
@@ -125,11 +132,11 @@ impl Naming<'_, '_> {
         let (Some(taken), Some(named)) = (taken, named) else {
             return Ok(false);
         };
+        let named = self.named_before(sum.op, named)?;
         let mut before = Before {
             function: self.function,
             op: sum.op,
         };
-        let named = before.name(named, self.pointer)?;
         let low = before.part(named, 0..sum.size)?;
         let value = before.compute(IntSub, [sum.rest, low])?;
         let by = before.constant(Number::from(taken.wrapping_sub(address)), sum.size)?;
@@ -158,7 +165,8 @@ mod tests {
 
     use crate::testing::back;
     use crate::told::{
-        COUNTS, LIMIT, SMALL, TABLE, assert_named, cut, laid_out, number, part, program, store, sum,
+        COUNTS, LIMIT, SMALL, TABLE, TEXTS, assert_named, cut, laid_out, number, part, program,
+        store, sum, text,
     };
 
     /// `%by`: an address below zero, with so many bits.
@@ -266,6 +274,19 @@ mod tests {
     /// `%name = left opcode right`, for halves.
     fn half(name: &str, opcode: &str, [left, right]: [&str; 2]) -> String {
         format!("%{name} = \"pcode.{opcode}\"(%{left}, %{right}) : (i32, i32) -> i32\n")
+    }
+
+    #[test]
+    fn a_text_that_is_taken_from_something_has_a_place() {
+        let kept = |kept, taken: [String; 2]| {
+            let [from, less] = taken;
+            [kept, store("rsi", "t", 64), from, less, back(&["d"])]
+        };
+        let less = [below(TEXTS, 64), sum("d", "int_add", ["rdi", "by"])];
+        let given = kept(text("t", TEXTS, "%d items"), less);
+        let place = |name| part(name, TEXTS, ("DAT_00102000", 0x1000));
+        let less = [place("a"), sum("d", "int_sub", ["rdi", "a"])];
+        assert_named(&program(&[TEXTS]), &given, &kept(place("t"), less));
     }
 
     #[test]
