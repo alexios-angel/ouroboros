@@ -5,7 +5,10 @@
 //! where the program happens to have something there. An address of data is
 //! counted from the start of the object it is in, as [`Objects`] has them.
 
+use std::cell::RefCell;
 use std::ops::{Range, RangeInclusive};
+
+use rustc_hash::FxHashMap;
 
 use crate::attribute::Name;
 use crate::kinds::High;
@@ -22,6 +25,9 @@ const FAR_IN: u64 = 1 << 20;
 /// How far from all that is there a number may lie and still be about it: what
 /// is read at the number, or an index that is added to it, may lead there.
 const AROUND: u64 = 1 << 16;
+/// A name with more bytes is kept once for a function, and not once for each
+/// use: code may ask for it again with every few bytes.
+const LONG_NAME: usize = 256;
 
 /// What is done with a number, which says how sure it is to be an address.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,6 +63,8 @@ pub(crate) struct Addresses<'a> {
     /// From the first address of the program's memory and of those made to the
     /// last, and [`AROUND`] further on both sides.
     near: RangeInclusive<u64>,
+    /// The long names that were asked for, by what has them.
+    long_names: RefCell<FxHashMap<u64, Name>>,
 }
 
 /// From the first of some addresses to the last, and [`AROUND`] further on both
@@ -100,6 +108,7 @@ impl<'a> Addresses<'a> {
             near: around(ends.chain(referred.pages.iter().copied())),
             made,
             merged: Vec::new(),
+            long_names: RefCell::default(),
         }
     }
 
@@ -245,6 +254,10 @@ impl<'a> Addresses<'a> {
     fn called(&self, address: u64, kind: &str) -> Name {
         match self.name_at(address) {
             Some("") => format!("FUN_{address:08x}").into(),
+            Some(name) if name.len() > LONG_NAME => {
+                let mut kept = self.long_names.borrow_mut();
+                kept.entry(address).or_insert_with(|| name.into()).clone()
+            }
             Some(name) => name.into(),
             None => format!("{kind}_{address:08x}").into(),
         }
@@ -333,6 +346,25 @@ mod tests {
         // That one was worked out from the other, and nothing from itself.
         let is_moved = |address| of(&known, |one| one.is_moved(address));
         assert_eq!([TABLE + 8, TABLE + 12].map(is_moved), [false, true]);
+    }
+
+    #[test]
+    fn a_long_name_is_kept_once() {
+        let name = "a".repeat(LONG_NAME + 1);
+        let symbols = &[symbol(TABLE, 16, &name)];
+        let known = laid_out(Facts { symbols, ..FACTS }, &[]);
+        of(&known, |addresses| {
+            let both = [TABLE, TABLE + 8].map(|at| addresses.symbol(at, Role::Address));
+            let [
+                Some(High::Symbol { symbol: one, .. }),
+                Some(High::Symbol { symbol: other, .. }),
+            ] = both
+            else {
+                panic!("they have names");
+            };
+            assert_eq!(*one, *name);
+            assert!(Name::ptr_eq(&one, &other));
+        });
     }
 
     #[test]
