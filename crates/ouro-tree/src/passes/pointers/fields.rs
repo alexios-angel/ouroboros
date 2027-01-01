@@ -1,13 +1,14 @@
 //! What has several things at places of their own is a structure, and each of
 //! them a field.
 
-use smallvec::SmallVec;
+use std::collections::BTreeMap;
+
+use rustc_hash::FxHashMap;
 
 use super::{CAST, Pointers, Use, Way};
 use crate::layouts::Part;
-use crate::tree::{Expr, ExprKind};
-use crate::ty::Ty;
-use crate::uses::Above;
+use crate::tree::{Expr, ExprKind, VarId};
+use crate::ty::{Ty, Type};
 
 /// No field is further into a structure than this.
 // ponytail: what is further on is the rest of a large object more often than
@@ -24,9 +25,9 @@ pub(super) struct Seen {
 }
 
 impl Seen {
-    /// Whether two of them share a byte.
-    const fn meets(&self, other: &Self) -> bool {
-        self.place < other.place + other.width && other.place < self.place + self.width
+    /// Where the byte after it is.
+    const fn end(&self) -> u32 {
+        self.place + self.width
     }
 }
 
@@ -34,26 +35,47 @@ impl Seen {
 impl Pointers<'_> {
     /// Make a structure of what most uses of a variable reach at places of its
     /// own, where more casts go with that than so many. None for a single
-    /// thing.
+    /// thing that tells nothing of the structure.
     pub(super) fn own_structure(&mut self, uses: &[Use], least: i32) -> Option<Ty> {
-        let parts = self.parts_of(uses);
+        let (var, parts) = (uses[0].var, self.parts_of(uses));
         // As long as it has no name, no function takes its address.
-        if parts.len() < 2 || self.saved_in(uses, Ty::VOID, &parts) <= least {
+        let saved = self.saved_in(uses, Ty::VOID, &parts);
+        let is_worth = match parts[..] {
+            [only] => saved > 0 && saved >= least && self.tells(var, only),
+            _ => saved > least && !parts.is_empty(),
+        };
+        if !is_worth {
             return None;
         }
-        Some(self.edit.tree.new_layout(self.entry, parts, None))
+        Some(self.made(var, parts, None))
+    }
+
+    /// Make a structure of these parts for a variable, and of so many bytes where
+    /// that is known.
+    pub(super) fn made(&mut self, var: VarId, parts: Vec<Part>, size: Option<u32>) -> Ty {
+        self.numbers += 1;
+        let name = (self.entry, self.numbers);
+        let made = self.edit.tree.new_layout(name, parts, size);
+        self.own.push((var, made));
+        made
+    }
+
+    /// Whether one thing alone says what it is in: the table of an object's
+    /// functions, or the address of the next one.
+    fn tells(&mut self, var: VarId, only: Part) -> bool {
+        let next = self.cells.within(var).get(&only.place.into()).copied();
+        let is_table = self.edit.tree.types.pointee(only.ty) == Some(Ty::CODE);
+        is_table && only.place == 0 || next.is_some_and(|next| self.root(next) == var)
     }
 
     /// What is at the places that uses of a variable reach: the things that most
     /// of them do, as far as no two share a byte.
     pub(super) fn parts_of(&mut self, uses: &[Use]) -> Vec<Part> {
-        let mut seen: SmallVec<[Seen; 8]> = SmallVec::new();
-        for used in uses {
-            let Some(new) = self.seen_by(used) else {
-                continue;
-            };
-            let same = |known: &&mut Seen| (known.place, known.ty) == (new.place, new.ty);
-            match seen.iter_mut().find(same) {
+        let mut seen: Vec<Seen> = Vec::new();
+        let mut known = FxHashMap::default();
+        for new in uses.iter().filter_map(|used| self.seen_by(used)) {
+            let at = *known.entry((new.place, new.ty)).or_insert(seen.len());
+            match seen.get_mut(at) {
                 Some(known) => known.count += 1,
                 None => seen.push(new),
             }
@@ -61,18 +83,20 @@ impl Pointers<'_> {
         // What is wider than an address is a copy of several things more often
         // than one.
         seen.sort_by_key(|one| (one.width > 8, std::cmp::Reverse(one.count)));
-        let mut taken: SmallVec<[Seen; 8]> = SmallVec::new();
+        let mut taken: BTreeMap<u32, Seen> = BTreeMap::new();
         for one in seen {
-            if !taken.iter().any(|other| other.meets(&one)) {
-                taken.push(one);
+            // None of them share a byte, so the last one before its end is the
+            // only one that may share one with it.
+            let before = taken.range(..one.end()).next_back();
+            if before.is_none_or(|(_, before)| before.end() <= one.place) {
+                taken.insert(one.place, one);
             }
         }
-        taken.sort_unstable_by_key(|one| one.place);
         let tree = &mut *self.edit.tree;
-        let parts = taken.iter().map(|one| Part {
+        let parts = taken.values().map(|one| Part {
             place: one.place,
             width: one.width,
-            name: tree.field_name(one.place),
+            name: tree.part_name(one.place, one.ty),
             ty: one.ty,
         });
         parts.collect()
@@ -84,16 +108,10 @@ impl Pointers<'_> {
             return None;
         };
         let place = used.offset.filter(|place| (0..FURTHEST).contains(place))?;
-        let Above::Expr(cast) = self.edit.uses.above(used.value) else {
-            return None;
-        };
-        let Above::Expr(there) = self.edit.uses.above(cast) else {
-            return None;
-        };
-        let is_one = matches!(self.edit.tree[there].kind, ExprKind::Deref(_));
+        self.place_at(used.value)?;
         Some(Seen {
             place: place as u32,
-            width: self.width_of(ty).filter(|_| is_one)?,
+            width: self.width_of(ty)?,
             ty,
             count: 1,
         })
@@ -103,6 +121,9 @@ impl Pointers<'_> {
     /// type, or may not be a field.
     fn width_of(&self, ty: Ty) -> Option<u32> {
         let bare = self.edit.tree.types.bare(ty);
+        if let Type::Pointer(_) = self.edit.tree.types.get(bare) {
+            return Some(self.word / 8);
+        }
         let is_whole = matches!(bare.whole(), Some((8 | 16 | 32 | 64 | 128 | 256 | 512, _)));
         let is_real = matches!(bare.real_bits(), Some(32 | 64));
         bare.bytes().filter(|_| is_whole || is_real)
@@ -127,6 +148,86 @@ impl Pointers<'_> {
     }
 }
 
+/// What is kept in structures.
+impl Pointers<'_> {
+    /// See what others say of what is kept at addresses: a function that takes
+    /// the address of a structure says it of each address in that.
+    pub(super) fn hear(&mut self) {
+        let uses = self.uses.iter().filter_map(|used| match used.way {
+            Way::Taken(to) => Some((used.var, to)),
+            _ => None,
+        });
+        let types = &self.edit.tree.types;
+        let told = self.told().into_iter();
+        let told = told.filter_map(|(var, ty)| Some((var, types.pointee(ty)?)));
+        let mut said: Vec<(VarId, Ty)> = told.chain(uses).collect();
+        while let Some((var, to)) = said.pop() {
+            let mut kept = self.kept_in(var, to);
+            kept.retain(|(cell, inner)| self.is_news(*cell, *inner));
+            said.append(&mut kept);
+        }
+    }
+
+    /// Hear what an address is of that is kept somewhere. Says whether nobody
+    /// said so before.
+    fn is_news(&mut self, cell: VarId, to: Ty) -> bool {
+        let heard = self.heard.entry(cell).or_default();
+        let is_new = !heard.contains(&to);
+        if is_new {
+            heard.push(to);
+        }
+        is_new
+    }
+
+    /// The addresses in a structure, each as what is kept there and what it is
+    /// the address of.
+    fn kept_in(&mut self, var: VarId, structure: Ty) -> Vec<(VarId, Ty)> {
+        let root = self.root(var);
+        let Some(layout) = self.edit.tree.layout(structure) else {
+            return Vec::new();
+        };
+        let (types, within) = (&self.edit.tree.types, self.cells.within(root));
+        let parts = layout.parts.iter();
+        let kept = parts.filter_map(|part| {
+            let cell = within.get(&part.place.into())?;
+            Some((*cell, types.pointee(part.ty)?))
+        });
+        let kept: Vec<_> = kept.collect();
+        let kept = kept.into_iter();
+        kept.map(|(cell, to)| (self.root(cell), to)).collect()
+    }
+
+    /// Say of each structure that was made here what the addresses in it are
+    /// those of, and forget those that no variable leads to in the end.
+    pub(super) fn tell_own(&mut self) {
+        for (var, ty) in std::mem::take(&mut self.own) {
+            if self.known[var.index()].to != Some(ty) {
+                self.edit.tree.drop_layout(ty);
+                continue;
+            }
+            for (place, cell) in self.cells.within(var).clone() {
+                self.tell_kept(ty, place, cell);
+            }
+        }
+    }
+}
+
+impl Pointers<'_> {
+    /// Say of a structure what the address is that of which is kept in it at a
+    /// place. What most uses read there may be a part of that only.
+    fn tell_kept(&mut self, structure: Ty, place: i64, cell: VarId) {
+        let layout = self.edit.tree.layout(structure);
+        let part = layout.and_then(|layout| Part::at(&layout.parts, place));
+        let Some((part, to)) = part.zip(self.known_of(cell).to) else {
+            return;
+        };
+        let ty = self.edit.tree.types.pointer(to);
+        if self.holds(part.ty, ty) {
+            self.edit.tree.put_part(structure, Part { ty, ..part });
+        }
+    }
+}
+
 /// How the uses of such a variable are written.
 impl Pointers<'_> {
     /// The field that a use of the address of a structure is of. None where it is
@@ -136,7 +237,7 @@ impl Pointers<'_> {
         let is_field = match used.way {
             Way::Worked => false,
             _ if used.step != 0 => true,
-            Way::Reached(there) => self.is_as_wide(part.ty, there),
+            Way::Reached(there) => self.holds(part.ty, there),
             Way::Taken(there) => !self.goes_for(structure, there) && self.goes_for(part.ty, there),
             Way::Handed | Way::Passed => false,
         };

@@ -67,18 +67,46 @@ impl Tree {
         all.filter(move |layout| self.texts.get(layout.name).starts_with(&start))
     }
 
+    /// The highest number of a structure that the function at an address has
+    /// itself. 0 where it has none.
+    pub(crate) fn last_layout(&self, entry: u64) -> u32 {
+        let names = self.layouts_of(entry);
+        let names = names.filter_map(|layout| self.texts.get(layout.name).rsplit('_').next());
+        let numbers = names.filter_map(|number| number.parse().ok());
+        numbers.max().unwrap_or(0)
+    }
+
     /// Add a structure that the function at an address has itself, with a number
-    /// that none of its others has.
-    pub(crate) fn new_layout(&mut self, entry: u64, parts: Vec<Part>, size: Option<u32>) -> Ty {
-        let is_free = |name: &String| {
-            let mut own = self.layouts_of(entry);
-            own.all(|known| self.texts.get(known.name) != name)
-        };
-        let mut names = (1..).map(|number| format!("s_{entry:08x}_{number}"));
-        let name = names.find(is_free).expect("some number is free");
-        let name = self.texts.add(&name);
+    /// that none of its others has, and of so many bytes where that is known.
+    pub(crate) fn new_layout(
+        &mut self,
+        (entry, number): (u64, u32),
+        parts: Vec<Part>,
+        size: Option<u32>,
+    ) -> Ty {
+        let name = format_args!("s_{entry:08x}_{number}");
+        let name = self.texts.format(name);
         self.layouts.push(Layout { name, parts, size });
         self.types.add(Type::Struct(name))
+    }
+
+    /// Forget what is in a structure.
+    pub(crate) fn drop_layout(&mut self, structure: Ty) {
+        if let Type::Struct(name) = self.types.get(structure) {
+            self.layouts.retain(|layout| layout.name != name);
+        }
+    }
+
+    /// Have a structure hold something else where it has a part of as many bytes.
+    pub(crate) fn put_part(&mut self, structure: Ty, part: Part) {
+        let Type::Struct(name) = self.types.get(structure) else {
+            return;
+        };
+        let of = self.layouts.iter_mut().filter(|layout| layout.name == name);
+        let mut parts = of.flat_map(|layout| &mut layout.parts);
+        if let Some(known) = parts.find(|known| known.place == part.place) {
+            *known = part;
+        }
     }
 
     /// Add what is in a structure, if that is not known.
@@ -89,9 +117,13 @@ impl Tree {
         }
     }
 
-    /// The name of what is so many bytes from the start of a structure, where
-    /// nobody knows another.
-    pub(crate) fn field_name(&mut self, place: u32) -> Text {
+    /// The name of what is so many bytes from the start of a structure and has
+    /// this type, where nobody knows another. An object with virtual functions
+    /// begins with the address of theirs.
+    pub(crate) fn part_name(&mut self, place: u32, ty: Ty) -> Text {
+        if place == 0 && self.types.pointee(ty) == Some(Ty::CODE) {
+            return self.texts.add("vtable");
+        }
         self.texts.format(format_args!("field_{place:x}"))
     }
 }

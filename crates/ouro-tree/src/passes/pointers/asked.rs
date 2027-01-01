@@ -2,7 +2,7 @@
 
 use num_integer::Integer;
 
-use super::{Known, Pointers, Use, Way};
+use super::{Pointers, Use, Way};
 use crate::tree::{ExprId, ExprKind, Operator, StmtId, StmtKind, Tree, Var, VarId};
 use crate::ty::{Ty, Type};
 use crate::uses::Above;
@@ -33,6 +33,14 @@ impl Pointers<'_> {
         for used in std::mem::take(&mut self.waiting) {
             self.follow(used);
         }
+        for (var, value) in std::mem::take(&mut self.sets) {
+            let is_address = self.base_of(value).is_some()
+                || self.is_kept(value)
+                || self.is_address(value) == Some(true);
+            if !is_address {
+                self.uses.push(Use::of(var, value, Way::Passed));
+            }
+        }
     }
 
     /// Whether a variable may get another type: it is a number as wide as an
@@ -54,29 +62,30 @@ impl Pointers<'_> {
     /// See what each read of a variable says of it, and each call that sets it.
     fn see(&mut self, var: VarId) {
         for at in 0..self.edit.uses.of_var(var).len() {
-            let place = self.edit.uses.of_var(var)[at];
-            if let Some(read) = self.edit.read_of(place) {
-                self.follow(Use::of(var, read, Way::Worked));
-            } else if let Some(assign) = self.edit.set_alone(place)
-                && let ExprKind::Assign(None, _, value) = self.edit.tree[assign].kind
-            {
-                self.see_set(var, value);
-            }
+            self.see_place(var, self.edit.uses.of_var(var)[at]);
         }
     }
 
-    /// See what it says of a variable that it is set to a value. What other
-    /// variables hold the same says how those are read.
+    /// See what it says of a variable that it is read or set at a place.
+    pub(super) fn see_place(&mut self, var: VarId, place: ExprId) {
+        if let Some(read) = self.edit.read_of(place) {
+            self.follow(Use::of(var, read, Way::Worked));
+        } else if let Some(assign) = self.edit.set_alone(place)
+            && let ExprKind::Assign(None, _, value) = self.edit.tree[assign].kind
+        {
+            self.see_set(var, value);
+        }
+    }
+
+    /// See what it says of a variable that it is set to a value.
     fn see_set(&mut self, var: VarId, value: ExprId) {
-        let is_zero = self.edit.tree.number_of(value) == Some(0);
         if let Some(to) = self.given_to(value) {
             self.say(Use::of(var, value, Way::Taken(to)));
-        } else if !is_zero && self.base_of(value).is_none() && !self.is_kept(value) {
-            let is_address = self.is_address(value);
-            self.known_of(var).is_number |= is_address == Some(false);
-            if is_address != Some(true) {
-                self.uses.push(Use::of(var, value, Way::Passed));
-            }
+        } else if let Some(other) = self.read_from(value) {
+            self.join(&Use::of(var, value, Way::Handed), other);
+        } else if self.edit.tree.number_of(value) != Some(0) {
+            self.known_of(var).is_number |= self.is_address(value) == Some(false);
+            self.sets.push((var, value));
         }
     }
 
@@ -95,10 +104,13 @@ impl Pointers<'_> {
     /// See what is done with an address, past all that is added to it. Where
     /// that may be one as well, it waits until more is known.
     fn follow(&mut self, mut used: Use) {
+        if self.sure_by_now(used.var) == Some(false) {
+            return self.say(used);
+        }
         while let Some((sum, added)) = self.sum_of(used.value) {
             let is_other = match self.is_address(added) {
                 None if !self.is_last() => return self.waiting.push(used),
-                None => self.sure[used.var.index()] != Some(true),
+                None => self.sure_by_now(used.var) != Some(true),
                 Some(is_other) => is_other,
             };
             if is_other {
@@ -113,10 +125,11 @@ impl Pointers<'_> {
             used.step = used.step.gcd(&tree.bytes_added(added));
             used.value = sum;
         }
-        match self.way_of(used.var, used.value) {
+        match self.way_of(&used) {
             None if !self.is_last() => self.waiting.push(used),
             way => {
                 used.way = way.unwrap_or(Way::Worked);
+                self.enter(&mut used);
                 self.say(used);
             }
         }
@@ -124,10 +137,35 @@ impl Pointers<'_> {
 
     /// Keep a use, and what it says of the variable.
     fn say(&mut self, used: Use) {
+        let reach = self.reach_of(&used);
+        let is_number = used.way == Way::Worked && self.is_counted(used.value);
         let known = self.known_of(used.var);
         known.is_address |= matches!(used.way, Way::Reached(_) | Way::Taken(_));
-        known.is_number |= used.way == Way::Worked;
+        known.is_number |= is_number;
+        known.reach = known.reach.and(reach);
         self.uses.push(used);
+    }
+
+    /// Whether something is done with a value that nobody does with an address.
+    /// One may be shifted down, or compared, or some of its bits kept.
+    fn is_counted(&self, value: ExprId) -> bool {
+        let Above::Expr(user) = self.edit.uses.above(value) else {
+            return false;
+        };
+        match self.edit.tree[user].kind {
+            ExprKind::Element(_, index) => index == value,
+            ExprKind::Binary(op, ..) => matches!(
+                op,
+                Operator::Mul | Operator::Div | Operator::Rem | Operator::Left
+            ),
+            _ => false,
+        }
+    }
+
+    /// Whether a variable is known to be an address or not, once all plain uses
+    /// were seen.
+    fn sure_by_now(&self, var: VarId) -> Option<bool> {
+        self.sure.get(var.index()).copied().flatten()
     }
 
     /// The sum that an address goes into as it is, and what is added to it or
@@ -147,13 +185,12 @@ impl Pointers<'_> {
 
     /// What is done with an address that nothing more is added to. None where
     /// that is not known yet.
-    fn way_of(&mut self, var: VarId, value: ExprId) -> Option<Way> {
-        let tree = &*self.edit.tree;
+    fn way_of(&mut self, used: &Use) -> Option<Way> {
+        let (tree, value) = (&*self.edit.tree, used.value);
         let user = match self.edit.uses.above(value) {
             Above::Expr(user) => user,
             Above::Stmt(stmt) if !self.given.is_empty() && tree.returns(stmt) => {
-                let gives = *self.gives.get_or_insert(var);
-                return Some(self.join(var, gives));
+                return Some(self.way_given(used));
             }
             _ => return Some(Way::Worked),
         };
@@ -161,35 +198,55 @@ impl Pointers<'_> {
             ExprKind::Cast(_) | ExprKind::Implied(_) => Some(self.way_cast(tree[user].ty)),
             ExprKind::Call(call) => Some(self.way_taken(call, value)),
             ExprKind::Binary(op, left, right) if op.compares() => {
-                self.beside(var, op, if left == value { right } else { left })
+                self.beside(used, op, if left == value { right } else { left })
             }
-            ExprKind::Assign(None, place, _) => Some(self.way_into(var, place)),
+            ExprKind::Assign(None, place, _) => self.way_into(used, place),
             _ => Some(Way::Worked),
         }
     }
 
-    /// What it says of an address that it is cast to a type.
+    /// What it says of an address that the function gives it. One further on in
+    /// something is that of another thing.
+    fn way_given(&mut self, used: &Use) -> Way {
+        if used.step != 0 {
+            return Way::Handed;
+        }
+        let gives = *self.gives.get_or_insert(used.var);
+        self.join(used, gives)
+    }
+
+    /// What it says of an address that it is cast to a type. What is called is
+    /// the address of code.
     fn way_cast(&self, ty: Ty) -> Way {
         match self.edit.tree.types.pointee(ty) {
             Some(to) if self.size_of(to).is_some() => Way::Reached(to),
+            Some(to) if ty == Ty::CODE || self.edit.tree.layout(to).is_some() => Way::Taken(to),
             Some(_) => Way::Handed,
             None => Way::Worked,
         }
     }
 
-    /// What it says of an address that a place is set to it.
-    fn way_into(&mut self, var: VarId, place: ExprId) -> Way {
-        let tree = &*self.edit.tree;
-        match tree.var_of(place) {
-            Some(other) => self.join(var, other),
-            None if self.keeps(place) => Way::Handed,
-            None if tree.cast_to(place).is_some() => Way::Passed,
-            None => Way::Worked,
+    /// What it says of an address that a place is set to it. None where it is
+    /// not known yet whether that is one where an address is kept.
+    fn way_into(&mut self, used: &Use, place: ExprId) -> Option<Way> {
+        if let Some(other) = self.holder_of(place) {
+            return Some(self.join(used, other));
         }
+        if self.edit.tree.cast_to(place).is_none() {
+            return Some(Way::Worked);
+        }
+        let way = || {
+            if self.keeps(place) {
+                Way::Handed
+            } else {
+                Way::Passed
+            }
+        };
+        self.is_last().then(way)
     }
 
     /// What it says of an address that it is compared with another value.
-    fn beside(&mut self, var: VarId, op: Operator, other: ExprId) -> Option<Way> {
+    fn beside(&mut self, used: &Use, op: Operator, other: ExprId) -> Option<Way> {
         let tree = &*self.edit.tree;
         let is_equality = matches!(op, Operator::Equal | Operator::NotEqual);
         if is_equality && tree.number_of(other) == Some(0) {
@@ -199,28 +256,23 @@ impl Pointers<'_> {
         if tree.types.pointee(tree[inner].ty).is_some() {
             return Some(Way::Handed);
         }
-        let base = self.base_of(other)?;
-        Some(self.join(var, base))
+        let (base, step) = self.base_of(other)?;
+        let step = used.step.gcd(&step);
+        Some(self.join(&Use { step, ..*used }, base))
     }
 
-    /// Say that two variables hold the same addresses, where both may become
-    /// pointers.
-    fn join(&mut self, one: VarId, two: VarId) -> Way {
-        let held = |var: VarId| self.edit.tree[var].ty;
-        let is_free = |var: VarId| self.known[var.index()].is_free;
-        if !is_free(one) || !is_free(two) || held(one) != held(two) {
+    /// Say that two variables hold the same addresses, or addresses in the same
+    /// thing, where both may become pointers.
+    fn join(&mut self, used: &Use, other: VarId) -> Way {
+        let var = used.var;
+        let are_free = self.known_free(var) && self.known_free(other);
+        if !are_free || self.held(var) != self.held(other) {
             return Way::Worked;
         }
-        let (one, two) = (self.root(one), self.root(two));
-        if one != two {
-            let Known {
-                is_address,
-                is_number,
-                ..
-            } = self.known[two.index()];
-            self.known[two.index()].above = one;
-            self.known[one.index()].is_address |= is_address;
-            self.known[one.index()].is_number |= is_number;
+        if used.step == 0 {
+            self.unite(var, other);
+        } else {
+            self.apart.push((var, other, used.step));
         }
         Way::Handed
     }
@@ -236,7 +288,7 @@ impl Pointers<'_> {
         let tree = &*self.edit.tree;
         let address = tree.cast_to(place).and_then(|cast| tree.before_cast(cast));
         let base = address.map(|address| self.base_of(address));
-        base.is_some_and(|base| !base.is_some_and(|var| self.known_free(var)))
+        base.is_some_and(|base| !base.is_some_and(|(var, _)| self.known_free(var)))
     }
 
     /// Whether a variable may become a pointer.
@@ -244,19 +296,22 @@ impl Pointers<'_> {
         self.known[var.index()].is_free
     }
 
-    /// The variable that an address is worked out from by adding numbers to it.
-    pub(super) fn base_of(&self, mut address: ExprId) -> Option<VarId> {
-        let tree = &*self.edit.tree;
+    /// The variable that an address is worked out from by adding numbers to it,
+    /// and what each of those is a multiple of.
+    pub(super) fn base_of(&self, mut address: ExprId) -> Option<(VarId, u64)> {
+        let (tree, mut step) = (&*self.edit.tree, 0);
         while let ExprKind::Binary(op @ (Operator::Add | Operator::Sub), left, right) =
             tree[address].kind
         {
-            address = match (self.is_address(left), self.is_address(right)) {
-                (_, Some(false)) | (Some(true), None) => left,
-                (Some(false), _) | (None, Some(true)) if op == Operator::Add => right,
+            let added;
+            (address, added) = match (self.is_address(left), self.is_address(right)) {
+                (_, Some(false)) | (Some(true), None) => (left, right),
+                (Some(false), _) | (None, Some(true)) if op == Operator::Add => (right, left),
                 _ => return None,
             };
+            step = step.gcd(&tree.bytes_added(added));
         }
-        tree.read_var_of(address)
+        self.read_from(address).map(|var| (var, step))
     }
 
     /// Whether a value is an address. None where nothing tells.
@@ -279,10 +334,7 @@ impl Pointers<'_> {
                 }
                 self.is_address(inner)
             }
-            ExprKind::Read(_) => {
-                let var = tree.read_var_of(value)?;
-                self.sure.get(var.index()).copied().flatten()
-            }
+            ExprKind::Read(_) => self.sure_by_now(self.read_from(value)?),
             ExprKind::Unary(..) | ExprKind::Wide(_) => Some(false),
             _ => None,
         }

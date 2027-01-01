@@ -24,20 +24,24 @@
 //! After rev.ng's analysis of data layouts, read for its ideas. None of its
 //! code is here.
 //!
-//! | Module  | What it is                                                  |
-//! |---------|-------------------------------------------------------------|
-//! | `asked` | what each use of a variable says of what it holds           |
-//! | `calls` | what those that take and give an address say of it          |
-//! | `fields` | structures                                                 |
-//! | `objects` | objects of the function's own that are structures         |
-//! | `write` | how each use is written once the variable has its type      |
+//! | Module    | What it is                                                 |
+//! |-----------|------------------------------------------------------------|
+//! | `asked`   | what each use of a variable says of what it holds          |
+//! | `calls`   | what those that take and give an address say of it         |
+//! | `cells`   | what is kept at an address, and may be one itself          |
+//! | `fields`  | structures                                                 |
+//! | `objects` | objects of the function's own that are structures          |
+//! | `write`   | how each use is written once the variable has its type     |
 
 mod asked;
 mod calls;
+mod cells;
 mod fields;
 mod objects;
 mod write;
 
+use cells::{Cells, Reach};
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::around::Around;
@@ -64,9 +68,15 @@ pub fn pointers<'t>(tree: &'t mut Tree, entry: u64, around: &'t dyn Around) {
         sure: Vec::new(),
         uses: Vec::new(),
         waiting: Vec::new(),
+        sets: Vec::new(),
+        apart: Vec::new(),
         given: Vec::new(),
         gives: None,
         kept: Vec::new(),
+        own: Vec::new(),
+        numbers: 0,
+        cells: Cells::after(tree.var_count()),
+        heard: FxHashMap::default(),
         told,
         word: around.widths().address,
         edit: Editor::knowing(tree, Found::Lists),
@@ -82,6 +92,10 @@ pub fn pointers<'t>(tree: &'t mut Tree, entry: u64, around: &'t dyn Around) {
 /// What a cast of an address counts, where another one counts half of that.
 const CAST: i32 = 2;
 
+/// What is the address of an address and so on leads to a number at last, after
+/// no more than so many steps. Nobody can read a longer way.
+const DEEPEST: usize = 4;
+
 /// What is known of the variables that hold the same addresses.
 #[derive(Clone, Copy)]
 struct Known {
@@ -93,6 +107,8 @@ struct Known {
     is_number: bool,
     /// Whether this variable may get another type.
     is_free: bool,
+    /// What is read and written there.
+    reach: Reach,
     /// The type of what is there, once it is chosen.
     to: Option<Ty>,
 }
@@ -105,6 +121,7 @@ impl Known {
             is_address: false,
             is_number: false,
             is_free: false,
+            reach: Reach::NOTHING,
             to: None,
         }
     }
@@ -140,6 +157,8 @@ struct Use {
     /// How many bytes further on it is. None where that is not known.
     offset: Option<i64>,
     way: Way,
+    /// What is kept there, where that may be an address too.
+    cell: Option<VarId>,
 }
 
 impl Use {
@@ -152,6 +171,7 @@ impl Use {
             step: 0,
             offset: Some(0),
             way,
+            cell: None,
         }
     }
 
@@ -181,6 +201,11 @@ struct Pointers<'t> {
     uses: Vec<Use>,
     /// The uses that say something only once more is known of others.
     waiting: Vec<Use>,
+    /// What variables are set to that may be a number.
+    sets: Vec<(VarId, ExprId)>,
+    /// Two that hold addresses in the same thing, so many bytes from each
+    /// other.
+    apart: Vec<(VarId, VarId, u64)>,
     /// What the function gives at each way out, where all of it may be an
     /// address.
     given: Vec<ExprId>,
@@ -188,33 +213,73 @@ struct Pointers<'t> {
     gives: Option<VarId>,
     /// What sets memory to an address, or a variable to one from there.
     kept: Vec<ExprId>,
+    /// The structures that were made of what uses say, each with the variable
+    /// that stands for those that hold its address.
+    own: Vec<(VarId, Ty)>,
+    /// How many structures the function has of its own.
+    numbers: u32,
+    cells: Cells,
+    /// What others say that is kept at an address is the address of.
+    heard: FxHashMap<VarId, SmallVec<[Ty; 2]>>,
 }
 
 /// What the variables are the addresses of.
 impl Pointers<'_> {
-    /// Choose the type of what is at the addresses that each variable holds.
+    /// Choose the type of what is at the addresses that each variable holds,
+    /// once that of what is at those that are kept there is chosen.
     fn choose(&mut self) {
+        self.join_apart();
+        self.hear();
+        self.numbers = self.edit.tree.last_layout(self.entry);
         let mut uses = std::mem::take(&mut self.uses);
         for used in &mut uses {
             used.var = self.root(used.var);
+            used.cell = used.cell.map(|cell| self.root(cell));
         }
         uses.sort_by_key(|used| used.var);
-        for same in uses.chunk_by(|one, other| one.var == other.var) {
-            self.known[same[0].var.index()].to = self.best(same);
+        for var in self.inner_first() {
+            let start = uses.partition_point(|used| used.var < var);
+            let end = uses.partition_point(|used| used.var <= var);
+            if start < end {
+                self.look_inside(&mut uses[start..end]);
+                self.known[var.index()].to = self.best(&uses[start..end]);
+            }
         }
-        self.uses = uses;
         self.choose_told();
+        self.tell_own();
+        self.look_inside(&mut uses);
+        self.uses = uses;
+    }
+
+    /// Say of each use what is kept there, where that is known by now to be the
+    /// address of something.
+    fn look_inside(&mut self, uses: &mut [Use]) {
+        for used in uses {
+            let to = used.cell.and_then(|cell| self.known_of(cell).to);
+            if let Some(to) = to.filter(|to| !self.is_deep(*to)) {
+                used.way = Way::Reached(self.edit.tree.types.pointer(to));
+            }
+        }
+    }
+
+    /// Whether a type is the address of an address, and so on, for too many
+    /// steps.
+    fn is_deep(&self, to: Ty) -> bool {
+        let types = &self.edit.tree.types;
+        let mut steps = 1..DEEPEST;
+        steps.try_fold(to, |to, _| types.pointee(to)).is_some()
     }
 
     /// The type that most casts go with, by all uses of some variables. None
     /// where more would come than go.
     fn best(&mut self, uses: &[Use]) -> Option<Ty> {
-        let tree = &*self.edit.tree;
-        let count = match tree.types.get(tree[uses[0].var].ty) {
+        let count = match self.edit.tree.types.get(self.held(uses[0].var)) {
             Type::Array(_, count) => Some(count),
             _ => None,
         };
-        let mut asked = SmallVec::<[Ty; 8]>::new();
+        // Where two save as much, the one is taken that is asked for first.
+        let heard = self.heard.get(&uses[0].var);
+        let mut asked = heard.cloned().unwrap_or_default();
         for used in uses {
             if let Way::Reached(to) | Way::Taken(to) = used.way
                 && !asked.contains(&to)
@@ -225,7 +290,6 @@ impl Pointers<'_> {
         // A variable that is an address says more as one, and an array is one of
         // bytes already.
         let least = count.map_or(0, |_| self.saved(uses, Ty::BYTE, count) + 1);
-        // Where two save as much, the one is taken that is asked for first.
         let saved = asked.iter().rev();
         let saved = saved.map(|to| (self.saved(uses, *to, count), *to));
         let best = saved.max_by_key(|(saved, _)| *saved);
@@ -259,6 +323,9 @@ impl Pointers<'_> {
         let cost = if count.is_none() { CAST } else { 0 };
         let each = uses.iter().map(|used| match used.way {
             _ if used.is_number(size) => -cost,
+            // What is there leads on to the same: no number is the address of
+            // itself.
+            Way::Reached(there) if used.cell == Some(used.var) => self.reaches(to, there) / 2,
             Way::Reached(there) => self.reaches(to, there),
             Way::Taken(there) if self.goes_for(to, there) => CAST,
             Way::Passed => -cost,
@@ -272,11 +339,23 @@ impl Pointers<'_> {
     fn reaches(&self, to: Ty, there: Ty) -> i32 {
         if self.is_same(to, there) {
             CAST
-        } else if self.is_as_wide(to, there) {
+        } else if self.holds(to, there) {
             CAST / 2
         } else {
             0
         }
+    }
+
+    /// Whether what holds one type can hold the other with no more than a cast
+    /// of that: both are whole numbers or addresses, of as many bits.
+    fn holds(&self, one: Ty, other: Ty) -> bool {
+        let types = &self.edit.tree.types;
+        let bits = |ty| match types.get(types.bare(ty)) {
+            Type::Int { bits, .. } => Some(bits),
+            Type::Pointer(_) => Some(self.word),
+            _ => None,
+        };
+        bits(one).is_some() && bits(one) == bits(other) || self.is_same(one, other)
     }
 
     /// How many bytes what has a type takes. None where that is not known.

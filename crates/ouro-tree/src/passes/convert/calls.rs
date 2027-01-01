@@ -31,9 +31,12 @@ impl Convert<'_> {
     }
 
     /// The address of a function, as its header or its own listing declares it.
+    /// How the listing declares one that is written later nobody knows yet.
     pub fn function(&mut self, callee: Callee) -> Given {
         let found = self.declared(callee);
+        let unknown = matches!(callee, Callee::Function(_)).then(|| Declared::giving(Ty::VOID));
         let types = &mut self.tree.types;
+        let found = found.or(unknown);
         Given::exactly(found.map_or(Ty::CODE, |found| found.address(types)))
     }
 
@@ -61,7 +64,7 @@ impl Convert<'_> {
     }
 
     /// A call of an address, which is cast to that of a function of these
-    /// types.
+    /// types. What holds the address of code is called as it is.
     fn through(&mut self, address: ExprId, arguments: Exprs, ty: Ty) -> Given {
         self.expr(address);
         let types = &self.tree.types;
@@ -71,6 +74,11 @@ impl Convert<'_> {
             let takes: SmallVec<[Ty; 6]> = SmallVec::from_slice(types.list(takes));
             self.hand_over(arguments, &takes, &[]);
             return self.gives(ty, gives);
+        }
+        let is_code = self.tree[address].ty == Ty::CODE && self.tree.before_cast(address).is_none();
+        if is_code && self.are_plain(arguments, ty) {
+            self.hand_over(arguments, &[], &[]);
+            return self.gives(ty, Ty::unsigned(64));
         }
         let anywhere = self.anywhere();
         let given = self.tree.listed(arguments).iter();
@@ -91,6 +99,18 @@ impl Convert<'_> {
         self.cast(address, function);
         self.hand_over(arguments, &called.takes, &[]);
         self.gives(ty, ty)
+    }
+
+    /// Whether all that a call takes and gives are addresses and whole numbers
+    /// of no more than 64 bits. `ouro.h` says of code that it gives such a one,
+    /// and nothing of what it takes.
+    fn are_plain(&self, arguments: Exprs, gives: Ty) -> bool {
+        let is_plain = |ty: Ty| match ty.whole() {
+            Some((bits, _)) => bits <= 64,
+            None => ty == Ty::VOID || self.is_address(ty),
+        };
+        let given = self.tree.listed(arguments).iter();
+        is_plain(gives) && given.copied().all(|value| is_plain(self.tree[value].ty))
     }
 
     /// Go over the arguments, and have each be what the function takes there.

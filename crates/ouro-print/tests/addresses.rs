@@ -5,6 +5,8 @@ mod around;
 mod random;
 mod run;
 
+use std::collections::BTreeMap;
+
 use around::Around;
 use ouro_print::{Printer, write_layout};
 use ouro_tree::{
@@ -50,9 +52,16 @@ impl Maker {
         self.tree.read_var(var)
     }
 
-    /// A variable with something added to it.
+    /// A variable, or an address that is kept in memory, with something added
+    /// to it.
     fn address(&mut self) -> ExprId {
-        let mut address = self.var();
+        let mut address = if self.random.below(4) == 0 {
+            let kept = self.cast(ADDRESS);
+            let kept = self.tree.deref(kept);
+            self.tree.read(kept)
+        } else {
+            self.var()
+        };
         if self.random.below(6) == 0 {
             let (index, by) = (self.var(), self.one_of(&[4, 8, 24]));
             let by = self.tree.number(by, ADDRESS);
@@ -113,9 +122,15 @@ impl Maker {
         } else {
             self.value()
         };
-        let name = self.tree.texts.add("use");
-        self.tree
-            .call(Callee::Named(name), &[given], false, ADDRESS)
+        let callee = match self.random.place(9) {
+            at @ 0..3 => Callee::Function([4096, 8192, 12288][at]),
+            3 | 4 => {
+                let code = self.address();
+                Callee::Value(self.tree.cast(Ty::CODE, code))
+            }
+            _ => Callee::Named(self.tree.texts.add("use")),
+        };
+        self.tree.call(callee, &[given], false, ADDRESS)
     }
 
     fn test(&mut self) -> ExprId {
@@ -208,10 +223,19 @@ fn object(tree: &mut Tree, at: u64, count: u64) -> VarId {
     tree.declare(VarName::Frame(at), bytes)
 }
 
-/// A program that nothing is known of but where the function begins.
-fn nothing_around() -> Around {
-    let around = r#"{"names": {}, "library": [], "word": 8, "os": "linux", "entry": 4096}"#;
-    serde_json::from_str(around).unwrap()
+/// A program with the function that is made here, at 4096, and with `g` and `h`.
+/// Of some of these it is known what they take and give.
+fn program(prototypes: &[(u64, &str)]) -> Around {
+    let prototypes: BTreeMap<_, _> = prototypes.iter().copied().collect();
+    let around = serde_json::json!({
+        "names": {"4096": "f", "8192": "g", "12288": "h"},
+        "library": [],
+        "prototypes": prototypes,
+        "word": 8,
+        "os": "linux",
+        "entry": 4096,
+    });
+    serde_json::from_value(around).unwrap()
 }
 
 fn written(tree: &Tree, around: &Around) -> String {
@@ -290,31 +314,64 @@ fn is_as_large(before: &Tree, after: &Tree) -> bool {
     })
 }
 
+/// What is not the same in a function once its variables have their types.
+fn difference(function: &Tree, around: &Around) -> Option<String> {
+    let before = run::all_set(function);
+    let mut after = before.clone();
+    passes::pointers(&mut after, around.entry, around);
+    let difference = run::difference(&before, &after, around);
+    let difference = difference.or_else(|| (!is_typed(&after)).then(|| "a type".to_owned()));
+    let is_kept = is_as_large(&before, &after);
+    let difference = difference.or_else(|| (!is_kept).then(|| "a size".to_owned()));
+    let [before, after] = [&before, &after].map(|tree| written(tree, around));
+    difference.map(|difference| format!("{before}\n{after}\n{difference}"))
+}
+
 #[test]
 fn a_function_does_the_same_with_the_types_of_what_is_there() {
-    let around = nothing_around();
+    // What `g` takes `h` gives, and the function itself takes, if its callers
+    // were told something already.
+    let gives = format!("{}u64", &LEADS_ON[1..]);
+    let all = [(8192, LEADS_ON), (12288, &*gives), (4096, LEADS_ON)];
+    let programs = [0, 2, 3].map(|count| program(&all[..count]));
     let wrong = least_wrong(|seed| {
-        let before = run::all_set(&Maker::function(seed));
-        let mut after = before.clone();
-        passes::pointers(&mut after, around.entry, &around);
-        let difference = run::difference(&before, &after, &around);
-        let difference = difference.or_else(|| (!is_typed(&after)).then(|| "a type".to_owned()));
-        let is_kept = is_as_large(&before, &after);
-        let difference = difference.or_else(|| (!is_kept).then(|| "a size".to_owned()));
-        let [before, after] = [&before, &after].map(|tree| written(tree, &around));
-        difference.map(|difference| format!("{before}\n{after}\n{difference}"))
+        let around = &programs[(seed % 3) as usize];
+        difference(&Maker::function(seed), around)
     });
     assert!(wrong.is_none(), "{}", wrong.unwrap_or_default());
 }
 
-/// The address so many bytes past what a variable holds.
-fn past(tree: &mut Tree, var: VarId, place: u64) -> ExprId {
-    let address = tree.read_var(var);
-    if place == 0 {
+/// The place at an address where something has a type.
+fn place_at(tree: &mut Tree, (address, ty): (ExprId, Ty)) -> ExprId {
+    let to = tree.types.pointer(ty);
+    let address = tree.cast(to, address);
+    tree.deref(address)
+}
+
+/// So many bytes past an address.
+fn further(tree: &mut Tree, (address, bytes): (ExprId, u64)) -> ExprId {
+    if bytes == 0 {
         return address;
     }
-    let place = tree.number(place, ADDRESS);
-    tree.binary(Operator::Add, address, place, ADDRESS)
+    let bytes = tree.number(bytes, ADDRESS);
+    tree.binary(Operator::Add, address, bytes, ADDRESS)
+}
+
+/// What has a type so many bytes past what a variable holds. Each number but
+/// the last one says where the next address is kept.
+fn there(tree: &mut Tree, var: VarId, way: &[u64], ty: Ty) -> ExprId {
+    let mut value = tree.read_var(var);
+    for (place, left) in way.iter().zip((0..way.len()).rev()) {
+        let address = further(tree, (value, *place));
+        let there = place_at(tree, (address, if left == 0 { ty } else { ADDRESS }));
+        value = tree.read(there);
+    }
+    value
+}
+
+/// A statement that uses a value.
+fn use_of(tree: &mut Tree, value: ExprId) -> StmtId {
+    call_of(tree, "use", &[value])
 }
 
 fn call_of(tree: &mut Tree, name: &str, given: &[ExprId]) -> StmtId {
@@ -323,27 +380,88 @@ fn call_of(tree: &mut Tree, name: &str, given: &[ExprId]) -> StmtId {
     tree.stmt(StmtKind::Expr(call))
 }
 
-/// A statement that uses what has a type so many bytes past what a variable
-/// holds.
-fn use_of(tree: &mut Tree, var: VarId, place: u64, ty: Ty) -> StmtId {
-    let (address, to) = (past(tree, var, place), tree.types.pointer(ty));
-    let address = tree.cast(to, address);
-    let there = tree.deref(address);
-    let value = tree.read(there);
-    call_of(tree, "use", &[value])
+/// Statements that use what is at these places past what a variable holds.
+fn uses_of(tree: &mut Tree, (var, these): (VarId, &[(&[u64], Ty)])) -> Vec<StmtId> {
+    let each = these.iter().map(|(way, ty)| {
+        let value = there(tree, var, way, *ty);
+        use_of(tree, value)
+    });
+    each.collect()
+}
+
+/// A statement that sets a variable to a value.
+fn set(tree: &mut Tree, (var, value): (VarId, ExprId)) -> StmtId {
+    let place = tree.var(var);
+    let set = tree.assign(place, value);
+    tree.stmt(StmtKind::Expr(set))
+}
+
+/// A variable of the function, and the statement that declares it.
+fn local(tree: &mut Tree, ty: Ty) -> (VarId, StmtId) {
+    let var = tree.declare(VarName::Local(1), ty);
+    (var, tree.stmt(StmtKind::Local(var)))
+}
+
+/// A second parameter.
+fn second(tree: &mut Tree) -> VarId {
+    let param = tree.declare(VarName::Param(2), ADDRESS);
+    tree.params.push(param);
+    param
+}
+
+/// So many bytes past what a variable holds.
+fn past(tree: &mut Tree, (var, bytes): (VarId, u64)) -> ExprId {
+    let start = tree.read_var(var);
+    further(tree, (start, bytes))
+}
+
+/// [`typed_in`] a program that nothing is known of.
+fn typed(make: impl Fn(&mut Tree, VarId) -> Vec<StmtId>) -> String {
+    typed_in(&program(&[]), make)
+}
+
+/// The C of a function with one parameter and what `make` puts into it, once
+/// that has its type, and before it the structures it has.
+fn typed_in(around: &Around, make: impl Fn(&mut Tree, VarId) -> Vec<StmtId>) -> String {
+    let mut tree = Tree::default();
+    let param = tree.declare(VarName::Param(1), ADDRESS);
+    tree.params.push(param);
+    let (made, body) = (make(&mut tree, param), tree.block());
+    tree[body] = made;
+    tree.body = Some(body);
+    passes::pointers(&mut tree, around.entry, around);
+    assert!(is_typed(&tree));
+    passes::c_convert(&mut tree, around.entry, around, around.language());
+    defined(&tree, around) + &written(&tree, around)
+}
+
+/// The structures that a function has itself.
+fn defined(tree: &Tree, around: &Around) -> String {
+    let mut out = String::new();
+    for layout in tree.layouts_of(around.entry) {
+        write_layout(tree, layout, &mut out);
+    }
+    out
 }
 
 /// The C of a function that reads these at places of its own past what it is
 /// given, once that has its type.
 fn reading(places: &[(u64, Ty)]) -> String {
-    let mut tree = Tree::default();
-    let param = tree.declare(VarName::Param(1), ADDRESS);
-    tree.params.push(param);
-    reading_of(&mut tree, param, places)
+    let text = typed(|tree, param| {
+        let values = places.iter();
+        let values = values.map(|(place, ty)| there(tree, param, &[*place], *ty));
+        let values: Vec<_> = values.collect();
+        values
+            .into_iter()
+            .map(|value| use_of(tree, value))
+            .collect()
+    });
+    let start = text.find("void f(").unwrap();
+    text[start..].to_owned()
 }
 
-/// The same of one that clears an object of its own first and reads them there,
-/// after the structures that it has.
+/// The C of a function that clears an object of its own first and reads these
+/// there, after the structures that it has.
 fn reading_object(count: u64, places: &[(u64, Ty)]) -> String {
     reading_handed(count, &[], places)
 }
@@ -352,18 +470,27 @@ fn reading_object(count: u64, places: &[(u64, Ty)]) -> String {
 fn reading_handed(count: u64, handed: &[(&str, u64)], places: &[(u64, Ty)]) -> String {
     let mut tree = Tree::default();
     let var = object(&mut tree, count, count);
-    let body = tree.block();
     let declared = tree.stmt(StmtKind::Local(var));
-    let cleared = clearing(&mut tree, var, count);
-    tree[body].extend([declared, cleared]);
+    let mut stmts = vec![declared, clearing(&mut tree, var, count)];
     for (name, place) in handed {
-        let address = past(&mut tree, var, *place);
-        let call = call_of(&mut tree, name, &[address]);
-        tree[body].push(call);
+        let address = past(&mut tree, (var, *place));
+        stmts.push(call_of(&mut tree, name, &[address]));
     }
+    for (place, ty) in places {
+        let value = there(&mut tree, var, &[*place], *ty);
+        stmts.push(use_of(&mut tree, value));
+    }
+    typed_as_it_is(tree, stmts)
+}
+
+/// The C of a function that does this, once all in it has its type, without what
+/// C needs beside that.
+fn typed_as_it_is(mut tree: Tree, stmts: Vec<StmtId>) -> String {
+    let (body, around) = (tree.block(), program(&[]));
+    tree[body] = stmts;
     tree.body = Some(body);
-    let text = reading_of(&mut tree, var, places);
-    defined(&tree) + &text
+    passes::pointers(&mut tree, around.entry, &around);
+    defined(&tree, &around) + &written(&tree, &around)
 }
 
 /// The call that is told how many bytes of an object it has to clear.
@@ -374,27 +501,6 @@ fn clearing(tree: &mut Tree, var: VarId, count: u64) -> StmtId {
         tree.number(count, ADDRESS),
     ];
     call_of(tree, "memset", &given)
-}
-
-/// The structures that a function has itself.
-fn defined(tree: &Tree) -> String {
-    let mut out = String::new();
-    for layout in tree.layouts_of(nothing_around().entry) {
-        write_layout(tree, layout, &mut out);
-    }
-    out
-}
-
-fn reading_of(tree: &mut Tree, var: VarId, places: &[(u64, Ty)]) -> String {
-    let around = nothing_around();
-    let body = tree.body.unwrap_or_else(|| tree.block());
-    tree.body = Some(body);
-    for (place, ty) in places {
-        let used = use_of(tree, var, *place, *ty);
-        tree[body].push(used);
-    }
-    passes::pointers(tree, around.entry, &around);
-    written(tree, &around)
 }
 
 #[test]
@@ -506,4 +612,409 @@ fn what_is_read_of_several_fields_at_once_is_none() {
     let places = [&first[..], &[(16, wide), (26, half), (26, half)]].concat();
     let text = reading_object(32, &places);
     assert!(text.ends_with(wanted), "{text}");
+}
+
+#[test]
+fn what_is_kept_in_a_structure_may_be_an_address() {
+    let (word, half) = (Ty::unsigned(64), Ty::unsigned(32));
+    let text = typed(|tree, param| {
+        let ways: [(&[u64], Ty); 5] = [
+            (&[0], half),
+            (&[8, 4], half),
+            (&[8, 16], word),
+            (&[24, 0], half),
+            (&[24, 4], half),
+        ];
+        uses_of(tree, (param, &ways))
+    });
+    let wanted = "\
+struct s_00001000_1 {
+    uint8_t gap_0[4];
+    uint32_t field_4;
+    uint8_t gap_8[8];
+    uint64_t field_10;
+};
+struct s_00001000_2 {
+    uint32_t field_0;
+    struct s_00001000_1 *field_8;
+    uint8_t gap_10[8];
+    uint32_t *field_18;
+};
+void f(struct s_00001000_2 *param_1)
+{
+    use(param_1->field_0);
+    use(param_1->field_8->field_4);
+    use(param_1->field_8->field_10);
+    use(*param_1->field_18);
+    use(param_1->field_18[1]);
+}
+";
+    assert_eq!(text, wanted);
+}
+
+#[test]
+fn what_is_narrower_than_an_address_is_none() {
+    let (word, half) = (Ty::unsigned(64), Ty::unsigned(32));
+    let text = typed(|tree, param| {
+        // The low half of it is read more often.
+        let ways: [(&[u64], Ty); 4] = [(&[8], half), (&[8], half), (&[0], word), (&[8, 4], half)];
+        uses_of(tree, (param, &ways))
+    });
+    assert!(text.contains("    uint32_t field_8;\n"), "{text}");
+}
+
+/// The C of a function that goes along a list, and uses what is at these places
+/// of each thing in it.
+fn walking(places: &[(u64, Ty)]) -> String {
+    typed(|tree, param| {
+        let used = places.iter().map(|(place, ty)| {
+            let value = there(tree, param, &[*place], *ty);
+            use_of(tree, value)
+        });
+        let mut each: Vec<_> = used.collect();
+        let next = there(tree, param, &[0], ADDRESS);
+        each.push(set(tree, (param, next)));
+        let (given, none) = (tree.read_var(param), tree.number(0, ADDRESS));
+        let test = tree.binary(Operator::NotEqual, given, none, Ty::BOOL);
+        let body = tree.block();
+        tree[body] = each;
+        vec![tree.stmt(StmtKind::While(test, body))]
+    })
+}
+
+#[test]
+fn a_list_leads_on_to_the_same() {
+    let wanted = "\
+struct s_00001000_1 {
+    struct s_00001000_1 *field_0;
+    uint32_t field_8;
+};
+void f(struct s_00001000_1 *param_1)
+{
+    while (param_1 != 0) {
+        use(param_1->field_8);
+        param_1 = param_1->field_0;
+    }
+}
+";
+    assert_eq!(walking(&[(8, Ty::unsigned(32))]), wanted);
+    // The address of the next one says enough to make one of it alone, and more
+    // than numbers that are as wide.
+    for places in [&[][..], &[(8, ADDRESS)]] {
+        let text = walking(places);
+        assert!(text.contains("param_1 = param_1->field_0;"), "{text}");
+    }
+}
+
+#[test]
+fn what_two_lead_to_is_one_thing_once_both_are_the_same() {
+    let text = typed(|tree, param| {
+        let (other, (same, declared)) = (second(tree), local(tree, ADDRESS));
+        let first = there(tree, param, &[8, 0], Ty::unsigned(32));
+        let last = there(tree, other, &[8, 8], ADDRESS);
+        let used = [first, last].map(|value| use_of(tree, value));
+        let sets = [param, other].map(|var| {
+            let value = tree.read_var(var);
+            set(tree, (same, value))
+        });
+        [&[declared][..], &used, &sets].concat()
+    });
+    let wanted = "\
+struct s_00001000_1 {
+    uint32_t field_0;
+    uint64_t field_8;
+};
+void f(struct s_00001000_1 **param_1, struct s_00001000_1 **param_2)
+{
+    struct s_00001000_1 **local_1;
+
+    use(param_1[1]->field_0);
+    use(param_2[1]->field_8);
+    local_1 = param_1;
+    local_1 = param_2;
+}
+";
+    assert_eq!(text, wanted);
+}
+
+/// The C of a function that uses these things past what it is given, and then
+/// these past what is eight bytes further on.
+fn in_two(whole: &[(&[u64], Ty)], part: &[(&[u64], Ty)]) -> String {
+    typed(|tree, param| {
+        let (further, declared) = local(tree, ADDRESS);
+        let whole = uses_of(tree, (param, whole));
+        let part = uses_of(tree, (further, part));
+        let eight = past(tree, (param, 8));
+        let set = set(tree, (further, eight));
+        [&[declared][..], &whole, &[set], &part].concat()
+    })
+}
+
+#[test]
+fn what_lies_in_a_structure_is_no_other_one_like_it() {
+    let places: [(&[u64], Ty); 3] = [
+        (&[0], Ty::unsigned(32)),
+        (&[16], Ty::real(64)),
+        (&[24], Ty::BYTE),
+    ];
+    let wanted = "\
+struct s_00001000_1 {
+    uint32_t field_0;
+    uint8_t gap_4[12];
+    double field_10;
+    uint8_t field_18;
+};
+void f(struct s_00001000_1 *param_1)
+{
+    uint8_t *local_1;
+
+    use(param_1->field_0);
+    use(param_1->field_10);
+    use(param_1->field_18);
+    local_1 = (uint8_t *)((uint64_t)param_1 + 8);
+    use(*local_1);
+}
+";
+    assert_eq!(in_two(&places, &[(&[0], Ty::BYTE)]), wanted);
+}
+
+#[test]
+fn two_addresses_in_a_structure_lead_to_different_things() {
+    let whole: [(&[u64], Ty); 2] = [(&[0, 0], Ty::unsigned(32)), (&[8], ADDRESS)];
+    let wanted = "\
+struct s_00001000_1 {
+    uint32_t *field_0;
+    uint64_t field_8;
+};
+void f(struct s_00001000_1 *param_1)
+{
+    double **local_1;
+
+    use(*param_1->field_0);
+    use(param_1->field_8);
+    local_1 = (double **)&param_1->field_8;
+    use(**local_1);
+}
+";
+    assert_eq!(in_two(&whole, &[(&[0, 0], Ty::real(64))]), wanted);
+}
+
+#[test]
+fn an_object_of_the_frame_keeps_numbers() {
+    let text = typed(|tree, param| {
+        let bytes = tree.types.add(Type::Array(Ty::BYTE, 16));
+        let (object, declared) = local(tree, bytes);
+        let address = past(tree, (object, 8));
+        let place = place_at(tree, (address, ADDRESS));
+        let value = tree.read_var(param);
+        let set = tree.assign(place, value);
+        let value = there(tree, object, &[8, 0], Ty::unsigned(32));
+        vec![
+            declared,
+            tree.stmt(StmtKind::Expr(set)),
+            use_of(tree, value),
+        ]
+    });
+    let wanted = "\
+void f(uint64_t param_1)
+{
+    uint64_t local_1[2];
+
+    local_1[1] = param_1;
+    use(*(uint32_t *)local_1[1]);
+}
+";
+    assert_eq!(text, wanted);
+}
+
+#[test]
+fn a_number_stays_one_where_it_is_added_to_another() {
+    let text = typed(|tree, param| {
+        let both = [param, second(tree)];
+        let [first, last] = both.map(|var| {
+            let (value, by) = (tree.read_var(var), tree.number(24, ADDRESS));
+            tree.binary(Operator::Mul, value, by, ADDRESS)
+        });
+        let [one, other] = both.map(|var| tree.read_var(var));
+        let sum = tree.binary(Operator::Add, one, other, ADDRESS);
+        let place = place_at(tree, (sum, Ty::BYTE));
+        [first, last, tree.read(place)]
+            .map(|value| use_of(tree, value))
+            .into()
+    });
+    assert!(
+        text.contains("use(*(uint8_t *)(param_1 + param_2));"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_object_begins_with_the_address_of_its_functions() {
+    let text = typed(|tree, param| {
+        let code = there(tree, param, &[0, 16], ADDRESS);
+        let (code, given) = (tree.cast(Ty::CODE, code), tree.read_var(param));
+        let call = tree.call(Callee::Value(code), &[given], false, Ty::VOID);
+        vec![tree.stmt(StmtKind::Expr(call))]
+    });
+    let wanted = "\
+struct s_00001000_1 {
+    code **vtable;
+};
+void f(struct s_00001000_1 *param_1)
+{
+    (*param_1->vtable[2])(param_1);
+}
+";
+    assert_eq!(text, wanted);
+}
+
+#[test]
+fn a_number_is_worked_out_of_the_address_itself() {
+    let text = typed(|tree, param| {
+        let size = there(tree, param, &[8], Ty::unsigned(32));
+        let next = there(tree, param, &[16], ADDRESS);
+        let [past, by] = [8, 3].map(|number| tree.number(number, ADDRESS));
+        let start = tree.read_var(param);
+        let past = tree.binary(Operator::Add, start, past, ADDRESS);
+        let number = tree.binary(Operator::Right, past, by, ADDRESS);
+        [size, next, number].map(|value| use_of(tree, value)).into()
+    });
+    // No address of a field, though one is there.
+    assert!(
+        text.contains("use(((uint64_t)param_1 + 8) >> 3);"),
+        "{text}"
+    );
+}
+
+#[test]
+fn what_is_multiplied_is_no_address() {
+    let text = typed(|tree, param| {
+        let [start, index] = [0, 8].map(|place| there(tree, param, &[place], ADDRESS));
+        let by = tree.number(8, ADDRESS);
+        let past = tree.binary(Operator::Mul, index, by, ADDRESS);
+        let sum = tree.binary(Operator::Add, past, start, ADDRESS);
+        let place = place_at(tree, (sum, Ty::unsigned(32)));
+        let value = tree.read(place);
+        vec![use_of(tree, value)]
+    });
+    let wanted = "\
+struct s_00001000_1 {
+    uint32_t *field_0;
+    uint64_t field_8;
+};
+void f(struct s_00001000_1 *param_1)
+{
+    use(param_1->field_0[param_1->field_8 * 2]);
+}
+";
+    assert_eq!(text, wanted);
+}
+
+/// A structure with the address of another one in it, as the types of `g`.
+const LEADS_ON: &str = "v*s12:s_00002000_1{2+4,4u32+8,8*s12:s_00002000_2{2+4,4u32+16,8u64";
+
+#[test]
+fn what_a_callee_says_of_a_structure_goes_for_all_that_is_in_it() {
+    let text = typed_in(&program(&[(8192, LEADS_ON)]), |tree, param| {
+        let value = there(tree, param, &[8, 4], Ty::unsigned(32));
+        let given = tree.read_var(param);
+        let call = tree.call(Callee::Function(8192), &[given], false, Ty::VOID);
+        vec![tree.stmt(StmtKind::Expr(call)), use_of(tree, value)]
+    });
+    let wanted = "\
+void f(struct s_00002000_1 *param_1)
+{
+    g(param_1);
+    use(param_1->field_8->field_4);
+}
+";
+    assert_eq!(text, wanted);
+}
+
+#[test]
+fn a_function_keeps_to_what_its_callers_were_told() {
+    let told = [(4096, "v*s12:s_00001000_1{1+0,8u64")];
+    let text = typed_in(&program(&told), |tree, param| {
+        let places = [(0, ADDRESS), (8, Ty::unsigned(32)), (16, ADDRESS)];
+        let values = places.map(|(place, ty)| there(tree, param, &[place], ty));
+        values.map(|value| use_of(tree, value)).into()
+    });
+    // The structure it would have made is not left over.
+    let wanted = "\
+struct s_00001000_1 {
+    uint64_t field_0;
+};
+void f(struct s_00001000_1 *param_1)
+{
+    use(param_1->field_0);
+    use(*(uint32_t *)((uint64_t)param_1 + 8));
+    use(*(uint64_t *)((uint64_t)param_1 + 16));
+}
+";
+    assert_eq!(text, wanted);
+}
+
+#[test]
+fn the_address_of_a_function_is_one_of_code_to_what_keeps_it() {
+    let text = typed(|tree, param| {
+        let address = past(tree, (param, 8));
+        let place = place_at(tree, (address, ADDRESS));
+        let function = tree.expr(ExprKind::Function(12288), Ty::CODE);
+        let function = tree.cast(ADDRESS, function);
+        let set = tree.assign(place, function);
+        let code = there(tree, param, &[8], ADDRESS);
+        let code = tree.cast(Ty::CODE, code);
+        let call = tree.call(Callee::Value(code), &[], false, Ty::VOID);
+        [set, call]
+            .map(|expr| tree.stmt(StmtKind::Expr(expr)))
+            .into()
+    });
+    let wanted = "\
+void f(code **param_1)
+{
+    param_1[1] = (code *)h;
+    (*param_1[1])();
+}
+";
+    assert_eq!(text, wanted);
+}
+
+#[test]
+fn code_that_takes_a_real_is_called_through_a_cast() {
+    let text = typed(|tree, param| {
+        let code = there(tree, param, &[0, 16], ADDRESS);
+        let (code, given) = (
+            tree.cast(Ty::CODE, code),
+            there(tree, param, &[8], Ty::real(32)),
+        );
+        let call = tree.call(Callee::Value(code), &[given], false, Ty::VOID);
+        vec![tree.stmt(StmtKind::Expr(call))]
+    });
+    // Nothing is known of what code takes, so C would hand over a `double`.
+    let wanted = "\
+struct s_00001000_1 {
+    code **vtable;
+    float field_8;
+};
+void f(struct s_00001000_1 *param_1)
+{
+    ((void (*)(float))param_1->vtable[2])(param_1->field_8);
+}
+";
+    assert_eq!(text, wanted);
+}
+
+#[test]
+fn an_address_of_addresses_comes_to_an_end() {
+    let text = typed(|tree, param| {
+        let value = there(tree, param, &[0; 9], ADDRESS);
+        vec![use_of(tree, value)]
+    });
+    let wanted = "\
+void f(uint64_t *param_1)
+{
+    use(****(uint64_t ****)****(uint64_t ****)*param_1);
+}
+";
+    assert_eq!(text, wanted);
 }

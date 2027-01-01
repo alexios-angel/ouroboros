@@ -67,7 +67,7 @@ impl Pointers<'_> {
     }
 
     /// What the callers were told of each value that the function takes.
-    fn told(&self) -> Vec<(VarId, Ty)> {
+    pub(super) fn told(&self) -> Vec<(VarId, Ty)> {
         let takes = self.told.iter().flat_map(|told| told.takes.iter().copied());
         self.edit.tree.params.iter().copied().zip(takes).collect()
     }
@@ -117,9 +117,21 @@ impl Pointers<'_> {
 
     fn may_be_address(&mut self, value: ExprId) -> bool {
         self.edit.tree.number_of(value) == Some(0)
-            || self.base_of(value).is_some_and(|var| self.known_free(var))
+            || self
+                .base_of(value)
+                .is_some_and(|(var, _)| self.known_free(var))
             || self.is_address(value) == Some(true)
             || self.given_to(value).is_some()
+            || self.is_word_there(value)
+    }
+
+    /// Whether a value is read from memory, as wide as an address is.
+    fn is_word_there(&self, value: ExprId) -> bool {
+        let tree = &*self.edit.tree;
+        let ExprKind::Read(place) = tree[value].kind else {
+            return false;
+        };
+        tree.cast_to(place).is_some() && tree[place].ty == Ty::unsigned(self.word)
     }
 
     /// Have the function give an address where all it gives is 0 or one of the

@@ -9,8 +9,13 @@ impl Pointers<'_> {
     /// Give each variable that holds addresses its type, with what reads and
     /// sets it.
     pub(super) fn retype(&mut self) {
-        for at in 0..self.edit.uses.declared().len() {
-            self.change(self.edit.uses.declared()[at]);
+        let vars = self.edit.uses.declared().iter().copied();
+        let vars: Vec<VarId> = vars.chain(self.cells.all()).collect();
+        for var in &vars {
+            self.change(*var);
+        }
+        for var in &vars {
+            self.set(*var);
         }
         for used in std::mem::take(&mut self.uses) {
             if let Some(to) = self.known[used.var.index()].to {
@@ -23,7 +28,8 @@ impl Pointers<'_> {
         self.give();
     }
 
-    /// Give a variable its type, and say so wherever it stands.
+    /// Give a variable its type, and say so wherever it stands. What is kept
+    /// at an address is there as one of its type.
     fn change(&mut self, var: VarId) {
         let Some(to) = self.known_of(var).to else {
             return;
@@ -32,36 +38,63 @@ impl Pointers<'_> {
             return self.change_object(var, to);
         }
         let size = self.size_of(to).unwrap_or(1);
-        let tree = &mut *self.edit.tree;
-        let pointer = tree.types.pointer(to);
-        let held = match tree.types.get(tree[var].ty) {
-            Type::Array(_, count) => {
-                let count = count / size;
-                tree.types.add(Type::Array(to, count))
-            }
+        let was = self.held(var);
+        let types = &mut self.edit.tree.types;
+        let pointer = types.pointer(to);
+        let held = match types.get(was) {
+            Type::Array(_, count) => types.add(Type::Array(to, count / size)),
             _ => pointer,
         };
-        tree[var].ty = held;
-        for at in 0..self.edit.uses.of_var(var).len() {
-            let place = self.edit.uses.of_var(var)[at];
-            self.edit.tree[place].ty = held;
-            if let Some(assign) = self.edit.set_alone(place) {
-                self.set(assign, pointer);
-            } else if let Some(read) = self.edit.read_of(place) {
+        if !self.cells.has(var) {
+            self.edit.tree[var].ty = held;
+        }
+        for at in 0..self.places_of(var).len() {
+            let place = self.places_of(var)[at];
+            self.hold(place, held);
+            if let Some(read) = self.edit.read_of(place) {
                 self.edit.tree[read].ty = pointer;
             }
         }
     }
 
-    /// Have an assignment set a variable to an address of this type.
-    fn set(&mut self, assign: ExprId, pointer: Ty) {
-        if let ExprKind::Assign(_, _, value) = self.edit.tree[assign].kind
-            && self.given_to(value).is_some()
-        {
-            self.edit.tree[value].ty = pointer;
+    /// Have what is at a place be of a type, and so the address that is cast to
+    /// where it is.
+    fn hold(&mut self, place: ExprId, ty: Ty) {
+        let tree = &mut *self.edit.tree;
+        tree[place].ty = ty;
+        if let Some(cast) = tree.cast_to(place) {
+            tree[cast].ty = tree.types.pointer(ty);
         }
-        self.edit.set_as(assign, pointer);
-        self.kept.push(assign);
+    }
+
+    /// Where a variable is read or set, or what is kept at an address.
+    fn places_of(&self, var: VarId) -> &[ExprId] {
+        if self.cells.has(var) {
+            self.cells.places(var)
+        } else {
+            self.edit.uses.of_var(var)
+        }
+    }
+
+    /// Have all that sets a variable set it to an address of its type.
+    fn set(&mut self, var: VarId) {
+        let Some(to) = self.known_of(var).to else {
+            return;
+        };
+        let pointer = self.edit.tree.types.pointer(to);
+        for at in 0..self.places_of(var).len() {
+            let place = self.places_of(var)[at];
+            let Some(assign) = self.edit.set_alone(place) else {
+                continue;
+            };
+            if let ExprKind::Assign(_, _, value) = self.edit.tree[assign].kind
+                && self.given_to(value).is_some()
+            {
+                self.edit.tree[value].ty = pointer;
+            }
+            self.edit.set_as(assign, pointer);
+            self.kept.push(assign);
+        }
     }
 
     /// Write one use of a variable that is the address of what has type `to`:
@@ -157,12 +190,12 @@ impl Pointers<'_> {
         }
     }
 
-    /// Have a place hold a whole number of type `ty`, where one as wide is read
-    /// or set there: that is cast. Says whether it could be done.
+    /// Have a place hold a whole number or an address of type `ty`, where one as
+    /// wide is read or set there: that is cast. Says whether it could be done.
     fn hold_as(&mut self, place: ExprId, ty: Ty) -> bool {
         let tree = &mut *self.edit.tree;
         let is_place = matches!(tree[place].kind, ExprKind::Deref(_) | ExprKind::Element(..));
-        if !is_place || !self.is_as_wide(self.edit.tree[place].ty, ty) {
+        if !is_place || !self.holds(self.edit.tree[place].ty, ty) {
             return false;
         }
         if let Some(read) = self.edit.read_of(place) {
@@ -193,6 +226,9 @@ impl Pointers<'_> {
             (_, Some(ExprKind::Read(place))) => place,
             _ => return,
         };
+        if place == set && tree[place].ty == ty {
+            return;
+        }
         let Some(cast) = tree.cast_to(place) else {
             if place == set {
                 self.make_number(value);

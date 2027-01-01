@@ -31,6 +31,10 @@ use crate::text::Text;
 use crate::tree::Tree;
 use crate::ty::{Ty, Type};
 
+/// No structure is told any more after so many letters. Each call reads all of
+/// it, and one structure may lead to thousands of others.
+const LONGEST: usize = 1 << 12;
+
 /// What a function takes and gives.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct Prototype(Box<str>);
@@ -146,11 +150,13 @@ fn read_layout<'a>(pieces: &mut Lexer<'a, Piece<'a>>, tree: &mut Tree, name: Tex
         let Piece::Part((place, width)) = pieces.next()?.ok()? else {
             return None;
         };
+        let ty = read(pieces, tree)?;
+        let name = tree.part_name(place, ty);
         parts.push(Part {
             place,
             width,
-            name: tree.field_name(place),
-            ty: read(pieces, tree)?,
+            name,
+            ty,
         });
     }
     tree.add_layout(Layout {
@@ -192,8 +198,8 @@ fn write(tree: &Tree, ty: Ty, out: &mut String) {
 /// Write what is in a structure after its name, where that is known. It is
 /// written once: a structure may well hold the address of another one like it.
 fn write_layout(tree: &Tree, ty: Ty, name: &str, out: &mut String) {
-    let is_written = out.contains(&format!("{name}{{"));
-    let Some(layout) = tree.layout(ty).filter(|_| !is_written) else {
+    let is_told = out.len() < LONGEST && !out.contains(&format!("{name}{{"));
+    let Some(layout) = tree.layout(ty).filter(|_| is_told) else {
         return;
     };
     let _ = write!(out, "{{{}", layout.parts.len());
@@ -260,7 +266,7 @@ mod tests {
         let parts = [(0, 8, next), (12, 4, Ty::real(32))].map(|(place, width, ty)| Part {
             place,
             width,
-            name: tree.field_name(place),
+            name: tree.part_name(place, ty),
             ty,
         });
         let parts = parts.to_vec();
@@ -289,6 +295,32 @@ mod tests {
         // What a tree knows of a structure stays as it is.
         made.put_into(&mut other).unwrap();
         assert_eq!(other.layouts.len(), 1);
+    }
+
+    #[test]
+    fn what_a_structure_leads_to_has_an_end() {
+        let mut tree = Tree::default();
+        let mut next = Ty::BYTE;
+        for number in 0..10_000 {
+            let name = tree.texts.format(format_args!("s_{number}"));
+            let part = Part {
+                place: 8,
+                width: 8,
+                name: tree.part_name(8, next),
+                ty: next,
+            };
+            let parts = vec![part];
+            tree.layouts.push(Layout {
+                name,
+                parts,
+                size: None,
+            });
+            let made = tree.types.add(Type::Struct(name));
+            next = tree.types.pointer(made);
+        }
+        let made = function(&mut tree, &[Ty::VOID, next]);
+        assert!(made.0.len() < LONGEST + 100, "{}", made.0.len());
+        assert!(made.put_into(&mut Tree::default()).is_some());
     }
 
     #[test]

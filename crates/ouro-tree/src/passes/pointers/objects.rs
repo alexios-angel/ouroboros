@@ -18,7 +18,7 @@ impl Pointers<'_> {
         let of_fields: Vec<Use> = of_fields.copied().collect();
         let parts = self.parts_of(&of_fields);
         let is_better = self.saved_in_object(uses, &parts) > least;
-        is_better.then(|| self.edit.tree.new_layout(self.entry, parts, Some(size)))
+        is_better.then(|| self.made(uses[0].var, parts, Some(size)))
     }
 
     /// Whether what a use reaches may be a field of an object of so many bytes.
@@ -48,8 +48,7 @@ impl Pointers<'_> {
 
     /// Whether a variable is an array of bytes, and not an address.
     pub(super) fn is_object(&self, var: VarId) -> bool {
-        let tree = &*self.edit.tree;
-        matches!(tree.types.get(tree[var].ty), Type::Array(..))
+        matches!(self.edit.tree.types.get(self.held(var)), Type::Array(..))
     }
 
     /// Have an array of bytes be a structure, and each read of it, which gives
