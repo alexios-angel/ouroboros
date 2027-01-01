@@ -9,23 +9,31 @@ use smallvec::SmallVec;
 use crate::answer::{Builder, Kept, Made};
 use crate::function::{BlockId, Function, OpId, RegionId, ValueId};
 use crate::worklist::Worklist;
-use crate::{Group, Stop, nested};
+use crate::{Group, Stop, mba, nested};
 use ouro_core::Opcode::{self, IntSub, IntXor};
 use ouro_core::number::ZERO;
 
-/// How many computations back a rule may look at what is read, when its group
-/// has a bit in [`Op::quiet`]: at what is read by the maker of an operand of the
-/// maker of an operand of the maker of an operand of the one it is given.
+/// How many computations back a rule of [`NEAR`] may look at what is read: at what
+/// is read by the maker of an operand of the maker of an operand of the maker of
+/// an operand of the one it is given.
 const REACH: usize = 3;
 
+/// The groups whose rules look no further back than [`REACH`], as in [`Op::quiet`].
+/// Those of the others may look at all that an operation is computed from.
+const NEAR: u8 = Group::Simplify.bit() | Group::DoublePrec.bit();
+
 impl Group {
-    /// The bit of the group in [`Op::quiet`]. The rules of `known_bits` and
-    /// `mba` look back further than [`REACH`], so theirs is none.
+    /// The bit of the group in [`Op::quiet`]. What `mba` finds depends on how many
+    /// variables it may use, so each number of them has its own.
     const fn bit(self) -> u8 {
         match self {
             Self::Simplify => 1,
             Self::DoublePrec => 2,
-            Self::KnownBits | Self::Mba { .. } => 0,
+            Self::KnownBits => 4,
+            Self::Mba {
+                variables: fewer @ 0..mba::MOST,
+            } => 8 << fewer,
+            Self::Mba { .. } => 8 << mba::MOST,
         }
     }
 }
@@ -67,6 +75,18 @@ impl Apply {
     fn quiet(&self) -> u8 {
         let bits = self.groups.iter().map(|group| group.bit());
         bits.fold(0, |all, bit| all | bit)
+    }
+
+    /// Note that no rule has an answer for an operation.
+    ///
+    /// For a group that looks far this is noted no sooner than for all that the
+    /// operation is computed from. So where it is not noted, it is not for anything
+    /// computed from there either, and [`ask_again`] need go no further.
+    fn had_no_answer(&self, function: &mut Function, op: OpId) {
+        function[op].quiet |= self.quiet() & (NEAR | noted_before(function, op));
+        if let Some(block) = function[op].block {
+            function[block].quiet &= function[op].quiet;
+        }
     }
 
     /// The computation an operation is, when a group asked has a rule for
@@ -113,7 +133,7 @@ impl Apply {
             return Ok(false);
         };
         let Some((made, answer)) = self.answer_for(function, (op, opcode))? else {
-            function[op].quiet |= self.quiet();
+            self.had_no_answer(function, op);
             return Ok(false);
         };
         replace(function, worklist, op, &made, answer)?;
@@ -172,7 +192,7 @@ impl Apply {
         };
         let Some((made, mut answer)) = self.answer_for(function, (op, opcode))? else {
             function.add_last(block, op);
-            function[op].quiet = self.quiet();
+            self.had_no_answer(function, op);
             return Ok(result);
         };
         // Only others that were made for the same answer may read it.
@@ -187,10 +207,21 @@ impl Apply {
         Ok(answer)
     }
 
-    /// Say that no rule has an answer for any operation of a block.
+    /// Say that no rule has an answer for any operation of a block. Of the groups
+    /// that look far only the operations themselves say so.
     pub(crate) fn is_done_with(&self, function: &mut Function, block: BlockId) {
-        function[block].quiet = self.quiet();
+        function[block].quiet = self.quiet() & NEAR;
     }
+}
+
+/// The groups that have no answer, as far as is noted, for anything that an
+/// operation is computed from.
+fn noted_before(function: &Function, op: OpId) -> u8 {
+    let reads = function[op].operands.iter().copied();
+    let there = reads.filter(|value| *value != ValueId::ERASED);
+    let makers = there.filter_map(|value| function.maker(value));
+    let computing = makers.filter(|maker| function[*maker].kind.opcode().is_some());
+    computing.fold(u8::MAX, |noted, maker| noted & function[maker].quiet)
 }
 
 /// Whether a rule of `groups` has an answer for some computation in the
@@ -227,7 +258,8 @@ pub(crate) fn run_rules(function: &mut Function, apply: &mut Apply) -> Result<bo
 }
 
 /// Have the rules asked again of each computation that may look at one that was
-/// given something else to read: at most [`REACH`] computations after it.
+/// given something else to read: those of [`NEAR`] at most [`REACH`] computations
+/// after it, and the others of all that is computed from it.
 fn ask_again(function: &mut Function) {
     let mut changed = function.changed.take().unwrap_or_default();
     let still_there = |op: &OpId| function.is_in_a_block(*op);
@@ -235,10 +267,12 @@ fn ask_again(function: &mut Function) {
     let mut waiting: SmallVec<[(OpId, usize); 16]> = started.collect();
     function.changed = Some(changed);
     while let Some((op, away)) = waiting.pop() {
-        function.is_quiet_no_more(op);
+        // If not, it is not for anything computed from this one: `had_no_answer`.
+        let far_is_noted = function[op].quiet & !NEAR != 0;
+        function.is_quiet_no_more(op, if away <= REACH { u8::MAX } else { !NEAR });
         // `is_equality` of the rules goes on through these as far as they go.
         let away = away + usize::from(!is_less_or_other_than_nothing(function, op));
-        if away <= REACH {
+        if away <= REACH || far_is_noted {
             let readers = function.readers(function.result(op));
             let computing = readers.filter(|reader| function[reader.op].kind.opcode().is_some());
             waiting.extend(computing.map(|reader| (reader.op, away)));
@@ -320,12 +354,13 @@ fn replace(
 mod tests {
     use super::*;
     use crate::function::testing::Build;
-    use ouro_core::Opcode::{IntAdd, IntNegative};
+    use ouro_core::Opcode::{IntAdd, IntAnd, IntNegative, IntOr};
 
-    /// Which of a row of computations, each of the one before, the rules are asked
-    /// of again when the first reads something else. `kinds` are those of the
-    /// computations, and each reads a zero besides.
-    fn asked_again(kinds: &[Opcode]) -> Vec<bool> {
+    /// The groups that are still noted for each of a row of computations, each of
+    /// the one before, when the first reads something else. It was `simplify` and
+    /// `known_bits` for all. `kinds` are those of the computations, and each reads a
+    /// zero besides.
+    fn noted_still(kinds: &[Opcode]) -> Vec<u8> {
         let mut build = Build::new(&[32]);
         let block = build.block(&[0, 0]);
         let zero = build.constant(block, 0, 0);
@@ -341,12 +376,12 @@ mod tests {
             .filter_map(|value| function.maker(*value))
             .collect();
         for op in &ops {
-            function[*op].quiet = Group::Simplify.bit();
+            function[*op].quiet = Group::Simplify.bit() | Group::KnownBits.bit();
         }
         function.changed = Some(Vec::new());
         function.set_operand(ops[0], 0, other);
         ask_again(&mut function);
-        ops.iter().map(|op| function[*op].quiet == 0).collect()
+        ops.iter().map(|op| function[*op].quiet).collect()
     }
 
     #[test]
@@ -368,34 +403,53 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_that_looks_far_is_done_with_nothing_sooner_than_with_what_that_reads() {
+        let mut build = Build::new(&[32]);
+        let block = build.block(&[]);
+        // No rule is asked of a number, so nothing is noted for it.
+        let number = build.constant(block, 5, 0);
+        let first = build.op(block, IntNegative, &[number], 0);
+        let second = build.op(block, IntNegative, &[first], 0);
+        let mut function = build.done();
+        let [first, second] = [first, second].map(|value| function.maker(value).unwrap());
+        let apply = Apply::new(&[Group::Simplify, Group::KnownBits]);
+        let [near, both] = [Group::Simplify.bit(), apply.quiet()];
+        function[block].quiet = both;
+        apply.had_no_answer(&mut function, second);
+        assert_eq!([function[second].quiet, function[block].quiet], [near; 2]);
+        apply.had_no_answer(&mut function, first);
+        apply.had_no_answer(&mut function, second);
+        assert_eq!([first, second].map(|op| function[op].quiet), [both; 2]);
+        // What is said of a whole block is no more than is known of each in it.
+        apply.is_done_with(&mut function, block);
+        assert_eq!(function[block].quiet, near);
+    }
+
+    #[test]
+    fn mba_is_asked_again_when_it_may_use_more_variables() {
+        let mut build = Build::new(&[32]);
+        let block = build.block(&[0, 0]);
+        let [x, y] = [0, 1].map(|index| build.argument(block, index));
+        let [either, both] = [IntOr, IntAnd].map(|kind| build.op(block, kind, &[x, y], 0));
+        let sum = build.op(block, IntAdd, &[either, both], 0);
+        build.other(block, &[sum], &[]);
+        let mut function = build.done();
+        let fits = [1, 2].map(|variables| {
+            let group = [Group::Mba { variables }];
+            run_rules(&mut function, &mut Apply::new(&group))
+        });
+        assert_eq!(fits, [Ok(false), Ok(true)]);
+    }
+
+    #[test]
     fn the_rules_are_asked_again_as_far_as_they_look_back() {
-        let far = |kinds: &[Opcode]| asked_again(kinds).iter().filter(|asked| **asked).count();
-        assert_eq!(
-            asked_again(&[IntNegative; 6]),
-            [true, true, true, true, false, false]
-        );
+        // Those of `known_bits` look back as far as there is something.
+        let near = Group::Simplify.bit();
+        assert_eq!(noted_still(&[IntNegative; 6]), [0, 0, 0, 0, near, near]);
         // What is less nothing is looked through.
-        assert_eq!(
-            far(&[
-                IntNegative,
-                IntSub,
-                IntXor,
-                IntNegative,
-                IntNegative,
-                IntNegative
-            ]),
-            6
-        );
-        assert_eq!(
-            far(&[
-                IntSub,
-                IntSub,
-                IntNegative,
-                IntNegative,
-                IntNegative,
-                IntNegative
-            ]),
-            6
-        );
+        for first in [[IntNegative, IntSub, IntXor], [IntSub, IntSub, IntNegative]] {
+            let kinds = [first, [IntNegative; 3]].concat();
+            assert_eq!(noted_still(&kinds), [0; 6]);
+        }
     }
 }

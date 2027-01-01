@@ -10,6 +10,7 @@ use proptest::prelude::*;
 use super::tests::EVERY;
 use super::*;
 use crate::Group;
+use crate::function::testing::Build;
 use crate::function::{BlockId, NewOp, OpId, ValueId};
 use crate::kinds::{Cf, Kind, Pcode};
 use crate::liveness::{Liveness, delete_dead, drop_unwanted};
@@ -18,14 +19,14 @@ use crate::regions::erase_unreachable_blocks;
 use crate::rewrite::any_fits;
 use crate::testing::made_up::{chances, made_up};
 use crate::wire::write_whole;
-use ouro_core::Opcode::Copy;
+use ouro_core::Opcode::{Copy, IntAdd, IntAnd, IntLeft, IntMult, IntOr, IntRight, IntXor};
 use ouro_core::number::Number;
 
 /// Have everything in a function count as new.
 fn forget(function: &mut Function) {
     let new = Function::new(Vec::new());
     for op in function.ops_in_order() {
-        function.is_quiet_no_more(op);
+        function.is_quiet_no_more(op, u8::MAX);
     }
     function.changed.clone_from(&new.changed);
     function.maybe_dead.clone_from(&new.maybe_dead);
@@ -171,6 +172,22 @@ fn store_what_is_read(function: &mut Function, op: OpId) {
     }
 }
 
+/// A row of computations, each of the one before and of a number. So much of what is known of
+/// the bits of one comes from the first that a rule has to look far for it.
+fn a_row(chances: &[[usize; 2]]) -> Function {
+    let kinds = [IntAnd, IntOr, IntXor, IntAdd, IntLeft, IntRight, IntMult];
+    let numbers = [0xff, 0xffff, 1, 3, 8];
+    let mut build = Build::new(&[32]);
+    let block = build.block(&[0, 0]);
+    let mut last = build.argument(block, 0);
+    for [kind, number] in chances {
+        let number = build.constant(block, numbers[number % numbers.len()], 0);
+        last = build.op(block, kinds[kind % kinds.len()], &[last, number], 0);
+    }
+    build.other(block, &[last], &[]);
+    build.done()
+}
+
 /// Take out what is dead. Gives whether an operation went and whether an argument did, and
 /// what is left.
 fn without_dead(function: &mut Function) -> Result<(bool, bool, Vec<i64>), Stop> {
@@ -181,6 +198,29 @@ fn without_dead(function: &mut Function) -> Result<(bool, bool, Vec<i64>), Stop>
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2_000))]
+
+    #[test]
+    fn what_is_noted_along_a_row_hides_no_answer(
+        row in prop::collection::vec(any::<[usize; 2]>(), 6..20),
+        changes in prop::collection::vec(any::<[usize; 3]>(), 1..6),
+    ) {
+        let mut function = a_row(&row);
+        let mut forgetful = function.clone();
+        let mut apply = Apply::new(&EVERY);
+        for turn in 0..=changes.len() {
+            forget(&mut forgetful);
+            let fitted = run_rules(&mut function, &mut apply);
+            prop_assert_eq!(fitted, run_rules(&mut forgetful, &mut Apply::new(&EVERY)));
+            prop_assert_eq!(write_whole(&function), write_whole(&forgetful));
+            prop_assert!(!any_fits(&mut function, &EVERY).unwrap());
+            if let Some([op, place, chance]) = changes.get(turn) {
+                for one in [&mut function, &mut forgetful] {
+                    let ops = one.ops_in_order();
+                    one.read_another(ops[op % ops.len()], (*place, *chance));
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_look_at_what_changed_leaves_nothing_dead(

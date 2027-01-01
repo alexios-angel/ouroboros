@@ -34,7 +34,7 @@ use ouro_core::number::{Number, ONE, ZERO, below, low_ones, mask};
 
 /// The most variables an expression may have, whatever is asked for: the work
 /// doubles with each.
-const MOST: usize = 4;
+pub(crate) const MOST: usize = 4;
 
 /// How deep an expression is followed. What lies deeper is taken for a
 /// variable, which is true of any value, so that no expression is nested too

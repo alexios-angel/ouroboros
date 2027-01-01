@@ -5,18 +5,21 @@ use crate::kinds::{Does, Pcode};
 use crate::stop::Stop;
 
 impl Function {
-    /// The rules may have an answer for an operation.
-    pub(crate) fn is_quiet_no_more(&mut self, op: OpId) {
-        self[op].quiet = 0;
+    /// The rules of some groups, a bit each, may have an answer for an operation.
+    pub(crate) fn is_quiet_no_more(&mut self, op: OpId, groups: u8) {
+        self[op].quiet &= !groups;
         if let Some(block) = self[op].block {
-            self[block].quiet = 0;
+            self[block].quiet &= !groups;
         }
     }
 
-    /// An operation comes to be part of a block.
+    /// An operation comes to be part of a block. No rule asks where one is, so what
+    /// is known of one that was in another stays.
     fn comes_in(&mut self, op: OpId, block: BlockId) {
         self[op].block = Some(block);
-        self.is_quiet_no_more(op);
+        if self[op].kind.opcode().is_some() {
+            self[block].quiet &= self[op].quiet;
+        }
         self[block].is_numbered = false;
         self.may_be_dead(op);
         self.may_repeat(op);
