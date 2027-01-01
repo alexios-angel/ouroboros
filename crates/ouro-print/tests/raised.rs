@@ -207,13 +207,22 @@ fn small(blocks: &str, language: Language) -> Result<String, Unshaped> {
 
 /// The same with only so many of its arguments given a name.
 fn small_with(params: u32, blocks: &str, language: Language) -> Result<String, Unshaped> {
-    let about = About {
+    small_of(&taking(params), blocks, language)
+}
+
+/// What is known of a function that takes an address and a number, the first
+/// `params` of them by a name.
+fn taking(params: u32) -> About {
+    About {
         spaces: vec!["const".into(), "ram".into(), "register".into()],
         params,
         places: [(2, 56, 8), (2, 48, 8)][..params as usize].to_vec(),
         unnamed: vec![(2, 8), (2, 48)],
         ..About::default()
-    };
+    }
+}
+
+fn small_of(about: &About, blocks: &str, language: Language) -> Result<String, Unshaped> {
     let text = format!(
         r#""func.func"() <{{function_type = () -> (), sym_name = "f"}}> ({{
   %p = "pcode.input"() <{{varnode = #pcode.varnode<"register", 56, 8>}}> : () -> i64
@@ -224,7 +233,7 @@ fn small_with(params: u32, blocks: &str, language: Language) -> Result<String, U
 {blocks}}}) : () -> ()
 "#
     );
-    written(&text, "f", &about, language)
+    written(&text, "f", about, language)
 }
 
 #[test]
@@ -310,6 +319,131 @@ fn a_shift_that_may_go_by_all_bits_takes_two_steps() {
         let wanted = format!("return {x} {sign} ({all} - (param_2 & {mask:#x}));");
         assert!(c.contains(&wanted), "{c}");
     }
+}
+
+#[test]
+fn the_first_way_out_that_gives_anything_says_what_is_given() {
+    let blocks = r#"  "cf.cond_br"(%test)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+^bb1:
+  "pcode.return"() : () -> ()
+^bb2:
+  "cf.cond_br"(%test)[^bb3, ^bb4] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+^bb3:
+  "pcode.return"(%n) : (i32) -> ()
+^bb4:
+  "pcode.return"(%p) : (i64) -> ()
+"#;
+    let c = small(blocks, Language::C).unwrap();
+    assert!(c.starts_with("uint32_t f("), "{c}");
+}
+
+#[test]
+fn what_is_read_before_a_loop_is_not_read_again_in_it() {
+    // The loop hands on what was found, and then writes over where that was.
+    let blocks = r#"  %four = "pcode.const"() <{value = 4 : i64}> : () -> i64
+  %to = "pcode.int_add"(%p, %four) : (i64, i64) -> i64
+  %x = "pcode.load"(%p) : (i64) -> i32
+  "cf.br"()[^bb1] : () -> ()
+^bb1:
+  "pcode.store"(%to, %x) : (i64, i32) -> ()
+  "pcode.store"(%p, %n) : (i64, i32) -> ()
+  "cf.cond_br"(%test)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+^bb2:
+  "pcode.return"() : () -> ()
+"#;
+    let c = small(blocks, Language::C).unwrap();
+    assert!(c.contains("    local_1 = *(uint32_t *)param_1;\n"), "{c}");
+    assert!(
+        c.contains(" *(uint32_t *)(param_1 + 4) = local_1;\n"),
+        "{c}"
+    );
+}
+
+/// Blocks that keep a number in the frame, and hand on what is read there.
+const KEPT: &str = r#"  "pcode.store"(%kept, %x) : (i64, i32) -> ()
+  %again = "pcode.load"(%kept) : (i64) -> i32
+  "cf.br"(%again)[^bb1] : (i32) -> ()
+^bb1(%handed: i32):
+  "pcode.store"(%p, %handed) : (i64, i32) -> ()
+  "pcode.return"() : () -> ()
+"#;
+
+#[test]
+fn a_real_number_is_one_wherever_it_is_kept() {
+    let frame = r#"  %kept = "high.var"() <{offset = -16 : i64, size = 4 : i64}> : () -> i64
+"#;
+    let summed = r#"  %held = "pcode.load"(%p) : (i64) -> i32
+  %x = "pcode.float_add"(%held, %held) : (i32, i32) -> i32
+"#;
+    let made = small(&[frame, summed, KEPT].concat(), Language::C).unwrap();
+    // A parameter says it by itself.
+    let about = About {
+        reals: vec![1],
+        ..taking(2)
+    };
+    let given = frame.to_owned() + &KEPT.replace("%x", "%n");
+    let given = small_of(&about, &given, Language::C).unwrap();
+    for c in [made, given] {
+        assert!(c.contains("    float frame_10;\n    float local_"), "{c}");
+        assert!(c.contains("    *(float *)param_1 = local_"), "{c}");
+    }
+}
+
+#[test]
+fn what_is_set_to_the_same_number_is_not_all_one() {
+    // Two blocks are handed it, or two objects of the frame are set to it.
+    for handed in ["%zero", "%unset"] {
+        let blocks = format!(
+            r#"  %unset = "pcode.undef"() : () -> i32
+  "cf.cond_br"(%test, {handed}, {handed})[^bb1, ^bb2] <{{operandSegmentSizes = array<i32: 1, 1, 1>}}> : (i1, i32, i32) -> ()
+^bb1(%a: i32):
+  %less = "pcode.int_sless"(%a, %n) : (i32, i32) -> i8
+  "pcode.return"(%less) : (i8) -> ()
+^bb2(%b: i32):
+  "pcode.return"(%b) : (i32) -> ()
+"#
+        );
+        let c = small(&blocks, Language::C).unwrap();
+        let wanted = "    int32_t local_1;\n    uint32_t local_2;\n";
+        assert!(c.contains(wanted), "{c}");
+        // Where nobody gave a number, nothing is set.
+        assert_eq!(c.contains("local_1 = 0;"), handed == "%zero", "{c}");
+        assert_eq!(
+            c.matches("local_2 = ").count(),
+            usize::from(handed == "%zero"),
+            "{c}"
+        );
+    }
+    let blocks = r#"  %real = "high.var"() <{offset = -16 : i64, size = 4 : i64}> : () -> i64
+  %whole = "high.var"() <{offset = -8 : i64, size = 4 : i64}> : () -> i64
+  %held = "pcode.load"(%p) : (i64) -> i32
+  %sum = "pcode.float_add"(%held, %held) : (i32, i32) -> i32
+  "pcode.store"(%real, %sum) : (i64, i32) -> ()
+  "pcode.store"(%real, %zero) : (i64, i32) -> ()
+  "pcode.store"(%whole, %zero) : (i64, i32) -> ()
+  "pcode.return"() : () -> ()
+"#;
+    let c = small(blocks, Language::C).unwrap();
+    let wanted = "    float frame_10;\n    uint32_t frame_8;\n";
+    assert!(c.contains(wanted), "{c}");
+}
+
+#[test]
+fn a_parameter_has_the_sign_that_any_part_of_it_is_read_with() {
+    let blocks = r#"  %wide = "pcode.input"() <{varnode = #pcode.varnode<"register", 48, 8>}> : () -> i64
+  %less = "pcode.int_sless"(%n, %zero) : (i32, i32) -> i8
+  "pcode.store"(%p, %wide) : (i64, i64) -> ()
+  "pcode.return"(%less) : (i8) -> ()
+"#;
+    let c = small(blocks, Language::C).unwrap();
+    assert!(c.contains("f(uint64_t param_1, int64_t param_2)"), "{c}");
+    // How far something is shifted says nothing of a sign.
+    let blocks = r#"  %x = "pcode.load"(%p) : (i64) -> i32
+  %y = "pcode.int_sright"(%x, %n) : (i32, i32) -> i32
+  "pcode.return"(%y) : (i32) -> ()
+"#;
+    let c = small(blocks, Language::C).unwrap();
+    assert!(c.contains("f(uint64_t param_1, uint32_t param_2)"), "{c}");
 }
 
 #[test]
