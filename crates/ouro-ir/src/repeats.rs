@@ -161,6 +161,11 @@ impl Met {
         }
     }
 
+    /// Have room for that many operations, so that the table of them need not grow.
+    pub(crate) fn make_room(&mut self, count: usize) {
+        self.last.reserve(count, |held| held.0);
+    }
+
     /// The blocks that a block dominates and no other between them.
     pub(crate) fn under(&self, block: BlockId) -> &[BlockId] {
         self.searched.tree.children(block)

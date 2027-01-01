@@ -125,7 +125,8 @@ fn filled(used: &Used, rules: Apply) -> Result<Function, Stop> {
     for (taken, read) in takes.iter_mut().zip(&needed.entering) {
         taken.intersect_with(read);
     }
-    let met = Met::none_yet(&function, first, tree);
+    let mut met = Met::none_yet(&function, first, tree);
+    met.make_room(used.flow.steps.len());
     let making = Making {
         flow: used.flow,
         function,

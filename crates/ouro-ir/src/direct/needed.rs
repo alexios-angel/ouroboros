@@ -1,5 +1,7 @@
 //! Which steps of a function make something that is read later.
 
+use std::mem::take;
+
 use fixedbitset::FixedBitSet;
 use rustc_hash::FxHashMap;
 
@@ -27,17 +29,31 @@ impl Needed {
             entering: vec![used.no_variables(); function.blocks.len()],
             after: FxHashMap::default(),
         };
-        // Each block comes after those it leads to, but for ways back. What
-        // those lead to is only known in the next round.
+        // Each block comes after those it leads to, but for ways back. So it comes again
+        // when more turns out to be read where one of them starts.
         let order = walk(function, used.flow.order[0]).postorder;
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for block in &order {
-                changed |= found.block(used, (*block, function.successors(*block)));
-            }
+        let mut due = vec![false; function.blocks.len()];
+        for block in &order {
+            due[block.index()] = true;
+        }
+        while due.contains(&true) {
+            found.round(used, function, (&order, &mut due));
         }
         found
+    }
+
+    /// Go over the blocks that are due, and have those be due that lead to one where more
+    /// is read now.
+    fn round(&mut self, used: &Used, function: &Function, blocks: (&[BlockId], &mut [bool])) {
+        let (order, due) = blocks;
+        for block in order {
+            let leads_to = function.successors(*block);
+            if take(&mut due[block.index()]) && self.block(used, (*block, leads_to)) {
+                let before = function.branches_to(*block);
+                let before = before.filter_map(|branch| function[branch.op].block);
+                before.for_each(|block| due[block.index()] = true);
+            }
+        }
     }
 
     /// Go over a block from its end to its start. `leads_to` are the blocks

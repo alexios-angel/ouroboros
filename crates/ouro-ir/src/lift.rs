@@ -133,8 +133,11 @@ impl<R: Registers> Making<'_, R> {
 
     /// The values a step's inputs are.
     pub(crate) fn inputs(&mut self, step: &Step) -> Result<Operands, Stop> {
-        let inputs = self.flow.inputs(step).iter();
-        inputs.map(|spot| self.value(step.block, *spot)).collect()
+        let mut inputs = Operands::new();
+        for spot in self.flow.inputs(step) {
+            inputs.push(self.value(step.block, *spot)?);
+        }
+        Ok(inputs)
     }
 
     /// The operation of a step that reads `inputs`, in no block yet.

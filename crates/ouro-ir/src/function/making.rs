@@ -103,9 +103,9 @@ impl Function {
         let before = self[block].last_op;
         self.ops.push(Op {
             kind: written.kind,
-            operands: written.operands.into(),
+            operands: SmallVec::from_slice(written.operands),
             operand_uses: Slots::default(),
-            successors: written.successors.into(),
+            successors: SmallVec::from_slice(written.successors),
             successor_uses: Slots::default(),
             first_result,
             results: written.result_types.len() as u32,
