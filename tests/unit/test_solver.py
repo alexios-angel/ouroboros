@@ -223,7 +223,7 @@ def test_z3_is_told_where_its_library_is(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 def test_z3_and_zorn_agree() -> None:
-    # Runs only where the optional package is installed: `uv run --with z3-solver pytest`.
+    # Runs only where the optional package is installed. `./check` runs this file with it.
     pytest.importorskip("z3")
     rng = random.Random(11)
     x, y = E.var("x", 32), E.var("y", 32)

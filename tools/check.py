@@ -27,6 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MEMORY_LIMIT_MIB = 512
 CRATES = ("--workspace", "--locked")
+UV = os.environ.get("UV", "uv")
 
 
 @dataclass(slots=True)
@@ -93,6 +94,10 @@ def quality() -> Gate:
     command_gate(gate, "ty check", sys.executable, "-m", "ty", "check")
     command_gate(gate, "maintainability", sys.executable, "tools/maintain.py")
     pytest_gate(gate, "tests/unit")
+    # No other test has Z3: each would ask it what Zorn gives up on, and then no longer show what
+    # `ouro` does for somebody who has only Zorn.
+    asking = ("--with", "z3-solver", "pytest", "-q", "tests/unit/test_solver.py")
+    command_gate(gate, "Z3 and Zorn", UV, "run", "--locked", *asking)
     # The Ink viewer is a separate bun project; it is checked where bun exists.
     bun = shutil.which("bun")
     if bun is not None:
@@ -148,14 +153,13 @@ def memory() -> Gate:
 def wheel() -> Gate:
     """Build the wheel, install it in an empty environment and run the decompile gate there."""
     gate = Gate("wheel")
-    uv = os.environ.get("UV", "uv")
     with tempfile.TemporaryDirectory() as scratch:
         environment = Path(scratch) / "env"
         python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        command_gate(gate, "build", uv, "build", "--wheel", "--out-dir", scratch)
-        command_gate(gate, "environment", uv, "venv", "--python", sys.executable, str(environment))
+        command_gate(gate, "build", UV, "build", "--wheel", "--out-dir", scratch)
+        command_gate(gate, "environment", UV, "venv", "--python", sys.executable, str(environment))
         wheels = [str(path) for path in Path(scratch).glob("*.whl")]
-        command_gate(gate, "install", uv, "pip", "install", "--python", str(python), *wheels)
+        command_gate(gate, "install", UV, "pip", "install", "--python", str(python), *wheels)
         if not gate.failed:
             pytest_gate(gate, "tests/decompile", env={"OURO_INSTALLED": str(python)})
     return gate
