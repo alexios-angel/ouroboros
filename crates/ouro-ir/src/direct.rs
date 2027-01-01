@@ -135,6 +135,7 @@ fn filled(used: &Used, rules: Apply) -> Result<Function, Stop> {
 /// blocks they are in.
 fn outline(used: &Used) -> Result<Function, Stop> {
     let mut function = Function::new(Vec::new());
+    function.stack = Some(used.conventions.pointer);
     for _ in &used.flow.order {
         function.new_block();
     }

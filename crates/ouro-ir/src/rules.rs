@@ -423,9 +423,10 @@ fn low_part_of_a_sum(b: &mut Builder<'_>, part: &Part) -> Answer {
         return Ok(None);
     }
     // An addend the cut would change may be an address, which has no name yet.
+    // And how far from the stack pointer something is says which object it is.
     let is_sum = matches!(part.opcode, IntAdd | IntSub);
     for value in part.inner.iter().filter(|_| is_sum) {
-        if function.cut_changes(*value, part.size)? {
+        if function.is_stack_pointer(*value) || function.cut_changes(*value, part.size)? {
             return Ok(None);
         }
     }
@@ -670,7 +671,11 @@ mod tests {
     use super::*;
     use crate::Group;
     use crate::function::testing::Build;
+    use crate::heritage::simplify_once;
+    use crate::kinds::Pcode;
     use crate::rewrite::{Apply, run_rules};
+    use crate::testing::{RSP, back, x86_function};
+    use crate::told::{cut, number, store, sum as sum_of};
 
     /// What the rules make of a computation of two constants, 4 bytes wide
     /// like its result, or nothing when they leave it.
@@ -699,6 +704,31 @@ mod tests {
             }
         }
         assert!(tried > 100, "{tried}");
+    }
+
+    #[test]
+    fn the_low_half_of_a_place_on_the_stack_keeps_how_far_it_is() {
+        // `lea -8(%rsp), %rax; mov %eax, (%rsi)`, and the same for `rdi`.
+        let made_by = |base: &str, opcode: &str| {
+            let lines = [
+                number("far", 8_u64.wrapping_neg(), 64),
+                sum_of("at", opcode, [base, "far"]),
+                cut("low", ["at", "zero"], 32),
+                store("rsi", "low", 32),
+                back(&["rax"]),
+            ];
+            let mut function = x86_function(&lines.concat());
+            function.stack = Some(RSP);
+            simplify_once(&mut function).unwrap();
+            let mut ops = function.every_op();
+            let store = ops.find(|op| function[*op].kind == Pcode::Store).unwrap();
+            let stored = function.maker(function[store].operands[1]).unwrap();
+            function[stored].kind.clone()
+        };
+        for opcode in ["int_add", "int_sub"] {
+            assert_eq!(made_by("rsp", opcode), SubPiece, "{opcode}");
+            assert_eq!(made_by("rdi", opcode), IntAdd, "{opcode}");
+        }
     }
 
     #[test]

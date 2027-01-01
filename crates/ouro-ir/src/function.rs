@@ -15,6 +15,7 @@
 
 use rustc_hash::FxHashMap;
 
+use crate::place::Place;
 use crate::repeats::Searched;
 
 pub(crate) use due::{Due, Written};
@@ -67,4 +68,7 @@ pub struct Function {
     /// none.
     pub(crate) searched: Option<Searched>,
     pub(crate) due: Due,
+    /// The register that is the stack pointer, where that is known. The objects
+    /// of the frame are so far from what it holds as the function is entered.
+    pub(crate) stack: Option<Place>,
 }

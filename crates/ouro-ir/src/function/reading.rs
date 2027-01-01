@@ -124,6 +124,7 @@ impl Function {
                 ends: true,
                 handed: true,
             },
+            stack: None,
         }
     }
 
@@ -263,6 +264,12 @@ impl Function {
     pub(crate) fn is_from_call(&self, value: ValueId) -> bool {
         let maker = self.maker(value);
         maker.is_some_and(|maker| self[maker].kind.is_call())
+    }
+
+    /// Whether a value is the stack pointer as the function is entered.
+    pub(crate) fn is_stack_pointer(&self, value: ValueId) -> bool {
+        let maker = self.maker(value).map(|maker| &self[maker].kind);
+        matches!(maker, Some(Kind::Pcode(Pcode::Input { varnode })) if Some(*varnode) == self.stack)
     }
 
     /// The number a value is known to be, when a constant made it: `constant`
