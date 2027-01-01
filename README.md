@@ -301,7 +301,10 @@ what the machine code does, not what the original source looked like.
 `Square_area` with `/* Square::area() const */` above it, and `ouro report`
 says which languages the program was written in.
 
-**C source** is read through your own `clang`, which only parses it.
+**C source** is read through your own `clang`, which only parses it. It may
+include what lies below its own folder and the headers of your system. If it
+includes any other file of yours, it is not read, because that file would then
+be part of what is printed.
 `--abstract`, `--to c++` and `--to rust` work on it as well. Where `ouro` has no
 clang to ask, give it the tree clang prints: in the file's own folder,
 `clang -fsyntax-only -Xclang -ast-dump=json ./program.c > program.json` writes
@@ -309,8 +312,9 @@ one, and `ouro decompile program.json` reads it.
 
 **Java source** is read through your own JDK, whose compiler is asked for its
 syntax tree and runs nothing of the program. Set `CLASSPATH` to what the file
-needs besides itself; a method that uses a class the compiler does not know is
-left out by name, and so is one with a `try`, a `synchronized` block or a lambda.
+needs besides itself. What lies there is only looked at, and never run. A method
+that uses a class the compiler does not know is left out by name, and so is one
+with a `try`, a `synchronized` block or a lambda.
 It is printed as Java, with the names the source has.
 
 **Java and Python** are printed method by method as a listing by block, with
