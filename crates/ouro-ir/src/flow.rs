@@ -203,6 +203,9 @@ pub(crate) fn of(
     (entry, spans): (u64, &[(u64, u64)]),
 ) -> Result<Flow, Stop> {
     let room = room(spans);
+    let mut starts: Vec<u64> = spans.iter().map(|span| span.0).collect();
+    debug_assert!(starts.is_sorted(), "a block is found by where it starts");
+    starts.dedup();
     let mut reader = Reader {
         program,
         machine,
@@ -214,14 +217,12 @@ pub(crate) fn of(
         },
         numbers: FxHashMap::with_capacity_and_hasher(PLACES, FxBuildHasher),
         near: Box::new([(NOWHERE, 0); NEAR]),
-        blocks: FxHashMap::default(),
-        filled: Vec::new(),
+        filled: vec![false; starts.len()],
+        starts,
+        others: FxHashMap::default(),
         current: None,
         address: 0,
     };
-    for (start, _) in spans {
-        reader.block((*start, 0));
-    }
     let mut ops = pcode::Pcode::default();
     for (number, span) in spans.iter().enumerate() {
         reader.span((number, *span), &mut ops)?;
@@ -362,8 +363,11 @@ struct Reader<'a, 'held> {
     /// Some of these again, those met last, each where [`near`] says. Most places are met
     /// again soon, and here one look finds them.
     near: Box<[(Varnode, u32); NEAR]>,
-    /// The blocks met so far.
-    blocks: FxHashMap<Label, BlockId>,
+    /// Where the blocks start that the program has, in order. The place of each is its
+    /// number.
+    starts: Vec<u64>,
+    /// The blocks that start elsewhere, which only some instructions ask for.
+    others: FxHashMap<Label, BlockId>,
     /// Whether a block has a step yet, by its number.
     filled: Vec<bool>,
     /// The block steps are added to. None where control does not get.
@@ -376,17 +380,24 @@ struct Reader<'a, 'held> {
 impl Reader<'_, '_> {
     /// The block of a label, made when it is first asked for.
     fn block(&mut self, label: Label) -> BlockId {
-        let next = BlockId::new(self.filled.len());
-        let found = *self.blocks.entry(label).or_insert(next);
-        if found == next {
+        self.known(label).unwrap_or_else(|| {
+            let made = BlockId::new(self.filled.len());
             self.filled.push(false);
-        }
-        found
+            self.others.insert(label, made);
+            made
+        })
+    }
+
+    /// The block of a label, when there is one.
+    fn known(&self, label: Label) -> Option<BlockId> {
+        let starts = || self.starts.binary_search(&label.0).ok().map(BlockId::new);
+        let start = if label.1 == 0 { starts() } else { None };
+        start.or_else(|| self.others.get(&label).copied())
     }
 
     /// The block that starts at an address, when there is one.
     fn block_at(&self, address: u64) -> Option<BlockId> {
-        self.blocks.get(&(address, 0)).copied()
+        self.known((address, 0))
     }
 
     /// Add a step to the block control is in. It reads what was taken since
@@ -559,8 +570,8 @@ impl Reader<'_, '_> {
     /// read for each, and what leaves the function there is the same.
     fn out_of_the_function(&mut self, here: Here, target: u64) -> Result<BlockId, Stop> {
         let label = (here.address, here.count + 1 + here.index);
-        if let Some(made) = self.blocks.get(&label) {
-            return Ok(*made);
+        if let Some(made) = self.known(label) {
+            return Ok(made);
         }
         let taken = self.block(label);
         let before = self.current.replace(taken);
@@ -755,6 +766,8 @@ impl Reader<'_, '_> {
     ) -> Result<(), Stop> {
         self.current = None;
         self.enter((start, 0))?;
+        let next = self.starts.partition_point(|other| *other <= start);
+        let next = self.starts.get(next).copied().unwrap_or(u64::MAX);
         let mut address = start;
         while address < stop {
             let (length, held) = self.program.pcode(number, address, ops)?;
@@ -762,9 +775,10 @@ impl Reader<'_, '_> {
                 .checked_add(u64::from(length))
                 .filter(|following| *following > address)
                 .ok_or(Stop::NotRepeated("an instruction that ends nowhere"))?;
-            if address != start && self.block_at(address).is_some() {
-                // An instruction further back branched here from inside
-                // itself.
+            let may_start = address >= next || address != start && !self.others.is_empty();
+            if may_start && self.block_at(address).is_some() {
+                // Another block of the program starts here too, or an
+                // instruction further back branched here from inside itself.
                 self.enter((address, 0))?;
             }
             if self.current.is_some() {
@@ -798,8 +812,10 @@ impl Reader<'_, '_> {
     /// Put the blocks in order, after one that leads to the block the function
     /// is entered at.
     fn finish(mut self, entry: u64) -> Result<Flow, Stop> {
-        let made = self.blocks.iter().map(|(label, block)| (*label, *block));
-        let mut made: Vec<(Label, BlockId)> = made.collect();
+        let starts = self.starts.iter().enumerate();
+        let starts = starts.map(|(number, start)| ((*start, 0), BlockId::new(number)));
+        let others = self.others.iter().map(|(label, block)| (*label, *block));
+        let mut made: Vec<(Label, BlockId)> = starts.chain(others).collect();
         made.sort_unstable_by_key(|(label, _)| *label);
         // Blocks nothing filled were jumped to from inside an instruction
         // that ended the function.

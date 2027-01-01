@@ -966,6 +966,23 @@ mod tests {
     }
 
     #[test]
+    fn a_block_goes_on_into_one_that_starts_in_it() {
+        let step = vec![copy(register(0, 8), register(8, 8))];
+        let leave = vec![op(Opcode::Return, None, &[register(0, 8)])];
+        let mut program = program(&[(0x1000, step), (0x1004, leave)]);
+        // The same block may be told twice.
+        let spans = [(0x1000, 0x1008), (0x1000, 0x1008), (0x1004, 0x1008)];
+        assert_eq!(
+            text(&lifted(&mut program, 0x1000, &spans)),
+            [
+                "^0(): branch() -> ^1",
+                "^1(): v0 = read[2:8:8](); v1 = COPY(v0); write[2:0:8](v1); branch() -> ^2",
+                "^2(): return[@1004]()",
+            ]
+        );
+    }
+
+    #[test]
     fn blocks_that_overlap_share_the_jump_out_of_the_function() {
         let out = vec![op(Opcode::CBranch, None, &[memory(0x5000, 8), FLAG])];
         let step = vec![copy(register(0, 8), register(8, 8))];
