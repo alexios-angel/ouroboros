@@ -1015,6 +1015,17 @@ mod tests {
         assert_eq!(as_bits(i64::MAX), Number::from(i64::MAX as u64));
     }
 
+    #[test]
+    fn a_place_of_no_bytes_lies_in_no_other() {
+        let places = [(register(0, 4).space, vec![(0, 4), (8, 16)])];
+        assert_eq!(whole_of(&places, register(10, 2)), Ok(register(8, 8)));
+        // Between two, and after the last one.
+        for offset in [4, 16] {
+            let found = whole_of(&places, register(offset, 0));
+            assert_eq!(found, Err(Stop::NotRepeated("a place of no bytes")));
+        }
+    }
+
     /// A read of the two bytes at 0 of a register, a read of all eight, and a
     /// write of the two bytes at 6; a temporary; and memory, which is no
     /// variable. Gives the function once covered, and the places `cover` gave.
