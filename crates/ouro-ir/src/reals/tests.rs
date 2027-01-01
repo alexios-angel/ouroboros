@@ -151,6 +151,12 @@ shapes! {
         STATED, store("address", "eight"),
         "%c = \"high.call\"(%r) <{callee = \"f\", returns_real}> : (i64) -> i64\n"
     ], ["address", "c"] => (0, 0, None);
+    // A table is looked into, at a place that is worked out from a number.
+    a_number_loaded_and_the_index_of_it: [
+        LOW, "%t = \"pcode.trunc\"(%x) : (i64) -> i32\n\
+              %n = \"pcode.int_sext\"(%t) : (i32) -> i64\n\
+              %r = \"pcode.load\"(%n) : (i64) -> i64\n"
+    ], ["n", "r"] => (1, 1, Some(8));
     a_sum_of_a_loop_and_the_address_it_stepped: [
         TURN, ADDED, NEXT, TEST,
         "cf.cond_br %t, ^turn(%n, %r : i64, i64), ^end\n^end:\n"

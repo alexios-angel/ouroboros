@@ -259,7 +259,10 @@ impl<'a> Web<'a> {
 /// Whether an operation only widens or cuts what it reads, or puts it beside
 /// something else.
 const fn carries(kind: &Kind) -> bool {
-    matches!(kind.opcode(), Some(IntZExt | SubPiece | Copy | Piece))
+    matches!(
+        kind.opcode(),
+        Some(IntZExt | IntSExt | SubPiece | Copy | Piece)
+    )
 }
 
 /// Whether an operation only hands on what it reads: a branch, a return, or a
