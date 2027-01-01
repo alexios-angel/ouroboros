@@ -252,6 +252,15 @@ uint32_t guards(const char *a)
     if (b.guard != guard) __stack_chk_fail();
     return 1;
 }
+void stops_guarded(void)
+{
+    struct { uint32_t of[2]; volatile uint64_t guard; } b;
+    uint64_t guard;
+    GUARD(guard);
+    b.guard = guard;
+    leaves_unset(b.of);
+    stop(b.of[0]);
+}
 #define STOPS " mov %r15, %rdi\\n call stop\\n"
 #define PIECE(name, first, place, last) \\
     ".globl " name "\\n .type " name ", @function\\n " name ": " first \\
@@ -767,6 +776,11 @@ BARE_RIGHT |= {
     "an argument to somebody who has a real number from another": (
         "uint32_t FUN_{leads_to_rounds}(uint32_t param_1)\n"
         "{\n    FUN_{rounds}(param_1 + 1);\n    return param_1;\n}"
+    ),
+    "a guarded function that ends with what somebody left in its frame": (
+        "void FUN_{stops_guarded}(void)\n"
+        "{\n    uint32_t frame_28[2];\n\n    FUN_{leaves_unset}(frame_28);\n"
+        "    FUN_{stop}(*frame_28);\n}"
     ),
     "a piece that goes by the guard of its function": piece("cleans_up", "FUN_{stop}(in_R15)"),
     "a piece that has the guard above it": piece("cleans_up_above", "FUN_{stop}(in_R15)"),

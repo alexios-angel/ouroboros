@@ -129,6 +129,11 @@ def _largest(program: Program, who: int) -> int:
     return largest
 
 
+def _last(run: Run) -> tuple[int, str | int | None]:
+    """How many calls a run made, and of whom the last one was."""
+    return len(run.calls), run.calls[-1].who if run.calls else None
+
+
 class WorthlessError(Exception):
     """A start at which the original does nothing that can be compared."""
 
@@ -243,10 +248,12 @@ class Pair:
         # A frame has one of each.
         for _ in range(2):
             missing = Careful(setting, self.old, start).missing if old.end == STAYS else {}
-            if not missing:
+            there = replace(start, frame={**start.frame, **missing})
+            other = Run(setting, self.old, there) if missing else old
+            if (other.end, _last(other)) == (old.end, _last(old)):
+                # It was not for this that the code came to its end.
                 break
-            start = replace(start, frame={**start.frame, **missing})
-            old = Run(setting, self.old, start)
+            start, old = there, other
         return start, old
 
     def _compared(self, setting: Setting, start: Start) -> str | None:
