@@ -19,8 +19,8 @@ use crate::Stop;
 use crate::calls::Calls;
 use crate::conventions::Conventions;
 use crate::frame_sums::{
-    Steps, before, begun, both, came_from, filled, gather_constants, is_walked_down, moved_on,
-    pointers, steps_from,
+    Steps, before, begun, both, came_from, filled, gather_constants, moved_on, pointers,
+    steps_from, walked_down,
 };
 use crate::function::{Function, OpId, Use, ValueId};
 use crate::inputs::{apart, at, inputs_of};
@@ -346,13 +346,18 @@ impl Look<'_> {
         Ok(found)
     }
 
-    /// Whether a loop begins at an offset and only ever moves back from there.
-    fn is_walked_down(&self, start: i64) -> Result<bool, Stop> {
-        let mut down = false;
+    /// Whether a loop only ever moves back from where it begins in an object,
+    /// and there is room in that for no more than one step of it.
+    fn is_walked_down(&self, (start, size): (i64, i64)) -> Result<bool, Stop> {
         for (value, offset) in &self.addresses.found {
-            down |= *offset == start && is_walked_down(self.function, *value)?;
+            let room = offset.saturating_sub(start);
+            if (0..size).contains(&room)
+                && walked_down(self.function, *value)?.is_some_and(|step| room <= step)
+            {
+                return Ok(true);
+            }
         }
-        Ok(down)
+        Ok(false)
     }
 
     /// Whether zeros are stored where an address is.
@@ -565,7 +570,7 @@ impl Slots {
             steps: look.steps()?,
         });
         for (start, size) in &mut frame {
-            if look.is_walked_down(*start)? {
+            if look.is_walked_down((*start, *size))? {
                 let first = self.room_before(*start, calls)?;
                 *size = size.saturating_add(start.saturating_sub(first));
                 *start = first;
@@ -1694,6 +1699,43 @@ mod tests {
         assert_eq!(filled(-1, None), [(DEPTH, -DEPTH)]);
         assert_eq!(filled(-1, Some(-72)), [(-64, 64)]);
         assert_eq!(filled(-1, Some(-32)), [(DEPTH, -DEPTH)]);
+    }
+
+    /// A block that is handed the address of the last digit or of the one before
+    /// it, and a call that gets the address `digits` begins at, where one is
+    /// given.
+    fn meeting(digits: Option<i64>) -> (Build, BlockId) {
+        let (mut build, block, pointer) = entered();
+        let [end, before] = [-40, -41].map(|at| slot(&mut build, block, pointer, at));
+        if let Some(digits) = digits {
+            let digits = slot(&mut build, block, pointer, digits);
+            build.append(block, NewOp::reading(High::call("f".into()), &[digits]));
+        }
+        // How wide the test is matters to nobody here.
+        let test = build.constant(block, 1, HALF);
+        let meet = build.block(&[QUAD]);
+        build.split(block, test, (meet, &[end]), (meet, &[before]));
+        (build, meet)
+    }
+
+    #[test]
+    fn a_loop_moves_back_from_where_two_addresses_meet() {
+        // `p = digits + 9; if (n == 0) *--p = '0'; while (n) *--p = ...;`
+        let objects = |step: i64, digits: Option<i64>| {
+            let (mut build, meet) = meeting(digits);
+            let begun = build.argument(meet, 0);
+            let (head, next) = moving(&mut build, meet, begun, step);
+            build.branch(head, head, &[next]);
+            recovered(&mut build.done(), &conventions()).unwrap()
+        };
+        let room = [(DEPTH, -DEPTH)];
+        assert_eq!(objects(-1, None), room);
+        assert_eq!(objects(1, None), [(-41, 41)]);
+        // Where `digits` begins leaves room for one step, or for more.
+        assert_eq!(objects(-1, Some(-42)), room);
+        assert_eq!(objects(-1, Some(-43)), [(-43, 43)]);
+        assert_eq!(objects(-8, Some(-49)), room);
+        assert_eq!(objects(-8, Some(-50)), [(-50, 50)]);
     }
 
     #[test]

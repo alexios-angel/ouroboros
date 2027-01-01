@@ -257,14 +257,21 @@ pub(crate) fn came_from(function: &Function, value: ValueId) -> Result<Option<Ve
     Ok(Some(terms).filter(|terms| terms.len() == 1 && *terms != [value]))
 }
 
-/// Whether a loop begins at an address and only ever moves back from there.
-pub(crate) fn is_walked_down(function: &Function, address: ValueId) -> Result<bool, Stop> {
-    for walk in carried(function, address) {
-        if strides(function, walk)?.is_some_and(|(_, most)| most < 0) {
-            return Ok(true);
+/// By how much at the most a loop moves back at a time that begins at an
+/// address and only ever moves back from there. It may begin where other
+/// addresses come to as well.
+pub(crate) fn walked_down(function: &Function, address: ValueId) -> Result<Option<i64>, Stop> {
+    let mut reached = Values::from(address);
+    while let Some(one) = reached.next() {
+        for walk in carried(function, one) {
+            match strides(function, walk)? {
+                Some((least, most)) if most < 0 => return Ok(Some(least.saturating_neg())),
+                Some(_) => {}
+                None => reached.add([walk]),
+            }
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 impl Function {
