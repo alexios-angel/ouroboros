@@ -340,6 +340,9 @@ def test_a_string_is_written_so_that_the_language_reads_its_bytes_back() -> None
     # C takes every digit that follows for one of the number.
     assert quote("\x01add") == '"\\001add"'
     assert quote("\x01add", greedy=False) == '"\\x01add"'
+    # Three signs that some compilers of C read as one.
+    assert quote("??/ ???( ?/ ??") == '"?\\?/ ??\\?( ?/ ??"'
+    assert quote("??/", greedy=False) == '"??/"'
 
 
 def worked_by_c(functions: list[str], pairs: list[tuple[int, int]], folder: Path) -> list[int]:

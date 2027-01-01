@@ -5,18 +5,26 @@ use std::fmt::Write as _;
 
 use ouro_tree::Language;
 
+/// What stands for another sign after `??` in C before C23, if the compiler is
+/// asked for that: `??/` is a backslash then.
+const TRIGRAPHS: [char; 9] = ['=', '/', '\'', '(', ')', '!', '<', '>', '-'];
+
 /// Write bytes, given as text of a letter each, as a literal. C takes every
 /// digit after `\x` for one of the number, so one that such a digit follows
 /// is written in base eight, where a number has three digits at most.
 pub fn quote(out: &mut String, text: &str) {
     out.push('"');
     let mut letters = text.chars().peekable();
+    let mut before = ' ';
     while let Some(letter) = letters.next() {
         // Writing to a string never fails.
         match letter {
             '"' | '\\' => {
                 out.push('\\');
                 out.push(letter);
+            }
+            '?' if before == '?' && letters.peek().is_some_and(|next| TRIGRAPHS.contains(next)) => {
+                out.push_str("\\?");
             }
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
@@ -29,6 +37,7 @@ pub fn quote(out: &mut String, text: &str) {
                 let _ = write!(out, "\\x{:02x}", u32::from(letter));
             }
         }
+        before = letter;
     }
     out.push('"');
 }
@@ -110,6 +119,8 @@ mod tests {
         assert_eq!(quoted("a\tb\n"), r#""a\tb\n""#);
         assert_eq!(quoted("\"\\"), r#""\"\\""#);
         assert_eq!(quoted("\u{1}b\u{1}x\u{e9}"), r#""\001b\x01x\xe9""#);
+        // Three signs that some compilers read as one.
+        assert_eq!(quoted("??/ ???( ?/ ??"), r#""?\?/ ??\?( ?/ ??""#);
     }
 
     #[test]

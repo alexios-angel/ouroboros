@@ -67,6 +67,9 @@ def decimal(value: int, bits: int) -> str | None:
 
 # The letters C has an escape of its own for that is used here.
 ESCAPED = {"\n": "\\n", "\t": "\\t"}
+# What stands for another sign after `??` in C before C23, if the compiler is asked for that:
+# `??/` is a backslash then.
+TRIGRAPHS = "=/'()!<>-"
 
 
 def quote(text: str, greedy: bool = True) -> str:
@@ -74,8 +77,9 @@ def quote(text: str, greedy: bool = True) -> str:
     every digit after `\\x` for one of the number: one that such a digit follows is written
     in base eight, where a number has three digits at most."""
     out = io.StringIO()
+    before = ""
     for char, after in zip_longest(text, text[1:], fillvalue=""):
-        if char in '"\\':
+        if char in '"\\' or (greedy and before == char == "?" and after and after in TRIGRAPHS):
             out.write("\\" + char)
         elif char in ESCAPED:
             out.write(ESCAPED[char])
@@ -85,4 +89,5 @@ def quote(text: str, greedy: bool = True) -> str:
             out.write(f"\\{ord(char):03o}")
         else:
             out.write(f"\\x{ord(char):02x}")
+        before = char
     return f'"{out.getvalue()}"'
