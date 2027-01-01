@@ -152,12 +152,12 @@ impl Editor<'_> {
     /// says so of them.
     pub(crate) fn settle(&mut self, entry: u64) -> bool {
         let (tree, own) = (&*self.tree, Callee::Function(entry));
-        let changes = |part: &ExprId| match tree[*part].kind {
+        let changes = |part: ExprId| match tree[part].kind {
             ExprKind::Call(call) => !tree[call].pure && tree[call].callee != own,
-            _ => tree.set_by(*part).is_some_and(|place| !tree.is_own(place)),
+            _ => tree.set_by(part).is_some_and(|place| !tree.is_own(place)),
         };
         let is_jump = |stmt: &StmtId| matches!(tree[*stmt].kind, StmtKind::Jump(_));
-        if self.uses.stmts().iter().any(is_jump) || self.uses.exprs().iter().any(changes) {
+        if self.uses.stmts().iter().any(is_jump) || self.uses.exprs().any(changes) {
             return true;
         }
         for at in 0..self.tree.calls().len() {

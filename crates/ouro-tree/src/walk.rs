@@ -81,6 +81,24 @@ impl Tree {
         }
     }
 
+    /// Hand out the expressions right under one but for the last, and give
+    /// that. Most have one alone: a walk goes on with it without a call, in half
+    /// the time.
+    #[inline]
+    pub(crate) fn all_but_last(
+        &self,
+        expr: ExprId,
+        mut visit: impl FnMut(ExprId),
+    ) -> Option<ExprId> {
+        let mut last = None;
+        self.each_part(expr, |part| {
+            if let Some(before) = last.replace(part) {
+                visit(before);
+            }
+        });
+        last
+    }
+
     /// An expression and all under it, each after its parts.
     pub fn each_under(&self, expr: ExprId, visit: &mut impl FnMut(ExprId)) {
         self.each_part(expr, |part| self.each_under(part, visit));

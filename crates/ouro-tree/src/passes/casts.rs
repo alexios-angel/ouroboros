@@ -24,7 +24,7 @@ pub fn c_casts(tree: &mut Tree, around: &dyn Around) {
         edit.tree.uncast_given(*stmt);
     }
     for expr in edit.uses.exprs() {
-        edit.tree.uncast_in(*expr, around);
+        edit.tree.uncast_in(expr, around);
     }
 }
 

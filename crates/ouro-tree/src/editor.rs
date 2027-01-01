@@ -58,16 +58,6 @@ impl<'t> Editor<'t> {
         }
     }
 
-    /// Every expression of the function as it is by now, each after its parts.
-    #[must_use]
-    pub(crate) fn all_exprs(&self) -> Vec<ExprId> {
-        if self.uses.are_new(self.tree) {
-            self.uses.exprs().to_vec()
-        } else {
-            self.tree.all_exprs()
-        }
-    }
-
     /// The expression that reads a place, where that is what is done with it.
     #[must_use]
     pub fn read_of(&self, place: ExprId) -> Option<ExprId> {

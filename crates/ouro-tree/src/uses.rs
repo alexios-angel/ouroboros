@@ -28,7 +28,6 @@ pub struct Uses {
     /// The same when a pass last [kept](Uses::keep) this.
     kept_at: Option<u64>,
     stmts: Vec<StmtId>,
-    exprs: Vec<ExprId>,
     above: Vec<Above>,
     places: Vec<ExprId>,
     of_var: Vec<SmallVec<[ExprId; 4]>>,
@@ -107,7 +106,6 @@ impl Uses {
     fn forget(&mut self, tree: &Tree) {
         let vars = tree.var_count();
         self.stmts.clear();
-        self.exprs.clear();
         self.places.clear();
         self.declared.clone_from(&tree.params);
         self.of_var.iter_mut().for_each(SmallVec::clear);
@@ -142,8 +140,20 @@ impl Uses {
         });
     }
 
-    fn add_expr(&mut self, tree: &Tree, expr: ExprId, above: Above) {
-        self.above[expr.index()] = above;
+    /// Say where an expression and all under it stand.
+    fn add_expr(&mut self, tree: &Tree, expr: ExprId, mut above: Above) {
+        let mut next = Some(expr);
+        while let Some(expr) = next {
+            self.above[expr.index()] = above;
+            self.note(tree, expr);
+            above = Above::Expr(expr);
+            next = tree.all_but_last(expr, |part| self.add_expr(tree, part, above));
+        }
+    }
+
+    /// Note what an expression itself does with a variable.
+    #[inline]
+    fn note(&mut self, tree: &Tree, expr: ExprId) {
         match tree[expr].kind {
             ExprKind::Var(var) => {
                 self.places.push(expr);
@@ -156,8 +166,6 @@ impl Uses {
             }
             _ => {}
         }
-        tree.each_part(expr, |part| self.add_expr(tree, part, Above::Expr(expr)));
-        self.exprs.push(expr);
     }
 
     /// Every statement there was when this was found, as [`Tree::all_stmts`]
@@ -166,10 +174,12 @@ impl Uses {
         &self.stmts
     }
 
-    /// Every expression there was when this was found, as [`Tree::all_exprs`]
-    /// gives them. Those that were made since come last.
-    pub(crate) fn exprs(&self) -> &[ExprId] {
-        &self.exprs
+    /// Every expression there was when this was found, in no order that says
+    /// anything.
+    pub(crate) fn exprs(&self) -> impl Iterator<Item = ExprId> + use<'_> {
+        let above = self.above.iter().enumerate();
+        let stand = above.filter(|(_, above)| **above != Above::Nothing);
+        stand.map(|(at, _)| ExprId::new(at))
     }
 
     /// What an expression stands right under.
