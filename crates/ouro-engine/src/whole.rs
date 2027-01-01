@@ -270,7 +270,9 @@ impl Work<'_> {
 mod tests {
     use std::sync::Mutex;
 
-    use ouro_core::Opcode::{CBranch, Call, Copy, IntAdd, IntNotEqual, Load, Return, Store};
+    use ouro_core::Opcode::{
+        CBranch, Call, Copy, IntAdd, IntNotEqual, IntZExt, Load, Return, Store,
+    };
     use ouro_sleigh::pcode::PcodeOp;
 
     use super::*;
@@ -400,6 +402,27 @@ uint64_t FUN_00001000(uint64_t param_1)
         ];
         let text = decompiled(b"", &first, &second);
         assert!(text.contains("uint128_t FUN_00001800("), "{text}");
+    }
+
+    #[test]
+    fn half_of_a_result_may_be_an_address() {
+        // The first call is there for both halves, the other for one of them.
+        let call = vec![op(Call, "", "@1800:8")];
+        let both = vec![op(IntAdd, "r18:8", "r0:8 r10:8")];
+        let half = vec![
+            op(Load, "u0:4", "#3:4 r0:8"),
+            op(IntAdd, "u8:8", "r0:8 #4:8"),
+            op(Load, "u10:4", "#3:4 u8:8"),
+            op(IntAdd, "u18:4", "u0:4 u10:4"),
+            op(IntZExt, "u20:8", "u18:4"),
+            op(IntAdd, "r0:8", "r18:8 u20:8"),
+        ];
+        let second = [
+            vec![op(Copy, "r0:8", "r38:8"), op(Copy, "r10:8", "r30:8")],
+            back(),
+        ];
+        let text = decompiled(b"", &[call.clone(), both, call, half, back()], &second);
+        assert!(text.contains("    uint32_t *local_"), "{text}");
     }
 
     #[test]
