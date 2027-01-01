@@ -75,10 +75,10 @@ enum What {
     Bits,
     /// A sum of those, each times a number.
     Linear,
+    /// Something worked out from itself, or from such a value. Only code that never
+    /// runs has any, and nothing is made of it.
+    Circle,
 }
-
-/// What each value is, in an expression so many bytes wide.
-type Kinds = FxHashMap<(u32, ValueId), What>;
 
 /// What is seen of a value at a glance. Of nearly every expression that is
 /// enough to tell that no sum with its values is shorter.
@@ -189,15 +189,12 @@ pub(crate) struct Kept {
     glances: Vec<(usize, Glance)>,
     /// How often all was forgotten.
     forgotten: usize,
-    /// What each value was found to be, in the function as it stands.
-    kinds: Kinds,
 }
 
 impl Kept {
     /// Forget what is of the function: it is another now.
     pub(crate) fn clear(&mut self) {
         self.forgotten += 1;
-        self.kinds.clear();
     }
 
     /// The expression that is asked about, before it is read.
@@ -215,7 +212,8 @@ impl Kept {
     /// Read the expression that is asked about.
     fn read<'a>(&'a mut self, function: &'a Function, asked: Asked) -> Result<Shape<'a>, Stop> {
         let mut shape = self.shape(function, asked);
-        if shape.kind(asked.root, 0)? != What::Leaf {
+        let what = shape.glance(asked.root, 0)?.what;
+        if matches!(what, What::Bits | What::Linear) {
             shape.collect(asked.root, 0)?;
         }
         Ok(shape)
@@ -289,31 +287,36 @@ impl Shape<'_> {
             return Ok(variable);
         };
         let (place, now) = (value.index(), self.kept.forgotten);
-        let kept = self.kept.glances.get(place);
-        if let Some((_, seen)) = kept.filter(|(when, _)| *when == now) {
+        if self.kept.glances.len() <= place {
+            let all = self.function.values.len();
+            self.kept.glances.resize(all, (usize::MAX, variable));
+        }
+        let (when, seen) = &mut self.kept.glances[place];
+        if *when == now {
             return Ok(*seen);
         }
+        // Whatever asks for it before it is known is part of it.
+        let what = What::Circle;
+        (*when, *seen) = (now, Glance { what, ..variable });
         let mut seen = variable;
         if nesting < DEEPEST {
-            seen = self.glance_through(made_by, nesting)?.unwrap_or(variable);
+            seen = self.glance_through(made_by, variable, nesting)?;
         } else {
             // Nothing is told of an expression that goes this deep.
             seen.cost = DEEPEST;
         }
-        if self.kept.glances.len() <= place {
-            let all = self.function.values.len();
-            self.kept.glances.resize(all, (usize::MAX, seen));
-        }
-        self.kept.glances[place] = (now, seen);
+        self.kept.glances[place].1 = seen;
         Ok(seen)
     }
 
-    /// The same of what an operation made, unless that is a variable.
+    /// The same of what an operation made. Where that is not followed, it is seen as
+    /// `variable` is.
     fn glance_through(
         &mut self,
         (maker, opcode): (OpId, Opcode),
+        variable: Glance,
         nesting: usize,
-    ) -> Result<Option<Glance>, Stop> {
+    ) -> Result<Glance, Stop> {
         let mut inputs = [Glance::of_number(ZERO); 2];
         let mut kinds: SmallVec<[(ValueId, What); 2]> = SmallVec::new();
         for (input, seen) in self.function[maker].operands.iter().zip(&mut inputs) {
@@ -321,31 +324,10 @@ impl Shape<'_> {
             kinds.push((*input, seen.what));
         }
         let what = self.of_computation(opcode, &kinds);
-        let is_followed = what != What::Leaf;
-        let made = is_followed.then(|| inputs[0].joined(opcode, what, &inputs[1], self.mask()));
-        made.transpose()
-    }
-
-    /// What a value is in this expression, `nesting` operations into it.
-    fn kind(&mut self, value: ValueId, nesting: usize) -> Result<What, Stop> {
-        let place = (self.asked.size, value);
-        if let Some(found) = self.kept.kinds.get(&place) {
-            return Ok(*found);
+        if matches!(what, What::Bits | What::Linear) {
+            return inputs[0].joined(opcode, what, &inputs[1], self.mask());
         }
-        let function = self.function;
-        let mut found = What::Leaf;
-        if function.constant(value).is_some() {
-            found = What::Const;
-        } else if let Some((maker, opcode)) = self.followed(value)?
-            && nesting < DEEPEST
-        {
-            let inputs = function[maker].operands.iter();
-            let inputs = inputs.map(|input| Ok((*input, self.kind(*input, nesting + 1)?)));
-            let inputs: Result<SmallVec<[(ValueId, What); 2]>, Stop> = inputs.collect();
-            found = self.of_computation(opcode, &inputs?);
-        }
-        self.kept.kinds.insert(place, found);
-        Ok(found)
+        Ok(Glance { what, ..variable })
     }
 
     /// The computation that made a value, when it is one that expressions are
@@ -362,11 +344,14 @@ impl Shape<'_> {
     /// What a computation as wide as the expression is, from what each of its
     /// inputs is.
     fn of_computation(&self, kind: Opcode, inputs: &[(ValueId, What)]) -> What {
+        if inputs.iter().any(|(_, what)| *what == What::Circle) {
+            return What::Circle;
+        }
         if is_bitwise(kind) {
             let is_plain = inputs.iter().all(|(input, what)| match what {
                 What::Leaf | What::Bits => true,
                 What::Const => self.is_all_or_none(*input),
-                What::Linear => false,
+                What::Linear | What::Circle => false,
             });
             return match kind {
                 _ if is_plain => What::Bits,
@@ -397,8 +382,7 @@ impl Shape<'_> {
         if !self.seen.insert(value) {
             return Ok(());
         }
-        let kind = self.kept.kinds.get(&(self.asked.size, value));
-        match kind.ok_or(Stop::NotRepeated("a value the expression was not read to"))? {
+        match self.glance(value, nesting)?.what {
             What::Const => {}
             // What a value is may be known from another expression, where it
             // was nested less deep.
@@ -406,7 +390,7 @@ impl Shape<'_> {
                 self.cost += 1;
                 self.collect_inputs(value, nesting + 1)?;
             }
-            What::Leaf | What::Bits | What::Linear => self.leaves.push(value),
+            _ => self.leaves.push(value),
         }
         Ok(())
     }
@@ -1446,7 +1430,7 @@ mod tests {
 
         let mut kept = Kept::default();
         let mut shape = kept.read(&function, asked(x)).unwrap();
-        let mut what = |value| shape.kind(value, 0).unwrap();
+        let mut what = |value| shape.glance(value, 0).unwrap().what;
         assert_eq!(what(x), What::Leaf);
         assert_eq!(what(all), What::Const);
         // A number is bitwise as all ones, and as anything else it is not.
@@ -1558,6 +1542,36 @@ mod tests {
         }
         let shape = kept.read(&function, asked(sums[100_000])).unwrap();
         assert_eq!(shape.cost, DEEPEST);
+    }
+
+    /// Three computations in a circle, each of the one before it and of x. Only code
+    /// that never runs has any.
+    fn circle(kinds: [Opcode; 3]) -> (Function, Vec<ValueId>) {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0]);
+        let mut row = vec![build.argument(entry, 0)];
+        for (place, kind) in kinds.into_iter().enumerate() {
+            row.push(build.op(entry, kind, &[row[place], row[0]], 0));
+        }
+        build.other(entry, &row[3..], &[]);
+        let mut function = build.done();
+        function.set_operand(function.maker(row[1]).unwrap(), 0, row[3]);
+        (function, row.split_off(1))
+    }
+
+    #[test]
+    fn nothing_is_made_of_what_is_worked_out_from_itself() {
+        // The second would end at its last value, which is a variable of the others.
+        for kinds in [[IntAdd, IntSub, IntAdd], [IntAdd, IntSub, IntAnd]] {
+            let (mut function, row) = circle(kinds);
+            // Whichever is looked at first, the same is seen of each.
+            for order in [[0, 1, 2], [1, 2, 0], [2, 0, 1]] {
+                let mut kept = Kept::default();
+                let cost = |place| kept.read(&function, asked(row[place])).unwrap().cost;
+                assert_eq!(order.map(cost), [0; 3], "{kinds:?} from {order:?}");
+            }
+            assert_eq!(settle(&mut function, 3), Ok(false), "{kinds:?}");
+        }
     }
 
     #[test]
