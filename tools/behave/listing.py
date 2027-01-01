@@ -310,8 +310,9 @@ class Tested:
     source: bytes
     tree: Node
     sites: list[Site] = field(default_factory=list)
-    # The calls that something of 128 bits is taken from.
+    # The calls that something of 128 bits is taken from, and those that nothing is taken from.
     wide: set[str] = field(default_factory=set)
+    statements: set[str] = field(default_factory=set)
     # The variables that others may be told the place of.
     shown: set[str] = field(default_factory=set)
     # What to write over the source: from where, to where, and what.
@@ -337,6 +338,10 @@ class Tested:
         for node in walk(self.tree):
             if node.get("kind") == "CallExpr":
                 self._name(node["inner"][0], node)
+            elif node.get("kind") in ("CompoundStmt", "IfStmt"):
+                # What an `if` asks comes first in it, and is no statement.
+                inner = node.get("inner", ())[node["kind"] == "IfStmt" :]
+                self.statements |= {one["id"] for one in inner if "id" in one}
             elif _takes_wide(node):
                 self.wide.add(node["inner"][0]["id"])
             elif node.get("kind") == "VarDecl" and not {"init", "storageClass"} & node.keys():
@@ -393,6 +398,8 @@ class Tested:
         takes = [self._taken(one) for one in call["inner"][1:]]
         plain = ANOTHER.get(name or "", Another("")).takes(takes)
         gives = Kind(128) if self._is_wide(call) else kind_of(call)
+        # Where nobody takes a result, its type does not say that there is one.
+        gives = NOTHING if call["id"] in self.statements else gives
         self.sites.append(Site(name, plain, gives))
         if name is None:
             self._ask_the_way(own, called, call)

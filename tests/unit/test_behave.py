@@ -666,6 +666,10 @@ BARE_RIGHT = {
         "uint32_t FUN_{keeps}(uint32_t param_1)\n"
         "{\n    FUN_{leaves_all}();\n    return param_1 + 3;\n}"
     ),
+    "a result that nobody takes, of somebody who gives none": (
+        "uint32_t FUN_{keeps}(uint32_t param_1)\n"
+        "{\n    ((double (*)(void))0x{leaves_all})();\n    return param_1 + 3;\n}"
+    ),
     "what a register held at the start": (
         "uint64_t FUN_{leaves_all}(void)\n{\n    uint64_t in_RAX;\n\n    return in_RAX;\n}"
     ),
