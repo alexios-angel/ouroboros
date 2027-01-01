@@ -1,8 +1,8 @@
 # Builds the wheels people install and tries each: what is installed from it has to write the
-# C of a program as it is kept in the repository. It starts only when asked (Actions tab,
-# "Run workflow"), because a minute on macOS or Windows costs several.
+# C of a program as it is kept in the repository. It starts when asked (Actions tab, "Run
+# workflow") and for a release, because a minute on macOS or Windows costs several.
 name: wheels
-on: workflow_dispatch
+on: [workflow_dispatch, workflow_call]
 permissions:
   contents: read
 jobs:
