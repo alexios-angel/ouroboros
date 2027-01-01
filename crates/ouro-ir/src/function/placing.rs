@@ -63,9 +63,15 @@ impl Function {
         }
     }
 
-    /// Something with an effect may no longer depend on a value.
-    pub(super) fn may_be_unwanted(&mut self, value: ValueId) {
-        if self.maybe_dead.is_some() && self.maybe_unwanted.last() != Some(&value) {
+    /// Something with an effect may no longer depend on a value, if it ever did. What is
+    /// computed from nothing is not noted: [`crate::wanted`] says why.
+    pub(crate) fn may_be_unwanted(&mut self, value: ValueId) {
+        let may_go =
+            |op: OpId| self[op].kind.does() == Does::Computes && !self[op].operands.is_empty();
+        if value.index() < self.wanted
+            && self.maybe_unwanted.last() != Some(&value)
+            && self.maker(value).is_none_or(may_go)
+        {
             self.maybe_unwanted.push(value);
         }
     }

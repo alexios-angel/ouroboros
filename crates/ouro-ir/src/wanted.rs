@@ -2,10 +2,12 @@
 //!
 //! [`crate::liveness`] goes from all that has an effect back to what it reads, and so
 //! through the whole function. Once it took away what was dead, every value leads on to
-//! something with an effect. One that no longer does leads on to where that broke off: to
-//! a value that lost a reader, one that is handed on elsewhere, or a new argument. So
-//! this asks only those, and mostly gets from each to something with an effect after a
-//! few readers. What does not is dead, and then what it read is asked as well.
+//! something with an effect. One that no longer does leads on to an argument that nothing
+//! reads, or round in a circle that holds an argument. If none there is new, something in
+//! the circle led out of it before, and lost a reader or is handed on elsewhere since. So
+//! this asks only those and the new arguments, no number, and nothing else that was made
+//! since. It mostly gets from each to something with an effect after a few readers. What
+//! does not is dead, and then what it read is asked as well.
 
 use smallvec::SmallVec;
 

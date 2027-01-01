@@ -117,6 +117,7 @@ impl Function {
             changed: None,
             maybe_dead: None,
             maybe_unwanted: Vec::new(),
+            wanted: 0,
             searched: None,
             due: Due {
                 narrow: true,

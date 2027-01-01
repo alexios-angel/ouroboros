@@ -222,7 +222,9 @@ impl Function {
                 index: index as u32,
             },
         );
-        self.may_be_unwanted(argument);
+        if self.maybe_dead.is_some() {
+            self.maybe_unwanted.push(argument);
+        }
         self[block].args.insert(index, argument);
         self.number_arguments(block, index + 1);
         argument

@@ -92,7 +92,7 @@ impl Function {
         remove_use(&mut held.first_use, &mut self.uses, slot);
         match held.def {
             Def::Argument { .. } => self.due.narrow = true,
-            Def::Result { op, .. } if held.first_use.is_none() => self.may_be_dead(op),
+            Def::Result { op, .. } if held.first_use.is_none() => return self.may_be_dead(op),
             Def::Result { .. } => {}
         }
         self.may_be_unwanted(value);

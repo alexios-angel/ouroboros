@@ -240,21 +240,29 @@ pub(crate) fn drop_unwanted(function: &mut Function) -> Result<Deleted, Stop> {
         live = still_live(function, changed);
     }
     let live = live.map_or_else(|| Liveness::of(function), Ok)?;
+    // What is left is live, whatever it was read by: nothing of it is noted.
+    function.wanted = 0;
     let mut deleted = delete_dead(function, &live)?;
     deleted.erased |= erased;
     function.maybe_dead.get_or_insert_default().clear();
     function.maybe_unwanted.clear();
+    function.wanted = function.values.len();
     Ok(deleted)
 }
 
 /// Take away what only computes and has no readers, and then what only that
-/// read. True if something went.
+/// read. True if something went. What has readers again lost others before.
 fn erase_unread(function: &mut Function) -> Result<bool, Stop> {
     let mut erased = false;
     while let Some(op) = function.maybe_dead.as_mut().and_then(Vec::pop) {
-        if function.is_in_a_block(op) && is_trivially_dead(function, op) {
+        if !function.is_in_a_block(op) {
+            continue;
+        }
+        if is_trivially_dead(function, op) {
             function.erase_op(op, true)?;
             erased = true;
+        } else if let Some(result) = function.results(op).next() {
+            function.may_be_unwanted(result);
         }
     }
     Ok(erased)
@@ -345,7 +353,7 @@ mod tests {
     use crate::function::testing::{Build, text};
     use crate::kinds::{Cf, Pcode};
     use crate::testing::spaces;
-    use ouro_core::Opcode::IntAdd;
+    use ouro_core::Opcode::{Copy, IntAdd};
 
     #[test]
     fn what_nothing_with_an_effect_reads_goes() {
@@ -407,6 +415,25 @@ mod tests {
         // Now it only goes round.
         let edge = function.successor_edges(circle).next().unwrap();
         function.redirect(edge, circle).unwrap();
+        assert!(drop_unwanted(&mut function).unwrap().dropped);
+    }
+
+    #[test]
+    fn what_is_read_again_may_still_be_unwanted() {
+        // A block copies what it takes, and the last reads the copy.
+        let mut build = Build::new(&[32, 8]);
+        let first = build.block(&[0, 1]);
+        let [x, flag] = [0, 1].map(|index| build.argument(first, index));
+        let [circle, last] = [&[0][..], &[]].map(|types| build.block(types));
+        build.branch(first, circle, &[x]);
+        let copy = build.op(circle, Copy, &[build.argument(circle, 0)], 0);
+        let round = build.split(circle, flag, (circle, &[x]), (last, &[]));
+        let end = build.other(last, &[copy], &[]);
+        let mut function = build.done();
+        assert!(!drop_unwanted(&mut function).unwrap().erased);
+        // First nothing reads the copy, and then only the block that makes it.
+        function.set_operand(end, 0, x);
+        function.set_operand(round, 1, copy);
         assert!(drop_unwanted(&mut function).unwrap().dropped);
     }
 
