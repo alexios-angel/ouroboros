@@ -5,7 +5,7 @@
 //! where the program happens to have something there. An address of data is
 //! counted from the start of the object it is in, as [`Objects`] has them.
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use crate::attribute::Name;
 use crate::kinds::High;
@@ -19,6 +19,9 @@ pub(crate) const SURELY_PLACED: u64 = 1 << 16;
 /// How many bytes into an object nothing but reading or writing there makes a
 /// number an address: `33333331` is in a long enough array.
 const FAR_IN: u64 = 1 << 20;
+/// How far from all that is there a number may lie and still be about it: what
+/// is read at the number, or an index that is added to it, may lead there.
+const AROUND: u64 = 1 << 16;
 
 /// What is done with a number, which says how sure it is to be an address.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -51,6 +54,17 @@ pub(crate) struct Addresses<'a> {
     /// Those of them that are in the function no more, but as part of some
     /// other number.
     merged: Vec<u64>,
+    /// From the first address of the program's memory and of those made to the
+    /// last, and [`AROUND`] further on both sides.
+    near: RangeInclusive<u64>,
+}
+
+/// From the first of some addresses to the last, and [`AROUND`] further on both
+/// sides.
+fn around(addresses: impl Iterator<Item = u64> + Clone) -> RangeInclusive<u64> {
+    let first = addresses.clone().min().unwrap_or(0);
+    let last = addresses.max().unwrap_or(0);
+    first.saturating_sub(AROUND)..=last.saturating_add(AROUND)
 }
 
 /// Whether a number that an instruction has written in itself, as it has any
@@ -72,13 +86,33 @@ impl<'a> Addresses<'a> {
         let mut made: Vec<_> = made.map(|(address, _)| address).collect();
         made.sort_unstable();
         made.dedup();
+        let segments = objects.facts.segments;
+        let memory = [
+            segments.first().map(|first| first.start),
+            segments.last().map(|last| last.stop),
+        ];
+        let ends = [made.first().copied(), made.last().copied()];
+        let ends = memory.into_iter().chain(ends).flatten();
         Self {
             known: context.known,
             objects,
             pages: referred.pages,
+            near: around(ends.chain(referred.pages.iter().copied())),
             made,
             merged: Vec::new(),
         }
+    }
+
+    /// Whether a number lies near the program's memory, or near an address the
+    /// function's code makes. Any other is the address of nothing.
+    pub(crate) fn is_near(&self, number: u64) -> bool {
+        self.near.contains(&number)
+    }
+
+    /// Whether an index may be counted from a number: that is near, or so far
+    /// before what is as a character leads, which has 8 bits.
+    pub(crate) fn may_lead_from(&self, number: u64, step: u64) -> bool {
+        number <= *self.near.end() && number.saturating_add(step << 8) >= *self.near.start()
     }
 
     /// Note which numbers the function has as constants: an address made that
@@ -97,10 +131,11 @@ impl<'a> Addresses<'a> {
     /// one. The end of the program's memory is no reference: there is nothing
     /// there to refer to.
     pub(crate) fn is_made(&self, address: u64) -> bool {
-        self.made.binary_search(&address).is_ok()
-            || self.pages.contains(&(address & !PAGE))
-            || (self.objects.facts.segment_at(address).is_none()
-                && self.objects.ended_at(address).is_some())
+        self.is_near(address)
+            && (self.made.binary_search(&address).is_ok()
+                || self.pages.contains(&(address & !PAGE))
+                || (self.objects.facts.segment_at(address).is_none()
+                    && self.objects.ended_at(address).is_some()))
     }
 
     /// Whether a number lies in an object after an address the function's code
@@ -117,6 +152,9 @@ impl<'a> Addresses<'a> {
     /// a` is held as `p` less what lies before `a`. So of two that are as near,
     /// it is the later one.
     pub(crate) fn nearest(&self, address: u64) -> Option<u64> {
+        if !self.is_near(address) {
+            return None;
+        }
         let near = address.saturating_sub(NEAR)..address.saturating_add(NEAR + 1);
         let merged = part(&self.merged, near.clone(), |one| *one).iter().rev();
         let nearest = merged.min_by_key(|one| one.abs_diff(address)).copied();
@@ -174,8 +212,9 @@ impl<'a> Addresses<'a> {
     /// is not known to be an address is taken for one only where it is read or
     /// written through.
     pub(crate) fn symbol(&self, address: u64, role: Role) -> Option<High> {
-        let is_inside = self.objects.facts.segment_at(address).is_some()
-            || self.objects.ended_at(address).is_some();
+        let is_inside = self.is_near(address)
+            && (self.objects.facts.segment_at(address).is_some()
+                || self.objects.ended_at(address).is_some());
         if !is_inside {
             return None;
         }
@@ -300,9 +339,11 @@ mod tests {
     fn an_address_may_be_made_in_two_steps() {
         let mut known = program(&[]);
         assert_eq!(called(&known, TABLE + 4, Role::Value), None);
-        known.pages = vec![COUNTS];
+        known.pages = vec![COUNTS, 0x4000_0000];
         let table = Some(("table".to_owned(), Some(4)));
         assert_eq!(called(&known, TABLE + 4, Role::Value), table);
+        // The program has no memory at the other page.
+        assert!(of(&known, |one| one.is_made(0x4000_0010)));
     }
 
     #[test]

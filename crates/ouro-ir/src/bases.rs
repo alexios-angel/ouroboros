@@ -51,10 +51,11 @@ impl Naming<'_, '_> {
         Ok(true)
     }
 
-    /// The index in how far something is into an array. None where each item
-    /// takes no known number of bytes, or where it is counted down: what is
-    /// counted down from an address is before it.
-    fn index(&self, offset: ValueId) -> Result<Option<Index>, Stop> {
+    /// The index in how far something is into an array, and how many bytes each
+    /// step of it goes. None where each item takes no known number of them, or
+    /// where it is counted down: what is counted down from an address is before
+    /// it.
+    fn index(&self, offset: ValueId) -> Result<Option<(ValueId, u64)>, Stop> {
         let function = &*self.function;
         if inputs_of(function, offset, IntNegative).is_some() {
             return Ok(None);
@@ -67,11 +68,8 @@ impl Naming<'_, '_> {
         } else {
             (offset, Some(1))
         };
-        let Some(step) = step.filter(|step| *step < LONGEST_STEP) else {
-            return Ok(None);
-        };
-        let is_letter = self.is_letter(count)?;
-        Ok(Some(Index { step, is_letter }))
+        let step = step.filter(|step| *step < LONGEST_STEP);
+        Ok(step.map(|step| (count, step)))
     }
 
     /// How many bytes are read or written wherever a value is the address of
@@ -152,9 +150,13 @@ impl Naming<'_, '_> {
         let Some(address) = self.number(address).filter(|_| is_indexed) else {
             return Ok(None);
         };
-        let Some(index) = self.index(index)? else {
+        let counted = self.index(index)?;
+        let counted = counted.filter(|(_, step)| self.known.may_lead_from(address, *step));
+        let Some((count, step)) = counted else {
             return Ok(None);
         };
+        let is_letter = self.is_letter(count)?;
+        let index = Index { step, is_letter };
         let whole = match self.known.counted_from(address, index) {
             None => self.last_piece(sum, address)?,
             found => found,
@@ -320,6 +322,18 @@ mod tests {
             let given = [lines, read(index, number.clone())];
             assert_named(&known, &given, &given);
         }
+    }
+
+    #[test]
+    fn a_character_may_lead_far() {
+        // Each digit has 2048 bytes, so the number lies far before the program.
+        let zero = TABLE - u64::from(b'0') * 2048;
+        let size = letter("zext") + &number("size", 2048, 64);
+        let far = size + &sum("far", "int_mult", ["c", "size"]);
+        let read = |base| [far.clone(), read("far", base)];
+        let wanted = read(part("base", zero, ("table", 64)));
+        let given = read(number("base", zero, 64));
+        assert_named(&program(&[TABLE]), &given, &wanted);
     }
 
     /// The first eight bytes of a piece of `limit` are written, and `last`. The

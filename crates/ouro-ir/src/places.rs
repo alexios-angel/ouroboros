@@ -263,10 +263,11 @@ impl Naming<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::objects::Facts;
     use crate::testing::back;
     use crate::told::{
-        COUNTS, LIMIT, TABLE, TEXTS, assert_named, call, field, item, load, number, part, program,
-        store, sum, text,
+        COUNTS, FACTS, LIMIT, TABLE, TEXTS, WRITABLE, assert_named, call, field, item, laid_out,
+        load, number, part, program, store, sum, text,
     };
 
     /// A loop that walks from `%start` on, so many bytes at a time, until it is
@@ -335,6 +336,18 @@ mod tests {
         let ends = [TEXTS + 9, TEXTS + 17];
         let wanted = walk(named(("DAT_00102000", 0x1000), ends), 1);
         assert_named(&program(&ends[..1]), &walk(numbers(ends), 1), &wanted);
+    }
+
+    #[test]
+    fn a_walk_may_end_before_the_memory_begins() {
+        const FIRST: Facts<'_> = Facts {
+            segments: &[WRITABLE],
+            ..FACTS
+        };
+        let ends = [LIMIT - 4, COUNTS - 4];
+        let known = laid_out(FIRST, &ends[..1]);
+        let wanted = walk(named(("counts", 40), ends), -4);
+        assert_named(&known, &walk(numbers(ends), -4), &wanted);
     }
 
     #[test]
