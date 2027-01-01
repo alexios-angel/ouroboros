@@ -33,8 +33,12 @@ pub(crate) fn merge_identical_blocks(function: &mut Function) -> Result<bool, St
 
 /// The same, whether or not two blocks end alike.
 fn merge_in_groups(function: &mut Function) -> Result<bool, Stop> {
+    let mut groups = grouped_by_where_they_lead(function);
+    for blocks in &mut groups {
+        keep_what_may_be_alike(function, blocks);
+    }
     let mut merged = false;
-    for blocks in grouped_by_where_they_lead(function) {
+    for blocks in groups {
         merged |= merge_those_alike(function, &blocks)?;
     }
     Ok(merged)
@@ -56,9 +60,6 @@ fn merge_those_alike(function: &mut Function, blocks: &[BlockId]) -> Result<bool
 /// Blocks that lead to the same places, those that do the same together.
 fn clusters_of(function: &Function, blocks: &[BlockId]) -> Result<Vec<Cluster>, Stop> {
     let mut clusters: Vec<Cluster> = Vec::new();
-    if blocks.len() == 1 {
-        return Ok(clusters);
-    }
     for block in blocks {
         if function.used_outside(&function[*block].args, *block) {
             continue;
@@ -74,17 +75,22 @@ fn clusters_of(function: &Function, blocks: &[BlockId]) -> Result<Vec<Cluster>, 
     Ok(clusters)
 }
 
+/// Of blocks that lead to the same places, keep those whose last operations come from
+/// one address with that of another. A thousand blocks may lead to one place, and each
+/// that is left is compared with all that differ before it.
+fn keep_what_may_be_alike(function: &Function, blocks: &mut Vec<BlockId>) {
+    let mut count: FxHashMap<Option<u64>, u32> = FxHashMap::default();
+    for block in &*blocks {
+        *count.entry(function.ends_at(*block)).or_default() += 1;
+    }
+    blocks.retain(|block| count[&function.ends_at(*block)] > 1);
+}
+
 /// Whether the last operations of two blocks come from one address and lead to
 /// the same places, as they do in blocks that do the same. Nearly always each
 /// block has an end of its own, and nothing else has to be compared.
 fn any_two_end_alike(function: &Function) -> bool {
-    let end = |block: BlockId| {
-        let last = function[block].last_op;
-        (
-            last.and_then(|last| function[last].at),
-            function.successors(block),
-        )
-    };
+    let end = |block: BlockId| (function.ends_at(block), function.successors(block));
     let mut ends: Vec<_> = function.blocks_in_order().skip(1).map(end).collect();
     ends.sort_unstable();
     ends.windows(2).any(|pair| pair[0] == pair[1])
@@ -112,6 +118,11 @@ fn grouped_by_where_they_lead(function: &Function) -> Vec<Vec<BlockId>> {
 }
 
 impl Function {
+    /// The address that the last operation of a block comes from.
+    fn ends_at(&self, block: BlockId) -> Option<u64> {
+        self[self[block].last_op?].at
+    }
+
     /// `_used_outside`: whether an operation of another block reads one of
     /// `values`.
     fn used_outside(&self, values: &[ValueId], block: BlockId) -> bool {
@@ -119,6 +130,12 @@ impl Function {
             .iter()
             .flat_map(|value| self.readers(*value))
             .any(|reader| self[reader.op].block != Some(block))
+    }
+
+    /// Whether an operation of another block reads what one of `block` makes.
+    fn is_read_outside(&self, op: OpId, block: BlockId) -> bool {
+        let results: SmallVec<[ValueId; 1]> = self.results(op).collect();
+        self.used_outside(&results, block)
     }
 }
 
@@ -159,6 +176,16 @@ fn alike(function: &Function, left: OpId, right: OpId) -> bool {
     function.do_the_same(left, right) && function[left].at == function[right].at
 }
 
+/// What two blocks read at one place.
+enum Read {
+    /// One value, or what each makes itself at one place.
+    Alike,
+    /// Two values from outside, which each block can be handed.
+    Outside,
+    /// Anything else.
+    Other,
+}
+
 /// A block and the blocks found to do the same thing: `_Cluster`.
 struct Cluster {
     leader: BlockId,
@@ -184,74 +211,95 @@ impl Cluster {
     /// `_Cluster.add`: take `block` in if it does what the leader does. True
     /// if it was taken.
     fn add(&mut self, function: &Function, block: BlockId) -> Result<bool, Stop> {
-        let leader = self.leader;
-        let argument_types = |block: BlockId| {
-            function[block]
-                .args
-                .iter()
-                .map(|argument| function[*argument].ty)
+        let types = |block: BlockId| function[block].args.iter().map(|one| function[*one].ty);
+        if function.ends_at(self.leader) != function.ends_at(block)
+            || !types(self.leader).eq(types(block))
+        {
+            return Ok(false);
+        }
+        let Some(differing) = self.what_differs(function, block)? else {
+            return Ok(false);
         };
-        if !argument_types(leader).eq(argument_types(block)) {
-            return Ok(false);
-        }
-        let order = order_in(function, block);
-        let ours: Vec<OpId> = function.ops_of(leader).collect();
-        let theirs: Vec<OpId> = function.ops_of(block).collect();
-        if ours.len() != theirs.len() {
-            return Ok(false);
-        }
-        let mut differing = Vec::new();
-        for (op_index, (left, right)) in ours.iter().zip(&theirs).enumerate() {
-            if !alike(function, *left, *right) {
-                return Ok(false);
-            }
-            let pairs = function[*left]
-                .operands
-                .iter()
-                .zip(&function[*right].operands);
-            for (operand_index, (ours, theirs)) in pairs.enumerate() {
-                if ours == theirs {
-                    continue;
-                }
-                if function[*ours].ty != function[*theirs].ty {
-                    return Ok(false);
-                }
-                let ours_inside = function.home(*ours) == Some(leader);
-                if ours_inside != (function.home(*theirs) == Some(block)) {
-                    return Ok(false);
-                }
-                if ours_inside {
-                    // Both are made in their own blocks: at the same place?
-                    let (Some(here), Some(there)) = (self.order.get(ours), order.get(theirs))
-                    else {
-                        return Err(Stop::NotRepeated(
-                            "a block makes a value it did not make before",
-                        ));
-                    };
-                    if here != there {
-                        return Ok(false);
-                    }
-                } else {
-                    if !function.can_be_handed_to(leader, *ours)?
-                        || !function.can_be_handed_to(block, *theirs)?
-                    {
-                        return Ok(false);
-                    }
-                    differing.push((op_index, operand_index));
-                }
-            }
-            let results = |op: OpId| -> SmallVec<[ValueId; 1]> { function.results(op).collect() };
-            if function.used_outside(&results(*right), block)
-                || function.used_outside(&results(*left), leader)
-            {
-                return Ok(false);
-            }
-        }
         self.operands.extend(differing);
         if !self.blocks.contains(&block) {
             self.blocks.push(block);
         }
         Ok(true)
+    }
+
+    /// (operation, operand), by their places, of each operand that differs between
+    /// `block` and the leader. None if `block` does something else.
+    fn what_differs(
+        &self,
+        function: &Function,
+        block: BlockId,
+    ) -> Result<Option<Vec<(usize, usize)>>, Stop> {
+        let order = order_in(function, block);
+        let [ours, theirs] = [self.leader, block].map(|block| function.ops_of(block).collect());
+        let (ours, theirs): (Vec<OpId>, Vec<OpId>) = (ours, theirs);
+        if ours.len() != theirs.len() {
+            return Ok(None);
+        }
+        let mut differing = Vec::new();
+        for (op_index, (left, right)) in ours.iter().zip(&theirs).enumerate() {
+            if !alike(function, *left, *right) {
+                return Ok(None);
+            }
+            let reads = [left, right].map(|op| function[*op].operands.iter().copied());
+            let [ours, theirs] = reads;
+            for (operand_index, pair) in ours.zip(theirs).enumerate() {
+                match self.compare(function, pair, (block, &order))? {
+                    Read::Alike => {}
+                    Read::Outside => differing.push((op_index, operand_index)),
+                    Read::Other => return Ok(None),
+                }
+            }
+            if function.is_read_outside(*right, block)
+                || function.is_read_outside(*left, self.leader)
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some(differing))
+    }
+
+    /// Compare what the leader reads at a place with what `block` reads there, whose values
+    /// are numbered by `order`.
+    fn compare(
+        &self,
+        function: &Function,
+        (ours, theirs): (ValueId, ValueId),
+        (block, order): (BlockId, &FxHashMap<ValueId, usize>),
+    ) -> Result<Read, Stop> {
+        if ours == theirs {
+            return Ok(Read::Alike);
+        }
+        let is_inside = function.home(ours) == Some(self.leader);
+        if function[ours].ty != function[theirs].ty
+            || is_inside != (function.home(theirs) == Some(block))
+        {
+            return Ok(Read::Other);
+        }
+        if !is_inside {
+            let can_be_handed = function.can_be_handed_to(self.leader, ours)?
+                && function.can_be_handed_to(block, theirs)?;
+            return Ok(if can_be_handed {
+                Read::Outside
+            } else {
+                Read::Other
+            });
+        }
+        // Both are made in their own blocks: at the same place?
+        let (Some(here), Some(there)) = (self.order.get(&ours), order.get(&theirs)) else {
+            return Err(Stop::NotRepeated(
+                "a block makes a value it did not make before",
+            ));
+        };
+        Ok(if here == there {
+            Read::Alike
+        } else {
+            Read::Other
+        })
     }
 
     /// `_Cluster.merge`: have every branch into one of the blocks lead to the
@@ -383,7 +431,8 @@ mod tests {
     use crate::function::NewOp;
     use crate::function::testing::{Build, OTHER, readers, text};
     use crate::kinds::{Cf, Pcode};
-    use crate::testing::made_up::{chances, made_up};
+    use crate::testing::made_up::{Chances, chances, made_up};
+    use crate::wire::write_whole;
     use ouro_core::Opcode::IntAdd;
 
     proptest! {
@@ -393,6 +442,62 @@ mod tests {
             let alike = any_two_end_alike(&function);
             prop_assert!(alike || !merge_in_groups(&mut function).unwrap());
         }
+
+        #[test]
+        fn what_ends_at_an_address_of_its_own_does_what_no_other_does(
+            chances in chances(),
+            is_twin in any::<[bool; 3]>(),
+            ends in any::<[bool; 5]>(),
+        ) {
+            let mut function = with_twins(chances, is_twin);
+            let blocks: Vec<BlockId> = function.blocks_in_order().collect();
+            for (block, end) in blocks.into_iter().zip(ends) {
+                let last = function[block].last_op.unwrap();
+                function[last].at = Some(end.into());
+            }
+            let mut other = function.clone();
+            let merged = merge_in_groups(&mut function).unwrap();
+            let mut is_any_merged = false;
+            for group in grouped_by_where_they_lead(&other) {
+                is_any_merged |= merge_those_alike(&mut other, &group).unwrap();
+            }
+            prop_assert_eq!(merged, is_any_merged);
+            prop_assert_eq!(write_whole(&function), write_whole(&other));
+        }
+    }
+
+    /// A made-up function of five blocks, of which some do what the one before does.
+    fn with_twins((mut steps, mut ends): Chances, is_twin: [bool; 3]) -> Function {
+        let size = steps.len().div_ceil(ends.len());
+        for block in (2..5).filter(|block| is_twin[block - 2]) {
+            ends[block] = ends[block - 1];
+            for step in (block * size..steps.len()).take(size) {
+                steps[step] = steps[step - size];
+            }
+        }
+        made_up(&(steps, ends))
+    }
+
+    #[test]
+    fn of_many_blocks_that_lead_to_one_place_few_are_compared() {
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0]);
+        let ways: Vec<BlockId> = (0..1_000).map(|_| build.block(&[])).collect();
+        let join = build.block(&[]);
+        build.other(entry, &[], &ways);
+        // The last ends where the fourth does, and each other where no other does.
+        for (at, way) in ways.iter().enumerate() {
+            let at = Some([at as u64, 3][usize::from(at == 999)]);
+            build.noted(*way, (Cf::Branch, at), &[], &[], &[join]);
+        }
+        build.other(join, &[], &[]);
+        let mut function = build.done();
+        let mut group = ways.clone();
+        keep_what_may_be_alike(&function, &mut group);
+        assert_eq!(group, [ways[3], ways[999]]);
+        assert_eq!(merge_identical_blocks(&mut function), Ok(true));
+        assert_eq!(function.successors(entry)[999], ways[3]);
+        assert_eq!(function.blocks_in_order().count(), 1_001);
     }
 
     /// Two blocks that add something to their argument and go on to a third.
@@ -460,16 +565,20 @@ mod tests {
 
     #[test]
     fn blocks_that_differ_stay_two() {
-        let mut build = Build::new(&[32, 8]);
-        let entry = build.block(&[0, 1]);
-        let (x, flag) = (build.argument(entry, 0), build.argument(entry, 1));
-        let left = build.block(&[]);
-        let right = build.block(&[]);
-        build.split(entry, flag, (left, &[]), (right, &[]));
-        build.other(left, &[x], &[]);
-        build.other(right, &[x, x], &[]);
-        let mut function = build.done();
-        assert_eq!(merge_identical_blocks(&mut function), Ok(false));
+        // The right one reads more than the left one, or something of another type.
+        for reads in [&[0, 0][..], &[1]] {
+            let mut build = Build::new(&[32, 8]);
+            let entry = build.block(&[0, 1]);
+            let given = [0, 1].map(|place| build.argument(entry, place));
+            let left = build.block(&[]);
+            let right = build.block(&[]);
+            build.split(entry, given[1], (left, &[]), (right, &[]));
+            build.other(left, &given[..1], &[]);
+            let reads: Vec<ValueId> = reads.iter().map(|place| given[*place]).collect();
+            build.other(right, &reads, &[]);
+            let mut function = build.done();
+            assert_eq!(merge_identical_blocks(&mut function), Ok(false));
+        }
     }
 
     /// Two blocks that each store their function's argument and end.
@@ -493,6 +602,67 @@ mod tests {
         assert_eq!(merge_identical_blocks(&mut same), Ok(true));
         let mut other = two_stores(0x1000, 0x1004);
         assert_eq!(merge_identical_blocks(&mut other), Ok(false));
+    }
+
+    #[test]
+    fn blocks_that_take_other_types_stay_two() {
+        let mut build = Build::new(&[32, 8]);
+        let entry = build.block(&[0, 1]);
+        let (x, flag) = (build.argument(entry, 0), build.argument(entry, 1));
+        let (left, right) = (build.block(&[0]), build.block(&[1]));
+        build.split(entry, flag, (left, &[x]), (right, &[flag]));
+        build.other(left, &[], &[]);
+        build.other(right, &[], &[]);
+        let mut function = build.done();
+        assert_eq!(merge_identical_blocks(&mut function), Ok(false));
+    }
+
+    /// Two blocks that each add twice, and then read what the function is given, their first
+    /// sum or their second.
+    fn two_that_add(reads: [usize; 2]) -> Function {
+        let mut build = Build::new(&[32, 8]);
+        let entry = build.block(&[0, 1]);
+        let (x, flag) = (build.argument(entry, 0), build.argument(entry, 1));
+        let ways = [(); 2].map(|()| build.block(&[]));
+        build.split(entry, flag, (ways[0], &[]), (ways[1], &[]));
+        for (way, read) in ways.into_iter().zip(reads) {
+            let sums = [(); 2].map(|()| build.op(way, IntAdd, &[x, x], 0));
+            build.other(way, &[[x, sums[0], sums[1]][read]], &[]);
+        }
+        build.done()
+    }
+
+    #[test]
+    fn what_each_makes_itself_has_to_stand_at_one_place() {
+        for (left, right) in (0..9).map(|at| (at / 3, at % 3)) {
+            let mut function = two_that_add([left, right]);
+            assert_eq!(merge_identical_blocks(&mut function), Ok(left == right));
+        }
+    }
+
+    #[test]
+    fn a_block_whose_value_is_read_elsewhere_stays() {
+        // Each doubles a number and goes on to the second, which reads what the first
+        // makes. Either may come first in the function.
+        for is_second_before in [false, true] {
+            let mut build = Build::new(&[32, 8]);
+            let entry = build.block(&[0, 1]);
+            let (x, flag) = (build.argument(entry, 0), build.argument(entry, 1));
+            let mut ways = [(); 2].map(|()| build.block(&[]));
+            if is_second_before {
+                ways.reverse();
+            }
+            let out = build.block(&[]);
+            build.branch(entry, ways[0], &[]);
+            let mut number = x;
+            for way in ways {
+                number = build.op(way, IntAdd, &[number, number], 0);
+                build.split(way, flag, (ways[1], &[]), (out, &[]));
+            }
+            build.other(out, &[], &[]);
+            let mut function = build.done();
+            assert_eq!(merge_identical_blocks(&mut function), Ok(false));
+        }
     }
 
     #[test]
