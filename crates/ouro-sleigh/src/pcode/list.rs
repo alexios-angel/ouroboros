@@ -130,5 +130,8 @@ mod tests {
         assert!(added.before(1).iter().eq([told[0]]));
         assert!(added.opcodes().eq(told.map(|op| op.opcode)));
         assert_eq!(Op::from(&PcodeOp::from(told[0])), told[0]);
+        assert_eq!(added.before(1).varnodes(), [ONE, TWO, ONE]);
+        assert_eq!(added.varnodes(), again.varnodes);
+        assert!(added.before(0).varnodes().is_empty());
     }
 }

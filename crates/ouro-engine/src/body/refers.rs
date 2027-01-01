@@ -34,11 +34,21 @@ impl Body {
     }
 
     fn names_in(&self, rows: &[Row], ground: &Ground<'_>) -> Vec<Reference> {
-        let named = rows.iter().flat_map(|row| self.named_in(row, ground));
-        let mut names: Vec<_> = named.collect();
+        let rows = self.naming(rows, ground);
+        let mut names: Vec<_> = rows.flat_map(|row| self.named_in(row, ground)).collect();
         names.sort_unstable_by_key(|named| named.address);
         join_same(&mut names);
         names
+    }
+
+    /// Those of some instructions that may name an address. Most don't, and that is quickly
+    /// seen.
+    fn naming<'a>(&'a self, rows: &'a [Row], ground: &Ground<'_>) -> impl Iterator<Item = &'a Row> {
+        let ram = ground.target.machine.ram;
+        let may_be_one = move |held: &Varnode| held.space == ram || is_large(held);
+        let varnodes = |row: &Row| self.ops_of(row).varnodes();
+        rows.iter()
+            .filter(move |row| varnodes(row).iter().any(may_be_one))
     }
 
     /// The addresses in the program that an instruction names. Where the program
@@ -59,7 +69,7 @@ impl Body {
         refers.data.clear();
         refers.pages.clear();
         let has_pages = ground.has_pages();
-        for row in &self.rows {
+        for row in self.naming(&self.rows, ground) {
             let mut named = self.named_in(row, ground).filter(is_data).peekable();
             if named.peek().is_none() {
                 continue;
@@ -99,6 +109,11 @@ const fn only_counts(opcode: Opcode) -> bool {
     )
 }
 
+/// Whether something is a number that can be an address. One of one or two bytes can't.
+const fn is_large(held: &Varnode) -> bool {
+    held.space == CONST_SPACE && held.size > 2 && held.offset > SMALL
+}
+
 /// The addresses in the program that an operation names.
 fn named_by(op: Op<'_>, ground: &Ground<'_>) -> impl Iterator<Item = Reference> {
     let (ram, word) = (
@@ -106,12 +121,10 @@ fn named_by(op: Op<'_>, ground: &Ground<'_>) -> impl Iterator<Item = Reference> 
         ground.target.machine.pointer_size,
     );
     let goes = matches!(op.opcode, Opcode::Branch | Opcode::CBranch | Opcode::Call);
-    // A number of one or two bytes is no address.
     let may_be_one = !only_counts(op.opcode);
-    let is_one = |held: &Varnode| held.space == CONST_SPACE && held.size > 2 && held.offset > SMALL;
     let read = op.inputs.iter().map(|held| (held, 0));
     let held = read.chain(op.output.map(|held| (held, held.size)));
-    let held = held.filter(move |(held, _)| held.space == ram || may_be_one && is_one(held));
+    let held = held.filter(move |(held, _)| held.space == ram || may_be_one && is_large(held));
     let held = held.filter(|(held, _)| ground.program.segment_at(held.offset).is_some());
     held.map(move |(held, written)| {
         let is_reached = held.space == ram;

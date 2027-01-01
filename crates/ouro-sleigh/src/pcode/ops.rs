@@ -47,6 +47,16 @@ impl<'a> Ops<'a> {
         self.heads.iter().map(|head| head.opcode)
     }
 
+    /// What they write and read, one operation after the other.
+    #[must_use]
+    pub fn varnodes(self) -> &'a [Varnode] {
+        let (Some(first), Some(last)) = (self.heads.first(), self.heads.last()) else {
+            return &[];
+        };
+        let end = last.start + u32::from(last.count);
+        &self.varnodes[first.start as usize..end as usize]
+    }
+
     fn op(self, head: Head) -> Op<'a> {
         let varnodes = &self.varnodes[head.start as usize..][..usize::from(head.count)];
         let (output, inputs) = varnodes.split_at(usize::from(head.has_output));
