@@ -2,7 +2,7 @@
 
 use ouro_core::Opcode;
 use ouro_ir::objects::Reference;
-use ouro_sleigh::pcode::{CONST_SPACE, Op};
+use ouro_sleigh::pcode::{CONST_SPACE, Op, Varnode};
 
 use super::{Body, Row};
 use crate::ground::Ground;
@@ -108,15 +108,14 @@ fn named_by(op: Op<'_>, ground: &Ground<'_>) -> impl Iterator<Item = Reference> 
     let goes = matches!(op.opcode, Opcode::Branch | Opcode::CBranch | Opcode::Call);
     // A number of one or two bytes is no address.
     let may_be_one = !only_counts(op.opcode);
+    let is_one = |held: &Varnode| held.space == CONST_SPACE && held.size > 2 && held.offset > SMALL;
     let read = op.inputs.iter().map(|held| (held, 0));
     let held = read.chain(op.output.map(|held| (held, held.size)));
-    let held = held.filter(move |(held, _)| {
-        held.space == ram || may_be_one && held.space == CONST_SPACE && held.size > 2
-    });
+    let held = held.filter(move |(held, _)| held.space == ram || may_be_one && is_one(held));
     let held = held.filter(|(held, _)| ground.program.segment_at(held.offset).is_some());
     held.map(move |(held, written)| {
         let is_reached = held.space == ram;
-        let is_taken = !is_reached && held.size == word && held.offset > SMALL;
+        let is_taken = !is_reached && held.size == word;
         Reference {
             address: held.offset,
             is_taken: is_taken && !goes,
