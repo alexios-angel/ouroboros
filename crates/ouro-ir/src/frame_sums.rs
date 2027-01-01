@@ -7,14 +7,14 @@ use smallvec::SmallVec;
 
 use crate::Stop;
 use crate::conventions::Conventions;
-use crate::frame::{Entered, signed};
+use crate::frame::Entered;
 use crate::function::{Def, Function, OpId, Use, ValueId};
 use crate::inputs::{inputs_of, sides};
 use crate::kinds::Pcode;
 use crate::make::Before;
 use crate::worklist::Values;
 use ouro_core::Opcode::{self, IntAdd, IntMult, IntNegative, IntSExt, IntSub, IntZExt};
-use ouro_core::number::Number;
+use ouro_core::number::{Number, signed};
 
 /// How deep `weights` looks into what an index is worked out from.
 const DEPTH: u32 = 12;
@@ -38,10 +38,12 @@ fn add_once(values: &mut Vec<ValueId>, value: ValueId) {
     }
 }
 
-/// The number a value is known to be, read as one that may be below zero.
+/// The number a value is known to be, read as one that may be below zero. None
+/// for one that 64 bits do not hold: no address goes that far, but a loop may
+/// carry one in a wide register.
 fn known(function: &Function, value: ValueId) -> Result<Option<i64>, Stop> {
     match function.constant(value) {
-        Some(number) => signed(number, function.size_of(value)?).map(Some),
+        Some(number) => Ok(signed(number, function.size_of(value)?)),
         None => Ok(None),
     }
 }
@@ -558,5 +560,23 @@ mod tests {
         let function = x86_function(&body);
         let steps = steps_from(&function, pointer(&function));
         assert_eq!(steps, Ok(Some((9, 9))));
+    }
+
+    #[test]
+    fn a_loop_may_carry_what_is_wider_than_an_address() {
+        let [one, down, many] = [("one", 1), ("down", -1), ("many", 5)].map(|(a, b)| number(a, b));
+        let wide = 1_u128 << 100;
+        let body = [one, down, many].concat()
+            + &format!("%v = \"pcode.const\"() <{{value = {wide} : i128}}> : () -> i128\n")
+            + "%flag = \"pcode.trunc\"(%rdi) : (i64) -> i1\n"
+            + "cf.br ^head(%rsp, %many, %v : i64, i64, i128)\n"
+            + "^head(%p : i64, %n : i64, %w : i128):\n"
+            + &add("next", "p", "one")
+            + &add("left", "n", "down")
+            + &store("p", "rdi")
+            + "cf.cond_br %flag, ^head(%next, %left, %v : i64, i64, i128), ^done\n^done:\n"
+            + &back(&["rax"]);
+        let function = x86_function(&body);
+        assert_eq!(filled(&function, pointer(&function)), Ok(5));
     }
 }
