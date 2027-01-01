@@ -21,7 +21,7 @@ import sys
 import types
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from ouroboros.core.io import BinaryBuffer
 from ouroboros.core.registry import register_loader
@@ -39,8 +39,8 @@ LARGEST = 64 << 20
 # How many times the file all that it refers to again may be, written out in each place. In
 # what Python writes that is about once.
 AGAIN = 16
-# Kinds of a code object's fast locals (CPython's `CO_FAST_*`).
-LOCAL, CELL, FREE = 0x20, 0x40, 0x80
+# The kind of a code object's variables that are its own (CPython's `CO_FAST_LOCAL`).
+LOCAL = 0x20
 NULL = object()
 
 # Python's own way of sharing: one interpreter lock for its threads, separate
@@ -68,26 +68,63 @@ ALWAYS = {
 LEAVES = {"RETURN_VALUE", "RETURN_CONST", "RAISE_VARARGS", "RERAISE", "INTERPRETER_EXIT"}
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class Code:
-    """A code object as the file holds it."""
+    """A code object as the file holds it, under the names that Python's own has: `dis` reads
+    it by those. No object of Python's own is made of it, because the C of Python trusts what
+    is in one: that its last instruction is whole, and that its tables end where they say."""
 
-    argcount: int
-    posonly: int
-    kwonly: int
-    stacksize: int
-    flags: int
-    code: bytes
-    consts: tuple[Any, ...]
-    names: tuple[str, ...]
+    co_argcount: int
+    co_posonlyargcount: int
+    co_kwonlyargcount: int
+    co_stacksize: int
+    co_flags: int
+    co_code: bytes
+    co_consts: tuple[Any, ...]
+    co_names: tuple[str, ...]
     localsplus: tuple[str, ...]
     kinds: bytes
-    filename: str
-    name: str
-    qualname: str
-    firstlineno: int
+    co_filename: str
+    co_name: str
+    co_qualname: str
+    co_firstlineno: int
     linetable: bytes
     exceptiontable: bytes
+
+    def __repr__(self) -> str:
+        return f"<code {self.co_qualname}>"
+
+    @property
+    def co_varnames(self) -> tuple[str, ...]:
+        kinds = zip(self.localsplus, self.kinds, strict=True)
+        return tuple(name for name, kind in kinds if kind & LOCAL)
+
+    def is_sound(self) -> bool:
+        """Whether its instructions are whole, which have two bytes each, every variable has its
+        kind, the parameters are among them, and all names are text."""
+        stars = (self.co_flags & star for star in (inspect.CO_VARARGS, inspect.CO_VARKEYWORDS))
+        given = self.co_argcount + self.co_kwonlyargcount + sum(map(bool, stars))
+        return (
+            len(self.co_code) % 2 == 0
+            and len(self.localsplus) == len(self.kinds)
+            and 0 <= self.co_posonlyargcount <= self.co_argcount
+            and self.co_kwonlyargcount >= 0
+            and given <= len(self.co_varnames)
+            and all(isinstance(name, str) for name in (*self.co_names, *self.localsplus))
+        )
+
+    def _varname_from_oparg(self, index: int) -> str:
+        return self.localsplus[index]
+
+    def co_lines(self) -> Iterator[Any]:
+        """Nobody asks for the lines, nor for the columns in them."""
+        return iter(())
+
+    co_positions = co_lines
+
+
+# Python's own, which a compiler made here, and one out of a file.
+CODES = (types.CodeType, Code)
 
 
 class Marshal:
@@ -205,13 +242,12 @@ class Marshal:
     def code(self, depth: int) -> Code:
         numbers = [self.i32() for _ in range(5)]
         parts = self.many(8, depth)
-        first = self.i32()
-        tables = self.many(2, depth)
+        fields: list[Any] = [*numbers, *parts, self.i32(), *self.many(2, depth)]
         shapes = (bytes, tuple, tuple, tuple, bytes, str, str, str, int, bytes, bytes)
-        fields: list[Any] = [*numbers, *parts, first, *tables]
-        if not all(isinstance(part, shape) for part, shape in zip(fields[5:], shapes, strict=True)):
+        fit = all(isinstance(part, shape) for part, shape in zip(fields[5:], shapes, strict=True))
+        if not fit or not (code := Code(*fields)).is_sound():
             raise LoaderError("a code object's fields are not what a code object holds")
-        return Code(*fields)
+        return code
 
 
 def module_code(buf: BinaryBuffer) -> Code:
@@ -229,23 +265,6 @@ def module_code(buf: BinaryBuffer) -> Code:
     if not isinstance(code, Code):
         raise LoaderError("the file does not hold a code object")
     return code
-
-
-def real(code: Code) -> types.CodeType:
-    """A code object `dis` can read. It is never run."""
-    kinds = zip(code.localsplus, code.kinds, strict=True)
-    names = {LOCAL: [], CELL: [], FREE: []}
-    for name, kind in kinds:
-        for bit, into in names.items():
-            if kind & bit:
-                into.append(name)
-    consts = tuple(real(c) if isinstance(c, Code) else c for c in code.consts)
-    return types.CodeType(
-        code.argcount, code.posonly, code.kwonly, len(names[LOCAL]), code.stacksize, code.flags,
-        code.code, consts, code.names, tuple(names[LOCAL]), code.filename, code.name,
-        code.qualname, code.firstlineno, code.linetable, code.exceptiontable,
-        tuple(names[FREE]), tuple(names[CELL]),
-    )  # fmt: skip
 
 
 def listed(code: types.CodeType) -> Iterator[dis.Instruction]:
@@ -277,7 +296,7 @@ def decoded(code: types.CodeType) -> Iterator[Instruction]:
         string = one.argval if one.opname == "LOAD_CONST" and isinstance(one.argval, str) else None
         # A code object's own text holds where it sat in memory, and a jump's a
         # label; both are written as what they point at instead.
-        made = one.argval.co_qualname if isinstance(one.argval, types.CodeType) else None
+        made = one.argval.co_qualname if isinstance(one.argval, CODES) else None
         if made is not None:
             argument = f"<code {made}>"
         elif targets:
@@ -302,7 +321,8 @@ def module(buf: BinaryBuffer) -> types.CodeType:
     Compiling turns text into a code object and runs none of it.
     """
     if is_compiled(buf):
-        return real(module_code(buf))
+        # It has all that is asked of it here and in `dis`.
+        return cast(types.CodeType, module_code(buf))
     if len(buf) > LARGEST:
         raise LoaderError("the file is too large to be one module")
     return compile(buf.read(0, len(buf)), buf.path.name, "exec", dont_inherit=True, optimize=0)
@@ -328,7 +348,9 @@ def heading(code: types.CodeType) -> str:
 
 def units(buf: BinaryBuffer) -> Iterator[Unit]:
     """The module and every function, class body and lambda in it, outermost first."""
-    problems = (ValueError, TypeError, SyntaxError, struct.error, RecursionError, MemoryError)
+    problems = (
+        ValueError, TypeError, IndexError, SyntaxError, struct.error, RecursionError, MemoryError,
+    )  # fmt: skip
     try:
         waiting = [module(buf)]
     except problems as problem:
@@ -345,7 +367,7 @@ def units(buf: BinaryBuffer) -> Iterator[Unit]:
         yield Unit(
             code.co_qualname, code.co_qualname, code.co_code, instructions, kinds, heading(code)
         )
-        waiting += [const for const in code.co_consts if isinstance(const, types.CodeType)]
+        waiting += [const for const in code.co_consts if isinstance(const, CODES)]
 
 
 READERS["python"] = units

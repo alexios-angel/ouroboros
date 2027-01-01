@@ -16,6 +16,7 @@ from time import process_time
 import pytest
 from tests.support import CORPUS
 
+from ouroboros.__main__ import main
 from ouroboros.analysis.scheduler import Scheduler
 from ouroboros.analysis.session import Analysis
 from ouroboros.core.io import BinaryBuffer
@@ -111,9 +112,10 @@ def test_the_marshal_reader_agrees_with_pythons_own() -> None:
     theirs = marshal.loads(data[16:])
     with BinaryBuffer(PYC) as buf:
         ours = pyc.module_code(buf)
-    assert ours.code == theirs.co_code and ours.names == theirs.co_names
-    assert ours.qualname == theirs.co_qualname == "<module>"
-    assert [c.qualname for c in ours.consts if isinstance(c, pyc.Code)] == [
+    assert ours.co_code == theirs.co_code and ours.co_names == theirs.co_names
+    assert ours.co_varnames == theirs.co_varnames
+    assert ours.co_qualname == theirs.co_qualname == "<module>"
+    assert [c.co_qualname for c in ours.co_consts if isinstance(c, pyc.Code)] == [
         c.co_qualname for c in theirs.co_consts if hasattr(c, "co_code")
     ]
 
@@ -143,6 +145,83 @@ def test_a_compiled_python_file_cut_short_is_refused(cut: int, tmp_path: Path) -
     broken.write_bytes(PYC.read_bytes()[:cut])
     with BinaryBuffer(broken) as buf, pytest.raises(LoaderError):
         list(pyc.units(buf))
+
+
+def written(**changed: object) -> bytes:
+    """A compiled module of one code object, with some of it as Python would never have it."""
+    fields = {
+        "argcount": 0, "posonly": 0, "kwonly": 0, "stacksize": 1, "flags": 0, "code": RETURNS,
+        "consts": (7,), "names": ("a",), "localsplus": ("v",), "kinds": b"\x20",
+        "filename": "x.py", "name": "f", "qualname": "f", "firstlineno": 1, "linetable": b"",
+        "exceptiontable": b"",
+    }  # fmt: skip
+    parts = (
+        struct.pack("<i", part) if isinstance(part, int) else marshal.dumps(part)
+        for part in (fields | changed).values()
+    )
+    return importlib.util.MAGIC_NUMBER + bytes(12) + b"c" + b"".join(parts)
+
+
+def does(*instructions: str | tuple[str, int]) -> bytes:
+    """Instructions as bytes: a name, or a name and a number."""
+    pairs = [(one, 0) if isinstance(one, str) else one for one in instructions]
+    return bytes(part for name, number in pairs for part in (dis.opmap[name], number))
+
+
+def reads(file: Path) -> bool:
+    """Whether a file can be read to its end, and not as an object of Python's own."""
+    with BinaryBuffer(file) as buf:
+        try:
+            return isinstance(pyc.module(buf), pyc.Code) and bool(list(pyc.units(buf)))
+        except LoaderError:
+            return False
+
+
+RETURNS = does("LOAD_CONST", "RETURN_VALUE")
+BELOW_ZERO = [("EXTENDED_ARG", 255)] * 3
+
+
+@needs_this_python
+@pytest.mark.parametrize(
+    ("changed", "is_read"),
+    [
+        pytest.param({}, True, id="nothing is wrong"),
+        pytest.param({"code": RETURNS + b"\x01"}, False, id="half an instruction"),
+        pytest.param({"code": does("LOAD_ATTR")}, True, id="an instruction without its room"),
+        pytest.param({"code": does(("EXTENDED_ARG", 1))}, True, id="a number without its own"),
+        pytest.param({"code": does(("JUMP_FORWARD", 200))}, True, id="a jump out of the code"),
+        pytest.param({"code": does(("JUMP_BACKWARD", 200))}, True, id="a jump to before it"),
+        pytest.param({"code": does(("LOAD_CONST", 9))}, False, id="no such constant"),
+        pytest.param({"code": does(*BELOW_ZERO, ("LOAD_CONST", 9))}, False, id="one below zero"),
+        pytest.param({"code": does(("LOAD_NAME", 9))}, False, id="no such name"),
+        pytest.param({"code": does(("LOAD_FAST", 9))}, False, id="no such variable"),
+        pytest.param({"code": does(*BELOW_ZERO, ("LOAD_FAST", 9))}, False, id="far below zero"),
+        pytest.param({"stacksize": -1}, True, id="less than no stack"),
+        pytest.param({"stacksize": (1 << 31) - 1}, True, id="a stack that nobody has"),
+        pytest.param({"argcount": -1}, False, id="less than no parameter"),
+        pytest.param({"argcount": (1 << 31) - 1}, False, id="more parameters than names"),
+        pytest.param({"kwonly": -1, "argcount": 1}, False, id="less than none by name"),
+        pytest.param({"posonly": 2, "argcount": 1}, False, id="more by place than there are"),
+        pytest.param({"argcount": 1, "flags": 4}, False, id="no name for the rest"),
+        pytest.param({"kinds": b""}, False, id="variables without a kind"),
+        pytest.param({"names": (1,)}, False, id="a number for a name"),
+        pytest.param({"linetable": b"\xff"}, True, id="lines cut off"),
+        pytest.param({"exceptiontable": b"\xff\xff"}, True, id="handlers cut off"),
+    ],
+)
+def test_nothing_out_of_a_file_is_a_code_object_of_pythons_own(
+    changed: dict[str, object], is_read: bool, tmp_path: Path
+) -> None:
+    # The C of Python trusts those: it reads and writes past the end of a broken one.
+    alone = written(**changed)
+    within = written().replace(marshal.dumps((7,)), b"(\x01\0\0\0" + alone[16:])
+    assert len(within) > len(alone)
+    for name, held in (("alone", alone), ("within", within)):
+        file = tmp_path / f"{name}.pyc"
+        file.write_bytes(held)
+        assert reads(file) == is_read
+        words = ["decompile", str(file), "--to", "python", "-o", str(tmp_path / "out.py")]
+        assert main(words) == (not is_read)
 
 
 def test_another_pythons_file_is_refused_and_says_why(tmp_path: Path) -> None:
@@ -181,7 +260,7 @@ def test_a_constant_is_not_written_out_without_an_end(monkeypatch: pytest.Monkey
     with BinaryBuffer(PYC) as buf:
         whole = pyc.module_code(buf)
     load = bytes([dis.opmap["LOAD_CONST"], 0, dis.opmap["POP_TOP"], 0])
-    code = pyc.real(replace(whole, code=load * 50, consts=("a" * 100,)))
+    code = replace(whole, co_code=load * 50, co_consts=("a" * 100,))
     assert len(list(pyc.decoded(code))) == 100
     monkeypatch.setattr(pyc, "LARGEST", 1000)
     with pytest.raises(LoaderError, match="too long"):
