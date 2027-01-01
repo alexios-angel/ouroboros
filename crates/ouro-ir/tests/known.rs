@@ -15,7 +15,8 @@ use ouro_ir::objects::{Facts, Objects, Reference, Segment, Symbol};
 use ouro_ir::{Context, Conventions, Function, Known, Place, Referred, Second, Signature};
 use serde::{Deserialize, Serialize};
 
-/// What a pass was told as the record was made. It may ask nothing else.
+/// What a pass was told as the record was made. It may ask nothing else, but
+/// what a function takes and gives: of one that is not there nothing is known.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct Answers {
@@ -198,7 +199,7 @@ impl Known for Told<'_> {
     }
 
     fn signature_of(&self, name: &str) -> Option<&Signature> {
-        self.signatures[name].as_ref()
+        self.signatures.get(name)?.as_ref()
     }
 
     fn takes_text(&self, name: &str, index: usize) -> bool {

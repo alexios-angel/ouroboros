@@ -4,14 +4,15 @@
 //! register there as its caller had it, and so gives nothing: what the other
 //! ways leave in that register is what a call or a sum happened to put there.
 //! So does one that sets only the low byte of the register, for a test of its
-//! own. [`heritage`](crate::heritage()) takes a function to give a result
+//! own, and one that leaves there an `int` of one call and a pointer of
+//! another. [`heritage`](crate::heritage()) takes a function to give a result
 //! where any way sets one. Here it gives none, as long as nobody is seen to
 //! read it. Who sees a caller that does says so
 //! ([`Known::is_result_read`]), and has the function done again.
 
 use std::collections::BTreeSet;
 
-use ouro_core::Opcode::{Piece, SubPiece};
+use ouro_core::Opcode::{IntSExt, IntZExt, Piece, SubPiece};
 use rustc_hash::FxHashSet;
 
 use crate::Stop;
@@ -23,6 +24,7 @@ use crate::known::{Context, Known};
 use crate::pairs::Second;
 use crate::place::Place;
 use crate::prototype::Signature;
+use crate::widths::signature_of;
 
 /// Where the function of the program is entered that a call goes to.
 fn callee(function: &Function, call: OpId, known: &dyn Known) -> Option<u64> {
@@ -67,14 +69,19 @@ fn is_partly_set(function: &Function, value: ValueId) -> Result<bool, Stop> {
     Ok(halves.is_some_and(|(high, _)| inputs_of(function, high, SubPiece).is_some()))
 }
 
+/// What the ways out of a function may give back.
+fn given_back(function: &Function) -> Result<Vec<ValueId>, Stop> {
+    let exits = function.exits().into_iter();
+    let given = exits.filter_map(|exit| function[exit].operands.first().copied());
+    sources(function, given.collect())
+}
+
 /// Whether some way out of the function gives back what `register`, the one
 /// for a result, held as the function was called, or a part of what else it
 /// held.
 fn gives_leftover(function: &Function, register: Place) -> Result<bool, Stop> {
     let untouched = Kind::Pcode(Pcode::Input { varnode: register });
-    let given = function.exits().into_iter();
-    let given = given.filter_map(|exit| function[exit].operands.first().copied());
-    for value in sources(function, given.collect())? {
+    for value in given_back(function)? {
         let maker = function.maker(value);
         if maker.is_some_and(|maker| function[maker].kind == untouched)
             || is_partly_set(function, value)?
@@ -103,12 +110,41 @@ impl Context<'_> {
             || !known.is_only_called(entry)
     }
 
+    /// Whether a value fills its register. None where that says nothing of how
+    /// wide the result is: a number may be meant for any width.
+    fn is_wide(&self, function: &Function, value: ValueId) -> Result<Option<bool>, Stop> {
+        let Some(maker) = function.maker(value) else {
+            return Ok(None);
+        };
+        let kind = &function[maker].kind;
+        let size = function.size_of(value)?;
+        let is_all = |callee: &Signature| callee.widened.is_none_or(|(width, _)| width >= size);
+        Ok(match kind {
+            Kind::Pcode(Pcode::Const { .. }) | Kind::Compute(IntZExt | IntSExt) => None,
+            kind if kind.is_call() => signature_of(self.known, kind).map(is_all),
+            _ => Some(true),
+        })
+    }
+
+    /// Whether one way out leaves the few bytes that a call sets of the
+    /// register, and another more than those. No type of C is both.
+    fn gives_two_widths(&self, function: &Function) -> Result<bool, Stop> {
+        let given = given_back(function)?.into_iter();
+        let wide = given.map(|value| self.is_wide(function, value));
+        let wide = wide.collect::<Result<Vec<_>, _>>()?;
+        Ok(wide.contains(&Some(true)) && wide.contains(&Some(false)))
+    }
+
     /// Whether what `signature` says the function gives is no result.
     fn gives_nothing(&self, function: &Function, signature: &Signature) -> Result<bool, Stop> {
         let is_whole = signature.real_result.is_none() && signature.second != Second::Pair;
         let register = self.result_register();
         match register.filter(|_| signature.returns && is_whole) {
-            Some(register) => Ok(gives_leftover(function, register)? && !self.is_read(function)),
+            Some(register) => {
+                let is_none =
+                    gives_leftover(function, register)? || self.gives_two_widths(function)?;
+                Ok(is_none && !self.is_read(function))
+            }
             None => Ok(false),
         }
     }
@@ -223,6 +259,55 @@ mod tests {
         assert_eq!(found(&low_byte, &program, &x86()), (false, 0, vec![]));
         let new = low_byte.replace("%u, %zero", "%zero, %u");
         assert_eq!(found(&new, &program, &x86()), (true, 1, vec![]));
+    }
+
+    /// `return rdi ? one : other;`, with the results of two calls.
+    fn either(one: &str, other: &str) -> String {
+        let call = |name, callee| {
+            format!("%{name} = \"high.call\"() <{{callee = \"{callee}\"}}> : () -> i64\n")
+        };
+        let calls = call("a", one) + &call("b", other);
+        let body = sometimes(&calls).replace("%rax", "%a");
+        body.replace("%eight", "%b")
+    }
+
+    /// A program with functions that give an `int`, a whole register, and a
+    /// number of 8 bytes.
+    fn of_each_width() -> Told<'static> {
+        let gives = |widened| Signature {
+            returns: true,
+            widened,
+            ..Signature::default()
+        };
+        Told {
+            signatures: vec![
+                ("int", gives(Some((4, IntSExt)))),
+                ("wide", gives(None)),
+                ("size", gives(Some((8, IntZExt)))),
+            ],
+            ..two()
+        }
+    }
+
+    #[test]
+    fn what_one_call_left_and_a_wider_one_of_another_is_no_result() {
+        let program = of_each_width();
+        let gives = |body: &str, known: &Told<'_>| found(body, known, &x86()).0;
+        assert!(!gives(&either("int", "wide"), &program));
+        assert!(!gives(&either("int", "size"), &program));
+        assert!(gives(&either("int", "int"), &program));
+        assert!(gives(&either("wide", "size"), &program));
+        assert!(gives(&either("int", "unknown"), &program));
+        // A number fits both, and what was computed is as wide as it looks.
+        let with = |other| either("int", "int").replace("(%b : i64)", other);
+        assert!(gives(&with("(%eight : i64)"), &program));
+        assert!(!gives(&with("(%rdi : i64)"), &program));
+        // Somebody reads it.
+        let read = Told {
+            is_result_read: true,
+            ..program
+        };
+        assert!(gives(&either("int", "wide"), &read));
     }
 
     #[test]

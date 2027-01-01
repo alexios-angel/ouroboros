@@ -24,7 +24,7 @@ const INT: u32 = 4;
 pub(crate) type Widened = (u32, Opcode);
 
 /// What a call takes and gives, where that is known.
-fn signature_of<'a>(known: &'a dyn Known, call: &Kind) -> Option<&'a Signature> {
+pub(crate) fn signature_of<'a>(known: &'a dyn Known, call: &Kind) -> Option<&'a Signature> {
     match call {
         Kind::High(High::Call { callee, .. }) => known.signature_of(callee),
         Kind::Pcode(Pcode::Call { target, .. }) => known.signature_at(*target),
