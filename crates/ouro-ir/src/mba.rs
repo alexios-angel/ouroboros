@@ -18,6 +18,8 @@ use std::sync::LazyLock;
 
 use num_bigint::{BigInt, BigUint, Sign};
 use num_integer::Integer;
+use ruint::Uint;
+use ruint::aliases::U64 as Word;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
@@ -28,7 +30,7 @@ use crate::inputs::at;
 use ouro_core::Opcode::{
     self, IntAdd, IntAnd, IntLeft, IntMult, IntNegative, IntNot, IntOr, IntSub, IntXor,
 };
-use ouro_core::number::{Number, ONE, WIDEST, ZERO, below, low_ones, mask};
+use ouro_core::number::{Number, ONE, ZERO, below, low_ones, mask};
 
 /// The most variables an expression may have, whatever is asked for: the work
 /// doubles with each.
@@ -78,45 +80,141 @@ enum What {
 /// What each value is, in an expression so many bytes wide.
 type Kinds = FxHashMap<(u32, ValueId), What>;
 
-/// An input of a single operation: a variable by its place among the
-/// variables, or a number.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Input {
-    Variable(usize),
-    Number(Number),
+/// What is seen of a value at a glance. Of nearly every expression that is
+/// enough to tell that no sum with its values is shorter.
+#[derive(Clone, Copy)]
+struct Glance {
+    /// What the value is, in an expression as wide as itself.
+    what: What,
+    /// How many variables it has, and which. Three stands for any number above
+    /// two.
+    count: usize,
+    leaves: [ValueId; 2],
+    /// How many operations it is made of. One that is read twice counts twice.
+    cost: usize,
+    /// What it comes to where each variable is all zeros or all ones, as in
+    /// [`Shape::table`], cut to 64 bits.
+    table: [u64; 4],
 }
 
-/// A single operation, its width in bytes, and its inputs.
-type Single = (Opcode, u32, SmallVec<[Input; 2]>);
+impl Glance {
+    fn of_variable(value: ValueId, mask: u64) -> Self {
+        Self {
+            what: What::Leaf,
+            count: 1,
+            leaves: [value; 2],
+            cost: 0,
+            table: [0, mask, 0, mask],
+        }
+    }
+
+    fn of_number(number: Number) -> Self {
+        let fits = number.bit_len() <= 64;
+        Self {
+            what: What::Const,
+            count: 0,
+            leaves: [ValueId::ERASED; 2],
+            // Nothing is told of an expression with one that 64 bits do not hold.
+            cost: if fits { 0 } else { DEEPEST },
+            table: [number.as_limbs()[0]; 4],
+        }
+    }
+
+    /// Where a variable is among those there are. A new one comes last.
+    fn place_of(&mut self, leaf: ValueId) -> usize {
+        let have = self.leaves.iter().take(self.count);
+        let place = have.copied().position(|one| one == leaf);
+        let place = place.unwrap_or(self.count);
+        if let Some(room) = self.leaves.get_mut(place) {
+            *room = leaf;
+        }
+        self.count = self.count.max(place + 1);
+        place
+    }
+
+    /// What an operation makes of this value and another, where that is no
+    /// variable but `what`.
+    fn joined(self, kind: Opcode, what: What, other: &Self, mask: u64) -> Result<Self, Stop> {
+        let mut made = Self {
+            what,
+            cost: (self.cost + other.cost + 1).min(DEEPEST),
+            ..self
+        };
+        let mut places = [0; 2];
+        for (place, leaf) in places.iter_mut().zip(&other.leaves[..other.count.min(2)]) {
+            *place = made.place_of(*leaf);
+        }
+        made.count = made.count.max(other.count).min(3);
+        for (point, value) in made.table.iter_mut().enumerate() {
+            let other = other.table[(point >> places[0] & 1) + 2 * (point >> places[1] & 1)];
+            let found = operate(kind, [*value, other].map(Word::from))?;
+            *value = found.as_limbs()[0] & mask;
+        }
+        Ok(made)
+    }
+
+    /// How many operations the shortest sum takes at least that has its values.
+    /// Where that has no product of two variables, it is as many as [`form`]
+    /// counts.
+    fn least(&self, mask: u64) -> usize {
+        let [none, x, y, both] = self.table;
+        let constant = usize::from(none != 0);
+        if x.wrapping_add(y).wrapping_sub(none).wrapping_sub(both) & mask != 0 {
+            // They have to be joined.
+            return 1 + constant;
+        }
+        // How many times each is taken. That is one operation to add it, and one
+        // more to multiply it unless it is taken once, either way.
+        let times = [x, y].map(|value| none.wrapping_sub(value) & mask);
+        let [first, second] = times.map(|times| match times {
+            0 => 0,
+            _ if times == 1 || times == mask => 1,
+            _ => 2,
+        });
+        if first + second == 0 {
+            return 0;
+        }
+        let is_negated = times.iter().all(|times| *times == 0 || *times > mask >> 1);
+        // Minus one and less one, it is all its bits turned over.
+        let is_not = first + second == 1 && none == mask;
+        first + second - 1 + constant + usize::from(is_negated && !is_not)
+    }
+}
 
 /// What the rule keeps from one computation to the next.
 #[derive(Default)]
 pub(crate) struct Kept {
+    /// What was seen of each value at a glance, by the value's number, and how
+    /// often all was forgotten before that.
+    glances: Vec<(usize, Glance)>,
+    /// How often all was forgotten.
+    forgotten: usize,
     /// What each value was found to be, in the function as it stands.
     kinds: Kinds,
-    /// What [`Shape::needs_none`] answered. It is of no function, so nothing
-    /// forgets it.
-    // ponytail: kept for one run of `simplify`. One table for all runs, if a
-    // profile shows the first asks.
-    needs_none: FxHashMap<Single, bool>,
 }
 
 impl Kept {
     /// Forget what is of the function: it is another now.
     pub(crate) fn clear(&mut self) {
+        self.forgotten += 1;
         self.kinds.clear();
     }
 
-    /// Read the expression that is asked about.
-    fn read<'a>(&'a mut self, function: &'a Function, asked: Asked) -> Result<Shape<'a>, Stop> {
-        let mut shape = Shape {
+    /// The expression that is asked about, before it is read.
+    fn shape<'a>(&'a mut self, function: &'a Function, asked: Asked) -> Shape<'a> {
+        Shape {
             function,
             kept: self,
             asked,
             leaves: SmallVec::new(),
             seen: FxHashSet::default(),
             cost: 0,
-        };
+        }
+    }
+
+    /// Read the expression that is asked about.
+    fn read<'a>(&'a mut self, function: &'a Function, asked: Asked) -> Result<Shape<'a>, Stop> {
+        let mut shape = self.shape(function, asked);
         if shape.kind(asked.root, 0)? != What::Leaf {
             shape.collect(asked.root, 0)?;
         }
@@ -160,6 +258,74 @@ struct Shape<'a> {
 }
 
 impl Shape<'_> {
+    /// Whether a glance at the expression tells that [`Self::shorter`] finds
+    /// nothing.
+    fn is_short(&mut self) -> Result<bool, Stop> {
+        let Asked { size, most, .. } = self.asked;
+        let seen = self.glance(self.asked.root, 0)?;
+        Ok(match seen.count {
+            _ if seen.cost == DEEPEST => false,
+            count if count > most => true,
+            // One operation of two variables is not done without one.
+            2 if seen.cost == 1 => true,
+            1 | 2 if size <= 8 => seen.least(self.mask()) >= seen.cost,
+            _ => false,
+        })
+    }
+
+    /// All ones of the expression's width, cut to 64 bits.
+    fn mask(&self) -> u64 {
+        self.asked.mask.as_limbs()[0]
+    }
+
+    /// What is seen of a value at a glance, `nesting` operations into this
+    /// expression.
+    fn glance(&mut self, value: ValueId, nesting: usize) -> Result<Glance, Stop> {
+        if let Some(number) = self.function.constant(value) {
+            return Ok(Glance::of_number(number));
+        }
+        let variable = Glance::of_variable(value, self.mask());
+        let Some(made_by) = self.followed(value)? else {
+            return Ok(variable);
+        };
+        let (place, now) = (value.index(), self.kept.forgotten);
+        let kept = self.kept.glances.get(place);
+        if let Some((_, seen)) = kept.filter(|(when, _)| *when == now) {
+            return Ok(*seen);
+        }
+        let mut seen = variable;
+        if nesting < DEEPEST {
+            seen = self.glance_through(made_by, nesting)?.unwrap_or(variable);
+        } else {
+            // Nothing is told of an expression that goes this deep.
+            seen.cost = DEEPEST;
+        }
+        if self.kept.glances.len() <= place {
+            let all = self.function.values.len();
+            self.kept.glances.resize(all, (usize::MAX, seen));
+        }
+        self.kept.glances[place] = (now, seen);
+        Ok(seen)
+    }
+
+    /// The same of what an operation made, unless that is a variable.
+    fn glance_through(
+        &mut self,
+        (maker, opcode): (OpId, Opcode),
+        nesting: usize,
+    ) -> Result<Option<Glance>, Stop> {
+        let mut inputs = [Glance::of_number(ZERO); 2];
+        let mut kinds: SmallVec<[(ValueId, What); 2]> = SmallVec::new();
+        for (input, seen) in self.function[maker].operands.iter().zip(&mut inputs) {
+            *seen = self.glance(*input, nesting + 1)?;
+            kinds.push((*input, seen.what));
+        }
+        let what = self.of_computation(opcode, &kinds);
+        let is_followed = what != What::Leaf;
+        let made = is_followed.then(|| inputs[0].joined(opcode, what, &inputs[1], self.mask()));
+        made.transpose()
+    }
+
     /// What a value is in this expression, `nesting` operations into it.
     fn kind(&mut self, value: ValueId, nesting: usize) -> Result<What, Stop> {
         let place = (self.asked.size, value);
@@ -298,51 +464,14 @@ impl Shape<'_> {
             .collect()
     }
 
-    /// The inputs of the one operation `op` that the expression is.
-    fn inputs_of(&self, op: OpId) -> Result<SmallVec<[Input; 2]>, Stop> {
-        let inputs = self.function[op].operands.iter();
-        let input = |value: &ValueId| {
-            if let Some(number) = self.function.constant(*value) {
-                return Ok(Input::Number(number));
-            }
-            let place = self.leaves.iter().position(|leaf| leaf == value);
-            let place = place.map(Input::Variable);
-            place.ok_or(Stop::NotRepeated("an input that is no variable"))
-        };
-        inputs.map(input).collect()
-    }
-
-    /// Whether the one operation that the expression is can be written with
-    /// none.
-    ///
-    /// Nearly every expression the rule is asked about is a single operation,
-    /// `x + 8` or `x & y`, and next to none of those is a variable or a number
-    /// in disguise. The answer hangs only on the operation, the width and which
-    /// input is what, so it is worked out from those and kept.
-    fn needs_none(&mut self) -> Result<bool, Stop> {
-        let (op, opcode) = made_by(self.function, self.asked.root)?;
-        let single = (opcode, self.asked.size, self.inputs_of(op)?);
-        if let Some(known) = self.kept.needs_none.get(&single) {
-            return Ok(*known);
-        }
-        let mask = self.asked.mask;
-        let known = form(&table_of(&single, mask)?, mask)?.cost < 1;
-        self.kept.needs_none.insert(single, known);
-        Ok(known)
-    }
-
     /// The shortest sum that has the expression's values, where that is shorter
     /// than the expression.
-    fn shorter(&mut self) -> Result<Option<Form>, Stop> {
+    fn shorter(&self) -> Result<Option<Form>, Stop> {
         if self.leaves.is_empty() || self.leaves.len() > self.asked.most {
             return Ok(None);
         }
-        if self.cost == 1 && !self.needs_none()? {
-            return Ok(None);
-        }
-        // Nearly every expression is as short as it can be already. That is told
-        // from the terms, before anything is built that would only be taken
-        // apart again.
+        // Whether it is shorter is told from the terms, before anything is built
+        // that would only be taken apart again.
         let form = form(&self.table()?, self.asked.mask)?;
         Ok((form.cost < self.cost).then_some(form))
     }
@@ -354,30 +483,12 @@ const fn all_ones_at(point: usize, place: usize, mask: Number) -> Number {
     if point >> place & 1 == 1 { mask } else { ZERO }
 }
 
-/// What a single operation comes to where every variable is all zeros or all
-/// ones, in the order of [`Shape::table`]. `mask` is all ones of its width.
-fn table_of(single: &Single, mask: Number) -> Result<Vec<Number>, Stop> {
-    let (kind, _, inputs) = single;
-    let places = inputs.iter().filter_map(|input| match input {
-        Input::Variable(place) => Some(*place),
-        Input::Number(_) => None,
-    });
-    let last = places.max();
-    let last = last.ok_or(Stop::NotRepeated("a single operation of no variable"))?;
-    let value_at = |point: usize| {
-        let given = |input: &Input| match input {
-            Input::Variable(place) => all_ones_at(point, *place, mask),
-            Input::Number(number) => *number,
-        };
-        let second = inputs.get(1).map_or(ZERO, given);
-        Ok(operate(*kind, [given(&inputs[0]), second])? & mask)
-    };
-    (0..1_usize << (last + 1)).map(value_at).collect()
-}
-
 /// What an operation makes of two numbers, to be taken under a mask as wide as
 /// the expression.
-fn operate(kind: Opcode, [first, second]: [Number; 2]) -> Result<Number, Stop> {
+fn operate<const BITS: usize, const LIMBS: usize>(
+    kind: Opcode,
+    [first, second]: [Uint<BITS, LIMBS>; 2],
+) -> Result<Uint<BITS, LIMBS>, Stop> {
     Ok(match kind {
         IntAnd => first & second,
         IntOr => first | second,
@@ -387,8 +498,8 @@ fn operate(kind: Opcode, [first, second]: [Number; 2]) -> Result<Number, Stop> {
         IntSub => first.wrapping_sub(second),
         IntMult => first.wrapping_mul(second),
         IntNegative => first.wrapping_neg(),
-        // A shift by 512 or more leaves nothing.
-        IntLeft => below(second, WIDEST).map_or(ZERO, |shift| first << shift as usize),
+        // A shift by all bits there are or more leaves nothing.
+        IntLeft => below(second, BITS as u32).map_or(Uint::ZERO, |shift| first << shift as usize),
         _ => {
             return Err(Stop::NotRepeated(
                 "an operation that expressions are not made of",
@@ -681,7 +792,10 @@ fn linear_combination(b: &mut Builder<'_>, op: OpId) -> Answer {
         mask,
         most: b.variables.min(MOST),
     };
-    let mut shape = b.kept.shapes.read(b.function, asked)?;
+    if b.kept.shapes.shape(b.function, asked).is_short()? {
+        return Ok(None);
+    }
+    let shape = b.kept.shapes.read(b.function, asked)?;
     let Some(form) = shape.shorter()? else {
         return Ok(None);
     };
@@ -762,8 +876,10 @@ mod tests {
     use super::*;
     use crate::Group;
     use crate::function::testing::{Build, text};
+    use crate::kinds::Pcode;
     use crate::rewrite::{Apply, run_rules};
     use ouro_core::Opcode::{Copy, IntEqual, IntRight};
+    use proptest::prelude::*;
 
     /// Run the rule alone over a function, for expressions of up to so many
     /// variables.
@@ -1070,34 +1186,209 @@ mod tests {
         (build.done(), singles)
     }
 
-    /// Whether a single operation is worth another form, told from its kind and
-    /// its inputs and told from its table. None of what is a variable itself: a
-    /// product of two variables, or a shift by one.
+    /// Whether a single operation is worth another form, told at a glance and
+    /// told from its table. None of what is a variable itself: a product of two
+    /// variables, or a shift by one.
     fn told_both_ways(function: &Function, single: ValueId) -> Option<[bool; 2]> {
         let mut kept = Kept::default();
-        let mut shape = kept.read(function, asked(single)).unwrap();
+        let is_short = kept.shape(function, asked(single)).is_short().unwrap();
+        let shape = kept.read(function, asked(single)).unwrap();
         if shape.cost == 0 {
+            assert!(is_short, "{:?}", made_by(function, single));
             return None;
         }
         let table = shape.table().unwrap();
         let by_table = form(&table, low_ones(32)).unwrap().cost < shape.cost;
-        Some([shape.needs_none().unwrap(), by_table])
+        Some([!is_short, by_table])
     }
 
-    /// A single operation is told from its kind and its inputs, and an
-    /// expression from its table. Both say the same of one operation.
+    /// A single operation is told at a glance, and an expression from its table.
+    /// Both say the same of one operation.
     #[test]
     fn a_single_operation_is_told_as_an_expression_is() {
         let (function, singles) = singles();
         let mut nothing_at_all = 0;
         for single in singles {
-            if let Some([by_kind, by_table]) = told_both_ways(&function, single) {
-                assert_eq!(by_kind, by_table, "{:?}", made_by(&function, single));
-                nothing_at_all += usize::from(by_kind);
+            if let Some([at_a_glance, by_table]) = told_both_ways(&function, single) {
+                assert_eq!(at_a_glance, by_table, "{:?}", made_by(&function, single));
+                nothing_at_all += usize::from(at_a_glance);
             }
         }
         // `x & x`, `x | 0` and more like them are `x`, and `x ^ x` is nothing.
         assert!(nothing_at_all > 8, "{nothing_at_all}");
+    }
+
+    /// An operation that expressions are made of, and which of the values before
+    /// it it reads. The first is one of the last few, by how far back it is.
+    type Made = (Opcode, usize, usize);
+
+    fn operations() -> impl Strategy<Value = Vec<Made>> {
+        let kinds = Opcode::ALL.iter().copied();
+        let kinds: Vec<Opcode> = kinds.filter(|kind| !of(*kind).is_empty()).collect();
+        let one = (prop::sample::select(kinds), 0..4_usize, any::<usize>());
+        prop::collection::vec(one, 1..24)
+    }
+
+    /// A function that computes `made` of three variables and some numbers, all so
+    /// many bits wide, and what it computes.
+    fn computed(width: i32, made: &[Made]) -> (Function, Vec<ValueId>) {
+        let mut build = Build::new(&[width]);
+        let entry = build.block(&[0; 3]);
+        let mut values = [0, 1, 2].map(|place| build.argument(entry, place)).to_vec();
+        let all = low_ones(width as u32);
+        for value in [ZERO, ONE, number(6), all >> 1, all] {
+            values.push(build.op(entry, Pcode::Const { value }, &[], 0));
+        }
+        for (kind, back, any) in made {
+            let inputs = [values[values.len() - 1 - back], values[any % values.len()]];
+            let inputs = &inputs[..inputs_of(*kind).unwrap()];
+            values.push(build.op(entry, *kind, inputs, 0));
+        }
+        build.other(entry, &[], &[]);
+        (build.done(), values.split_off(3 + 5))
+    }
+
+    proptest! {
+        /// What is seen at a glance is what reading finds: as many variables, no
+        /// fewer operations, and the same values.
+        #[test]
+        fn a_glance_sees_what_reading_finds(
+            width in prop::sample::select(vec![8, 32, 64]),
+            made in operations(),
+        ) {
+            let (function, values) = computed(width, &made);
+            let (size, mask) = (width as u32 / 8, low_ones(width as u32));
+            for root in values {
+                let asked = Asked { root, size, mask, most: MOST };
+                let seen = Kept::default().shape(&function, asked).glance(root, 0).unwrap();
+                let mut kept = Kept::default();
+                let shape = kept.read(&function, asked).unwrap();
+                if seen.what == What::Leaf {
+                    prop_assert_eq!(shape.cost, 0);
+                    continue;
+                }
+                prop_assert_eq!(seen.count, shape.leaves.len().min(3), "{:?}", root);
+                prop_assert!(seen.cost >= shape.cost, "{root:?} of {:?}", text(&function));
+                if seen.count < 3 {
+                    let table = shape.table().unwrap();
+                    let read = [0, 1, 2, 3].map(|point| table[point % table.len()]);
+                    prop_assert_eq!(seen.table.map(number), read, "{:?}", root);
+                }
+            }
+        }
+
+        /// Nothing is told to be short at a glance that reading finds a shorter
+        /// expression for.
+        #[test]
+        fn what_is_short_at_a_glance_is_short(
+            width in prop::sample::select(vec![8, 32, 64, 128]),
+            made in operations(),
+            most in 0..=MOST,
+        ) {
+            let (function, values) = computed(width, &made);
+            let mut kept = Kept::default();
+            for root in values {
+                let (size, mask) = (width as u32 / 8, low_ones(width as u32));
+                let asked = Asked { root, size, mask, most };
+                let is_short = kept.shape(&function, asked).is_short().unwrap();
+                let found = Kept::default().read(&function, asked).unwrap().shorter().unwrap();
+                prop_assert!(!is_short || found.is_none(), "{root:?} of {:?}", text(&function));
+            }
+        }
+    }
+
+    /// How many operations a sum with these values takes at least, as told at a
+    /// glance, and how many the shortest takes. It is one byte wide.
+    fn fewest(table: [u64; 4]) -> [usize; 2] {
+        let seen = Glance {
+            table,
+            ..Glance::of_number(ZERO)
+        };
+        let form = form(&table.map(number), number(0xff)).unwrap();
+        [seen.least(0xff), form.cost]
+    }
+
+    #[test]
+    fn no_sum_with_some_values_is_shorter_than_told_at_a_glance() {
+        let some = [0, 1, 2, 5, 0x7f, 0x80, 0x81, 0xfe, 0xff];
+        for place in 0..some.len().pow(3) {
+            let [none, x, y] = [1, 9, 81].map(|by| some[place / by % 9]);
+            let sum = x + y + 0x100 - none;
+            for product in [0, 1, 7, 0xff] {
+                let table = [none, x, y, (sum + product) & 0xff];
+                let [least, cost] = fewest(table);
+                assert!(least <= cost, "{table:?}: {least} and {cost}");
+                // It is told exactly where the variables are not joined.
+                assert!(least == cost || product != 0, "{table:?}: {least}");
+            }
+        }
+    }
+
+    /// Whether a value is told to be short at a glance, where two variables are
+    /// asked for.
+    fn is_told(function: &Function, root: ValueId) -> bool {
+        let size = function.size_of(root).unwrap();
+        let (mask, most) = (low_ones(8 * size), 2);
+        let asked = Asked {
+            root,
+            size,
+            mask,
+            most,
+        };
+        Kept::default().shape(function, asked).is_short().unwrap()
+    }
+
+    #[test]
+    fn what_programs_compute_is_told_to_be_short_at_a_glance() {
+        let mut build = Build::new(&[64, 128]);
+        let entry = build.block(&[0, 0, 0, 1, 1]);
+        let given = [0, 1, 2, 3, 4].map(|place| build.argument(entry, place));
+        let eight = build.constant(entry, 8, 0);
+        // x + 8 * y + 8, and that with one variable more than asked for.
+        let mut address = build.op(entry, IntMult, &[given[1], eight], 0);
+        address = build.op(entry, IntAdd, &[given[0], address], 0);
+        address = build.op(entry, IntAdd, &[address, eight], 0);
+        let more = build.op(entry, IntAdd, &[address, given[2]], 0);
+        // (x & y) + 8, and one operation that is wider.
+        let mut masked = build.op(entry, IntAnd, &given[..2], 0);
+        masked = build.op(entry, IntAdd, &[masked, eight], 0);
+        let wide = build.op(entry, IntXor, &given[3..], 1);
+        build.other(entry, &[], &[]);
+        let function = build.done();
+        for value in [address, more, masked, wide] {
+            assert!(is_told(&function, value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_product_wider_than_a_glance_is_read() {
+        // Twice 2 ** 62 is below zero in 64 bits, where a product would have to
+        // be negated. In 128 it is not.
+        let mut build = Build::new(&[128]);
+        let entry = build.block(&[0]);
+        let mut product = build.argument(entry, 0);
+        for times in [1 << 62, 2] {
+            let times = build.constant(entry, times, 0);
+            product = build.op(entry, IntMult, &[product, times], 0);
+        }
+        build.other(entry, &[product], &[]);
+        assert_eq!(settle(&mut build.done(), 3), Ok(true));
+    }
+
+    #[test]
+    fn a_shift_by_more_than_a_glance_holds_leaves_nothing() {
+        // The lowest 64 bits of the number say to shift by one.
+        let mut build = Build::new(&[32, 128]);
+        let entry = build.block(&[0]);
+        let value = (ONE << 64) + ONE;
+        let by = build.op(entry, Pcode::Const { value }, &[], 1);
+        let shifted = build.op(entry, IntLeft, &[build.argument(entry, 0), by], 0);
+        build.other(entry, &[shifted], &[]);
+        let mut function = build.done();
+
+        assert_eq!(settle(&mut function, 3), Ok(true));
+        let line = &text(&function)[0];
+        assert!(line.ends_with("v3 = const 0; other0(v3)"), "{line}");
     }
 
     #[test]
@@ -1241,9 +1532,30 @@ mod tests {
     }
 
     #[test]
+    fn a_sum_too_long_for_a_glance_is_read() {
+        // It is of three variables. But it is read back only to where the first
+        // is added to a sum, which is then the second of two.
+        let mut build = Build::new(&[32]);
+        let entry = build.block(&[0, 0, 0]);
+        let [x, y, z] = [0, 1, 2].map(|place| build.argument(entry, place));
+        let mut sum = build.op(entry, IntAdd, &[y, z], 0);
+        for _ in 0..=DEEPEST {
+            sum = build.op(entry, IntAdd, &[sum, x], 0);
+        }
+        build.other(entry, &[sum], &[]);
+        assert_eq!(settle(&mut build.done(), 2), Ok(true));
+    }
+
+    #[test]
     fn an_expression_of_any_length_is_read() {
         let (function, sums) = ones_added(100_000);
         let mut kept = Kept::default();
+        // So deep it is not told of at a glance, and neither is the last of what
+        // that was followed through.
+        for place in [100_000, 100_001 - DEEPEST] {
+            let mut shape = kept.shape(&function, asked(sums[place]));
+            assert_eq!(shape.is_short(), Ok(false), "{place}");
+        }
         let shape = kept.read(&function, asked(sums[100_000])).unwrap();
         assert_eq!(shape.cost, DEEPEST);
     }
