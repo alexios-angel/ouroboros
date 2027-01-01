@@ -37,6 +37,10 @@ const LOGIC_OR: u8 = 11;
 const CHOICE: u8 = 12;
 const ASSIGN: u8 = 13;
 
+/// How many levels a line is indented at most. A program can have 100,000
+/// `if`s one in the other, and the blanks before them would take 20 GB.
+const DEEPEST: usize = 64;
+
 const fn level_of(op: Operator) -> u8 {
     match op {
         Operator::Mul | Operator::Div | Operator::Rem => MULTIPLY,
@@ -245,7 +249,7 @@ impl Writer<'_> {
     }
 
     fn indent(&mut self) {
-        for _ in 0..self.depth {
+        for _ in 0..self.depth.min(DEEPEST) {
             self.put("    ");
         }
     }
@@ -869,6 +873,33 @@ mod tests {
 }
 ";
         assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn what_stands_very_deep_is_indented_no_further() {
+        // 1,000 loops, each in the one before it.
+        let mut tree = Tree::default();
+        let mut body = tree.block();
+        for _ in 0..1_000 {
+            let test = tree.expr(ExprKind::Const(1), Ty::INT);
+            let looped = tree.stmt(StmtKind::While(test, body));
+            body = tree.block();
+            tree[body].push(looped);
+        }
+        tree.body = Some(body);
+        let mut out = String::new();
+        let how = Printer {
+            tree: &tree,
+            names: &Nameless,
+            language: Language::C,
+        };
+        how.write("deep", &mut out);
+        let blanks = |line: &str| line.len() - line.trim_start().len();
+        assert_eq!(
+            out.lines().filter(|line| line.contains("while")).count(),
+            1_000
+        );
+        assert_eq!(out.lines().map(blanks).max(), Some(4 * DEEPEST));
     }
 
     #[test]
