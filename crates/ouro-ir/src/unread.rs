@@ -17,11 +17,9 @@ use crate::Stop;
 use crate::function::{Function, ValueId};
 use crate::heritage::simplify_once;
 use crate::inputs::sides;
-use crate::kinds::{Kind, Pcode};
 use crate::lanes::demands;
 use crate::make::compute;
-use crate::place::Place;
-use crate::prototype::{Signature, parameters_up_to};
+use crate::prototype::{Signature, registers_read};
 
 impl Function {
     /// The lower of the two parts `whole` is put together of, where that is all
@@ -55,19 +53,6 @@ fn forget_upper(function: &mut Function) -> Result<bool, Stop> {
         }
     }
     Ok(changed)
-}
-
-/// How many of `registers`, in their order, there are up to the last one the
-/// function reads as its caller left it.
-fn registers_read(function: &Function, registers: &[Place]) -> usize {
-    let read = function.every_op().filter_map(|op| {
-        let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind else {
-            return None;
-        };
-        let read = function.is_read(function.result(op));
-        read.then(|| parameters_up_to(registers, varnode))
-    });
-    read.max().unwrap_or(0)
 }
 
 impl Function {

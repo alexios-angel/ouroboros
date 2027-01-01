@@ -18,7 +18,6 @@ use crate::place::Place;
 use crate::prototype::Signature;
 use crate::results::{given_back, sources};
 use crate::types::Naming;
-use crate::worklist::Walk;
 
 /// How many bytes an `int` has.
 const INT: u32 = 4;
@@ -245,16 +244,12 @@ impl Narrowing<'_, '_> {
     /// reads.
     fn narrow_parameters(&mut self) -> Result<bool, Stop> {
         let mut changed = false;
-        let mut walk = Walk::over(self.function);
-        while let Some(op) = walk.next(self.function) {
-            let Kind::Pcode(Pcode::Input { varnode }) = self.function[op].kind else {
+        for (op, place) in self.function.inputs() {
+            let Some(index) = self.signature.parameter_in(place) else {
+                self.note_part(place);
                 continue;
             };
-            let Some(index) = self.signature.parameter_in(varnode) else {
-                self.note_part(varnode);
-                continue;
-            };
-            if let Some(width) = self.read_part(op, varnode)? {
+            if let Some(width) = self.read_part(op, place)? {
                 *self.signature.width_of(index) = width;
                 changed = true;
             }

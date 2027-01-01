@@ -989,12 +989,8 @@ fn is_empty_on_entry(register: Place, conventions: &Conventions) -> bool {
 /// `push rax` is a short way to make room for a variable.
 fn forget_empty_stores(function: &mut Function, conventions: &Conventions) -> Result<(), Stop> {
     let mut stores = Vec::new();
-    let entry = function.entry().into_iter();
-    for op in entry.flat_map(|entry| function.ops_of(entry)) {
-        let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind else {
-            continue;
-        };
-        if is_empty_on_entry(varnode, conventions) {
+    for (op, place) in function.inputs() {
+        if is_empty_on_entry(place, conventions) {
             let readers = function.readers(function.result(op));
             let is_store =
                 |reader: &Use| reader.index == 1 && function[reader.op].kind == Pcode::Store;

@@ -12,6 +12,7 @@ use super::{
     ValueId, Written,
 };
 use crate::kinds::{Kind, Pcode};
+use crate::place::Place;
 use crate::stop::Stop;
 
 /// Lets a list of a [`Function`] be reached as `function[id]`.
@@ -211,6 +212,18 @@ impl Function {
         let ends = self.blocks_in_order().map(|block| self[block].last_op);
         let is_return = |op: &OpId| matches!(self[*op].kind, Kind::Pcode(Pcode::Return { .. }));
         ends.flatten().filter(is_return).collect()
+    }
+
+    /// What reads a register or a word of the stack as the caller left it, and which.
+    /// It all stands in the first block.
+    pub(crate) fn inputs(&self) -> Vec<(OpId, Place)> {
+        let entry = self.entry().into_iter();
+        let ops = entry.flat_map(|entry| self.ops_of(entry));
+        let inputs = ops.filter_map(|op| match self[op].kind {
+            Kind::Pcode(Pcode::Input { varnode }) => Some((op, varnode)),
+            _ => None,
+        });
+        inputs.collect()
     }
 
     pub(crate) fn blocks_of(&self, region: RegionId) -> BlocksOf<'_> {

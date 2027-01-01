@@ -324,11 +324,8 @@ impl Function {
         if context.known.function_at(context.entry) == Some("main") {
             return Ok(());
         }
-        for op in self.ops_in_order() {
-            let Kind::Pcode(Pcode::Input { varnode }) = self[op].kind else {
-                continue;
-            };
-            if let Some(index) = signature.parameter_in(varnode)
+        for (op, place) in self.inputs() {
+            if let Some(index) = signature.parameter_in(place)
                 && let Some(structure) = self.structure(self.result(op))?
             {
                 signature.structures.push((index, structure));

@@ -9,7 +9,6 @@ use crate::Stop;
 use crate::calls::Calls;
 use crate::conventions::Conventions;
 use crate::function::{Function, ValueId};
-use crate::kinds::{Kind, Pcode};
 use crate::prototype::Signature;
 
 /// What a function uses of what a pointer leads to.
@@ -94,17 +93,10 @@ impl Reach<'_> {
     /// A [`Stop`], when an address is farther away than 64 bits hold.
     pub fn of(&self, function: &Function, signature: &Signature) -> Result<Vec<Reached>, Stop> {
         let mut found = vec![Reached::default(); signature.params as usize];
-        for op in function
-            .entry()
-            .into_iter()
-            .flat_map(|entry| function.ops_of(entry))
-        {
-            let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind else {
-                continue;
-            };
-            let index = signature.parameter_in(varnode);
+        for (op, place) in function.inputs() {
+            let index = signature.parameter_in(place);
             let most = index.and_then(|index| found.get_mut(index as usize));
-            if let Some(most) = most.filter(|_| varnode.size == self.conventions.pointer.size) {
+            if let Some(most) = most.filter(|_| place.size == self.conventions.pointer.size) {
                 *most = self.behind(function, function.result(op))?;
             }
         }

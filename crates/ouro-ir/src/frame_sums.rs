@@ -95,10 +95,9 @@ impl Function {
 
 /// The stack pointer as the function was entered, wherever that is read.
 pub(crate) fn pointers(function: &Function, conventions: &Conventions) -> Vec<ValueId> {
-    let varnode = conventions.pointer;
-    let ops = function.every_op();
-    let entries = ops.filter(|op| function[*op].kind == Pcode::Input { varnode });
-    entries.map(|op| function.result(op)).collect()
+    let inputs = function.inputs().into_iter();
+    let entries = inputs.filter(|(_, place)| *place == conventions.pointer);
+    entries.map(|(op, _)| function.result(op)).collect()
 }
 
 /// Add what is constant in a sum with the stack pointer to that first, but for

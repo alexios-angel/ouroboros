@@ -126,9 +126,18 @@ impl Signature {
 /// How many parameters there are if `read`, a register the function reads as
 /// its caller left it, holds one: the place of the last of the argument
 /// `registers` it lies within, counted from one. Zero when it lies within none.
-pub(crate) fn parameters_up_to(registers: &[Place], read: Place) -> usize {
+fn parameters_up_to(registers: &[Place], read: Place) -> usize {
     let last = registers.iter().rposition(|register| register.holds(read));
     last.map_or(0, |index| index + 1)
+}
+
+/// How many of `registers`, in their order, there are up to the last one the
+/// function reads as its caller left it.
+pub(crate) fn registers_read(function: &Function, registers: &[Place]) -> usize {
+    let inputs = function.inputs().into_iter();
+    let read = inputs.filter(|(op, _)| function.is_read(function.result(*op)));
+    let counts = read.map(|(_, place)| parameters_up_to(registers, place));
+    counts.max().unwrap_or(0)
 }
 
 /// Have what reads a register for arguments that no caller sets read nothing
@@ -143,10 +152,8 @@ pub(crate) fn forget_unset(
     let unset: Vec<_> = whole
         .chain(conventions.reals.iter().skip(handed.1))
         .collect();
-    for op in function.ops_in_order() {
-        if let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind
-            && unset.iter().any(|register| register.overlaps(varnode))
-        {
+    for (op, varnode) in function.inputs() {
+        if unset.iter().any(|register| register.overlaps(varnode)) {
             let value = function.result(op);
             let nothing = function.before(op).lost(value)?;
             function.replace_all_uses_with(value, nothing);
@@ -183,14 +190,7 @@ fn own_signature(
     conventions: &Conventions,
     result: (Option<Place>, bool),
 ) -> Result<Signature, Stop> {
-    let mut params = 0;
-    for op in function.ops_in_order() {
-        if let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind
-            && function.is_read(function.result(op))
-        {
-            params = params.max(parameters_up_to(&conventions.integers, varnode));
-        }
-    }
+    let params = registers_read(function, &conventions.integers);
     let returns = hands_back(function, conventions, result)?;
     for exit in function.exits() {
         let kept = function[exit].operands.first().copied().filter(|_| returns);

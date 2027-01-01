@@ -146,10 +146,7 @@ pub(crate) fn read_width(function: &Function, value: ValueId) -> Result<Option<u
 /// Whether the function reads a number out of a register such numbers are
 /// passed in.
 pub(crate) fn holds_reals(function: &Function, conventions: &Conventions) -> Result<bool, Stop> {
-    for op in function.ops_in_order() {
-        let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind else {
-            continue;
-        };
+    for (op, varnode) in function.inputs() {
         let start = |place: &Place| (place.space, place.offset);
         let mut reals = conventions.reals.iter();
         if reals.any(|real| start(real) == start(&varnode))
@@ -176,10 +173,7 @@ pub(crate) fn real_parameters(
     conventions: &Conventions,
 ) -> Result<BTreeMap<usize, u32>, Stop> {
     let mut found = BTreeMap::new();
-    for op in function.ops_in_order() {
-        let Kind::Pcode(Pcode::Input { varnode }) = function[op].kind else {
-            continue;
-        };
+    for (op, varnode) in function.inputs() {
         if let Some(index) = place_in(varnode, &conventions.reals)
             && let Some(width) = read_width(function, function.result(op))?
         {

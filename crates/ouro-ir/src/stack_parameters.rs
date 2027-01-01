@@ -12,7 +12,7 @@ use ouro_core::number::ZERO;
 use crate::Stop;
 use crate::conventions::{Conventions, StackArguments};
 use crate::function::{Function, OpId, ValueId};
-use crate::kinds::{Kind, Pcode};
+use crate::kinds::Pcode;
 use crate::make::{Before, compute, int_type};
 use crate::place::Place;
 use crate::prototype::Signature;
@@ -167,10 +167,8 @@ pub(crate) fn take_from_the_stack(
         count: 0,
         longs: Vec::new(),
     };
-    for op in taken.function.ops_in_order() {
-        if let Kind::Pcode(Pcode::Input { varnode }) = taken.function[op].kind {
-            taken.take(op, varnode)?;
-        }
+    for (op, place) in taken.function.inputs() {
+        taken.take(op, place)?;
     }
     if taken.count > 0 {
         taken.list(signature);
