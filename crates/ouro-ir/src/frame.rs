@@ -147,13 +147,17 @@ impl Entered<'_> {
 
     /// Whether an address is that of the stack guard, which is read through
     /// the thread pointer, as on x86 Linux: a register as the caller left it,
-    /// plus something. What another slot of the frame holds is no guard.
+    /// plus something. What another slot of the frame holds is no guard, and
+    /// neither is a field of what an argument is the address of.
     fn is_guard_at(self, address: ValueId) -> bool {
         let sum = inputs_of(self.function, address, IntAdd);
         let base = sum.and_then(|sum| self.function.maker(*sum.first()?));
         let base = base.map(|base| &self.function[base].kind);
-        let pointer = self.conventions.pointer;
-        matches!(base, Some(Kind::Pcode(Pcode::Input { varnode })) if *varnode != pointer)
+        let Conventions {
+            pointer, arguments, ..
+        } = self.conventions;
+        matches!(base, Some(Kind::Pcode(Pcode::Input { varnode }))
+            if varnode != pointer && !arguments.contains(varnode))
     }
 
     /// Whether what the caller left in a register, or the stack guard, is kept
@@ -1038,6 +1042,21 @@ mod tests {
         assert!(is_kept(&function, loaded[0]));
         assert!(!loaded[1..].iter().any(|value| is_kept(&function, *value)));
         assert!(!is_kept(&function, through));
+    }
+
+    #[test]
+    fn a_field_of_what_an_argument_points_to_is_no_guard() {
+        let is_guard = |base: u64| {
+            let (mut build, block, _) = entered();
+            let base = input(&mut build, block, register(base, 8));
+            let step = build.constant(block, 40, QUAD);
+            let address = build.op(block, IntAdd, &[base, step], QUAD);
+            let loaded = build.op(block, Pcode::Load, &[address], QUAD);
+            ret(&mut build, block, &[]);
+            is_kept(&build.done(), loaded)
+        };
+        let argument = conventions().arguments[1].offset;
+        assert!(is_guard(72) && !is_guard(argument));
     }
 
     #[test]
