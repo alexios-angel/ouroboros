@@ -175,7 +175,9 @@ impl<'a> Project<'a> {
             )
         });
         let written = written.try_reduce(Written::default, |one, other| Ok(one.and(other)))?;
-        self.draft.finish()?;
+        // What was kept is much to give back.
+        let let_go = || kept.into_par_iter().for_each(drop);
+        rayon::join(|| self.draft.finish(), let_go).0?;
         Ok(written.and(Written {
             sources: 0,
             headers: 1 + usize::from(!common.is_empty()),

@@ -177,7 +177,7 @@ impl Looked<'_> {
     /// Decompile the functions.
     pub fn make(self, limits: Limits, take: Taker<'_>) -> Report {
         let looking = self.began.elapsed();
-        let looks = self.looks.into_iter();
+        let looks = self.looks.into_par_iter();
         let work = Work {
             known: self.known,
             jumps: looks.map(|look| Some(look?.jumps)).collect(),
