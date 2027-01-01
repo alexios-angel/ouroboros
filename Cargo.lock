@@ -567,6 +567,7 @@ dependencies = [
  "ouro-program",
  "ouro-sleigh",
  "ouro-tree",
+ "proptest",
  "rayon",
  "rustc-hash",
  "serde",

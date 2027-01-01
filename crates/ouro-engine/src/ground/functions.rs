@@ -128,8 +128,8 @@ mod tests {
     #[test]
     fn functions_can_be_added() {
         let mut functions = Functions::new(vec![16, 48]);
-        functions.add(&[32, 16]);
-        assert_eq!(functions.starts(), [16, 32, 48]);
+        functions.add(&[32, 16, 64, 8, 40, 32]);
+        assert_eq!(functions.starts(), [8, 16, 32, 40, 48, 64]);
         assert!(functions.found(48).is_none());
     }
 

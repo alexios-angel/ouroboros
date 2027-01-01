@@ -26,6 +26,9 @@ use crate::library::Library;
 use crate::maker::{Look, Maker};
 use crate::names::Renamed;
 use crate::target::Target;
+use notes::Notes;
+
+mod notes;
 
 /// What the looks found, for each function of the program. None for one that
 /// nobody wants.
@@ -34,6 +37,10 @@ pub(crate) type Looks = Vec<Option<Look>>;
 /// How many bytes the functions have at most that are looked at first, those that are
 /// looked at next, and so on.
 const LONGEST: [u64; 4] = [1 << 6, 1 << 8, 1 << 10, u64::MAX];
+
+/// In how many rounds all functions are gone through to find whom something new
+/// concerns. The largest programs that we know take about 20.
+const FEW: u32 = 100;
 
 /// The first look at a program.
 struct Survey<'a> {
@@ -44,12 +51,15 @@ struct Survey<'a> {
     longer: Vec<u64>,
     /// The functions with a table that no test guards. Whom they call is not
     /// asked before all others are known.
-    aside: Vec<u64>,
+    aside: FxHashSet<u64>,
     /// Those that never come back and were found since anybody asked.
     ends: FxHashSet<u64>,
     /// The parts of functions without a name, the lowest first, but for those
     /// that turned out to be functions.
     parts: Vec<u64>,
+    /// How many rounds are still to come without notes.
+    few: u32,
+    notes: Option<Notes>,
 }
 
 /// Look at the functions `only`, and at what those call, or at all functions if
@@ -107,9 +117,11 @@ impl<'a> Survey<'a> {
             ground,
             looks: FxHashMap::default(),
             longer: Vec::new(),
-            aside: Vec::new(),
+            aside: FxHashSet::default(),
             ends: FxHashSet::default(),
             parts: Vec::new(),
+            few: FEW,
+            notes: None,
         }
     }
 
@@ -151,6 +163,7 @@ impl<'a> Survey<'a> {
     /// Look at functions, and at all that are wanted because of what is found.
     fn look_as_far_as_known(&mut self, mut wanted: Vec<u64>) {
         while !wanted.is_empty() {
+            self.begin_round();
             wanted.extend(self.split_by(&wanted));
             wanted.sort_unstable();
             wanted.dedup();
@@ -159,6 +172,18 @@ impl<'a> Survey<'a> {
             self.ground.learn_names(&found);
             wanted = self.keep(found);
             wanted.extend(self.misled());
+        }
+    }
+
+    /// Begin to note whom something new concerns, if there were many rounds.
+    fn begin_round(&mut self) {
+        if self.few > 0 {
+            self.few -= 1;
+        } else if self.notes.is_none() {
+            let mut notes = Notes::default();
+            let looks = self.looks.iter();
+            looks.for_each(|(entry, look)| notes.add(*entry, look));
+            self.notes = Some(notes);
         }
     }
 
@@ -172,7 +197,10 @@ impl<'a> Survey<'a> {
             if look.unguarded.is_empty() {
                 called.extend(self.new_in(&look));
             } else {
-                self.aside.push(entry);
+                self.aside.insert(entry);
+            }
+            if let Some(notes) = &mut self.notes {
+                notes.add(entry, &look);
             }
             self.looks.insert(entry, look);
         }
@@ -194,7 +222,9 @@ impl<'a> Survey<'a> {
             return Vec::new();
         }
         self.ground.functions.end_with(&new);
-        self.forget(|look| look.passed.calls.iter().any(|call| new.contains(&call.0)))
+        let may_be = self.notes.as_ref().map(|notes| notes.callers(&new));
+        let is_told = |look: &Look| look.passed.calls.iter().any(|call| new.contains(&call.0));
+        self.forget(may_be, is_told)
     }
 
     /// Give the functions in whose code one of these starts, as far as that is
@@ -211,17 +241,28 @@ impl<'a> Survey<'a> {
             let first = new.partition_point(|start| *start < piece.start);
             new.get(first).is_some_and(|start| *start < piece.end)
         };
-        self.forget(|look| look.pieces.iter().any(is_cut))
+        let may_be = self.notes.as_ref().map(|notes| notes.around(&new));
+        self.forget(may_be, |look| look.pieces.iter().any(is_cut))
     }
 
-    /// Forget what was found of some functions, and give them.
-    fn forget(&mut self, is_wrong: impl Fn(&Look) -> bool + Sync) -> Vec<u64> {
-        let looks = self.looks.par_iter().filter(|(_, look)| is_wrong(look));
-        let wrong: Vec<u64> = looks.map(|(entry, _)| *entry).collect();
+    /// Forget what was found of some functions, and give them. All of them are
+    /// among those that `may_be` such, where somebody can tell.
+    fn forget(
+        &mut self,
+        may_be: Option<Vec<u64>>,
+        is_wrong: impl Fn(&Look) -> bool + Sync,
+    ) -> Vec<u64> {
+        let wrong: Vec<u64> = if let Some(mut wrong) = may_be {
+            wrong.retain(|entry| self.looks.get(entry).is_some_and(&is_wrong));
+            wrong
+        } else {
+            let looks = self.looks.par_iter().filter(|(_, look)| is_wrong(look));
+            looks.map(|(entry, _)| *entry).collect()
+        };
         for entry in &wrong {
             self.looks.remove(entry);
+            self.aside.remove(entry);
         }
-        self.aside.retain(|entry| self.looks.contains_key(entry));
         wrong
     }
 
@@ -238,7 +279,7 @@ impl<'a> Survey<'a> {
                 wanted.push(entry);
             } else {
                 wanted.extend(self.new_in(look));
-                self.aside.push(entry);
+                self.aside.insert(entry);
             }
         }
         wanted
@@ -276,6 +317,8 @@ impl<'a> Survey<'a> {
 mod tests {
     use ouro_core::Opcode::{Branch, CBranch, Call, Copy, Return};
     use ouro_sleigh::pcode::PcodeOp;
+    use proptest::collection::vec;
+    use proptest::prelude::*;
 
     use super::*;
     use crate::testing::{CODE, CONSTANTS, corpus, ground, ground_in_parts, jump, op, put, table};
@@ -467,5 +510,53 @@ mod tests {
         let look = looks[0].as_ref().unwrap();
         assert_eq!(look.jumps[&(CODE + 4)], ways[..3]);
         assert_eq!(starts, [CODE, SECOND, THIRD], "nothing calls 0x1300");
+    }
+
+    /// What was found of each function of a program that begins with this code:
+    /// whom it calls, where its code is and whether it never comes back. `few`
+    /// rounds are without notes.
+    type Found = (u64, Vec<u64>, Vec<Range<u64>>, bool);
+
+    fn found(code: &[Vec<PcodeOp>], few: u32) -> (Vec<Found>, bool) {
+        let mut survey = Survey::of(ground(b""));
+        put(&survey.ground, &[(CODE, code), (SECOND, &[back()])]);
+        survey.few = few;
+        survey.look_at_all(vec![CODE, SECOND]);
+        let of = |entry: &u64| {
+            let look = &survey.looks[entry];
+            (*entry, calls(Some(look)), look.pieces.clone(), look.ends)
+        };
+        let found = survey.ground.functions.starts().iter().map(of);
+        (found.collect(), survey.notes.is_some())
+    }
+
+    /// An instruction that goes on or leads somewhere into the first 128.
+    fn any() -> impl Strategy<Value = Vec<PcodeOp>> {
+        (0..8, 0..128_u64).prop_map(|(kind, to)| match (kind, CODE + 4 * to) {
+            (0..3, to) => call(to),
+            (3, to) => test(to),
+            (4, to) => vec![op(Branch, "", &format!("@{to:x}:8"))],
+            (5, _) => back(),
+            _ => vec![op(Copy, "r0:8", "r8:8")],
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn notes_change_nothing_of_what_is_found(code in vec(any(), 128)) {
+            let (with, without) = (found(&code, 0), found(&code, u32::MAX));
+            prop_assert_eq!(with.0, without.0);
+            prop_assert!(with.1 && !without.1);
+        }
+    }
+
+    #[test]
+    fn many_rounds_are_noted() {
+        // Each calls the next, which nobody else does.
+        let chain = (1..=u64::from(FEW) + 9).flat_map(|next| [call(CODE + 8 * next), back()]);
+        let chain: Vec<_> = chain.chain([back()]).collect();
+        let (chain, is_noted) = found(&chain, FEW);
+        assert!(is_noted && chain.len() == FEW as usize + 11);
+        assert!(!found(&[back()], FEW).1);
     }
 }
