@@ -1,6 +1,7 @@
 """What the project file holds of a program that came as C source."""
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -23,6 +24,9 @@ def loaded(path: Path, flags: str = "") -> ProgramDB:
     with BinaryBuffer(path) as buf:
         CSource().load(buf, program)
     return program
+
+
+MAIN = "int main(void) { return 0; }"
 
 
 def written(folder: Path, source: str, flags: str = "") -> ProgramDB:
@@ -378,6 +382,51 @@ static int used(int n) { return called(n); }
 static int named(int n) { return n; }
 static int unused(int n) { return called(n); }
 """
+
+
+@needs_clang
+@pytest.mark.parametrize("kind", ["c", "i"])
+@pytest.mark.parametrize(
+    "name", ["../other/text", "{}/other/text", "link", "marked.h", ".kept/text"]
+)
+def test_no_private_file_becomes_part_of_a_program(tmp_path: Path, name: str, kind: str) -> None:
+    folder = tmp_path / "program"
+    for place in (tmp_path / "other", folder / ".kept"):
+        place.mkdir(parents=True)
+        (place / "text").write_text('"private"')
+    (folder / "link").symlink_to("../other/text")
+    # Clang itself takes what this one includes for a header of the system.
+    (folder / "marked.h").write_text('#pragma GCC system_header\n#include "../other/text"\n')
+    source = folder / f"made.{kind}"
+    source.write_text(f'const char *kept =\n#include "{name.format(tmp_path)}"\n;{MAIN}')
+    with pytest.raises(LoaderError, match="hidden or outside its folder"):
+        loaded(source)
+
+
+@needs_clang
+def test_a_program_may_include_all_that_lies_below_its_folder(tmp_path: Path) -> None:
+    names = ["a b.h", "#.h", "$(a).h", "deep/er.h", "deep/../last.h"]
+    (tmp_path / "deep").mkdir()
+    for name in names:
+        (tmp_path / name).write_text("")
+    source = "".join(f'#include "{name}"\n' for name in names)
+    with written(tmp_path, f"{source}#include <stddef.h>\n{MAIN}") as program:
+        assert program.function_named("main") is not None
+
+
+@needs_clang
+@pytest.mark.skipif(os.sep == "\\", reason="no name of a file can have a backslash there")
+@pytest.mark.parametrize("name", ['"a\\b/../../text"', '<R"(a:\nb)"/text>'])
+def test_a_file_that_clang_gives_another_name_is_not_taken(tmp_path: Path, name: str) -> None:
+    """It says of the first `a/b/../../text`, and of the second `a` and `b)"/text`."""
+    folder = tmp_path / "program"
+    for place in ("a\\b", "a/b", 'b)"', 'R"(a:\nb)"'):
+        (folder / place).mkdir(parents=True)
+    for file in (tmp_path / "text", folder / "text", folder / 'b)"/text', folder / 'R"(a'):
+        file.write_text('"which one?"')
+    (folder / 'R"(a:\nb)"/text').symlink_to("../../text")
+    with pytest.raises(LoaderError, match="hidden or outside its folder"):
+        written(folder, f"const char *kept =\n#include {name}\n;{MAIN}", "-I.")
 
 
 @needs_clang

@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shlex
 import subprocess
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -47,6 +49,9 @@ Node = dict[str, Any]
 EDITIONS = ("gnu17", "gnu89")
 # `__NO_CTYPE` keeps `isalpha(c)` a call, where glibc's header reads a table of its own.
 CLANG = ("-fsyntax-only", "-w", "-Xclang", "-ast-dump=json", "-D__NO_CTYPE")
+# What has clang write down which files it read. Its own `-MD` does not do so for a file that
+# was preprocessed, and that can include others as well.
+FILES = ("-sys-header-deps", "-MP", "-MT", "program", "-dependency-file")
 TREE = b'"kind": "TranslationUnitDecl"'
 
 # Where things are put: far from any number a program is likely to count with, so that a
@@ -95,17 +100,82 @@ def tree_of(path: Path, flags: str) -> Node:
     clang = on_path("clang")
     if clang is None:
         raise LoaderError("reading C source needs clang on the PATH, or the tree it prints")
-    said = b""
+    folder, said = path.parent.absolute(), b""
     for edition in EDITIONS:
         # Named so that no name is taken for an option.
-        command = [clang, *CLANG, f"-std={edition}", *shlex.split(flags), f"./{path.name}"]
-        ran = subprocess.run(command, cwd=path.parent, capture_output=True, check=False)
+        named = [f"-std={edition}", *shlex.split(flags), f"./{path.name}"]
+        ran, rule = parsed([clang, *CLANG, *named], folder)
         if ran.returncode == 0:
+            check_files(rule, folder, header_folders(clang, flags, folder))
             return dict(json.loads(ran.stdout))
         # The oldest edition refuses the least, so what it says is the program's own fault.
         said = ran.stderr
     errors = [line for line in said.decode("utf-8", "replace").splitlines() if " error: " in line]
     raise LoaderError(f"clang does not take it: {(errors or ['it says nothing'])[0]}")
+
+
+def parsed(command: list[str], folder: Path) -> tuple[subprocess.CompletedProcess[bytes], str]:
+    """How clang got on with a file, and if it took it, a rule for `make` that names each file
+    it read for that."""
+    with tempfile.TemporaryDirectory() as scratch:
+        rule = Path(scratch) / "rule"
+        asked = [word for one in (*FILES, str(rule)) for word in ("-Xclang", one)]
+        ran = subprocess.run([*command, *asked], cwd=folder, capture_output=True, check=False)
+        return ran, "" if ran.returncode else rule.read_text("utf-8", "surrogateescape")
+
+
+def header_folders(clang: str, flags: str, folder: Path) -> list[Path]:
+    """Where clang looks for headers outside the folder of a program: in the folders of the
+    system, and in those that the flags name. A run of its own says so, which the program has
+    no part in."""
+    command = [clang, *shlex.split(flags), "-E", "-v", "-x", "c", "-"]
+    ran = subprocess.run(
+        command, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, check=False,
+        encoding="utf-8", errors="surrogateescape",
+    )  # fmt: skip
+    listed = ran.stderr.partition(" search starts here:\n")[2].partition("End of search list")[0]
+    names = [line[1:] for line in listed.split("\n") if line.startswith(" ")]
+    found = [folder / name.removesuffix(" (framework directory)") for name in names]
+    return [one for one in found if not one.resolve().is_relative_to(folder.resolve())]
+
+
+def is_header(place: Path, folders: list[Path]) -> bool:
+    """Whether a file lies where clang looks for headers. It can be a link from there to where
+    a package keeps it."""
+    named = ".." not in place.parts and any(place.is_relative_to(one) for one in folders)
+    return named or any(place.resolve().is_relative_to(one.resolve()) for one in folders)
+
+
+def is_own(place: Path, folder: Path) -> bool:
+    """Whether a file lies below the folder of a program, and not hidden. It may be the folder
+    where the user lives, and hidden files there hold keys and passwords."""
+    real, top = place.resolve(), folder.resolve()
+    if not (place.is_relative_to(folder) and real.is_relative_to(top) and real.is_file()):
+        return False
+    if any(part.startswith(".") for part in real.relative_to(top).parts):
+        return False
+    # Clang writes a `\` in a name as a `/`, and a name can go over two lines. With one of
+    # those on the way, the file that it read may be another one.
+    above = [one for one in place.parents if one.is_relative_to(folder)]
+    return not any(re.search(r"[\\\r\n]", near.name) for one in above for near in one.iterdir())
+
+
+def check_files(rule: str, folder: Path, headers: list[Path]) -> None:
+    """Refuse a program that includes any other file of the user. What that says would be in
+    the project, and in all that is written from it.
+
+    Below the rule that names all files, each has an empty one of its own, where its name
+    stands alone on a line."""
+    lines = iter(rule.split("\n"))
+    while next(lines).endswith("\\"):
+        pass
+    for line in filter(None, lines):
+        # A space and a `#` have a backslash before them, and a `$` is there twice.
+        name = re.sub(r"(\\*)\\\1( )|\\(#)|\$(\$)", r"\1\2\3\4", line.removesuffix(":"))
+        place = folder / name
+        known = is_own(place, folder) or is_header(place, headers)
+        if not known or not line.endswith(":"):
+            raise LoaderError(f"it includes {name}, which is hidden or outside its folder")
 
 
 def fill_places(tree: Node) -> None:
