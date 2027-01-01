@@ -117,6 +117,7 @@ uint32_t squares(uint32_t a) { return square(a + 1); }
 uint32_t leads_over(uint32_t a) { runs_over(a | 1); return a; }
 CALLED uint32_t adds(const uint32_t *a) { return last = a[0] + a[1] + a[2] + a[3]; }
 uint32_t shows(uint32_t a) { uint32_t of[4] = {a, a, a, a}; return adds(of); }
+CALLED uint32_t is_at(const uint64_t *a, uint64_t b) { return last = *a == b; }
 CALLED uint64_t length_of(const char *a) { uint64_t at = 0; while (a[at]) at++; return at; }
 void *chooses(void) { return length_of; }
 uint64_t length(const char *a) __attribute__((ifunc("chooses")));
@@ -241,9 +242,10 @@ __asm__(
     " .p2align 4\\n lea 5(%rdi), %eax\\n ret\\n .size leaps, . - leaps\\n"
 );
 /* Pieces that a compiler split off from functions. Such a function has put a guard into its
-   frame, above the piece, and where to go back to is there as well. The last ones are none:
-   one writes over the guard, one looks for it where no frame is, one goes back to where it
-   says itself, and one to what nobody has said. */
+   frame, above the piece, and where to go back to is there as well. One of them has no more use
+   for the guard once it has looked at it, and passes on what it puts there. The last ones are
+   none: one writes over the guard, one looks for it where no frame is, one goes back to where it
+   says itself, one to what nobody has said, and one comes to its end without a guard. */
 CALLED __attribute__((noreturn)) void __stack_chk_fail(void) { for (;;); }
 /* As a compiler does it that guards the stack. */
 #define GUARD(a) __asm__("mov %%fs:40, %0" : "=r"(a))
@@ -280,11 +282,16 @@ __asm__(
     PIECE("goes_back", "", "-24(%rbp)", " mov %r15, %rax\\n leave\\n ret\\n")
     PIECE("goes_back_above", "", "24(%rsp)",
           " mov %r15, %rax\\n add $40, %rsp\\n pop %rbx\\n ret\\n")
+    PIECE("passes_on", "", "40(%rsp)",
+          " mov %r15, 40(%rsp)\\n lea 40(%rsp), %rdi\\n mov %r15, %rsi\\n call is_at\\n" STOPS)
     PIECE("writes_over", " mov %rdi, 40(%rsp)\\n", "40(%rsp)", STOPS)
     PIECE("looks_elsewhere", "", "(%r14)", STOPS)
     PIECE("goes_elsewhere", "", "24(%rsp)",
           " mov %r15, 40(%rsp)\\n add $40, %rsp\\n ret\\n")
     PIECE("goes_anywhere", "", "24(%rsp)", " sub $64, %rsp\\n ret\\n")
+    ".globl tells_apart\\n .type tells_apart, @function\\n"
+    "tells_apart: push %rbx\\n mov -24(%rbp), %rbx\\n cmp %fs:40, %rbx\\n je 1f\\n"
+    " mov $1, %edi\\n call note\\n 1: pop %rbx\\n ret\\n .size tells_apart, . - tells_apart\\n"
 );
 void _start(void)
 {
@@ -604,6 +611,13 @@ def piece(name: str, last: str, takes: str = "void") -> str:
     return f"uint64_t FUN_{{{name}}}({takes})\n{{\n{told}\n{calls}    {last};\n}}"
 
 
+def passes_on(second: str) -> str:
+    """The C of the piece that puts something where the guard was, and has a function look
+    whether it is there."""
+    last = f"frame_8 = in_R15;\n    FUN_{{is_at}}(&frame_8, {second});\n    FUN_{{stop}}(in_R15)"
+    return piece("passes_on", last).replace("{\n", "{\n    uint64_t frame_8;\n", 1)
+
+
 # C that says nothing but the functions, as other programs write it. `{name}` stands for the
 # address of a function. Of several functions the last one is looked at.
 BARE_RIGHT = {
@@ -804,6 +818,7 @@ BARE_RIGHT |= {
         "FUN_{stop}(in_R15)",
         ", ".join(f"uint64_t param_{at}" for at in range(1, 13)),
     ),
+    "a piece that passes on what it puts where the guard was": passes_on("in_R15"),
     "a piece that goes back for its function": piece("goes_back", "return in_R15"),
     "a piece that has where to go back to above it": piece("goes_back_above", "return in_R15"),
 }
@@ -936,8 +951,14 @@ BARE_WRONG = {
     "what a piece does that has the guard above it": (
         piece("cleans_up_above", "FUN_{stop}(in_RBX)"), "call 5: the original has stop(",
     ),
+    "what matters only for what a piece puts where the guard was": (
+        passes_on("in_RBX"), "call 5: the original has is_at(",
+    ),
     "what a piece gives back for its function": (
         piece("goes_back", "return in_RBX"), "gives back",
+    ),
+    "what code does only where there is no guard, if it comes to its end without one": (
+        "void FUN_{tells_apart}(void)\n{\n}", "only the original goes on to call note(",
     ),
     "a guard that the code itself has written over": (
         piece("writes_over", "FUN_{stop}(in_R15)"), "goes on to call __stack_chk_fail(",

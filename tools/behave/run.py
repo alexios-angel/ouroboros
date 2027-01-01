@@ -687,8 +687,8 @@ class Careful(Run):
         self.written: set[int] = set()
         self.looked = deque[int](maxlen=2)
         self.passed = TOP
-        # What it looked for just before the last call, by its place, if it had written nothing
-        # there itself. Then that was up to the function that the code is a piece of.
+        # What it looked for just before the last call, by its place. That was up to the function
+        # that the code is a piece of. Where the code itself has put something, it does so again.
         self.missing: dict[int, int] = {}
         # The guard of the stack, where the code has put it, and whether it found something else
         # there later.
@@ -699,7 +699,7 @@ class Careful(Run):
 
     def _watch(self) -> None:
         super()._watch()
-        self.uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self._writes)
+        self.uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self._writes, begin=STACK, end=TOP - 1)
         self.uc.hook_add(unicorn.UC_HOOK_MEM_READ, self._reads)
 
     def _lay_out(self) -> None:
@@ -734,11 +734,7 @@ class Careful(Run):
     def _note(self, call: Call) -> None:
         handed = [one for one in call.passed.whole if STACK <= one < TOP]
         self.passed = min(self.passed, *handed, TOP)
-        self.missing = {
-            place: word
-            for place, word in self._wanted().items()
-            if self.written.isdisjoint(range(place, place + 8))
-        }
+        self.missing = self._wanted()
         if GUARD in self.looked:
             kept = self.guarded.intersection(self.looked)
             self.overrun |= any(self._word(place) != self.guard for place in kept)
