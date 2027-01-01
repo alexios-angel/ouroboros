@@ -34,20 +34,20 @@ impl Seen {
 /// Which structure a variable is the address of.
 impl Pointers<'_> {
     /// Make a structure of what most uses of a variable reach at places of its
-    /// own, where more casts go with that than so many. None for a single
-    /// thing that tells nothing of the structure.
+    /// own. At least so many casts have to go with that where one of them tells
+    /// what it is in. Else it has to be worth the lines that define it: one cast
+    /// more goes, and half a cast for every two fields.
     pub(super) fn own_structure(&mut self, uses: &[Use], least: i32) -> Option<Ty> {
         let (var, parts) = (uses[0].var, self.parts_of(uses));
         // As long as it has no name, no function takes its address.
         let saved = self.saved_in(uses, Ty::VOID, &parts);
-        let is_worth = match parts[..] {
-            [only] => saved > 0 && saved >= least && self.tells(var, only),
-            _ => saved > least && !parts.is_empty(),
+        let is_worth = if parts.iter().any(|part| self.tells(var, *part)) {
+            saved >= least.max(1)
+        } else {
+            let lines = parts.len() as i32;
+            lines > 1 && saved - least >= CAST.max(lines / 2)
         };
-        if !is_worth {
-            return None;
-        }
-        Some(self.made(var, parts, None))
+        is_worth.then(|| self.made(var, parts, None))
     }
 
     /// Make a structure of these parts for a variable, and of so many bytes where
@@ -62,10 +62,10 @@ impl Pointers<'_> {
 
     /// Whether one thing alone says what it is in: the table of an object's
     /// functions, or the address of the next one.
-    fn tells(&mut self, var: VarId, only: Part) -> bool {
-        let next = self.cells.within(var).get(&only.place.into()).copied();
-        let is_table = self.edit.tree.types.pointee(only.ty) == Some(Ty::CODE);
-        is_table && only.place == 0 || next.is_some_and(|next| self.root(next) == var)
+    fn tells(&mut self, var: VarId, part: Part) -> bool {
+        let next = self.cells.within(var).get(&part.place.into()).copied();
+        let is_table = self.edit.tree.types.pointee(part.ty) == Some(Ty::CODE);
+        is_table && part.place == 0 || next.is_some_and(|next| self.root(next) == var)
     }
 
     /// What is at the places that uses of a variable reach: the things that most

@@ -524,6 +524,24 @@ void f(struct s_00001000_1 *param_1)
 }
 
 #[test]
+fn a_structure_is_worth_the_lines_that_define_it() {
+    let (word, half) = (Ty::unsigned(64), Ty::unsigned(32));
+    // One type for all leaves half a cast here, the other sign of a number.
+    let text = reading(&[(0, word), (8, word), (16, Ty::int(64, true))]);
+    assert!(text.contains("use((int64_t)param_1[2]);"), "{text}");
+    let text = reading(&[(0, word), (8, word), (16, half)]);
+    assert!(text.contains("use(param_1->field_10);"), "{text}");
+    // Eight of one type are too many lines for a single other one.
+    let mut places = [(0, word); 9];
+    for (at, place) in places.iter_mut().enumerate() {
+        place.0 = 8 * at as u64;
+    }
+    places[8].1 = half;
+    let text = reading(&places);
+    assert!(text.contains("use(*(uint32_t *)(param_1 + 8));"), "{text}");
+}
+
+#[test]
 fn a_field_is_what_most_uses_say() {
     let (word, half) = (Ty::unsigned(64), Ty::unsigned(32));
     let wanted = "\
@@ -780,11 +798,13 @@ void f(struct s_00001000_1 *param_1)
 
 #[test]
 fn two_addresses_in_a_structure_lead_to_different_things() {
-    let whole: [(&[u64], Ty); 2] = [(&[0, 0], Ty::unsigned(32)), (&[8], ADDRESS)];
+    let half = Ty::unsigned(32);
+    let whole: [(&[u64], Ty); 3] = [(&[0, 0], half), (&[8], ADDRESS), (&[16], half)];
     let wanted = "\
 struct s_00001000_1 {
     uint32_t *field_0;
     uint64_t field_8;
+    uint32_t field_10;
 };
 void f(struct s_00001000_1 *param_1)
 {
@@ -792,6 +812,7 @@ void f(struct s_00001000_1 *param_1)
 
     use(*param_1->field_0);
     use(param_1->field_8);
+    use(param_1->field_10);
     local_1 = (double **)&param_1->field_8;
     use(**local_1);
 }
@@ -895,16 +916,19 @@ fn what_is_multiplied_is_no_address() {
         let sum = tree.binary(Operator::Add, past, start, ADDRESS);
         let place = place_at(tree, (sum, Ty::unsigned(32)));
         let value = tree.read(place);
-        vec![use_of(tree, value)]
+        let other = there(tree, param, &[16], Ty::unsigned(32));
+        [value, other].map(|value| use_of(tree, value)).into()
     });
     let wanted = "\
 struct s_00001000_1 {
     uint32_t *field_0;
     uint64_t field_8;
+    uint32_t field_10;
 };
 void f(struct s_00001000_1 *param_1)
 {
     use(param_1->field_0[param_1->field_8 * 2]);
+    use(param_1->field_10);
 }
 ";
     assert_eq!(text, wanted);
