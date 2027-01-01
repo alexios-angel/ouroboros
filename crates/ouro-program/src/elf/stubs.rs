@@ -56,6 +56,9 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     /// Each entry of a procedure linkage table is a stub of its own, and
     /// nothing in the file points at those that are bound when first called.
     pub(super) fn stubs(&mut self) -> Result<(), Unreadable> {
+        let find = |name| self.sections.section_by_name(self.endian, name);
+        let table = find(b".got.plt").or_else(|| find(b".got"));
+        self.slots = table.map(|(_, table)| table.sh_addr(self.endian).into());
         for section in self.sections.iter() {
             if self.name_of(section).starts_with(b".plt") {
                 self.stubs_of(section)?;
@@ -157,10 +160,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             return Some(self.at(address(slot)));
         }
         let within = number_of(jump, [0xff, 0xa3])?;
-        let find = |name| self.sections.section_by_name(self.endian, name);
-        let (_, table) = find(b".got.plt").or_else(|| find(b".got"))?;
-        let table: u64 = table.sh_addr(self.endian).into();
-        Some(self.at(table.wrapping_add(address(within))))
+        Some(self.at(self.slots?.wrapping_add(address(within))))
     }
 }
 

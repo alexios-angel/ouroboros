@@ -33,6 +33,8 @@ struct Reader<'data, Elf: FileHeader<Endian = Endianness>> {
     unread: Unread,
     /// The names of what functions choose, by the addresses of those.
     choices: Vec<Choice<'data>>,
+    /// Where the table of slots is that a stub in 32-bit x86 counts from.
+    slots: Option<u64>,
     program: Program<'data>,
 }
 
@@ -98,6 +100,7 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
             sections: sections(header, data, &mut unread)?,
             unread,
             choices: Vec::new(),
+            slots: None,
             program: Program::new(Format::Elf, language),
         })
     }

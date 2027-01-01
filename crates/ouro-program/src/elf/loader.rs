@@ -49,8 +49,9 @@ impl<'data, Elf: FileHeader<Endian = Endianness>> Reader<'data, Elf> {
     /// Read all relocations. `tables` has the symbols they name.
     pub(super) fn relocations(&mut self, tables: &[Symbols<'data, Elf>]) -> Result<(), Unreadable> {
         for section in self.sections.iter() {
-            let link = section.link(self.endian);
-            let symbols = tables.iter().find(|one| one.table.section() == link);
+            let link = section.link(self.endian).0;
+            let linked = tables.binary_search_by_key(&link, |one| one.table.section().0);
+            let symbols = linked.ok().map(|at| &tables[at]);
             match section.sh_type(self.endian) {
                 elf::SHT_RELA => self.with_numbers(section, symbols)?,
                 elf::SHT_REL => self.without_numbers(section, symbols)?,
