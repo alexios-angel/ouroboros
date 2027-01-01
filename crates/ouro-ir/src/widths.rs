@@ -62,10 +62,23 @@ pub(crate) fn signature_of<'a>(known: &'a dyn Known, call: &Kind) -> Option<&'a 
     }
 }
 
-/// Whether a reader of a value gives it back, or only hands it on.
+/// Whether a value starts at the lowest byte of another one, which it is a part
+/// of.
+fn is_low_part(function: &Function, (_, skipped): (ValueId, ValueId)) -> bool {
+    function.constant(skipped) == Some(ZERO)
+}
+
+/// Whether a reader of a value gives it back, or only hands it on, or the low
+/// part of it.
 fn is_way_out(function: &Function, reader: Use) -> bool {
+    let op = &function[reader.op];
+    if let (true, [value, skipped]) = (op.kind == SubPiece, &op.operands[..]) {
+        let mut readers = function.readers(function.result(reader.op));
+        return is_low_part(function, (*value, *skipped))
+            && readers.all(|reader| is_way_out(function, reader));
+    }
     matches!(
-        function[reader.op].kind,
+        op.kind,
         Kind::Pcode(Pcode::Return { .. }) | Kind::Cf(_) | Kind::Compute(IntZExt | IntSExt)
     )
 }
@@ -261,6 +274,8 @@ impl Narrowing<'_> {
     /// of which the rest is left over, and is only given back.
     fn set_last(&self, value: ValueId) -> Result<Option<u32>, Stop> {
         let function = &*self.function;
+        // `mov eax, ebx` gives back the low half of what `bl` is set in.
+        let value = sides(function, value, SubPiece)?.map_or(value, |(whole, _)| whole);
         let Some((high, low)) = sides(function, value, Piece)? else {
             return Ok(None);
         };
@@ -283,8 +298,10 @@ impl Narrowing<'_> {
             Some((Kind::Compute(way @ (IntZExt | IntSExt)), [inner])) => (*inner, Some(*way)),
             _ => (value, None),
         };
-        if let Some(low) = self.set_last(inner)? {
-            return Ok(Shows::Low(low));
+        for value in sources(function, vec![inner])? {
+            if let Some(low) = self.set_last(value)? {
+                return Ok(Shows::Low(low));
+            }
         }
         let width = function.size_of(inner)?;
         Ok(way.map_or(Shows::Whole, |way| Shows::Widened((width, way))))
@@ -539,6 +556,33 @@ mod tests {
         // What somebody else reads as well is all meant.
         let kept = [with_low_byte("rax"), store("rdi", "r", 64), end];
         assert_eq!(gives(&kept), None);
+    }
+
+    #[test]
+    fn the_byte_is_seen_through_a_copy_of_half_of_its_register() {
+        let half = low("h", "r", 32) + &widen("g", "zext", "h");
+        let gives = |register, more: String| {
+            let lines = [with_low_byte(register), half.clone(), more, back(&["g"])];
+            given_back(&lines).0
+        };
+        assert_eq!(gives("rax", String::new()), Some((1, IntZExt)));
+        // A parameter with a new lowest byte is a new number, and what somebody
+        // else reads as well is all meant.
+        let int = Some((4, IntZExt));
+        assert_eq!(gives("rdi", String::new()), int);
+        assert_eq!(gives("rax", store("rdi", "h", 32)), int);
+        let upper = number("four", 4, 32) + &cut("m", ["r", "four"], 32);
+        assert_eq!(gives("rax", upper), int);
+        // The ways out may meet behind the copy, and the upper half is none.
+        let meets = |half: String| {
+            let to = "cf.br ^one(%h : i32)\n^one(%h2: i32):\n".to_owned();
+            let ends = widen("g", "zext", "h2") + &back(&["g"]);
+            given_back(&[with_low_byte("rax"), half, to, ends]).0
+        };
+        assert_eq!(meets(low("h", "r", 32)), Some((1, IntZExt)));
+        assert_eq!(meets(low("h", "rdi", 32)), int);
+        let upper = number("four", 4, 32) + &cut("h", ["r", "four"], 32);
+        assert_eq!(meets(upper), int);
     }
 
     /// `return rdi ? r : n;`, where the two meet before they are given back.
