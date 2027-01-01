@@ -16,6 +16,11 @@ pub(crate) struct Passing {
     /// The space the registers are in, and where the lowest byte of each is.
     space: Option<u32>,
     lowest: Vec<u64>,
+    /// For each offset from the first of these bytes to the last, those whose lowest byte is
+    /// there or behind it. Each place that code names is asked for, and so that takes two
+    /// looks.
+    from: Vec<Registers>,
+    first: u64,
     /// Those for arguments.
     pub arguments: Registers,
     /// The one a result comes in, and the one for the upper half of a wide
@@ -28,6 +33,8 @@ impl Passing {
         let mut passing = Self {
             space: conventions.register,
             lowest: Vec::new(),
+            from: Vec::new(),
+            first: 0,
             arguments: 0,
             results: [0; 2],
         };
@@ -40,7 +47,23 @@ impl Passing {
             let place = conventions.results.get(index);
             passing.results[which] = place.map_or(0, |place| passing.add(place, is_reversed));
         }
+        passing.note_offsets();
         passing
+    }
+
+    /// Work out what [`held_in`](Self::held_in) looks up.
+    fn note_offsets(&mut self) {
+        let bounds = (self.lowest.iter().min(), self.lowest.iter().max());
+        let (Some(first), Some(last)) = bounds else {
+            return;
+        };
+        let behind = |offset: u64| {
+            let bits = self.lowest.iter().enumerate();
+            bits.fold(0, |all, (index, lowest)| {
+                all | Registers::from(*lowest >= offset) << index
+            })
+        };
+        (self.first, self.from) = (*first, (*first..=*last).map(behind).collect());
     }
 
     fn add(&mut self, place: &Place, is_reversed: bool) -> Registers {
@@ -70,11 +93,11 @@ impl Passing {
         if Some(place.space) != self.space {
             return 0;
         }
-        let is_in = |lowest: &u64| lowest.wrapping_sub(place.offset) < u64::from(place.size);
-        let bits = self.lowest.iter().enumerate();
-        bits.fold(0, |all, (index, lowest)| {
-            all | Registers::from(is_in(lowest)) << index
-        })
+        let from = |offset: u64| {
+            let from = self.from.get(offset.saturating_sub(self.first) as usize);
+            from.copied().unwrap_or(0)
+        };
+        from(place.offset) & !from(place.offset.saturating_add(place.size.into()))
     }
 }
 
@@ -86,6 +109,8 @@ impl Passing {
         Self {
             space: None,
             lowest: Vec::new(),
+            from: Vec::new(),
+            first: 0,
             arguments,
             results: [0, second],
         }
@@ -113,9 +138,8 @@ mod tests {
         assert_eq!(Passing::of(&conventions).results, [4, 2]);
         conventions.bigendian = true;
         let passing = Passing::of(&conventions);
-        assert_eq!(
-            ["r38:8", "r38:4", "r3c:4"].map(|text| held(&passing, text)),
-            [1, 0, 1]
-        );
+        // Nothing is before the last byte of the first register.
+        let places = ["r38:8", "r38:4", "r3c:4", "r0:8", "r0:7", "r7:1"];
+        assert_eq!(places.map(|text| held(&passing, text)), [1, 0, 1, 4, 0, 4]);
     }
 }

@@ -94,6 +94,23 @@ enum Step {
     Lose,
 }
 
+impl Step {
+    /// Do in one what the next step does too, if that only does the same with more
+    /// registers. Says whether it is so.
+    const fn takes_in(&mut self, next: Self) -> bool {
+        match (self, next) {
+            (Self::Read(all), Self::Read(more))
+            | (Self::Push(all), Self::Push(more))
+            | (Self::Write(all), Self::Write(more))
+            | (Self::MayWrite(all), Self::MayWrite(more)) => {
+                *all |= more;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 /// What the registers can hold at an instruction.
 #[derive(Clone, Default)]
 struct Held {
@@ -244,8 +261,11 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// Note what an instruction does with some registers, if there are any.
     fn add(&mut self, step: Step, registers: Registers) {
-        if registers != 0 {
+        let start = self.ends.last().map_or(0, |ends| ends.0);
+        let last = self.steps[start..].last_mut();
+        if registers != 0 && !last.is_some_and(|last| last.takes_in(step)) {
             self.steps.push(step);
         }
     }
@@ -294,18 +314,24 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// Note that control goes to an address from the block at hand.
     fn go_to(&mut self, address: u64) {
-        let block = self
-            .body
-            .spans
-            .binary_search_by_key(&address, |span| span.0);
-        if self.job.is_other_function(address) {
-            self.steps.push(Step::Leave(self.callee(address)));
-        } else if let Ok(block) = block {
+        if let Some(block) = self.block_at(address) {
             self.next.push(block as u32);
+        } else if self.job.is_other_function(address) {
+            self.steps.push(Step::Leave(self.callee(address)));
         } else {
             self.steps.push(Step::Lose);
         }
+    }
+
+    /// The block that starts at an address. Most often it is the one after that at hand.
+    fn block_at(&self, address: u64) -> Option<usize> {
+        let (spans, next) = (&self.body.spans, self.ends.len() + 1);
+        if spans.get(next).is_some_and(|span| span.0 == address) {
+            return Some(next);
+        }
+        spans.binary_search_by_key(&address, |span| span.0).ok()
     }
 
     /// The steps of a block, and the blocks after it.
@@ -643,6 +669,14 @@ mod tests {
         // Nobody knows where it goes.
         let lost = after(&[&[op(BranchInd, "", "r8:8")]]);
         assert_eq!((lost.reads, lost.may_read), (0, FIRST));
+    }
+
+    #[test]
+    fn a_block_does_what_stands_in_it_and_no_more() {
+        let away = [op(CBranch, "", "@100c:8 r8:1")];
+        let upper = [op(Copy, "r10:8", "#1:8")];
+        let found = after(&[&away, &[new()], &upper, &[back()]]);
+        assert_eq!(found, handing_on(0, FIRST));
     }
 
     #[test]
