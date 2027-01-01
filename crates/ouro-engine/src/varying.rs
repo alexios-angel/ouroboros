@@ -35,12 +35,14 @@ pub(crate) fn named_arguments(body: &Body, job: Job<'_>) -> Option<u32> {
     let rows = rows.iter().take(straight.min(LONGEST));
     let start: Vec<_> = rows.map(|row| body.ops_of(row)).collect();
     let integers = &job.ground.target.conventions.integers;
+    // Where none comes in a register, none is put from there into memory.
+    let size = integers.first()?.size;
     if let Some(named) = named_by_the_list(body, &start, integers) {
         return Some(named);
     }
     let unnamed = unnamed(&start, integers);
     let named = (integers.len() - unnamed) as u32;
-    let mut lists = lists(body, u64::from(named * integers[0].size));
+    let mut lists = lists(body, u64::from(named * size));
     let is_varying = is_told_how_many(&start, job) || unnamed > 0 && lists.next().is_some();
     is_varying.then_some(named)
 }
@@ -258,6 +260,13 @@ mod tests {
         }
         // Nothing is put side by side.
         assert_eq!(named(&[begin("#8:4")]), None);
+    }
+
+    #[test]
+    fn nothing_is_known_where_all_arguments_are_on_the_stack() {
+        let mut target = target();
+        target.conventions.integers.clear();
+        assert_eq!(named_in(&target, &[test(), keep("r38:8", "8")]), None);
     }
 
     /// How many arguments a function has by name that starts so and could take
