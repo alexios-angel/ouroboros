@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from ouroboros._ouro import ContextDatabase, Decoded
 from ouroboros.abi.profiles import conventions, profile_for
-from ouroboros.db.program import ProgramDB
+from ouroboros.db.program import HIGHEST, ProgramDB
 from ouroboros.sleigh.decoder import Decoder, Language
 from ouroboros.sleigh.types import RawPcodeOp
 
@@ -65,6 +65,8 @@ class Analysis:
 
     def schedule(self, analyzer: str, address: int, priority: int | None = None) -> None:
         """Queue `address` for `analyzer`. An item already queued stays where it is."""
+        if address > HIGHEST:
+            return
         if priority is None:
             from ouroboros.core.registry import registry
 

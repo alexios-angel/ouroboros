@@ -31,6 +31,8 @@ LONGEST_PATCH = 16
 # The `source` of a symbol for what a library has, and the program only names or holds a
 # copy of.
 LIBRARY = "library"
+# SQLite's integers hold no higher address, so nothing of a program is above it.
+HIGHEST = (1 << 63) - 1
 
 
 @dataclass(slots=True, frozen=True)
@@ -797,22 +799,22 @@ class ProgramDB:
         return row is not None
 
     def function_at(self, entry: int) -> Function | None:
-        if entry >= 1 << 63:
-            return None  # no row holds an address past what SQLite's integers hold
+        if entry > HIGHEST:
+            return None
         row = self._db.execute("SELECT * FROM functions WHERE entry = ?", (entry,)).fetchone()
         return None if row is None else Function(row[0], row[1], bool(row[2]), *row[3:])
 
     def trampoline_at(self, entry: int) -> Trampoline | None:
         """What is known of the function at `entry` if it only passes control on."""
+        if entry > HIGHEST:
+            return None
         row = self._db.execute("SELECT * FROM trampolines WHERE entry = ?", (entry,)).fetchone()
         return None if row is None else Trampoline(*row)
 
     def call_target(self, address: int) -> int:
         """Where a call of `address` really goes: past any trampolines, to the function."""
-        row = self._db.execute(
-            "SELECT final FROM trampolines WHERE entry = ?", (address,)
-        ).fetchone()
-        return address if row is None or row[0] is None else row[0]
+        hop = self.trampoline_at(address)
+        return address if hop is None or hop.final is None else hop.final
 
     def function_named(self, name: str) -> Function | None:
         row = self._db.execute("SELECT * FROM functions WHERE name = ?", (name,)).fetchone()
@@ -861,7 +863,10 @@ class ProgramDB:
         )
 
     def add_xref(self, source: int, target: int, kind: str) -> None:
-        self._db.execute("INSERT OR IGNORE INTO xrefs VALUES (?, ?, ?)", (source, target, kind))
+        """Note what an instruction leads to, but where nothing of a program can be: what is no
+        code can read like a call of any address."""
+        if target <= HIGHEST:
+            self._db.execute("INSERT OR IGNORE INTO xrefs VALUES (?, ?, ?)", (source, target, kind))
 
     def xrefs_to(self, target: int) -> Iterator[Xref]:
         for row in self._rows("SELECT * FROM xrefs WHERE target = ? ORDER BY source", (target,)):

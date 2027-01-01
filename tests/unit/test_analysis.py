@@ -19,6 +19,7 @@ from ouroboros.analysis.session import Analysis
 from ouroboros.db.program import ProgramDB
 from ouroboros.emulation.vm import BUDGET, STOPPED, VM
 from ouroboros.loaders.common import load_binary
+from ouroboros.passes.pipeline import PassPipeline
 from ouroboros.sleigh.decoder import DecodeError
 from ouroboros.sleigh.language import Language
 from ouroboros.sleigh.types import Varnode
@@ -157,6 +158,19 @@ def test_a_call_just_past_what_was_read_at_once_is_seen(
         assert callee is not None and callee.noreturn
         caller = program.function_at(0x1000)
         assert caller is not None and caller.noreturn, "it calls what never comes back"
+
+
+def test_what_leads_below_zero_is_no_part_of_the_program(tmp_path: Path) -> None:
+    # A call and a jump, each 2 GiB down, so that they come to the highest addresses.
+    data = bytes.fromhex("e800000080 e900000080")
+    with analysed(tmp_path, code(tmp_path, data), language=X64, base=0x1000) as analysis:
+        program = analysis.program
+        assert [row.address for row in program.instructions()] == [0x1000, 0x1005]
+        noted = {xref.target for xref in program.xrefs_within(0x1000, 0x100A)}
+        assert noted == {0x1005}, "only where the call comes back to"
+        found = {detail for address, _, detail in program.findings() if address == 0x1000}
+        assert "calls 0xffffffff80001005, where the file maps nothing" in found
+        assert "0xffffffff80001005)()" in PassPipeline().decompile(analysis, 0x1000)
 
 
 def test_an_instruction_decoded_again_has_what_changed_since(tmp_path: Path) -> None:
