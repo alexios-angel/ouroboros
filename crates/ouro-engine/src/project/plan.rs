@@ -10,6 +10,7 @@ use rayon::prelude::*;
 use super::Kept;
 use super::data::Data;
 use super::mentions::{Global, Mentions};
+use super::structures::{self, Shared};
 use crate::ground::Ground;
 use crate::order::Lists;
 
@@ -29,6 +30,7 @@ pub(crate) struct Plan {
     pub globals: Vec<Placed>,
     /// What of it each file defines, by the places there.
     pub defined: Lists,
+    pub structures: Shared,
 }
 
 /// Something in memory that has a file.
@@ -50,6 +52,7 @@ impl Plan {
             functions: gathered(files.of.iter().copied(), files.names.len()),
             shared: shared(kept, &globals, &files.of, data.ground()),
             defined: gathered(globals.iter().map(|one| one.file), files.names.len()),
+            structures: structures::shared(kept, &files, data.ground()),
             globals,
             files,
         }
@@ -67,6 +70,7 @@ impl Plan {
         let mut defined = self.defined.of(file).iter();
         functions.any(|function| self.shared[*function as usize])
             || defined.any(|global| self.globals[*global as usize].is_shared)
+            || self.structures.contains_key(&file)
     }
 }
 
@@ -295,6 +299,26 @@ mod tests {
         );
         assert_eq!(taken(&[Some(byte), Some(word)]), Some(byte));
         assert_eq!(taken(&[None, None]), None);
+    }
+
+    #[test]
+    fn a_file_has_a_header_for_a_structure_alone() {
+        let none = || gathered(std::iter::empty(), 1);
+        let plan = |structures| Plan {
+            files: Files {
+                of: Vec::new(),
+                names: vec!["a.c".to_owned()],
+            },
+            headers: vec!["a.h".to_owned()],
+            functions: none(),
+            shared: Vec::new(),
+            globals: Vec::new(),
+            defined: none(),
+            structures,
+        };
+        assert!(!plan(Shared::new()).is_used(0));
+        let used = [(0, ["s_1_1".into()].into())];
+        assert!(plan(used.into()).is_used(0));
     }
 
     #[test]

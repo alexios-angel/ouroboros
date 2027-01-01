@@ -28,6 +28,14 @@ pub struct Part {
     pub ty: Ty,
 }
 
+impl Part {
+    /// The one of these that begins so many bytes from the start.
+    pub(crate) fn at(parts: &[Self], place: i64) -> Option<Self> {
+        let mut parts = parts.iter().copied();
+        parts.find(|part| i64::from(part.place) == place)
+    }
+}
+
 impl Tree {
     /// What is in the structure that a type is. None where nobody knows that,
     /// and for any other type.
@@ -48,6 +56,27 @@ impl Tree {
         };
         let parts = self.layout(self[whole].ty)?.parts.iter();
         parts.copied().find(|part| part.name == name)
+    }
+
+    /// The structures that the function at an address has itself.
+    pub fn layouts_of(&self, entry: u64) -> impl Iterator<Item = &Layout> {
+        let start = format!("s_{entry:08x}_");
+        let all = self.layouts.iter();
+        all.filter(move |layout| self.texts.get(layout.name).starts_with(&start))
+    }
+
+    /// Add a structure that the function at an address has itself, with a number
+    /// that none of its others has.
+    pub(crate) fn new_layout(&mut self, entry: u64, parts: Vec<Part>) -> Ty {
+        let is_free = |name: &String| {
+            let mut own = self.layouts_of(entry);
+            own.all(|known| self.texts.get(known.name) != name)
+        };
+        let mut names = (1..).map(|number| format!("s_{entry:08x}_{number}"));
+        let name = names.find(is_free).expect("some number is free");
+        let name = self.texts.add(&name);
+        self.layouts.push(Layout { name, parts });
+        self.types.add(Type::Struct(name))
     }
 
     /// Add what is in a structure, if that is not known.

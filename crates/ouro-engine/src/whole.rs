@@ -34,6 +34,8 @@ pub struct Made<'a> {
     pub index: usize,
     /// Where it starts.
     pub entry: u64,
+    /// The structures that it has, each with an empty line after it.
+    pub structures: &'a str,
     /// Its C, or why it has none.
     pub text: Result<&'a str, Refused>,
     /// What its C was written from.
@@ -250,11 +252,12 @@ impl Work<'_> {
         MAKER.with_borrow_mut(|maker| {
             let (found, made) = maker.make(ground.job(entry, jumps), self.known);
             ground.functions.tell(index, found);
-            let (text, tree) = maker.made();
+            let (structures, text, tree) = maker.made();
             if is_last {
                 (self.take)(Made {
                     index,
                     entry,
+                    structures,
                     text: made.map(|()| text),
                     tree,
                 });

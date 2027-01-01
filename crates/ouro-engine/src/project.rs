@@ -11,6 +11,7 @@
 //! | `mentions` | what a function mentions that stands elsewhere     |
 //! | `plan`     | which file has what, and which of it others use    |
 //! | `needs`    | what has to stand before the functions of a file   |
+//! | `structures` | where the structures of a program are defined    |
 //! | `source`   | a source file and its header                       |
 
 use std::sync::OnceLock;
@@ -31,6 +32,7 @@ mod mentions;
 mod needs;
 mod plan;
 mod source;
+mod structures;
 
 use data::Data;
 pub(crate) use draft::Draft;
@@ -71,6 +73,8 @@ pub(crate) struct Project<'a> {
 
 /// What there is of a function until its file is written.
 pub(crate) struct Kept {
+    /// The structures that it has, each with an empty line after it.
+    structures: Box<str>,
     /// Its C, packed: that of a large program is more than memory should hold.
     packed: Box<[u8]>,
     /// What stands before its body. Empty for a function that has no C.
@@ -124,12 +128,14 @@ impl<'a> Project<'a> {
         }
         let kept = match &made.text {
             Ok(text) => Kept {
-                packed: compress_prepend_size(text.as_bytes()).into(),
+                structures: made.structures.into(),
+                packed: packed(text),
                 heading: text.split("\n{\n").next().unwrap_or_default().into(),
                 mentions: Mentions::of(made.tree, self.ground),
             },
             Err(refused) => Kept {
-                packed: compress_prepend_size(refused.instead_of(made.entry).as_bytes()).into(),
+                structures: Box::default(),
+                packed: packed(&refused.instead_of(made.entry)),
                 heading: Box::default(),
                 mentions: Mentions::default(),
             },
@@ -140,7 +146,9 @@ impl<'a> Project<'a> {
 
     /// Write the files, once every function is done.
     pub fn write(self, files: Files, known: &Surveyed<'_>) -> io::Result<Written> {
-        let kept: Vec<Option<Kept>> = self.kept.into_iter().map(OnceLock::into_inner).collect();
+        let kept = self.kept.into_iter().map(OnceLock::into_inner);
+        let mut kept: Vec<Option<Kept>> = kept.collect();
+        structures::share(&mut kept, &files);
         let data = Data::of(known);
         let plan = Plan::of(files, &kept, &data);
         let writer = Writer {
@@ -169,8 +177,9 @@ impl<'a> Project<'a> {
 
 impl Kept {
     /// Its C.
-    fn text(&self) -> Vec<u8> {
-        decompress_size_prepended(&self.packed).expect("it was packed here")
+    fn text(&self) -> String {
+        let text = decompress_size_prepended(&self.packed).expect("it was packed here");
+        String::from_utf8(text).expect("it is C")
     }
 
     /// Whether it has C. One that has none has a comment that says why.
@@ -188,6 +197,10 @@ impl Written {
     }
 }
 
+fn packed(text: &str) -> Box<[u8]> {
+    compress_prepend_size(text.as_bytes()).into()
+}
+
 /// Write a source file and its header, each if there is anything in it.
 fn put_both(draft: &Draft<'_>, paths: [&String; 2], texts: [&[u8]; 2]) -> io::Result<Written> {
     let each = paths.into_iter().zip(texts);
@@ -200,7 +213,7 @@ fn put_both(draft: &Draft<'_>, paths: [&String; 2], texts: [&[u8]; 2]) -> io::Re
 
 #[cfg(test)]
 mod tests {
-    use ouro_core::Opcode::{Call, Copy, Load, Return, Store};
+    use ouro_core::Opcode::{Call, Copy, IntAdd, IntZExt, Load, Return, Store};
     use ouro_ir::objects::Reference;
     use ouro_program::Program;
     use ouro_sleigh::pcode::PcodeOp;
@@ -339,6 +352,153 @@ uint64_t FUN_00001800(uint64_t *param_1);
 ";
         let found = written("header", [&calls(), &reads()], ["a.c", "lib/b.cc"]);
         assert_eq!(found, files(wanted));
+    }
+
+    /// Reads two numbers at places of their own and gives their sum.
+    fn reads_two() -> Vec<Vec<PcodeOp>> {
+        vec![
+            vec![
+                op(IntAdd, "u10:8", "r38:8 #8:8"),
+                op(Load, "u18:8", "#3:4 u10:8"),
+            ],
+            vec![
+                op(IntAdd, "u10:8", "r38:8 #10:8"),
+                op(Load, "u20:4", "#3:4 u10:8"),
+                op(IntZExt, "u28:8", "u20:4"),
+            ],
+            vec![op(IntAdd, "r0:8", "u18:8 u28:8")],
+            back(),
+        ]
+    }
+
+    #[test]
+    fn a_structure_stands_in_the_file_of_its_function() {
+        let wanted = "\
+=== a.c
+#include \"ouro.h\"
+#include \"a.h\"
+
+#include \"b.h\"
+
+uint64_t FUN_00001000(struct s_00001800_1 *param_1)
+{
+    return FUN_00001800(param_1);
+}
+=== a.h
+#pragma once
+
+#include \"ouro.h\"
+
+struct s_00001800_1;
+
+uint64_t FUN_00001000(struct s_00001800_1 *param_1);
+=== b.c
+#include \"ouro.h\"
+#include \"b.h\"
+
+uint64_t FUN_00001800(struct s_00001800_1 *param_1)
+{
+    return param_1->field_8 + param_1->field_10;
+}
+=== b.h
+#pragma once
+
+#include \"ouro.h\"
+
+struct s_00001800_1 {
+    uint8_t gap_0[8];
+    uint64_t field_8;
+    uint32_t field_10;
+};
+
+uint64_t FUN_00001800(struct s_00001800_1 *param_1);
+";
+        let calls = [vec![op(Call, "", "@1800:8")], back()];
+        let found = written("structure", [&calls, &reads_two()], ["a.c", "b.c"]);
+        assert_eq!(found, files(wanted));
+    }
+
+    #[test]
+    fn a_structure_that_no_other_file_uses_stands_in_the_source() {
+        let wanted = "\
+#include \"ouro.h\"
+
+struct s_00001800_1 {
+    uint8_t gap_0[8];
+    uint64_t field_8;
+    uint32_t field_10;
+};
+
+static uint64_t FUN_00001800(struct s_00001800_1 *param_1)
+{
+    return param_1->field_8 + param_1->field_10;
+}
+";
+        let mut found = written("private", [&[back()], &reads_two()], ["a.c", "b.c"]);
+        assert_eq!(found.pop(), Some(("b.c".to_owned(), wanted.to_owned())));
+    }
+
+    #[test]
+    fn a_file_includes_the_header_of_a_structure_it_uses() {
+        // The first uses what the second takes only to hand it to the third.
+        let sets = vec![
+            op(IntAdd, "u10:8", "r38:8 #8:8"),
+            op(Store, "", "#3:4 u10:8 #1:8"),
+        ];
+        let first = [sets, vec![op(Call, "", "@1800:8")], back()];
+        let second = [vec![op(Call, "", "@1900:8")], back()];
+        let given = ground(b"");
+        let all = [
+            (CODE, &first[..]),
+            (CODE + 0x800, &second),
+            (CODE + 0x900, &reads_two()),
+        ];
+        put_code(&given, &all);
+        let files = Files {
+            of: vec![0, 1, 2],
+            names: ["a.c", "b.c", "c.c"].map(str::to_owned).to_vec(),
+        };
+        let found = divided("third", &given, files);
+        let (path, text) = &found[0];
+        assert_eq!(path, "a.c");
+        assert!(text.contains("#include \"c.h\"\n"), "{text}");
+        assert!(text.contains("param_1->field_8 = 1;"), "{text}");
+    }
+
+    #[test]
+    fn a_file_has_one_structure_for_all_with_the_same_in_them() {
+        let wanted = "\
+#include \"ouro.h\"
+#include \"a.h\"
+
+struct s_00001000_1 {
+    uint8_t gap_0[8];
+    uint64_t field_8;
+    uint32_t field_10;
+};
+
+uint64_t FUN_00001000(struct s_00001000_1 *param_1)
+{
+    return param_1->field_8 + param_1->field_10;
+}
+
+static uint64_t FUN_00001800(struct s_00001000_1 *param_1)
+{
+    return param_1->field_8 + param_1->field_10;
+}
+";
+        let both = [&reads_two()[..], &reads_two()];
+        let found = written("same", both, ["a.c", "a.c"]);
+        assert_eq!(found[0].1, wanted);
+        // Each of two files has its own, and so has what is not the same.
+        let mut other = reads_two();
+        other[0][0] = op(IntAdd, "u10:8", "r38:8 #18:8");
+        let apart = written("apart", both, ["a.c", "b.c"]);
+        let unlike = written("unlike", [both[0], &other], ["a.c", "a.c"]);
+        for found in [apart, unlike] {
+            let own = "struct s_00001800_1 {";
+            assert!(found.iter().any(|(_, text)| text.contains(own)));
+        }
     }
 
     #[test]
@@ -592,6 +752,7 @@ static const uint64_t DAT_00002028[2] = {(uint64_t)FUN_00001800, (uint64_t)DAT_0
             project.keep(&Made {
                 index,
                 entry: functions.starts()[index],
+                structures: "",
                 text: Ok("FILE *f(void)\n{\n}\n\n"),
                 tree: &tree,
             });

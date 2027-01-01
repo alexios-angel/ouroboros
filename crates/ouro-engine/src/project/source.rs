@@ -37,7 +37,7 @@ impl Writer<'_> {
             if kept.has_c() && !self.plan.shared[*number as usize] {
                 text.extend(b"static ");
             }
-            text.extend(kept.text());
+            text.extend(kept.text().into_bytes());
             // The empty line that ends each function stands before it here.
             text.pop();
         }
@@ -58,6 +58,8 @@ impl Writer<'_> {
         let globals = self.defined(file).filter(|placed| placed.is_shared);
         let mut out = "#pragma once\n\n#include \"ouro.h\"\n".to_owned();
         put_block(&mut out, headers.lines());
+        put_block(&mut out, self.named(file, shared.clone()).into_iter());
+        self.put_structures(&mut out, file, true);
         put_block(
             &mut out,
             globals.map(|placed| self.data.declaration(BORROWED, placed.global) + ";"),
@@ -85,6 +87,7 @@ impl Writer<'_> {
                 .iter()
                 .map(|name| format!("#include \"{name}\"")),
         );
+        self.put_structures(&mut out, file, false);
         put_block(&mut out, needs.told.into_values());
         put_block(
             &mut out,
@@ -165,7 +168,13 @@ impl Writer<'_> {
                 .extend(others.map(|place| &self.plan.headers[place][..]));
             mentions.outside.iter().for_each(|one| needs.outside(one));
             let types = mentions.types.iter();
-            types.for_each(|ty| needs.headers.add_type(ty));
+            types.for_each(|ty| match self.home(ty) {
+                Some(home) if home != file => {
+                    needs.others.insert(&self.plan.headers[home]);
+                }
+                Some(_) => {}
+                None => needs.headers.add_type(ty),
+            });
         }
         needs
     }
@@ -212,7 +221,14 @@ impl Writer<'_> {
         }
     }
 
-    fn kept(&self, function: u32) -> Option<&Kept> {
+    /// Write the structures of a file, each after an empty line.
+    fn put_structures(&self, out: &mut String, file: usize, are_shared: bool) {
+        for structure in self.structures(file, are_shared) {
+            put_block(out, std::iter::once(structure));
+        }
+    }
+
+    pub(super) fn kept(&self, function: u32) -> Option<&Kept> {
         self.kept[function as usize].as_ref()
     }
 

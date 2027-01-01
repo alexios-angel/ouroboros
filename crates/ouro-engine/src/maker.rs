@@ -98,7 +98,8 @@ pub(crate) struct Maker {
     body: Body,
     refers: Refers,
     tree: Tree,
-    /// The C of the function at hand.
+    /// The structures of the function at hand, and its C.
+    structures: String,
     text: String,
 }
 
@@ -146,9 +147,10 @@ impl Maker {
         (found, made.unwrap_or(Err(Refused::Failed)))
     }
 
-    /// The C of the function that was made last, and what it was written from.
-    pub fn made(&self) -> (&str, &Tree) {
-        (&self.text, &self.tree)
+    /// The structures of the function that was made last, its C, and what that
+    /// was written from.
+    pub fn made(&self) -> (&str, &str, &Tree) {
+        (&self.structures, &self.text, &self.tree)
     }
 
     /// Take a function through all steps.
@@ -252,5 +254,10 @@ impl Maker {
         };
         printer.write(&name, &mut self.text);
         self.text.push('\n');
+        self.structures.clear();
+        for layout in self.tree.layouts_of(job.entry) {
+            ouro_print::write_layout(&self.tree, layout, &mut self.structures);
+            self.structures.push('\n');
+        }
     }
 }

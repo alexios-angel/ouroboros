@@ -6,6 +6,7 @@
 //! | `*(uint32_t *)(p + i * 4)` | `p[i]`             |
 //! | `f((uint32_t *)(p + 8))`   | `f(p + 2)`         |
 //! | `q = *(uint64_t *)(p + 8)` | `q = p[1]`         |
+//! | `*(uint32_t *)(p + 8)`     | `p->field_8`       |
 //! | `p & 7`                    | `(uint64_t)p & 7`  |
 //!
 //! A processor keeps an address in a register like any other number. What a
@@ -16,8 +17,8 @@
 //! tried, and the one is taken that most casts go with. Whatever is chosen, the
 //! C does the same.
 //!
-//! What has more than two things of several sizes, each at a place of its own,
-//! is a structure and no array of anything: its address stays a number here.
+//! What has several things, each at a place of its own, is a structure where
+//! more casts go with that than with any one type.
 //!
 //! After rev.ng's analysis of data layouts, read for its ideas. None of its
 //! code is here.
@@ -26,10 +27,12 @@
 //! |---------|-------------------------------------------------------------|
 //! | `asked` | what each use of a variable says of what it holds           |
 //! | `calls` | what those that take and give an address say of it          |
+//! | `fields` | structures                                                 |
 //! | `write` | how each use is written once the variable has its type      |
 
 mod asked;
 mod calls;
+mod fields;
 mod write;
 
 use smallvec::SmallVec;
@@ -70,6 +73,9 @@ pub fn pointers<'t>(tree: &'t mut Tree, entry: u64, around: &'t dyn Around) {
     pass.retype();
     pass.edit.keep();
 }
+
+/// What a cast of an address counts, where another one counts half of that.
+const CAST: i32 = 2;
 
 /// What is known of the variables that hold the same addresses.
 #[derive(Clone, Copy)]
@@ -196,16 +202,13 @@ impl Pointers<'_> {
     }
 
     /// The type that most casts go with, by all uses of some variables. None
-    /// where more would come than go, and for a structure.
-    fn best(&self, uses: &[Use]) -> Option<Ty> {
+    /// where more would come than go.
+    fn best(&mut self, uses: &[Use]) -> Option<Ty> {
         let tree = &*self.edit.tree;
         let count = match tree.types.get(tree[uses[0].var].ty) {
             Type::Array(_, count) => Some(count),
             _ => None,
         };
-        if count.is_none() && self.is_structure(uses) {
-            return None;
-        }
         let mut asked = SmallVec::<[Ty; 8]>::new();
         for used in uses {
             if let Way::Reached(to) | Way::Taken(to) = used.way
@@ -221,43 +224,51 @@ impl Pointers<'_> {
         let saved = asked.iter().rev();
         let saved = saved.map(|to| (self.saved(uses, *to, count), *to));
         let best = saved.max_by_key(|(saved, _)| *saved);
-        best.filter(|(saved, _)| *saved >= least).map(|(_, to)| to)
+        let best = best.filter(|(saved, _)| *saved >= least);
+        let least = best.map_or(0, |(saved, _)| saved);
+        if count.is_none()
+            && let Some(own) = self.own_structure(uses, least)
+        {
+            return Some(own);
+        }
+        best.map(|(_, to)| to)
     }
 
-    /// Whether things of several sizes are at an address, each at a place of
-    /// its own. Two of them are no reason to leave the casts of both.
-    fn is_structure(&self, uses: &[Use]) -> bool {
-        let field = |used: &Use| match used.way {
-            Way::Reached(to) => Some((used.offset?, self.size_of(to)? as i64)),
-            _ => None,
-        };
-        let mut fields: SmallVec<[(i64, i64); 8]> = uses.iter().filter_map(field).collect();
-        fields.sort_unstable();
-        fields.dedup();
-        let is_mixed = fields.iter().any(|(_, size)| *size != fields[0].1);
-        let is_apart = |two: &[(i64, i64)]| two[0].0.saturating_add(two[0].1) <= two[1].0;
-        fields.len() > 2 && is_mixed && fields.windows(2).all(is_apart)
-    }
-
-    /// How many casts fewer there are where a variable is the address of what
-    /// has type `to`, or an array of so many bytes is one of that type.
+    /// How many casts fewer there are, each counted as [`CAST`], where a variable
+    /// is the address of what has type `to`, or an array of so many bytes is one
+    /// of that type.
     ///
     /// Where an array is worked with as a number it has a cast already.
     fn saved(&self, uses: &[Use], to: Ty, count: Option<u64>) -> i32 {
+        if let Some(layout) = self.edit.tree.layout(to).filter(|_| count.is_none()) {
+            return self.saved_in(uses, to, &layout.parts);
+        }
         let size = self.size_of(to);
         let is_whole = |count: u64| size.is_some_and(|size| count.is_multiple_of(size));
         if count.is_some_and(|count| !is_whole(count)) {
             return i32::MIN;
         }
-        let cost = i32::from(count.is_none());
+        let cost = if count.is_none() { CAST } else { 0 };
         let each = uses.iter().map(|used| match used.way {
             _ if used.is_number(size) => -cost,
-            Way::Reached(there) => i32::from(self.is_same(there, to)),
-            Way::Taken(there) => i32::from(self.goes_for(to, there)),
+            Way::Reached(there) => self.reaches(to, there),
+            Way::Taken(there) if self.goes_for(to, there) => CAST,
             Way::Passed => -cost,
-            Way::Handed | Way::Worked => 0,
+            Way::Taken(_) | Way::Handed | Way::Worked => 0,
         });
         each.sum()
+    }
+
+    /// What it saves to read or set what has one type at the address of what
+    /// has another. A number with the other sign is cast itself then.
+    fn reaches(&self, to: Ty, there: Ty) -> i32 {
+        if self.is_same(to, there) {
+            CAST
+        } else if self.is_as_wide(to, there) {
+            CAST / 2
+        } else {
+            0
+        }
     }
 
     /// How many bytes what has a type takes. None where that is not known.
@@ -275,12 +286,16 @@ impl Pointers<'_> {
         one == other || types.bare(one) != Ty::VOID && types.bare(one) == types.bare(other)
     }
 
+    /// Whether two types are the same, or whole numbers of as many bits.
+    fn is_as_wide(&self, one: Ty, other: Ty) -> bool {
+        let bits = |ty| self.edit.tree.types.bare(ty).whole().map(|(bits, _)| bits);
+        bits(one).is_some() && bits(one) == bits(other) || self.is_same(one, other)
+    }
+
     /// Whether the address of what has one type goes where that of another
     /// does without a cast: C asks only for as many bits.
     fn goes_for(&self, to: Ty, wanted: Ty) -> bool {
-        let bits = |ty| self.edit.tree.types.bare(ty).whole().map(|(bits, _)| bits);
-        let is_as_wide = bits(to).is_some() && bits(to) == bits(wanted);
-        wanted == Ty::VOID || is_as_wide || self.is_same(to, wanted)
+        wanted == Ty::VOID || self.is_as_wide(to, wanted)
     }
 
     /// What is known of a variable, and of all that hold the same addresses.

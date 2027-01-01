@@ -64,14 +64,18 @@ impl Pointers<'_> {
     /// Write one use of a variable that is the address of what has type `to`:
     /// what is added to it in elements of that type, in place of bytes.
     fn use_as(&mut self, used: &Use, to: Ty) {
-        let size = self.size_of(to);
-        if used.is_number(size) {
+        let (size, field) = (self.size_of(to), self.field_for(used, to));
+        if field.is_none() && used.is_number(size) {
             if !self.is_array(used.read) {
                 self.make_number(used.read);
             }
             return;
         }
         let mut value = used.read;
+        if let Some(field) = field {
+            self.point_at(used, to, field);
+            value = used.value;
+        }
         while value != used.value
             && let Some((sum, added)) = self.sum_of(value)
         {
@@ -113,19 +117,27 @@ impl Pointers<'_> {
     }
 
     /// Leave out the cast of an address to its own type, and write what is
-    /// there as `p[i]`.
+    /// there as `p[i]` or `p->f`.
     fn reach(&mut self, read: ExprId, value: ExprId, cast: ExprId) {
         let to = |expr: ExprId| self.edit.tree.types.pointee(self.edit.tree[expr].ty);
-        let (given, wanted) = (to(value), to(cast));
-        if !given
-            .zip(wanted)
-            .is_some_and(|(given, wanted)| self.is_same(given, wanted))
-        {
+        let Some((given, wanted)) = to(value).zip(to(cast)) else {
+            return;
+        };
+        let place = match self.edit.uses.above(cast) {
+            Above::Expr(place) => Some(place),
+            _ => None,
+        };
+        if !self.is_same(given, wanted) && !place.is_some_and(|place| self.hold_as(place, given)) {
             return;
         }
-        let Above::Expr(place) = self.edit.uses.above(cast) else {
+        let Some(place) = place else {
             return self.edit.put(cast, value);
         };
+        if let (ExprKind::Deref(_), ExprKind::Address(field)) =
+            (self.edit.tree[place].kind, self.edit.tree[value].kind)
+        {
+            return self.edit.put(place, field);
+        }
         let index = match self.edit.tree[place].kind {
             ExprKind::Deref(_) => self.index_from(read, value),
             ExprKind::Element(_, index) => self.index_past(read, value, index),
@@ -137,6 +149,28 @@ impl Pointers<'_> {
         } else {
             self.edit.put(cast, value);
         }
+    }
+
+    /// Have a place hold a whole number of type `ty`, where one as wide is read
+    /// or set there: that is cast. Says whether it could be done.
+    fn hold_as(&mut self, place: ExprId, ty: Ty) -> bool {
+        let tree = &mut *self.edit.tree;
+        let is_place = matches!(tree[place].kind, ExprKind::Deref(_) | ExprKind::Element(..));
+        if !is_place || !self.is_as_wide(self.edit.tree[place].ty, ty) {
+            return false;
+        }
+        if let Some(read) = self.edit.read_of(place) {
+            let inner = self.edit.tree.expr(ExprKind::Read(place), ty);
+            self.edit.tree[read].kind = ExprKind::Cast(inner);
+            self.edit.hold_parts(inner);
+            self.edit.hold_parts(read);
+        } else if let Some(assign) = self.edit.set_alone(place) {
+            self.edit.set_as(assign, ty);
+        } else {
+            return false;
+        }
+        self.edit.tree[place].ty = ty;
+        true
     }
 
     /// Have an address that memory is set to, or that comes from there, be one

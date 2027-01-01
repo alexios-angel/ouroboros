@@ -543,8 +543,8 @@ with the Python it replaces over the whole test corpus.
   Rust.
 - **Being built:** `ouro-engine`, the whole way in Rust. It writes C for a
   stripped Chromium, 802,698 functions, in 33 seconds with 24 threads, and
-  `ouro source` uses it. `ouro decompile` does not yet: its C has no structures
-  so far, and some passes are only in Python.
+  `ouro source` uses it. `ouro decompile` does not yet: some passes are only in
+  Python.
 - **Still Python in `ouro`:** types, the C printer, the loaders and the emulator.
 - **Staying in Python:** the command line, everything that speaks Ghidra, the
   readers for C, Java and JavaScript source, and the place to try out a new pass.

@@ -155,7 +155,7 @@ fn is_in_ouro(name: &str) -> bool {
 }
 
 /// The names in a text of C.
-fn words(text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|letter: char| letter != '_' && !letter.is_ascii_alphanumeric())
 }
 

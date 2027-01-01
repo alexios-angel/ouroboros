@@ -169,13 +169,13 @@ void reads(uint64_t p1, uint64_t p2, uint64_t p3, uint64_t p4)
     use(*(uint64_t *)(p4 + 16));
 }
 --- after
-void reads(uint64_t p1, uint64_t *p2, uint64_t *p3, uint64_t *p4)
+void reads(struct s_09000000_1 *p1, struct s_09000000_2 *p2, uint64_t *p3, uint64_t *p4)
 {
-    use(*(uint64_t *)p1);
-    use(*(uint32_t *)(p1 + 8));
-    use(*(uint32_t *)(p1 + 12));
-    use(*p2);
-    use(*(uint32_t *)(p2 + 1));
+    use(p1->field_0);
+    use(p1->field_8);
+    use(p1->field_c);
+    use(p2->field_0);
+    use(p2->field_8);
     use(*p3);
     use(*(uint8_t *)p3);
     use(p3[1]);

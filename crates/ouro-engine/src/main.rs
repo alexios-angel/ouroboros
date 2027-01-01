@@ -148,7 +148,7 @@ impl Output {
 
     fn take(&self, made: &Made<'_>) {
         let text = match &made.text {
-            Ok(text) => (*text).to_owned(),
+            Ok(text) => made.structures.to_owned() + text,
             Err(refused) => self.excuse(made.entry, refused),
         };
         self.letters.fetch_add(text.len() as u64, Ordering::Relaxed);
