@@ -127,8 +127,10 @@ impl<'data> Program<'data> {
         mut segments: Vec<Segment<'data>>,
         unread: &mut Unread,
     ) -> Result<(), Unreadable> {
-        for segment in &segments {
+        for segment in &mut segments {
             unread.share(segment.bytes.len() + segment.name.len())?;
+            // No address is past the last one.
+            segment.size = segment.size.min(u64::MAX - segment.start);
         }
         segments.sort_by_key(|segment| segment.start);
         self.segments = segments;
@@ -178,6 +180,10 @@ impl<'data> Program<'data> {
     }
 
     fn settle_starts(&mut self) {
+        for start in &mut self.starts {
+            // What ends before it begins does not say where it ends.
+            start.end = start.end.filter(|end| *end > start.address);
+        }
         self.starts.sort_by_key(|start| start.address);
         self.starts.dedup_by(|later, first| {
             let same = later.address == first.address;
@@ -264,6 +270,31 @@ mod tests {
         assert_eq!(starts.collect::<Vec<_>>(), [16, 24]);
         let behind = [8, 16, 24].map(|stub| program.behind(stub));
         assert_eq!(behind, [Some(32), Some(32), None]);
+    }
+
+    #[test]
+    fn nothing_ends_before_it_begins() {
+        let mut program = program();
+        let until = |end| Start {
+            end: Some(end),
+            ..Start::at(8, Sources::SYMBOL)
+        };
+        program.starts = vec![until(16), until(4), until(8)];
+        program.settle();
+        assert_eq!(program.functions(), [until(16)]);
+        let segment = Segment {
+            name: ".bss".into(),
+            start: u64::MAX - 7,
+            size: 16,
+            bytes: &[],
+            readable: true,
+            writable: true,
+            sealed: false,
+            executable: false,
+        };
+        let mut unread = Unread::of(&[0; 4]);
+        program.set_segments(vec![segment], &mut unread).unwrap();
+        assert_eq!(program.segments()[0].size, 7);
     }
 
     #[test]
