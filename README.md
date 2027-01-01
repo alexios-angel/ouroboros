@@ -5,37 +5,109 @@
   </picture>
 </p>
 
-# Feed it a program. Get back C you can read. 😎
+<p align="center">
+  <a href="https://github.com/alexios-angel/ouroboros/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/alexios-angel/ouroboros?color=2c8a73"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0 WITH LLVM-exception" src="https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-2c8a73"></a>
+  <img alt="Python 3.12 or later" src="https://img.shields.io/badge/Python-3.12%2B-2c8a73">
+  <img alt="Linux, macOS and Windows" src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-2c8a73">
+</p>
 
-Most programs reach you as *machine code*: long rows of numbers that a
-processor understands and people don't. `ouro` reads those numbers and writes
-the program down again as C. That is called **decompiling**, and it answers one
-question: *what does this program really do?*
+# Ouroboros
 
-People ask that when they hunt for bugs, check a suspicious file, rescue an old
-program whose source code is lost, or solve hacking puzzles for fun.
+Ouroboros is a reverse engineering and decompilation suite. It reads compiled
+programs for Linux, Windows and macOS and writes them as C, C++ or Rust that a
+person can read: one function at a time, or a whole program as a folder of
+source files. It is made for security research, malware analysis, and work on
+programs whose source code is lost.
 
-**Two ways in:**
+[Installation](#installation) ·
+[Quick start](#quick-start) ·
+[Commands](#commands) ·
+[Supported inputs](#supported-inputs) ·
+[Advanced use](#advanced-use) ·
+[Limitations](#limitations) ·
+[Development](#development)
 
-- 🐣 **New to this?** Read on. In two minutes you will have cracked a vault.
-- 🤿 **Do this for a living?** Jump to [the deep end](#-the-deep-end):
-  deobfuscation, an emulated Windows that can lie, a debugger that runs
-  backwards, your Ghidra scripts, and a plain list of what is missing.
+## Features
 
-> An *ouroboros* is a snake that eats its own tail. A compiler turns C into
-> machine code, and `ouro` turns machine code back into C. Full circle. 🐍
+- **Readable C.** Loops, conditions, types, structures and library calls are
+  recovered, and the tricks of optimising compilers are undone.
+- **Whole programs.** `ouro source` writes a program as source files and headers,
+  on all cores. Chromium (379 MB) takes about a minute and a half and 4.4 GB of
+  memory on a four-core machine from 2020.
+- **Deobfuscation.** Mixed boolean-arithmetic, opaque predicates, control-flow
+  flattening, and code or imports that only appear at run time.
+- **Emulation.** A program runs against a model of Linux, Windows or macOS and is
+  never started for real. The debugger can step backwards.
+- **Ghidra compatibility.** Many Ghidra scripts in Python and its command lines
+  work, without Java and without Ghidra.
+- **Open results.** Each analysis is one SQLite file. Exports include JSON, SARIF,
+  STIX and HTML.
 
-## 🔐 Watch it crack a vault
+## Installation
 
-Here is a small program that guards a secret:
+The [releases page](https://github.com/alexios-angel/ouroboros/releases) has
+packages for Linux, macOS and Windows, and the command that installs them with uv
+or pip. They need Python 3.12 or later.
 
-```console
-$ ./vault hello
-Nope.
+`pip install ouroboros` installs an unrelated project with the same name.
+
+To build from source you need [git](https://git-scm.com/downloads),
+[uv](https://docs.astral.sh/uv/getting-started/installation/) and
+[Rust](https://rustup.rs) 1.95 or later:
+
+```bash
+git clone https://github.com/alexios-angel/ouroboros.git
+cd ouroboros
+uv run ouro --help
 ```
 
-Nobody gave us its source code. Open the program itself, and this is what you
-find:
+The first start takes a few minutes, because it builds the Rust parts. In a
+source checkout, put `uv run` in front of every `ouro` command below.
+
+## Quick start
+
+Print a whole program as C:
+
+```bash
+ouro decompile path/to/program --high
+```
+
+Write it as a folder of source files and headers:
+
+```bash
+ouro source path/to/program -o folder
+```
+
+Print a single function. This sample is in the repository:
+
+```bash
+ouro decompile tests/corpus/elf-x86_64/basic.O2 --function gcd --high
+```
+
+```c
+uint32_t gcd(uint32_t param_1, uint32_t param_2)
+{
+    while (param_2 != 0) {
+        uint32_t local_1 = param_2;
+        param_2 = param_1 % param_2;
+        param_1 = local_1;
+    }
+    return param_1;
+}
+```
+
+A compiled program rarely holds the names of parameters and variables, so
+`param_1` and `local_1` are made up. The original is in
+[basic.c](tests/corpus/src/basic.c).
+
+`ouro decompile` keeps its work in `program.ouro`, next to the program. You can
+stop it with Ctrl+C at any time, and the same command continues from there.
+
+## Example
+
+This program checks a password, and its names were stripped. A disassembler shows
+machine code and the instructions it stands for:
 
 ```
 83 ff 02                cmp    $0x2,%edi
@@ -48,13 +120,10 @@ e8 c6 ff ff ff          call   1080
 74 15                   je     10d5
 ```
 
-The numbers are on the left. On the right is the same thing spelled out, which
-is called *assembly*. Somewhere in there, a password is checked. Good luck!
-
-Or ask `ouro`:
+Ouroboros shows what the program does:
 
 ```console
-$ uv run ouro decompile vault --high
+$ ouro decompile vault --high
 ```
 
 ```c
@@ -73,14 +142,11 @@ int main(int argc, char **argv)
 }
 ```
 
-Spotted the password? 😎 This is what `ouro` really prints, without the
-comments and `#include` lines at the top.
-
-It can also play the program inside a pretend computer. The real one never
-starts, and you still catch it comparing your guess with the answer:
+The comments and `#include` lines at the top are left out here. The emulator
+follows the same program without starting it, and records the comparison:
 
 ```console
-$ uv run ouro emulate vault --argument hello
+$ ouro emulate vault --argument hello
 ...
       80  0x00101084  library call: strcmp("hello", "tail-eater") = 0xffffffff
       98  0x00101074  library call: puts("Nope.") = 1
@@ -88,13 +154,10 @@ $ uv run ouro emulate vault --argument hello
 ...
 ```
 
-Moral of the story: programs are bad at keeping secrets. 🤫
-
 <details>
-<summary><b>Build this vault yourself</b></summary>
+<summary><b>Build this example</b></summary>
 
-You need Linux and `gcc`. Get `ouro` first (see below), then save this as
-`vault.c` in its folder:
+On Linux with `gcc`, save this as `vault.c`:
 
 ```c
 #include <stdio.h>
@@ -117,169 +180,95 @@ int main(int argc, char **argv)
 
 ```bash
 gcc -O2 vault.c -o vault
-strip vault          # throws the names away, as many finished programs do
-uv run ouro decompile vault --high
+strip vault          # removes the names, as in many released programs
+ouro decompile vault --high
 ```
 
-Another version of `gcc` may give slightly different numbers.
+The output can differ slightly with the version of `gcc`.
 
 </details>
 
-## 🚀 Try it yourself
+## Output styles
 
-In a hurry? The [releases page](https://github.com/alexios-angel/ouroboros/releases)
-has `ouro` ready to install for Linux, macOS and Windows, with one command and
-without Rust.
-
-To build it yourself, with the practice programs beside it, you need three things:
-[git](https://git-scm.com/downloads),
-[uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches
-Python and everything else for you, and [Rust](https://rustup.rs) 1.95 or newer,
-which the fast parts are written in. The first start takes a few minutes, because
-it builds them. No Java, no account.
-
-```bash
-git clone https://github.com/alexios-angel/ouroboros.git
-cd ouroboros
-uv run ouro decompile tests/corpus/elf-x86_64/basic.O2 --function gcd --high
-```
-
-The last line opens a practice program that comes with the project and prints
-one piece of it. Say hello to Euclid's way of finding the greatest common
-divisor, a recipe more than 2,000 years old:
-
-```c
-uint32_t gcd(uint32_t param_1, uint32_t param_2)
-{
-    while (param_2 != 0) {
-        uint32_t local_1 = param_2;
-        param_2 = param_1 % param_2;
-        param_1 = local_1;
-    }
-    return param_1;
-}
-```
-
-`param_1` and `local_1` are names `ouro` made up, because the real ones are
-gone once a program is built. Have a look at
-[the original](tests/corpus/src/basic.c). How close did it get?
-
-Now try a program of your own:
-
-```bash
-uv run ouro decompile path/to/program --high
-```
-
-Big programs take a while. Press Ctrl+C whenever you like: the work so far is
-kept in `program.ouro`, next to the program, and the same command carries on
-from there. It tells you so: `going on with program.ouro`. If somebody sent you
-that file together with the program, delete it first, because it shows you what
-they want you to see.
-
-(`pip install ouroboros` gets you somebody else's project with the same name.)
-
-## 👓 Three ways to read the same program
-
-| Add | and you get |
+| Option | Output |
 | --- | --- |
-| nothing | careful C that follows the machine step by step |
-| `--high` | C the way a person would write it. **Start here.** |
-| `--abstract` | the same, with well-known tricks called by their names, such as `max`, `abs` and `swap` |
+| none | C that follows the machine code step by step |
+| `--high` | C as a person would write it; the best place to start |
+| `--abstract` | as `--high`, with known idioms under their names, such as `max`, `abs` and `swap` |
+| `--to c++`, `--to rust` | C++ or Rust |
 
-Rather read C++ or Rust? Add `--to c++` or `--to rust`.
+To compile the C again, give `gcc` or `clang` the options
+`-fno-strict-overflow -fno-strict-aliasing`, as the comment at its top says.
+Numbers and addresses wrap around in a processor, and C leaves that undefined.
 
-Want to compile that C again? Give `gcc` or `clang` the options
-`-fno-strict-overflow -fno-strict-aliasing`, as the comment at the top says. In a
-processor, a number or an address that gets too big starts again from zero. C
-leaves open what happens then, and a compiler may make something else of it.
+## Commands
 
-## 🥷 Compilers are sneaky
-
-Processors are slow at dividing, so compilers avoid it. You write
-`seconds / 60`, and what ends up in the program is
-`seconds * 2290649225 >> 37`. Same answer, less work, impossible to read.
-
-`ouro` knows the trick and undoes it:
-
-```c
-uint32_t minutes(uint32_t param_1)
-{
-    return param_1 / 60;
-}
-```
-
-## 🔧 How it works
-
-```mermaid
-flowchart LR
-    A([your program]) --> B[load] --> C[lift] --> D[clean up] --> E[rebuild] --> F([C, C++ or Rust])
-```
-
-1. **Load.** Open the file and find out where the code and the data are.
-2. **Lift.** Turn each processor instruction into tiny, simple steps called
-   *p-code*. The recipes for this come from
-   [Ghidra](https://github.com/NationalSecurityAgency/ghidra). From here on it
-   hardly matters which processor the program was made for.
-3. **Clean up.** Small *passes* do one job each: find the variables, work out
-   their types, undo the compiler's tricks.
-4. **Rebuild.** Turn jumps from one place to another back into `if`, `while`
-   and `switch`.
-
-The parts that work hardest are written in Rust, and the rest in Python:
-[how the two share the work](#-rust-inside-python-around-it).
-
-## 🧰 What do you want to do?
-
-Put `uv run` in front of each of these:
-
-| I want to… | Type |
+| Task | Command |
 | --- | --- |
-| read a whole program | `ouro decompile program --high` |
-| read one function | `ouro decompile program --function main --high` |
-| look around in the terminal | `ouro tui program` |
-| see what it uses: system calls, cryptography, libraries | `ouro report program` |
-| watch what it would do, without running it | `ouro emulate program` |
-| see what changed between two versions | `ouro diff old new` |
-| find functions that look alike | `ouro similar program gcd --with other` |
-| uncover code that is only unpacked while running | `ouro unpack program` |
-| get better names for things | `ouro suggest program --export names.json` |
-| save it as a web page | `ouro export program --format html -o program.html` |
-| see everything `ouro` can do | `ouro --help` |
+| decompile a program | `ouro decompile program --high` |
+| decompile one function | `ouro decompile program --function main --high` |
+| write a program as source files and headers | `ouro source program -o folder` |
+| browse a program in the terminal | `ouro tui program` |
+| list system calls, cryptography and libraries | `ouro report program` |
+| emulate a program | `ouro emulate program` |
+| compare two versions | `ouro diff old new` |
+| find similar functions | `ouro similar program gcd --with other` |
+| recover code that is unpacked at run time | `ouro unpack program` |
+| suggest better names | `ouro suggest program --export names.json` |
+| export as a web page | `ouro export program --format html -o program.html` |
+| list every command | `ouro --help` |
 
 <details>
-<summary><b>More commands, for when you know your way around</b></summary>
+<summary><b>More commands</b></summary>
 
 ```bash
-uv run ouro decompile program -j 4       # the same output, on four cores
-uv run ouro decompile program --base 0x7f0000000000   # place a position-independent file
-uv run ouro decompile firmware.hex --language x86:LE:32:default   # raw, Intel HEX and S-record need a processor
-uv run ouro source program -o folder --memory 8G   # the whole program as source files and headers, on all cores
-uv run ouro decompile program --names names.json   # print C under the names `ouro suggest` exported
-uv run ouro decompile program --passes tests/corpus/structures.toml   # with p->field structure types
-uv run ouro status program               # what is done, left and failed
-uv run ouro resume program               # carry on after a stop or a kill
-uv run ouro describe program 0x401000    # what is at an address or symbol
-uv run ouro slice program 0x401136 --register RAX   # the instructions a value at an address depends on
-uv run ouro profile program main         # what each block of a function costs symbolic execution
-uv run ouro link a b -o both.json        # what two analysed programs have to do with each other
-uv run ouro export program --format json -o program.json   # also c, ascii, html, sarif, ihex
+ouro decompile program -j 4       # the same output, on four cores
+ouro decompile program --base 0x7f0000000000   # place a position-independent file
+ouro decompile firmware.hex --language x86:LE:32:default   # raw, Intel HEX and S-record need a processor
+ouro source program -o folder --memory 8G   # the whole program as source files and headers, on all cores
+ouro decompile program --names names.json   # print C under the names `ouro suggest` exported
+ouro decompile program --passes tests/corpus/structures.toml   # with p->field structure types
+ouro status program               # what is done, left and failed
+ouro resume program               # carry on after a stop or a kill
+ouro describe program 0x401000    # what is at an address or symbol
+ouro slice program 0x401136 --register RAX   # the instructions a value at an address depends on
+ouro profile program main         # what each block of a function costs symbolic execution
+ouro link a b -o both.json        # what two analysed programs have to do with each other
+ouro export program --format json -o program.json   # also c, ascii, html, sarif, ihex
 ```
 
-Coming from Ghidra? Its command lines work here too, and
-[many of its Python scripts](#-bring-your-ghidra-scripts):
+Ghidra's command lines work as well, and so do
+[many of its Python scripts](#ghidra-scripts):
 
 ```bash
-uv run ouro shell program                # Python's console, with the names Ghidra's scripts use
-uv run ouro headless projects demo -import program -postScript ListFunctions.py   # after analyzeHeadless
-uv run ouro ghidra analyzeHeadless projects demo -import program   # Ghidra's own command line
-uv run ouro sleigh x86-64.slaspec        # compile a SLEIGH specification, as Ghidra's sleigh does
-uv run ouro bsim generatesigs program --bsim file:/tmp/sigs   # into a database, as Ghidra's bsim (createdatabase first)
-uv run ouro bsim query file:/tmp/sigs other   # the functions most like each of other's, and why
+ouro shell program                # Python's console, with the names Ghidra's scripts use
+ouro headless projects demo -import program -postScript ListFunctions.py   # after analyzeHeadless
+ouro ghidra analyzeHeadless projects demo -import program   # Ghidra's own command line
+ouro sleigh x86-64.slaspec        # compile a SLEIGH specification, as Ghidra's sleigh does
+ouro bsim generatesigs program --bsim file:/tmp/sigs   # into a database, as Ghidra's bsim (createdatabase first)
+ouro bsim query file:/tmp/sigs other   # the functions most like each of other's, and why
 ```
 
 </details>
 
-## 📚 What it reads
+<details>
+<summary><b>Name suggestions</b></summary>
+
+`ouro suggest` asks the built-in rule-based suggester by default and sends
+nothing anywhere.
+
+- `--provider http` asks a language model at `OURO_SUGGEST_URL`. It sends each
+  decompiled function there, and asks you first.
+- `--provider claude-code` asks through your own Claude Code subscription (the
+  `claude` command, no tools, answers held to a fixed JSON schema;
+  `OURO_SUGGEST_MODEL` picks the model, `sonnet` by default).
+
+Either way a suggester only proposes names. `ouro` checks each one, and the code
+under the names is never changed.
+
+</details>
+
+## Supported inputs
 
 | You have | Files |
 | --- | --- |
@@ -294,7 +283,7 @@ uv run ouro bsim query file:/tmp/sigs other   # the functions most like each of 
 work today.
 
 <details>
-<summary><b>The fine print for each language</b></summary>
+<summary><b>Notes on each language</b></summary>
 
 **Printing.** `--to` takes a language and, if wanted, a version: `c23`,
 `c++:20`, `rust:2018`. Rust comes out with raw pointers and `unsafe`: it says
@@ -339,49 +328,38 @@ wrote.
 
 </details>
 
-## 💡 Good to know
+## How it works
 
-- **It never starts the program you give it**, and never changes the file. Be
-  careful with suspicious files anyway.
-- **It is a work in progress**, developed and tested on Linux. The C can be
-  clumsy and is sometimes wrong, so check what matters to you.
-- **Nothing leaves your computer** unless you ask an outside model for names.
-- **Play fair.** Only take programs apart that you are allowed to.
+```mermaid
+flowchart LR
+    A([your program]) --> B[load] --> C[lift] --> D[clean up] --> E[rebuild] --> F([C, C++ or Rust])
+```
 
-<details>
-<summary><b>Better names, with or without an AI model</b></summary>
+1. **Load.** Open the file and find out where the code and the data are.
+2. **Lift.** Turn each processor instruction into tiny, simple steps called
+   *p-code*. The recipes for this come from
+   [Ghidra](https://github.com/NationalSecurityAgency/ghidra). From here on it
+   hardly matters which processor the program was made for.
+3. **Clean up.** Small *passes* do one job each: find the variables, work out
+   their types, undo the compiler's tricks.
+4. **Rebuild.** Turn jumps from one place to another back into `if`, `while`
+   and `switch`.
 
-`ouro suggest` asks the built-in rule-based suggester by default and sends
-nothing anywhere.
+Compilers replace slow operations with faster ones that are hard to read. A
+division such as `seconds / 60` becomes `seconds * 2290649225 >> 37`, for example.
+The passes recognise such patterns and restore the original operation:
 
-- `--provider http` asks a language model at `OURO_SUGGEST_URL`. It sends each
-  decompiled function there, and asks you first.
-- `--provider claude-code` asks through your own Claude Code subscription (the
-  `claude` command, no tools, answers held to a fixed JSON schema;
-  `OURO_SUGGEST_MODEL` picks the model, `sonnet` by default).
+```c
+uint32_t minutes(uint32_t param_1)
+{
+    return param_1 / 60;
+}
+```
 
-Either way a suggester only proposes names. `ouro` checks each one, and the code
-under the names is never changed.
+## Advanced use
 
-</details>
-
-## 📖 Words you will meet
-
-| Word | In plain English |
-| --- | --- |
-| source code | a program as people write it |
-| compiler | turns source code into machine code |
-| binary | a finished program, made of machine code |
-| assembly | machine code spelled out, one instruction on each line |
-| function | a piece of a program that does one job and can be called by others |
-| stripped | said of a binary whose names were thrown away |
-| obfuscated | made hard to read on purpose |
-
-## 🤿 The deep end
-
-For people who read assembly before breakfast. Every command here works on a
-sample that comes with this repository, and every output is what it prints, cut
-where you see `...`.
+Every command here works on a sample in this repository. The output is what it
+prints, shortened where you see `...`.
 
 | | |
 | --- | --- |
@@ -392,9 +370,9 @@ where you see `...`.
 | **Writes** | C, C++ and Rust; JSON, SARIF 2.1, STIX 2.1, HTML, Intel HEX |
 | **Keeps** | one SQLite file next to the program, which survives Ctrl+C and answers SQL |
 
-### 🧩 Obfuscation it takes apart
+### Deobfuscation
 
-| Trick | What `ouro` does with it |
+| Technique | What `ouro` does with it |
 | --- | --- |
 | mixed boolean-arithmetic | works a linear expression out for inputs that are all zeros or all ones, which settles it for every input, and writes a short one that gives the same |
 | opaque predicates | follows which bits of a value are settled; a test with one possible answer becomes a plain jump |
@@ -404,10 +382,11 @@ where you see `...`.
 | obfuscated C source | parses it with your `clang` and sends it down the same passes |
 | bytecode virtual machines | gives back the hidden function's own control flow, from Python only for now; the interpreter stays |
 
-The source of this one is [a state machine inside a loop](tests/corpus/src/obf/flatten.c):
+For example, the source of this function is
+[a state machine inside a loop](tests/corpus/src/obf/flatten.c):
 
 ```console
-$ uv run ouro decompile tests/corpus/obf-x86_64/flatten.O0 --function flat_gcd --high
+$ ouro decompile tests/corpus/obf-x86_64/flatten.O0 --function flat_gcd --high
 ```
 
 ```c
@@ -422,15 +401,15 @@ uint32_t flat_gcd(uint32_t param_1, uint32_t param_2)
 }
 ```
 
-Next, try `mba_three` in `mba.O1` (it says `x + y + z`, the long way round) and
-`opaque_even` in `mba.O0` (it always gives 1, and pretends not to).
+Two more samples are in the same folder: `mba_three` in `mba.O1`, which is
+`x + y + z` in mixed boolean-arithmetic, and `opaque_even` in `mba.O0`, which
+always returns 1.
 
-**Where this ends:** ask for `flat_gcd` from `flatten.O1`, and the state machine
-is still there. With optimisation on, `gcc` calculates the next state, as
+**Limits.** In `flatten.O1`, the state machine of `flat_gcd` remains. With optimisation on, `gcc` calculates the next state, as
 `(b == 0) + 1`, and `ouro` only rewrites a dispatcher it understands completely.
 What it does not understand, it leaves as it is.
 
-### 🎭 A model that can lie
+### Emulation
 
 `ouro emulate` interprets a program against models of Linux, Windows and macOS.
 Its files, registry, threads and network exist only in the model. With `--both`
@@ -438,7 +417,7 @@ it runs again for every question the program asks about its surroundings, gives
 the other answer, and shows you what changes:
 
 ```console
-$ uv run ouro emulate tests/corpus/env-pe-x86_64/envwin.O1.exe --both
+$ ouro emulate tests/corpus/env-pe-x86_64/envwin.O1.exe --both
 ...
     1401  0x1400014b0  environment check: PEB.BeingDebugged: read 0  [T1497]
     1424  0x140001494  environment check: is a debugger attached (IsDebuggerPresent): told 0  [T1497]
@@ -457,15 +436,15 @@ The codes in brackets are ATT&CK techniques: evidence, not a verdict.
 `--artefacts DIR` keeps the bytes the program made, and `--json` is for your own
 tools.
 
-### ⏪ A debugger that runs backwards
+### Reverse debugging
 
-The same model, under your control. A run always repeats exactly, so you can
-walk back out of a check and change the answer it gets:
+`ouro debug` runs a program in the same model. A run always repeats exactly, so
+you can step back out of a check and change the answer it gets:
 
 ```console
-$ uv run ouro analyze tests/corpus/env-pe-x86_64/envwin.O1.exe
+$ ouro analyze tests/corpus/env-pe-x86_64/envwin.O1.exe
 ...
-$ uv run ouro debug tests/corpus/env-pe-x86_64/envwin.O1.exe
+$ ouro debug tests/corpus/env-pe-x86_64/envwin.O1.exe
 ...
 (ouro) catch environment check
 stop 1: catch environment check
@@ -481,10 +460,10 @@ step 1408  0x140001511 <main+0x11>  CALL 0x140001490
 from step 1408: answer IsDebuggerPresent 1
 ```
 
-`analyze` comes first so that the places have names. `writes ADDRESS` tells you
+`analyze` comes first so that addresses have names. `writes ADDRESS` tells you
 which instruction stored a byte, and `help` lists the rest.
 
-### 🐉 Bring your Ghidra scripts
+### Ghidra scripts
 
 Python scripts run without Java and without Ghidra:
 
@@ -498,19 +477,19 @@ for function in currentProgram.getFunctionManager().getFunctions(True):
 
 ```bash
 mkdir projects
-uv run ouro ghidra analyzeHeadless projects demo -import tests/corpus/obf-x86_64/mba.O1 -scriptPath . -postScript Callers.py
+ouro ghidra analyzeHeadless projects demo -import tests/corpus/obf-x86_64/mba.O1 -scriptPath . -postScript Callers.py
 ```
 
 The flat API is there, and so are the listing, symbols, references, memory,
 data, bookmarks, equates and p-code; `import pyghidra` works too. The tests hold
 `ouro` to what Ghidra itself printed for [these scripts](tests/corpus/scripts).
-Not there: `DecompInterface` (`decompile(function)` gives you the C instead),
+Not supported: `DecompInterface` (`decompile(function)` gives you the C instead),
 anything with a window, and scripts written in Java.
 
-### 🗃️ Ask in SQL
+### SQL queries
 
-Everything `ouro` finds out goes into `program.ouro`, a plain SQLite file. Which
-function uses which string? Here is the vault's password again, in one query:
+All results are in `program.ouro`, a plain SQLite file. This query lists which
+function uses which string:
 
 ```console
 $ sqlite3 vault.ouro "
@@ -523,11 +502,19 @@ main|tail-eater
 ...
 ```
 
-### 🦀 Rust inside, Python around it
+### Plugins
 
-`ouro` began as Python and is moving to Rust piece by piece. What it prints stays
-the same on the way, byte for byte, unless a bug is fixed: every step is compared
-with the Python it replaces over the whole test corpus.
+Loaders, calling conventions, analyzers, passes, printers, solvers, front ends
+and observers of the emulator are plugins: a class with a name and a method or
+two, found through Python entry points such as `ouroboros.passes`.
+`ouro plugins list` shows what is there, and `--passes FILE.toml` chooses which
+passes run, and in what order.
+
+## Architecture
+
+Ouroboros began in Python and is moving to Rust step by step. Each step is compared
+with the Python it replaces over the whole test corpus, and the output stays the
+same, byte for byte, unless a bug is fixed.
 
 | Crate | Does |
 | --- | --- |
@@ -544,59 +531,80 @@ with the Python it replaces over the whole test corpus.
 | [`ouro-engine`](crates/ouro-engine) | takes a whole program through all of it on every core, and writes source files with their headers |
 | [`ouro-python`](crates/ouro-python) | makes one Python module of the others |
 
-- **Done so far:** everything from the bytes of a function to its loops and
-  branches: reading instructions, turning them into p-code, finding where a
-  computed jump leads, SSA form, tidying up, and the solver. Each exists once, in
-  Rust.
-- **Being built:** `ouro-engine`, the whole way in Rust. It writes C for a
-  stripped Chromium, 802,698 functions, in 33 seconds with 24 threads, and
-  `ouro source` uses it. `ouro decompile` does not yet: some passes are only in
-  Python.
-- **Still Python in `ouro`:** types, the C printer, the loaders and the emulator.
-- **Staying in Python:** the command line, everything that speaks Ghidra, the
-  readers for C, Java and JavaScript source, and the place to try out a new pass.
-  It stands on [xDSL](https://xdsl.dev), [lark](https://github.com/lark-parser/lark),
-  demangle and esprima.
+- **In Rust:** everything from the bytes of a function to its loops and branches,
+  the solver, and `ouro-engine`, which takes a whole program from its file to its
+  C. `ouro source` uses it. `ouro decompile` doesn't yet, because some passes are
+  only in Python.
+- **In Python:** types, the C printer, the loaders and the emulator of the other
+  commands, the command line, the Ghidra interface, and the readers for C, Java
+  and JavaScript source. They build on [xDSL](https://xdsl.dev),
+  [lark](https://github.com/lark-parser/lark), demangle and esprima.
 
-`uv build --wheel` makes a package that runs without Rust.
-[crates/README.md](crates/README.md) has the details, and says what each crate
-from elsewhere is for.
+[crates/README.md](crates/README.md) describes each crate and its dependencies.
 
-### 🔩 Make it yours
+## Limitations
 
-Loaders, calling conventions, analyzers, passes, printers, solvers, front ends
-and observers of the emulator are plugins: a class with a name and a method or
-two, found through Python entry points such as `ouroboros.passes`.
-`ouro plugins list` shows what is there, and `--passes FILE.toml` chooses which
-passes run, and in what order.
+Ouroboros is under active development, and it is developed and tested mainly on
+Linux. The C can be wrong, so check what matters to you.
 
-### 🕳️ What is missing
+- **Debug information.** Names come from the symbols. Types and parameter names
+  in DWARF and PDB files are not used yet.
+- **Structures and classes.** Fields are named by their offset, such as `field_8`.
+  Classes are written as structures, and virtual calls go through the table.
+- **Processors.** x86, x86-64 and AArch64 are supported.
+- **Emulator.** It models ordinary programs, not drivers or kernels.
+- **User interface.** There is a terminal viewer, `ouro tui`, and no graphical one.
 
-- **Debug types.** Names come from the symbols. Types and parameter names in
-  DWARF or PDB files are not used yet.
-- **More processors.** x86, x86-64 and AArch64 are all there is.
-- **Drivers and kernels** in the emulator: it models ordinary programs.
-- **A window to click in.** `ouro tui` is the viewer.
-- **A promise.** This is version 0.1. Check what the C says before you bet on
-  it.
+## Untrusted files
 
-## 🛠️ Work on `ouro` itself
+`ouro` never starts the program you give it and never changes its file. Still,
+analyse files from people you don't trust in a folder of their own or in a virtual
+machine.
+
+- If a `program.ouro` came together with the program, delete it first. It holds
+  results, and shows you what its author wants you to see.
+- A program can be made to use up memory, disk or time. `ouro source` has the
+  options `--memory` and `--storage` to limit both.
+- `ouro headless -import` unpacks everything in an archive. Check its unpacked
+  size first.
+- C from a malicious program is no safer than the program. Read it before you
+  compile it or copy a command out of it.
+
+Nothing leaves your computer unless you ask an outside model for names. Only
+analyse programs that you are allowed to.
+
+<details>
+<summary><b>Glossary</b></summary>
+
+| Word | Meaning |
+| --- | --- |
+| source code | a program as people write it |
+| compiler | turns source code into machine code |
+| binary | a finished program, made of machine code |
+| assembly | machine code spelled out, one instruction on each line |
+| function | a piece of a program that does one job and can be called by others |
+| stripped | said of a binary whose names were thrown away |
+| obfuscated | made hard to read on purpose |
+
+</details>
+
+## Development
 
 ```bash
-uv sync                 # builds the Rust as well, and again after a change to it
+uv sync                 # builds the Rust parts, and again after a change to them
 pre-commit install      # checks each commit's style, and that it names the AI model that helped
-cargo test              # the Rust's own tests
+cargo test              # the tests of the Rust parts
 ./check                 # every check a change has to pass
 ```
 
-How the code is laid out, and how to add a language, a file format or a pass to
-it, is in [src/ouroboros/README.md](src/ouroboros/README.md).
+`uv build --wheel` makes a package that runs without Rust.
+[src/ouroboros/README.md](src/ouroboros/README.md) describes how the code is laid
+out, and how to add a language, a file format or a pass. [tui/](tui/) has a second
+viewer, built with Ink on bun.
 
-A second viewer, built with Ink on bun, is in [tui/](tui/).
+## License
 
-## 📄 License
-
-Apache-2.0 with the LLVM exception: see [LICENSE](LICENSE). What comes from
-other projects, and under which terms, is in
-[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Ouroboros is not connected with
-Ghidra or the National Security Agency.
+Apache-2.0 with the LLVM exception: see [LICENSE](LICENSE).
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) lists what comes from other projects,
+and under which terms. Ouroboros is not connected with Ghidra or the National
+Security Agency.
