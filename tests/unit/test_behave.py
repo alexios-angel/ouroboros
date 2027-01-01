@@ -1378,7 +1378,8 @@ def printed(scratch: Path, text: str, *more: str | Path) -> list[str]:
         [sys.executable, "-m", "tools.behave", scratch / "small", *given],
         capture_output=True, text=True, check=False,
     )  # fmt: skip
-    assert ran.returncode == 1, ran.stderr
+    # Python ends in the same way if the command fails, and then it says why.
+    assert (ran.returncode, ran.stderr) == (1, "")
     return ran.stdout.splitlines()
 
 
