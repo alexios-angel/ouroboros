@@ -192,12 +192,15 @@ impl Editor<'_> {
     /// Have a call that never comes back be a statement by itself, and say
     /// whether one is such a call.
     fn called_last(&mut self, stmt: StmtId, around: &dyn Around) -> bool {
-        let (StmtKind::Expr(call) | StmtKind::Return(Some(call))) = self.tree[stmt].kind else {
+        let (StmtKind::Expr(value) | StmtKind::Return(Some(value))) = self.tree[stmt].kind else {
             return false;
         };
+        // No bit of it is asked for, so that no cast matters.
+        let call = self.tree.lowest(value, 0);
         let is_last = self.tree.never_returns(call, around);
         if is_last {
-            self.tree[stmt].kind = StmtKind::Expr(call);
+            self.put(value, call);
+            self.tree[stmt].kind = StmtKind::Expr(value);
         }
         is_last
     }
